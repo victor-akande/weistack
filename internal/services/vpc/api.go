@@ -24,63 +24,63 @@ func (s *Service) Routes(r chi.Router) {
 		authz.Param("port", "port_id")
 	r.Route("/v2.0/{project_id}", func(r chi.Router) {
 		r.Use(authz.Service(authz.ServiceOptions{Name: "vpc", Style: apierr.StyleCodeMessage}))
-		r.With(act("vpc:vpcs:listTags", authz.Param("vpc", "id"))).Get("/vpcs/{id}/tags", s.v1("ShowVpcTags", s.handleShowVPCTags))
-		r.With(act("vpc:subnets:listTags", authz.Param("subnet", "id"))).Get("/subnets/{id}/tags", s.v1("ShowSubnetTags", s.handleShowSubnetTags))
-		r.With(act("vpc:securityGroups:listTags", authz.Param("securityGroup", "id"))).Get("/security-groups/{id}/tags", s.v1("ShowSecurityGroupTags", s.handleShowSecurityGroupTags))
+		r.With(reqctx.Op("ShowVpcTags"), act("vpc:vpcs:listTags", authz.Param("vpc", "id"))).Get("/vpcs/{id}/tags", s.v1(s.handleShowVPCTags))
+		r.With(reqctx.Op("ShowSubnetTags"), act("vpc:subnets:listTags", authz.Param("subnet", "id"))).Get("/subnets/{id}/tags", s.v1(s.handleShowSubnetTags))
+		r.With(reqctx.Op("ShowSecurityGroupTags"), act("vpc:securityGroups:listTags", authz.Param("securityGroup", "id"))).Get("/security-groups/{id}/tags", s.v1(s.handleShowSecurityGroupTags))
 		for _, ext := range s.exts {
 			ext.RoutesV20(r)
 		}
 	})
 	r.Route("/v1/{project_id}", func(r chi.Router) {
 		r.Use(authz.Service(authz.ServiceOptions{Name: "vpc", Style: apierr.StyleCodeMessage}))
-		r.With(act("vpc:vpcs:create")).Post("/vpcs", s.v1("CreateVpc", s.handleCreateVPC))
-		r.With(act("vpc:vpcs:list")).Get("/vpcs", s.v1("ListVpcs", s.handleListVPCs))
-		r.With(act("vpc:vpcs:get", vpc)).Get("/vpcs/{vpc_id}", s.v1("ShowVpc", s.handleShowVPC))
-		r.With(act("vpc:vpcs:update", vpc)).Put("/vpcs/{vpc_id}", s.v1("UpdateVpc", s.handleUpdateVPC))
-		r.With(act("vpc:vpcs:delete", vpc)).Delete("/vpcs/{vpc_id}", s.v1("DeleteVpc", s.handleDeleteVPC))
+		r.With(reqctx.Op("CreateVpc"), act("vpc:vpcs:create")).Post("/vpcs", s.v1(s.handleCreateVPC))
+		r.With(reqctx.Op("ListVpcs"), act("vpc:vpcs:list")).Get("/vpcs", s.v1(s.handleListVPCs))
+		r.With(reqctx.Op("ShowVpc"), act("vpc:vpcs:get", vpc)).Get("/vpcs/{vpc_id}", s.v1(s.handleShowVPC))
+		r.With(reqctx.Op("UpdateVpc"), act("vpc:vpcs:update", vpc)).Put("/vpcs/{vpc_id}", s.v1(s.handleUpdateVPC))
+		r.With(reqctx.Op("DeleteVpc"), act("vpc:vpcs:delete", vpc)).Delete("/vpcs/{vpc_id}", s.v1(s.handleDeleteVPC))
 
-		r.With(act("vpc:subnets:create")).Post("/subnets", s.v1("CreateSubnet", s.handleCreateSubnet))
-		r.With(act("vpc:subnets:list")).Get("/subnets", s.v1("ListSubnets", s.handleListSubnets))
-		r.With(act("vpc:subnets:get", subnet)).Get("/subnets/{subnet_id}", s.v1("ShowSubnet", s.handleShowSubnet))
-		r.With(act("vpc:subnets:update", subnet)).Put("/vpcs/{vpc_id}/subnets/{subnet_id}", s.v1("UpdateSubnet", s.handleUpdateSubnet))
-		r.With(act("vpc:subnets:delete", subnet)).Delete("/vpcs/{vpc_id}/subnets/{subnet_id}", s.v1("DeleteSubnet", s.handleDeleteSubnet))
+		r.With(reqctx.Op("CreateSubnet"), act("vpc:subnets:create")).Post("/subnets", s.v1(s.handleCreateSubnet))
+		r.With(reqctx.Op("ListSubnets"), act("vpc:subnets:list")).Get("/subnets", s.v1(s.handleListSubnets))
+		r.With(reqctx.Op("ShowSubnet"), act("vpc:subnets:get", subnet)).Get("/subnets/{subnet_id}", s.v1(s.handleShowSubnet))
+		r.With(reqctx.Op("UpdateSubnet"), act("vpc:subnets:update", subnet)).Put("/vpcs/{vpc_id}/subnets/{subnet_id}", s.v1(s.handleUpdateSubnet))
+		r.With(reqctx.Op("DeleteSubnet"), act("vpc:subnets:delete", subnet)).Delete("/vpcs/{vpc_id}/subnets/{subnet_id}", s.v1(s.handleDeleteSubnet))
 
 		// Ports, the NICs of ECS servers, read only.
-		r.With(act("vpc:ports:list")).Get("/ports", s.v1("ListPorts", s.handleListPorts))
-		r.With(act("vpc:ports:get", port)).Get("/ports/{port_id}", s.v1("ShowPort", s.handleShowPort))
+		r.With(reqctx.Op("ListPorts"), act("vpc:ports:list")).Get("/ports", s.v1(s.handleListPorts))
+		r.With(reqctx.Op("ShowPort"), act("vpc:ports:get", port)).Get("/ports/{port_id}", s.v1(s.handleShowPort))
 
 		// The v1 security group API, a view of the v3 records.
-		r.With(act("vpc:securityGroups:create")).Post("/security-groups", s.v1("CreateSecurityGroupV1", s.handleCreateGroupV1))
-		r.With(act("vpc:securityGroups:list")).Get("/security-groups", s.v1("ListSecurityGroupsV1", s.handleListGroupsV1))
-		r.With(act("vpc:securityGroups:get", group)).Get("/security-groups/{security_group_id}", s.v1("ShowSecurityGroupV1", s.handleShowGroupV1))
-		r.With(act("vpc:securityGroups:delete", group)).Delete("/security-groups/{security_group_id}", s.v1("DeleteSecurityGroupV1", s.handleDeleteGroupV1))
-		r.With(act("vpc:securityGroupRules:create")).Post("/security-group-rules", s.v1("CreateSecurityGroupRuleV1", s.handleCreateRuleV1))
-		r.With(act("vpc:securityGroupRules:list")).Get("/security-group-rules", s.v1("ListSecurityGroupRulesV1", s.handleListRulesV1))
-		r.With(act("vpc:securityGroupRules:get", rule)).Get("/security-group-rules/{security_group_rule_id}", s.v1("ShowSecurityGroupRuleV1", s.handleShowRuleV1))
-		r.With(act("vpc:securityGroupRules:delete", rule)).Delete("/security-group-rules/{security_group_rule_id}", s.v1("DeleteSecurityGroupRuleV1", s.handleDeleteRuleV1))
+		r.With(reqctx.Op("CreateSecurityGroupV1"), act("vpc:securityGroups:create")).Post("/security-groups", s.v1(s.handleCreateGroupV1))
+		r.With(reqctx.Op("ListSecurityGroupsV1"), act("vpc:securityGroups:list")).Get("/security-groups", s.v1(s.handleListGroupsV1))
+		r.With(reqctx.Op("ShowSecurityGroupV1"), act("vpc:securityGroups:get", group)).Get("/security-groups/{security_group_id}", s.v1(s.handleShowGroupV1))
+		r.With(reqctx.Op("DeleteSecurityGroupV1"), act("vpc:securityGroups:delete", group)).Delete("/security-groups/{security_group_id}", s.v1(s.handleDeleteGroupV1))
+		r.With(reqctx.Op("CreateSecurityGroupRuleV1"), act("vpc:securityGroupRules:create")).Post("/security-group-rules", s.v1(s.handleCreateRuleV1))
+		r.With(reqctx.Op("ListSecurityGroupRulesV1"), act("vpc:securityGroupRules:list")).Get("/security-group-rules", s.v1(s.handleListRulesV1))
+		r.With(reqctx.Op("ShowSecurityGroupRuleV1"), act("vpc:securityGroupRules:get", rule)).Get("/security-group-rules/{security_group_rule_id}", s.v1(s.handleShowRuleV1))
+		r.With(reqctx.Op("DeleteSecurityGroupRuleV1"), act("vpc:securityGroupRules:delete", rule)).Delete("/security-group-rules/{security_group_rule_id}", s.v1(s.handleDeleteRuleV1))
 
-		r.With(act("vpc:quotas:list")).Get("/quotas", s.v1("ShowQuota", s.handleShowQuotaV1))
+		r.With(reqctx.Op("ShowQuota"), act("vpc:quotas:list")).Get("/quotas", s.v1(s.handleShowQuotaV1))
 		for _, ext := range s.exts {
 			ext.RoutesV1(r)
 		}
 	})
 	r.Route("/v3/{project_id}/vpc", func(r chi.Router) {
 		r.Use(authz.Service(authz.ServiceOptions{Name: "vpc", Style: apierr.StyleFlatRequestID}))
-		r.With(act("vpc:securityGroups:create")).Post("/security-groups", s.v3("CreateSecurityGroup", s.handleCreateSecurityGroup))
-		r.With(act("vpc:securityGroups:list")).Get("/security-groups", s.v3("ListSecurityGroups", s.handleListSecurityGroups))
-		r.With(act("vpc:securityGroups:get", group)).Get("/security-groups/{security_group_id}", s.v3("ShowSecurityGroup", s.handleShowSecurityGroup))
-		r.With(act("vpc:securityGroups:update", group)).Put("/security-groups/{security_group_id}", s.v3("UpdateSecurityGroup", s.handleUpdateSecurityGroup))
-		r.With(act("vpc:securityGroups:delete", group)).Delete("/security-groups/{security_group_id}", s.v3("DeleteSecurityGroup", s.handleDeleteSecurityGroup))
+		r.With(reqctx.Op("CreateSecurityGroup"), act("vpc:securityGroups:create")).Post("/security-groups", s.v3(s.handleCreateSecurityGroup))
+		r.With(reqctx.Op("ListSecurityGroups"), act("vpc:securityGroups:list")).Get("/security-groups", s.v3(s.handleListSecurityGroups))
+		r.With(reqctx.Op("ShowSecurityGroup"), act("vpc:securityGroups:get", group)).Get("/security-groups/{security_group_id}", s.v3(s.handleShowSecurityGroup))
+		r.With(reqctx.Op("UpdateSecurityGroup"), act("vpc:securityGroups:update", group)).Put("/security-groups/{security_group_id}", s.v3(s.handleUpdateSecurityGroup))
+		r.With(reqctx.Op("DeleteSecurityGroup"), act("vpc:securityGroups:delete", group)).Delete("/security-groups/{security_group_id}", s.v3(s.handleDeleteSecurityGroup))
 
-		r.With(act("vpc:securityGroupRules:create")).Post("/security-group-rules", s.v3("CreateSecurityGroupRule", s.handleCreateSecurityGroupRule))
-		r.With(act("vpc:securityGroupRules:list")).Get("/security-group-rules", s.v3("ListSecurityGroupRules", s.handleListSecurityGroupRules))
-		r.With(act("vpc:securityGroupRules:get", rule)).Get("/security-group-rules/{security_group_rule_id}", s.v3("ShowSecurityGroupRule", s.handleShowSecurityGroupRule))
-		r.With(act("vpc:securityGroupRules:delete", rule)).Delete("/security-group-rules/{security_group_rule_id}", s.v3("DeleteSecurityGroupRule", s.handleDeleteSecurityGroupRule))
+		r.With(reqctx.Op("CreateSecurityGroupRule"), act("vpc:securityGroupRules:create")).Post("/security-group-rules", s.v3(s.handleCreateSecurityGroupRule))
+		r.With(reqctx.Op("ListSecurityGroupRules"), act("vpc:securityGroupRules:list")).Get("/security-group-rules", s.v3(s.handleListSecurityGroupRules))
+		r.With(reqctx.Op("ShowSecurityGroupRule"), act("vpc:securityGroupRules:get", rule)).Get("/security-group-rules/{security_group_rule_id}", s.v3(s.handleShowSecurityGroupRule))
+		r.With(reqctx.Op("DeleteSecurityGroupRule"), act("vpc:securityGroupRules:delete", rule)).Delete("/security-group-rules/{security_group_rule_id}", s.v3(s.handleDeleteSecurityGroupRule))
 
-		r.With(act("vpc:vpcs:list")).Get("/vpcs", s.v3("ListVpcsV3", s.handleListVPCsV3))
-		r.With(act("vpc:vpcs:get", vpc)).Get("/vpcs/{vpc_id}", s.v3("ShowVpcV3", s.handleShowVPCv3))
+		r.With(reqctx.Op("ListVpcsV3"), act("vpc:vpcs:list")).Get("/vpcs", s.v3(s.handleListVPCsV3))
+		r.With(reqctx.Op("ShowVpcV3"), act("vpc:vpcs:get", vpc)).Get("/vpcs/{vpc_id}", s.v3(s.handleShowVPCv3))
 
-		r.With(act("vpc:quotas:list")).Get("/quotas", s.v3("ShowQuotaV3", s.handleShowQuotaV3))
+		r.With(reqctx.Op("ShowQuotaV3"), act("vpc:quotas:list")).Get("/quotas", s.v3(s.handleShowQuotaV3))
 	})
 	for _, ext := range s.exts {
 		ext.Routes(r)
@@ -93,21 +93,23 @@ var v1ListLimits = pagination.Limits{Default: 2000, Min: 0, Max: math.MaxInt32}
 
 type handler func(w http.ResponseWriter, r *http.Request, t Tenant) error
 
-// v1 adapts a handler of the v1 API: it names the operation for logs,
-// resolves the tenant and renders errors in the v1 envelope.
-func (s *Service) v1(op string, fn handler) http.HandlerFunc {
-	return s.adapt(op, apierr.StyleCodeMessage, fn)
+// v1 adapts a handler of the v1 API: it resolves the tenant, renders
+// errors in the v1 envelope and logs failures under the operation the
+// route named (reqctx.Op).
+func (s *Service) v1(fn handler) http.HandlerFunc {
+	return s.adapt(apierr.StyleCodeMessage, fn)
 }
 
 // v3 adapts a handler of the v3 API.
-func (s *Service) v3(op string, fn handler) http.HandlerFunc {
-	return s.adapt(op, apierr.StyleFlatRequestID, fn)
+func (s *Service) v3(fn handler) http.HandlerFunc {
+	return s.adapt(apierr.StyleFlatRequestID, fn)
 }
 
-func (s *Service) adapt(op string, style apierr.Style, fn handler) http.HandlerFunc {
+func (s *Service) adapt(style apierr.Style, fn handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		info := reqctx.From(r.Context())
-		info.SetOperation(op)
+		// The route named the operation (reqctx.Op) before authorizing it.
+		op := info.Operation()
 		t := Tenant{Region: info.Region, ProjectID: chi.URLParam(r, "project_id")}
 
 		err := fn(w, r, t)

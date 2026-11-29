@@ -133,14 +133,15 @@ func (s *Service) projects(ctx context.Context) store.Collection[project] {
 
 type handler func(w http.ResponseWriter, r *http.Request) error
 
-// handle names the operation for logs, sets IAM's trace header and renders
-// errors. Classic IAM's error envelope is not documented; this uses the
+// handle sets IAM's trace header, renders errors and logs failures under
+// the operation the route named (reqctx.Op). Classic IAM's error envelope is not documented; this uses the
 // flat {"error_code", "error_msg"} form IAM 5.0 documents, which the SDK
 // also reads for classic operations.
-func (s *Service) handle(op string, fn handler) http.HandlerFunc {
+func (s *Service) handle(fn handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		info := reqctx.From(r.Context())
-		info.SetOperation(op)
+		// The route named the operation (reqctx.Op) before authorizing it.
+		op := info.Operation()
 		// The SDK quotes this header in its error messages.
 		w.Header().Set("X-IAM-Trace-Id", info.RequestID)
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
