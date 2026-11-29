@@ -25,49 +25,49 @@ func (s *Service) Routes(r chi.Router) {
 	act, keyParam := authz.Action, authz.Param("KeyId", "key_id")
 	r.Route("/v1.0/{project_id}/kms", func(r chi.Router) {
 		r.Use(authz.Service(authz.ServiceOptions{Name: "kms", Style: apierr.StyleNestedFlat, Deny: denied}))
-		r.With(act("kms:cmk:create")).Post("/create-key", s.handle("CreateKey", s.handleCreateKey))
-		r.With(act("kms:cmk:list")).Post("/list-keys", s.handle("ListKeys", s.handleListKeys))
-		r.With(authz.Defer()).Post("/describe-key", s.handle("ListKeyDetail", s.keyed("kms:cmk:get", s.handleDescribeKey)))
-		r.With(authz.Defer()).Post("/enable-key", s.handle("EnableKey", s.keyed("kms:cmk:enable", s.handleEnableKey)))
-		r.With(authz.Defer()).Post("/disable-key", s.handle("DisableKey", s.keyed("kms:cmk:disable", s.handleDisableKey)))
-		r.With(authz.Defer()).Post("/schedule-key-deletion", s.handle("DeleteKey", s.handleScheduleDeletion))
-		r.With(authz.Defer()).Post("/cancel-key-deletion", s.handle("CancelKeyDeletion", s.keyed("kms:cmk:cancelKeyDeletion", s.handleCancelDeletion)))
-		r.With(authz.Defer()).Post("/update-key-alias", s.handle("UpdateKeyAlias", s.handleUpdateAlias))
-		r.With(authz.Defer()).Post("/update-key-description", s.handle("UpdateKeyDescription", s.handleUpdateDescription))
+		r.With(reqctx.Op("CreateKey"), act("kms:cmk:create")).Post("/create-key", s.handle(s.handleCreateKey))
+		r.With(reqctx.Op("ListKeys"), act("kms:cmk:list")).Post("/list-keys", s.handle(s.handleListKeys))
+		r.With(reqctx.Op("ListKeyDetail"), authz.Defer()).Post("/describe-key", s.handle(s.keyed("kms:cmk:get", s.handleDescribeKey)))
+		r.With(reqctx.Op("EnableKey"), authz.Defer()).Post("/enable-key", s.handle(s.keyed("kms:cmk:enable", s.handleEnableKey)))
+		r.With(reqctx.Op("DisableKey"), authz.Defer()).Post("/disable-key", s.handle(s.keyed("kms:cmk:disable", s.handleDisableKey)))
+		r.With(reqctx.Op("DeleteKey"), authz.Defer()).Post("/schedule-key-deletion", s.handle(s.handleScheduleDeletion))
+		r.With(reqctx.Op("CancelKeyDeletion"), authz.Defer()).Post("/cancel-key-deletion", s.handle(s.keyed("kms:cmk:cancelKeyDeletion", s.handleCancelDeletion)))
+		r.With(reqctx.Op("UpdateKeyAlias"), authz.Defer()).Post("/update-key-alias", s.handle(s.handleUpdateAlias))
+		r.With(reqctx.Op("UpdateKeyDescription"), authz.Defer()).Post("/update-key-description", s.handle(s.handleUpdateDescription))
 
-		r.With(authz.Defer()).Post("/encrypt-data", s.handle("EncryptData", s.handleEncryptData))
-		r.With(authz.Defer()).Post("/decrypt-data", s.handle("DecryptData", s.handleDecryptData))
-		r.With(authz.Defer()).Post("/create-datakey", s.handle("CreateDatakey", s.handleCreateDatakey(true)))
-		r.With(authz.Defer()).Post("/create-datakey-without-plaintext", s.handle("CreateDatakeyWithoutPlaintext", s.handleCreateDatakey(false)))
-		r.With(authz.Defer()).Post("/encrypt-datakey", s.handle("EncryptDatakey", s.handleEncryptDatakey))
-		r.With(authz.Defer()).Post("/decrypt-datakey", s.handle("DecryptDatakey", s.handleDecryptDatakey))
-		r.With(act("kms::generateRandom")).Post("/gen-random", s.handle("CreateRandom", s.handleGenRandom))
-		r.With(authz.Defer()).Post("/sign", s.handle("CreateSign", s.handleSign))
-		r.With(authz.Defer()).Post("/verify", s.handle("ValidateSignature", s.handleVerify))
-		r.With(authz.Defer()).Post("/get-publickey", s.handle("ShowPublicKey", s.keyed("kms:cmk:getPublicKey", s.handlePublicKey)))
-		r.With(authz.Defer()).Post("/generate-mac", s.handle("GenerateMac", s.handleGenerateMac))
-		r.With(authz.Defer()).Post("/verify-mac", s.handle("VerifyMac", s.handleVerifyMac))
+		r.With(reqctx.Op("EncryptData"), authz.Defer()).Post("/encrypt-data", s.handle(s.handleEncryptData))
+		r.With(reqctx.Op("DecryptData"), authz.Defer()).Post("/decrypt-data", s.handle(s.handleDecryptData))
+		r.With(reqctx.Op("CreateDatakey"), authz.Defer()).Post("/create-datakey", s.handle(s.handleCreateDatakey(true)))
+		r.With(reqctx.Op("CreateDatakeyWithoutPlaintext"), authz.Defer()).Post("/create-datakey-without-plaintext", s.handle(s.handleCreateDatakey(false)))
+		r.With(reqctx.Op("EncryptDatakey"), authz.Defer()).Post("/encrypt-datakey", s.handle(s.handleEncryptDatakey))
+		r.With(reqctx.Op("DecryptDatakey"), authz.Defer()).Post("/decrypt-datakey", s.handle(s.handleDecryptDatakey))
+		r.With(reqctx.Op("CreateRandom"), act("kms::generateRandom")).Post("/gen-random", s.handle(s.handleGenRandom))
+		r.With(reqctx.Op("CreateSign"), authz.Defer()).Post("/sign", s.handle(s.handleSign))
+		r.With(reqctx.Op("ValidateSignature"), authz.Defer()).Post("/verify", s.handle(s.handleVerify))
+		r.With(reqctx.Op("ShowPublicKey"), authz.Defer()).Post("/get-publickey", s.handle(s.keyed("kms:cmk:getPublicKey", s.handlePublicKey)))
+		r.With(reqctx.Op("GenerateMac"), authz.Defer()).Post("/generate-mac", s.handle(s.handleGenerateMac))
+		r.With(reqctx.Op("VerifyMac"), authz.Defer()).Post("/verify-mac", s.handle(s.handleVerifyMac))
 
-		r.With(authz.Defer()).Post("/enable-key-rotation", s.handle("EnableKeyRotation", s.keyed("kms:cmk:enableRotation", s.handleEnableRotation)))
-		r.With(authz.Defer()).Post("/disable-key-rotation", s.handle("DisableKeyRotation", s.keyed("kms:cmk:disableRotation", s.handleDisableRotation)))
-		r.With(authz.Defer()).Post("/update-key-rotation-interval", s.handle("UpdateKeyRotationInterval", s.handleRotationInterval))
-		r.With(authz.Defer()).Post("/get-key-rotation-status", s.handle("ShowKeyRotationStatus", s.keyed("kms:cmk:getRotation", s.handleRotationStatus)))
+		r.With(reqctx.Op("EnableKeyRotation"), authz.Defer()).Post("/enable-key-rotation", s.handle(s.keyed("kms:cmk:enableRotation", s.handleEnableRotation)))
+		r.With(reqctx.Op("DisableKeyRotation"), authz.Defer()).Post("/disable-key-rotation", s.handle(s.keyed("kms:cmk:disableRotation", s.handleDisableRotation)))
+		r.With(reqctx.Op("UpdateKeyRotationInterval"), authz.Defer()).Post("/update-key-rotation-interval", s.handle(s.handleRotationInterval))
+		r.With(reqctx.Op("ShowKeyRotationStatus"), authz.Defer()).Post("/get-key-rotation-status", s.handle(s.keyed("kms:cmk:getRotation", s.handleRotationStatus)))
 
-		r.With(authz.Defer()).Post("/create-grant", s.handle("CreateGrant", s.handleCreateGrant))
-		r.With(authz.Defer()).Post("/list-grants", s.handle("ListGrants", s.handleListGrants))
-		r.With(authz.Defer()).Post("/revoke-grant", s.handle("CancelGrant", s.handleRevokeGrant))
-		r.With(authz.Defer()).Post("/retire-grant", s.handle("CancelSelfGrant", s.handleRetireGrant))
-		r.With(act("kms::listRetirableGrants")).Post("/list-retirable-grants", s.handle("ListRetirableGrants", s.handleListRetirableGrants))
+		r.With(reqctx.Op("CreateGrant"), authz.Defer()).Post("/create-grant", s.handle(s.handleCreateGrant))
+		r.With(reqctx.Op("ListGrants"), authz.Defer()).Post("/list-grants", s.handle(s.handleListGrants))
+		r.With(reqctx.Op("CancelGrant"), authz.Defer()).Post("/revoke-grant", s.handle(s.handleRevokeGrant))
+		r.With(reqctx.Op("CancelSelfGrant"), authz.Defer()).Post("/retire-grant", s.handle(s.handleRetireGrant))
+		r.With(reqctx.Op("ListRetirableGrants"), act("kms::listRetirableGrants")).Post("/list-retirable-grants", s.handle(s.handleListRetirableGrants))
 
-		r.With(act("kms::listAllTags")).Get("/tags", s.handle("ListKmsTags", s.handleListAllTags))
-		r.With(act("kms:cmk:listKeysByTag")).Post("/resource_instances/action", s.handle("ListKmsByTags", s.handleListByTags))
-		r.With(act("kms:cmk:getTags", keyParam)).Get("/{key_id}/tags", s.handle("ShowKmsTags", s.handleKeyTags))
-		r.With(act("kms:cmk:createTag", keyParam)).Post("/{key_id}/tags", s.handle("CreateKmsTag", s.handleCreateTag))
-		r.With(act("kms:cmk:deleteTag", keyParam)).Delete("/{key_id}/tags/{key}", s.handle("DeleteTag", s.handleDeleteTag))
-		r.With(act("kms:cmk:createTags", keyParam)).Post("/{key_id}/tags/action", s.handle("BatchCreateKmsTags", s.handleBatchTags))
+		r.With(reqctx.Op("ListKmsTags"), act("kms::listAllTags")).Get("/tags", s.handle(s.handleListAllTags))
+		r.With(reqctx.Op("ListKmsByTags"), act("kms:cmk:listKeysByTag")).Post("/resource_instances/action", s.handle(s.handleListByTags))
+		r.With(reqctx.Op("ShowKmsTags"), act("kms:cmk:getTags", keyParam)).Get("/{key_id}/tags", s.handle(s.handleKeyTags))
+		r.With(reqctx.Op("CreateKmsTag"), act("kms:cmk:createTag", keyParam)).Post("/{key_id}/tags", s.handle(s.handleCreateTag))
+		r.With(reqctx.Op("DeleteTag"), act("kms:cmk:deleteTag", keyParam)).Delete("/{key_id}/tags/{key}", s.handle(s.handleDeleteTag))
+		r.With(reqctx.Op("BatchCreateKmsTags"), act("kms:cmk:createTags", keyParam)).Post("/{key_id}/tags/action", s.handle(s.handleBatchTags))
 
-		r.With(act("kms::getInstance")).Get("/user-instances", s.handle("ShowUserInstances", s.handleUserInstances))
-		r.With(act("kms::getQuota")).Get("/user-quotas", s.handle("ShowUserQuotas", s.handleUserQuotas))
+		r.With(reqctx.Op("ShowUserInstances"), act("kms::getInstance")).Get("/user-instances", s.handle(s.handleUserInstances))
+		r.With(reqctx.Op("ShowUserQuotas"), act("kms::getQuota")).Get("/user-quotas", s.handle(s.handleUserQuotas))
 	})
 	for _, ext := range s.exts {
 		ext.Routes(r)
@@ -76,13 +76,14 @@ func (s *Service) Routes(r chi.Router) {
 
 type handler func(w http.ResponseWriter, r *http.Request, t tenant) error
 
-// handle names the operation for logs, finds where the request acts and
-// renders errors in KMS's envelope.
-func (s *Service) handle(op string, fn handler) http.HandlerFunc {
+// handle finds where the request acts, renders errors in KMS's envelope
+// and logs failures under the operation the route named (reqctx.Op).
+func (s *Service) handle(fn handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		info := reqctx.From(ctx)
-		info.SetOperation(op)
+		// The route named the operation (reqctx.Op) before authorizing it.
+		op := info.Operation()
 		t := tenant{Region: info.Region, ProjectID: chi.URLParam(r, "project_id"), Account: s.account(ctx)}
 		err := fn(w, r, t)
 		if err == nil {

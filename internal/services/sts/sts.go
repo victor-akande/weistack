@@ -70,11 +70,11 @@ func (s *Service) Version() string {
 // denial needs sts::decodeAuthorizationMessage.
 func (s *Service) Routes(r chi.Router) {
 	r.Use(authz.Service(authz.ServiceOptions{Name: "sts", Global: true, Style: apierr.StyleFlat, Deny: denied}))
-	r.With(authz.Public()).Get("/v5/caller-identity", s.handleCallerIdentity)
-	r.With(authz.Action("sts::decodeAuthorizationMessage")).Post("/v5/decode-authorization-message", s.handleDecode)
+	r.With(reqctx.Op("GetCallerIdentity"), authz.Public()).Get("/v5/caller-identity", s.handleCallerIdentity)
+	r.With(reqctx.Op("DecodeAuthorizationMessage"), authz.Action("sts::decodeAuthorizationMessage")).Post("/v5/decode-authorization-message", s.handleDecode)
 	// The agency comes from the body: the handler checks
 	// sts:agencies:assume on it.
-	r.With(authz.Defer()).Post("/v5/agencies/assume", s.handleAssumeAgency)
+	r.With(reqctx.Op("AssumeAgency"), authz.Defer()).Post("/v5/agencies/assume", s.handleAssumeAgency)
 }
 
 // STS's documented errors (api-iam5 ErrorCode).
@@ -102,7 +102,6 @@ const maxEncodedMessage = 10240
 // handleDecode serves POST /v5/decode-authorization-message: the plain
 // explanation of a denial this emulator encoded.
 func (s *Service) handleDecode(w http.ResponseWriter, r *http.Request) {
-	reqctx.From(r.Context()).SetOperation("DecodeAuthorizationMessage")
 	var b struct {
 		EncodedMessage string `json:"encoded_message"`
 	}
@@ -135,7 +134,6 @@ type callerIdentity struct {
 // key, the administrator's included, stands for the primary account's
 // root user.
 func (s *Service) handleCallerIdentity(w http.ResponseWriter, r *http.Request) {
-	reqctx.From(r.Context()).SetOperation("GetCallerIdentity")
 	acct := s.dir.Account()
 	id := auth.FromContext(r.Context())
 	if a, ok := s.dir.AccountByID(id.Principal.AccountID); id.Known && ok {

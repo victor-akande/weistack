@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -83,6 +84,7 @@ type probe struct {
 	service, version string
 	method, route    string
 	gate             *authz.Gate
+	info             *reqctx.Info
 	res              *httptest.ResponseRecorder
 }
 
@@ -91,6 +93,13 @@ type probe struct {
 // order of service and path. OBS's catch-all route is called once, with
 // GET.
 func probeRoutes(t *testing.T, body string, visit func(probe)) {
+	t.Helper()
+	probeRoutesAs(t, body, noGrants{}, visit)
+}
+
+// probeRoutesAs is probeRoutes for a principal holding what grants
+// answers.
+func probeRoutesAs(t *testing.T, body string, grants authz.Provider, visit func(probe)) {
 	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	acct, err := identity.NewAccount()
@@ -138,14 +147,15 @@ func probeRoutes(t *testing.T, body string, visit func(probe)) {
 			path := paramRE.ReplaceAllString(strings.ReplaceAll(route, "/*", "/bucket/key"), "p1")
 			gate := authz.NewGate(authz.GateOptions{
 				Principal: identity.Principal{AccountID: acct.ID, UserID: "u1", UserName: "nobody"},
-				Account:   acct.ID, Provider: noGrants{}, Sealer: vlt, Log: log,
+				Account:   acct.ID, Provider: grants, Sealer: vlt, Log: log,
 			})
 			req := httptest.NewRequest(method, path, strings.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
-			ctx := reqctx.With(req.Context(), &reqctx.Info{RequestID: "r", Service: svc.Name(), Region: cfg.Region})
+			info := &reqctx.Info{RequestID: "r", Service: svc.Name(), Region: cfg.Region}
+			ctx := reqctx.With(req.Context(), info)
 			w := httptest.NewRecorder()
 			r.ServeHTTP(w, req.WithContext(authz.WithGate(ctx, gate)))
-			visit(probe{service: svc.Name(), version: svc.Version(), method: method, route: route, gate: gate, res: w})
+			visit(probe{service: svc.Name(), version: svc.Version(), method: method, route: route, gate: gate, info: info, res: w})
 		}
 	}
 }
@@ -170,6 +180,80 @@ func TestEveryRouteIsAuthorized(t *testing.T) {
 	for name := range openRoutes {
 		if !seen[name] {
 			t.Errorf("open route %q does not exist", name)
+		}
+	}
+}
+
+// bodyOperations are the routes whose handler names a more precise
+// operation once it has read the body (BatchAction becomes
+// BatchStartServers): the operation the route names before authorizing
+// is the generic one, and may differ from the one the request ends with.
+var bodyOperations = map[string]string{
+	"ecs POST /v1/{project_id}/cloudservers/action":                   "start, stop or reboot, by the body",
+	"ecs POST /v1/{project_id}/cloudservers/{server_id}/tags/action":  "create or delete, by the body",
+	"evs POST /v2/{project_id}/cloudvolumes/{volume_id}/tags/action":  "create or delete, by the body",
+	"vpc POST /v2.0/{project_id}/publicips/{publicip_id}/tags/action": "create or delete, by the body (EIP)",
+	"rds POST /v3/{project_id}/instances/{instance_id}/action":        "restart, resize or enlarge, by the body",
+}
+
+// opAtAuthz holds every permission, and notes the operation each request
+// had named when it was first authorized.
+type opAtAuthz struct {
+	mu  sync.Mutex
+	ops map[*reqctx.Info]string
+}
+
+func (p *opAtAuthz) Grants(ctx context.Context, _ identity.Principal, _ authz.Scope) (authz.Grants, error) {
+	info := reqctx.From(ctx)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, ok := p.ops[info]; !ok {
+		p.ops[info] = info.Operation()
+	}
+	return authz.Grants{All: true}, nil
+}
+
+// opWhenAuthorized returns the operation info had named when first
+// authorized, if it was.
+func (p *opAtAuthz) opWhenAuthorized(info *reqctx.Info) (string, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	op, ok := p.ops[info]
+	return op, ok
+}
+
+// TestEveryRouteNamesItsOperation checks that every route names its
+// operation before authorizing, so that a denied request is audited
+// with one, and that it is the operation the handler serves.
+func TestEveryRouteNamesItsOperation(t *testing.T) {
+	probeRoutes(t, "{}", func(p probe) {
+		if p.info.Operation() == "" {
+			t.Errorf("%s %s %s: no operation named (status %d)", p.service, p.method, p.route, p.res.Code)
+		}
+	})
+
+	grants := &opAtAuthz{ops: map[*reqctx.Info]string{}}
+	seen := map[string]bool{}
+	probeRoutesAs(t, "{}", grants, func(p probe) {
+		name := p.service + " " + p.method + " " + p.route
+		seen[name] = true
+		served := p.info.Operation()
+		if served == "" {
+			t.Errorf("%s: no operation named", name)
+			return
+		}
+		authorized, checked := grants.opWhenAuthorized(p.info)
+		if _, open := openRoutes[name]; !checked && !open {
+			t.Errorf("%s: an administrator was not authorized", name)
+			return
+		}
+		if _, body := bodyOperations[name]; checked && !body && authorized != served {
+			t.Errorf("%s: operation %q when authorized, %q when served", name, authorized, served)
+		}
+	})
+	for name := range bodyOperations {
+		if !seen[name] {
+			t.Errorf("body-dependent route %q does not exist", name)
 		}
 	}
 }

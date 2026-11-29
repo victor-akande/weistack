@@ -24,38 +24,38 @@ import (
 func (s *Service) Routes(r chi.Router) {
 	act, server, keypair := authz.Action, authz.Param("instance", "server_id"), authz.Param("keypair", "keypair_name")
 	r.Use(authz.Service(authz.ServiceOptions{Name: "ecs", Style: apierr.StyleNested}))
-	r.With(act("ecs:cloudServerFlavors:get")).Get("/v1/{project_id}/cloudservers/flavors", s.handle("ListFlavors", s.handleListFlavors))
-	r.With(act("ecs:cloudServerQuotas:get")).Get("/v1/{project_id}/cloudservers/limits", s.handle("ShowServerLimits", s.handleShowLimits))
+	r.With(reqctx.Op("ListFlavors"), act("ecs:cloudServerFlavors:get")).Get("/v1/{project_id}/cloudservers/flavors", s.handle(s.handleListFlavors))
+	r.With(reqctx.Op("ShowServerLimits"), act("ecs:cloudServerQuotas:get")).Get("/v1/{project_id}/cloudservers/limits", s.handle(s.handleShowLimits))
 
 	// Pay-per-use creation exists under two versions with one body.
-	r.With(act("ecs:cloudServers:createServers")).Post("/v1/{project_id}/cloudservers", s.handle("CreatePostPaidServers", s.handleCreateServers))
-	r.With(act("ecs:cloudServers:createServers")).Post("/v1.1/{project_id}/cloudservers", s.handle("CreateServers", s.handleCreateServers))
-	r.With(act("ecs:cloudServers:listServersDetails")).Get("/v1/{project_id}/cloudservers/detail", s.handle("ListServersDetails", s.handleListServers))
-	r.With(authz.Defer()).Post("/v1/{project_id}/cloudservers/delete", s.handle("DeleteServers", s.handleDeleteServers))
-	r.With(authz.Defer()).Post("/v1/{project_id}/cloudservers/action", s.handle("BatchAction", s.handleBatchAction))
-	r.With(act("ecs:cloudServers:listServerTags")).Get("/v1/{project_id}/cloudservers/tags", s.handle("ListServerTags", s.handleListProjectTags))
-	r.With(act("ecs:cloudServers:showServer", server)).Get("/v1/{project_id}/cloudservers/{server_id}", s.handle("ShowServer", s.handleShowServer))
-	r.With(act("ecs:cloudServers:updateServer", server)).Put("/v1/{project_id}/cloudservers/{server_id}", s.handle("UpdateServer", s.handleUpdateServer))
-	r.With(act("ecs:cloudServers:resize", server)).Post("/v1/{project_id}/cloudservers/{server_id}/resize", s.handle("ResizePostPaidServer", s.handleResize))
-	r.With(act("ecs:cloudServers:listServerVolumeAttachments", server)).Get("/v1/{project_id}/cloudservers/{server_id}/block_device", s.handle("ListServerBlockDevices", s.handleListBlockDevices))
-	r.With(act("ecs:cloudServers:showServerBlockDevice", server)).Get("/v1/{project_id}/cloudservers/{server_id}/block_device/{volume_id}", s.handle("ShowServerBlockDevice", s.handleShowBlockDevice))
-	r.With(act("ecs:cloudServers:attach", server)).Post("/v1/{project_id}/cloudservers/{server_id}/attachvolume", s.handle("AttachServerVolume", s.handleAttachVolume))
-	r.With(act("ecs:cloudServers:detachVolume", server)).Delete("/v1/{project_id}/cloudservers/{server_id}/detachvolume/{volume_id}", s.handle("DetachServerVolume", s.handleDetachVolume))
-	r.With(act("ecs:cloudServers:updateServerBlockDevice", server)).Put("/v1/{project_id}/cloudservers/{server_id}/block_device/{volume_id}", s.handle("UpdateServerBlockDevice", s.handleUpdateBlockDevice))
-	r.With(act("ecs:cloudServers:showServerTags", server)).Get("/v1/{project_id}/cloudservers/{server_id}/tags", s.handle("ShowServerTags", s.handleShowTags))
-	r.With(authz.Defer()).Post("/v1/{project_id}/cloudservers/{server_id}/tags/action", s.handle("BatchServerTags", s.handleTagAction))
+	r.With(reqctx.Op("CreatePostPaidServers"), act("ecs:cloudServers:createServers")).Post("/v1/{project_id}/cloudservers", s.handle(s.handleCreateServers))
+	r.With(reqctx.Op("CreateServers"), act("ecs:cloudServers:createServers")).Post("/v1.1/{project_id}/cloudservers", s.handle(s.handleCreateServers))
+	r.With(reqctx.Op("ListServersDetails"), act("ecs:cloudServers:listServersDetails")).Get("/v1/{project_id}/cloudservers/detail", s.handle(s.handleListServers))
+	r.With(reqctx.Op("DeleteServers"), authz.Defer()).Post("/v1/{project_id}/cloudservers/delete", s.handle(s.handleDeleteServers))
+	r.With(reqctx.Op("BatchAction"), authz.Defer()).Post("/v1/{project_id}/cloudservers/action", s.handle(s.handleBatchAction))
+	r.With(reqctx.Op("ListServerTags"), act("ecs:cloudServers:listServerTags")).Get("/v1/{project_id}/cloudservers/tags", s.handle(s.handleListProjectTags))
+	r.With(reqctx.Op("ShowServer"), act("ecs:cloudServers:showServer", server)).Get("/v1/{project_id}/cloudservers/{server_id}", s.handle(s.handleShowServer))
+	r.With(reqctx.Op("UpdateServer"), act("ecs:cloudServers:updateServer", server)).Put("/v1/{project_id}/cloudservers/{server_id}", s.handle(s.handleUpdateServer))
+	r.With(reqctx.Op("ResizePostPaidServer"), act("ecs:cloudServers:resize", server)).Post("/v1/{project_id}/cloudservers/{server_id}/resize", s.handle(s.handleResize))
+	r.With(reqctx.Op("ListServerBlockDevices"), act("ecs:cloudServers:listServerVolumeAttachments", server)).Get("/v1/{project_id}/cloudservers/{server_id}/block_device", s.handle(s.handleListBlockDevices))
+	r.With(reqctx.Op("ShowServerBlockDevice"), act("ecs:cloudServers:showServerBlockDevice", server)).Get("/v1/{project_id}/cloudservers/{server_id}/block_device/{volume_id}", s.handle(s.handleShowBlockDevice))
+	r.With(reqctx.Op("AttachServerVolume"), act("ecs:cloudServers:attach", server)).Post("/v1/{project_id}/cloudservers/{server_id}/attachvolume", s.handle(s.handleAttachVolume))
+	r.With(reqctx.Op("DetachServerVolume"), act("ecs:cloudServers:detachVolume", server)).Delete("/v1/{project_id}/cloudservers/{server_id}/detachvolume/{volume_id}", s.handle(s.handleDetachVolume))
+	r.With(reqctx.Op("UpdateServerBlockDevice"), act("ecs:cloudServers:updateServerBlockDevice", server)).Put("/v1/{project_id}/cloudservers/{server_id}/block_device/{volume_id}", s.handle(s.handleUpdateBlockDevice))
+	r.With(reqctx.Op("ShowServerTags"), act("ecs:cloudServers:showServerTags", server)).Get("/v1/{project_id}/cloudservers/{server_id}/tags", s.handle(s.handleShowTags))
+	r.With(reqctx.Op("BatchServerTags"), authz.Defer()).Post("/v1/{project_id}/cloudservers/{server_id}/tags/action", s.handle(s.handleTagAction))
 	// Querying a job needs no permission: its API page (ecs_02_0901)
 	// has no authorization section.
-	r.With(authz.Public()).Get("/v1/{project_id}/jobs/{job_id}", s.handle("ShowJob", s.handleShowJob))
+	r.With(reqctx.Op("ShowJob"), authz.Public()).Get("/v1/{project_id}/jobs/{job_id}", s.handle(s.handleShowJob))
 	// The Nova API is discarded and its page names no action; its
 	// replacement, GET /v1/{project_id}/availability-zones (ecs_02_1501),
 	// needs listServersDetails.
-	r.With(act("ecs:cloudServers:listServersDetails")).Get("/v2.1/{project_id}/os-availability-zone", s.handle("NovaListAvailabilityZones", s.handleListZones))
+	r.With(reqctx.Op("NovaListAvailabilityZones"), act("ecs:cloudServers:listServersDetails")).Get("/v2.1/{project_id}/os-availability-zone", s.handle(s.handleListZones))
 	// Nova SSH key pairs (DEW historical API v2.1; ECS SSHKeyActions).
-	r.With(act("ecs:serverKeypairs:create")).Post("/v2.1/{project_id}/os-keypairs", s.handle("NovaCreateKeypair", s.handleNovaCreateKeypair))
-	r.With(act("ecs:serverKeypairs:list")).Get("/v2.1/{project_id}/os-keypairs", s.handle("NovaListKeypairs", s.handleNovaListKeypairs))
-	r.With(act("ecs:serverKeypairs:get", keypair)).Get("/v2.1/{project_id}/os-keypairs/{keypair_name}", s.handle("NovaShowKeypair", s.handleNovaShowKeypair))
-	r.With(act("ecs:serverKeypairs:delete", keypair)).Delete("/v2.1/{project_id}/os-keypairs/{keypair_name}", s.handle("NovaDeleteKeypair", s.handleNovaDeleteKeypair))
+	r.With(reqctx.Op("NovaCreateKeypair"), act("ecs:serverKeypairs:create")).Post("/v2.1/{project_id}/os-keypairs", s.handle(s.handleNovaCreateKeypair))
+	r.With(reqctx.Op("NovaListKeypairs"), act("ecs:serverKeypairs:list")).Get("/v2.1/{project_id}/os-keypairs", s.handle(s.handleNovaListKeypairs))
+	r.With(reqctx.Op("NovaShowKeypair"), act("ecs:serverKeypairs:get", keypair)).Get("/v2.1/{project_id}/os-keypairs/{keypair_name}", s.handle(s.handleNovaShowKeypair))
+	r.With(reqctx.Op("NovaDeleteKeypair"), act("ecs:serverKeypairs:delete", keypair)).Delete("/v2.1/{project_id}/os-keypairs/{keypair_name}", s.handle(s.handleNovaDeleteKeypair))
 }
 
 // instances are the URN resources of servers.
@@ -69,12 +69,14 @@ func instances(ids []string) []authz.Resource {
 
 type handler func(w http.ResponseWriter, r *http.Request, t Tenant) error
 
-// handle adapts a handler: it names the operation for logs, resolves the
-// tenant and renders errors in the ECS envelope.
-func (s *Service) handle(op string, fn handler) http.HandlerFunc {
+// handle adapts a handler: it resolves the tenant, renders errors in the
+// ECS envelope and logs failures under the operation the route named
+// (reqctx.Op).
+func (s *Service) handle(fn handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		info := reqctx.From(r.Context())
-		info.SetOperation(op)
+		// The route named the operation (reqctx.Op) before authorizing it.
+		op := info.Operation()
 		t := Tenant{Region: info.Region, ProjectID: chi.URLParam(r, "project_id")}
 
 		err := fn(w, r, t)

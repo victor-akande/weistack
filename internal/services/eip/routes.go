@@ -5,6 +5,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/authz"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 )
 
 // RoutesV1 mounts EIP and bandwidth v1 routes inside /v1/{project_id}.
@@ -16,15 +17,15 @@ func (s *Service) RoutesV1(r chi.Router) {
 	r.Group(func(r chi.Router) {
 		r.Use(authz.Service(authz.ServiceOptions{Name: "vpc", Style: apierr.StyleCodeMessage}))
 
-		r.With(act("eip:publicIps:create")).Post("/publicips", s.v1("CreatePublicip", s.handleCreatePublicIP))
-		r.With(act("eip:publicIps:list")).Get("/publicips", s.v1("ListPublicips", s.handleListPublicIPs))
-		r.With(act("eip:publicIps:get", pip)).Get("/publicips/{publicip_id}", s.v1("ShowPublicip", s.handleShowPublicIP))
-		r.With(act("eip:publicIps:update", pip)).Put("/publicips/{publicip_id}", s.v1("UpdatePublicip", s.handleUpdatePublicIP))
-		r.With(act("eip:publicIps:delete", pip)).Delete("/publicips/{publicip_id}", s.v1("DeletePublicip", s.handleDeletePublicIP))
+		r.With(reqctx.Op("CreatePublicip"), act("eip:publicIps:create")).Post("/publicips", s.v1(s.handleCreatePublicIP))
+		r.With(reqctx.Op("ListPublicips"), act("eip:publicIps:list")).Get("/publicips", s.v1(s.handleListPublicIPs))
+		r.With(reqctx.Op("ShowPublicip"), act("eip:publicIps:get", pip)).Get("/publicips/{publicip_id}", s.v1(s.handleShowPublicIP))
+		r.With(reqctx.Op("UpdatePublicip"), act("eip:publicIps:update", pip)).Put("/publicips/{publicip_id}", s.v1(s.handleUpdatePublicIP))
+		r.With(reqctx.Op("DeletePublicip"), act("eip:publicIps:delete", pip)).Delete("/publicips/{publicip_id}", s.v1(s.handleDeletePublicIP))
 
-		r.With(act("eip:bandwidths:list")).Get("/bandwidths", s.v1("ListBandwidths", s.handleListBandwidths))
-		r.With(act("eip:bandwidths:get", bw)).Get("/bandwidths/{bandwidth_id}", s.v1("ShowBandwidth", s.handleShowBandwidth))
-		r.With(act("eip:bandwidths:update", bw)).Put("/bandwidths/{bandwidth_id}", s.v1("UpdateBandwidth", s.handleUpdateBandwidth))
+		r.With(reqctx.Op("ListBandwidths"), act("eip:bandwidths:list")).Get("/bandwidths", s.v1(s.handleListBandwidths))
+		r.With(reqctx.Op("ShowBandwidth"), act("eip:bandwidths:get", bw)).Get("/bandwidths/{bandwidth_id}", s.v1(s.handleShowBandwidth))
+		r.With(reqctx.Op("UpdateBandwidth"), act("eip:bandwidths:update", bw)).Put("/bandwidths/{bandwidth_id}", s.v1(s.handleUpdateBandwidth))
 	})
 }
 
@@ -37,18 +38,18 @@ func (s *Service) RoutesV20(r chi.Router) {
 	r.Group(func(r chi.Router) {
 		r.Use(authz.Service(authz.ServiceOptions{Name: "vpc", Style: apierr.StyleCodeMessage}))
 
-		r.With(act("eip:bandwidths:create")).Post("/bandwidths", s.v1("CreateSharedBandwidth", s.handleCreateSharedBandwidth))
-		r.With(act("eip:bandwidths:update", bw)).Put("/bandwidths/{bandwidth_id}", s.v1("UpdatePrePaidBandwidth", s.handleUpdatePrePaidBandwidth))
-		r.With(act("eip:bandwidths:delete", bw)).Delete("/bandwidths/{bandwidth_id}", s.v1("DeleteSharedBandwidth", s.handleDeleteSharedBandwidth))
-		r.With(act("eip:bandwidths:insertPublicIps", bw)).Post("/bandwidths/{bandwidth_id}/insert", s.v1("AddPublicipsIntoSharedBandwidth", s.handleAddPublicIPsIntoSharedBandwidth))
-		r.With(act("eip:bandwidths:removePublicIps", bw)).Post("/bandwidths/{bandwidth_id}/remove", s.v1("RemovePublicipsFromSharedBandwidth", s.handleRemovePublicIPsFromSharedBandwidth))
+		r.With(reqctx.Op("CreateSharedBandwidth"), act("eip:bandwidths:create")).Post("/bandwidths", s.v1(s.handleCreateSharedBandwidth))
+		r.With(reqctx.Op("UpdatePrePaidBandwidth"), act("eip:bandwidths:update", bw)).Put("/bandwidths/{bandwidth_id}", s.v1(s.handleUpdatePrePaidBandwidth))
+		r.With(reqctx.Op("DeleteSharedBandwidth"), act("eip:bandwidths:delete", bw)).Delete("/bandwidths/{bandwidth_id}", s.v1(s.handleDeleteSharedBandwidth))
+		r.With(reqctx.Op("AddPublicipsIntoSharedBandwidth"), act("eip:bandwidths:insertPublicIps", bw)).Post("/bandwidths/{bandwidth_id}/insert", s.v1(s.handleAddPublicIPsIntoSharedBandwidth))
+		r.With(reqctx.Op("RemovePublicipsFromSharedBandwidth"), act("eip:bandwidths:removePublicIps", bw)).Post("/bandwidths/{bandwidth_id}/remove", s.v1(s.handleRemovePublicIPsFromSharedBandwidth))
 
-		r.With(act("eip:publicIps:createTags", pip)).Post("/publicips/{publicip_id}/tags", s.v1("CreatePublicipTag", s.handleCreatePublicIPTag))
-		r.With(act("eip:publicIps:listTags", pip)).Get("/publicips/{publicip_id}/tags", s.v1("ShowPublicipTags", s.handleShowPublicIPTags))
-		r.With(act("eip:publicIps:deleteTags", pip)).Delete("/publicips/{publicip_id}/tags/{key}", s.v1("DeletePublicipTag", s.handleDeletePublicIPTag))
-		r.With(authz.Defer()).Post("/publicips/{publicip_id}/tags/action", s.v1("BatchCreatePublicipTags", s.handleBatchPublicIPTags))
-		r.With(act("eip:publicIps:listTags")).Post("/publicips/resource_instances/action", s.v1("ListPublicipsByTags", s.handleListPublicIPsByTags))
-		r.With(act("eip:publicIps:listTags")).Get("/publicips/tags", s.v1("ListPublicipTags", s.handleListPublicIPTags))
+		r.With(reqctx.Op("CreatePublicipTag"), act("eip:publicIps:createTags", pip)).Post("/publicips/{publicip_id}/tags", s.v1(s.handleCreatePublicIPTag))
+		r.With(reqctx.Op("ShowPublicipTags"), act("eip:publicIps:listTags", pip)).Get("/publicips/{publicip_id}/tags", s.v1(s.handleShowPublicIPTags))
+		r.With(reqctx.Op("DeletePublicipTag"), act("eip:publicIps:deleteTags", pip)).Delete("/publicips/{publicip_id}/tags/{key}", s.v1(s.handleDeletePublicIPTag))
+		r.With(reqctx.Op("BatchCreatePublicipTags"), authz.Defer()).Post("/publicips/{publicip_id}/tags/action", s.v1(s.handleBatchPublicIPTags))
+		r.With(reqctx.Op("ListPublicipsByTags"), act("eip:publicIps:listTags")).Post("/publicips/resource_instances/action", s.v1(s.handleListPublicIPsByTags))
+		r.With(reqctx.Op("ListPublicipTags"), act("eip:publicIps:listTags")).Get("/publicips/tags", s.v1(s.handleListPublicIPTags))
 	})
 }
 
@@ -61,11 +62,11 @@ func (s *Service) Routes(r chi.Router) {
 		r.Group(func(r chi.Router) {
 			r.Use(authz.Service(authz.ServiceOptions{Name: "vpc", Style: apierr.StyleFlatRequestID}))
 
-			r.With(act("eip:publicIps:list")).Get("/publicips", s.v3("ListPublicipsV3", s.handleListPublicIPsV3))
-			r.With(act("eip:publicIps:get", pip)).Get("/publicips/{publicip_id}", s.v3("ShowPublicipV3", s.handleShowPublicIPV3))
-			r.With(act("eip:publicIps:update", pip)).Put("/publicips/{publicip_id}", s.v3("UpdatePublicipV3", s.handleUpdatePublicIPV3))
-			r.With(act("eip:publicIps:associateInstance", pip)).Post("/publicips/{publicip_id}/associate-instance", s.v3("AssociatePublicips", s.handleAssociatePublicIPs))
-			r.With(act("eip:publicIps:disassociateInstance", pip)).Post("/publicips/{publicip_id}/disassociate-instance", s.v3("DisassociatePublicips", s.handleDisassociatePublicIPs))
+			r.With(reqctx.Op("ListPublicipsV3"), act("eip:publicIps:list")).Get("/publicips", s.v3(s.handleListPublicIPsV3))
+			r.With(reqctx.Op("ShowPublicipV3"), act("eip:publicIps:get", pip)).Get("/publicips/{publicip_id}", s.v3(s.handleShowPublicIPV3))
+			r.With(reqctx.Op("UpdatePublicipV3"), act("eip:publicIps:update", pip)).Put("/publicips/{publicip_id}", s.v3(s.handleUpdatePublicIPV3))
+			r.With(reqctx.Op("AssociatePublicips"), act("eip:publicIps:associateInstance", pip)).Post("/publicips/{publicip_id}/associate-instance", s.v3(s.handleAssociatePublicIPs))
+			r.With(reqctx.Op("DisassociatePublicips"), act("eip:publicIps:disassociateInstance", pip)).Post("/publicips/{publicip_id}/disassociate-instance", s.v3(s.handleDisassociatePublicIPs))
 		})
 	})
 }

@@ -22,43 +22,45 @@ func (s *Service) Routes(r chi.Router) {
 	r.Use(authz.Service(authz.ServiceOptions{Name: "evs", Style: apierr.StyleNested}))
 
 	// Volumes (§3.1)
-	r.With(act("evs:volumes:create")).Post("/v2.1/{project_id}/cloudvolumes", s.handle("CreateVolume", s.handleCreateVolume))
-	r.With(act("evs:volumes:list")).Get("/v2/{project_id}/cloudvolumes/detail", s.handle("ListVolumes", s.handleListVolumes))
-	r.With(act("evs:volumes:get", vol)).Get("/v2/{project_id}/cloudvolumes/{volume_id}", s.handle("ShowVolume", s.handleShowVolume))
-	r.With(act("evs:volumes:update", vol)).Put("/v2/{project_id}/cloudvolumes/{volume_id}", s.handle("UpdateVolume", s.handleUpdateVolume))
-	r.With(act("evs:volumes:delete", vol)).Delete("/v2/{project_id}/cloudvolumes/{volume_id}", s.handle("DeleteVolume", s.handleDeleteVolume))
-	r.With(act("evs:volumes:resize", vol)).Post("/v2.1/{project_id}/cloudvolumes/{volume_id}/action", s.handle("ResizeVolume", s.handleResizeVolume))
+	r.With(reqctx.Op("CreateVolume"), act("evs:volumes:create")).Post("/v2.1/{project_id}/cloudvolumes", s.handle(s.handleCreateVolume))
+	r.With(reqctx.Op("ListVolumes"), act("evs:volumes:list")).Get("/v2/{project_id}/cloudvolumes/detail", s.handle(s.handleListVolumes))
+	r.With(reqctx.Op("ShowVolume"), act("evs:volumes:get", vol)).Get("/v2/{project_id}/cloudvolumes/{volume_id}", s.handle(s.handleShowVolume))
+	r.With(reqctx.Op("UpdateVolume"), act("evs:volumes:update", vol)).Put("/v2/{project_id}/cloudvolumes/{volume_id}", s.handle(s.handleUpdateVolume))
+	r.With(reqctx.Op("DeleteVolume"), act("evs:volumes:delete", vol)).Delete("/v2/{project_id}/cloudvolumes/{volume_id}", s.handle(s.handleDeleteVolume))
+	r.With(reqctx.Op("ResizeVolume"), act("evs:volumes:resize", vol)).Post("/v2.1/{project_id}/cloudvolumes/{volume_id}/action", s.handle(s.handleResizeVolume))
 
 	// Snapshots (§3.2)
-	r.With(act("evs:snapshots:create")).Post("/v2/{project_id}/cloudsnapshots", s.handle("CreateSnapshot", s.handleCreateSnapshot))
-	r.With(act("evs:snapshots:list")).Get("/v2/{project_id}/cloudsnapshots/detail", s.handle("ListSnapshots", s.handleListSnapshots))
-	r.With(act("evs:snapshots:get")).Get("/v2/{project_id}/cloudsnapshots/{snapshot_id}", s.handle("ShowSnapshot", s.handleShowSnapshot))
-	r.With(act("evs:snapshots:update")).Put("/v2/{project_id}/cloudsnapshots/{snapshot_id}", s.handle("UpdateSnapshot", s.handleUpdateSnapshot))
-	r.With(act("evs:snapshots:delete")).Delete("/v2/{project_id}/cloudsnapshots/{snapshot_id}", s.handle("DeleteSnapshot", s.handleDeleteSnapshot))
-	r.With(act("evs:snapshots:rollback")).Post("/v2/{project_id}/cloudsnapshots/{snapshot_id}/rollback", s.handle("RollbackSnapshot", s.handleRollbackSnapshot))
+	r.With(reqctx.Op("CreateSnapshot"), act("evs:snapshots:create")).Post("/v2/{project_id}/cloudsnapshots", s.handle(s.handleCreateSnapshot))
+	r.With(reqctx.Op("ListSnapshots"), act("evs:snapshots:list")).Get("/v2/{project_id}/cloudsnapshots/detail", s.handle(s.handleListSnapshots))
+	r.With(reqctx.Op("ShowSnapshot"), act("evs:snapshots:get")).Get("/v2/{project_id}/cloudsnapshots/{snapshot_id}", s.handle(s.handleShowSnapshot))
+	r.With(reqctx.Op("UpdateSnapshot"), act("evs:snapshots:update")).Put("/v2/{project_id}/cloudsnapshots/{snapshot_id}", s.handle(s.handleUpdateSnapshot))
+	r.With(reqctx.Op("DeleteSnapshot"), act("evs:snapshots:delete")).Delete("/v2/{project_id}/cloudsnapshots/{snapshot_id}", s.handle(s.handleDeleteSnapshot))
+	r.With(reqctx.Op("RollbackSnapshot"), act("evs:snapshots:rollback")).Post("/v2/{project_id}/cloudsnapshots/{snapshot_id}/rollback", s.handle(s.handleRollbackSnapshot))
 
 	// Tags (§3.3)
-	r.With(authz.Defer()).Post("/v2/{project_id}/cloudvolumes/{volume_id}/tags/action", s.handle("BatchVolumeTags", s.handleBatchVolumeTags))
-	r.With(act("evs:volumes:listTagsForResource", vol)).Get("/v2/{project_id}/cloudvolumes/{volume_id}/tags", s.handle("ShowVolumeTags", s.handleShowVolumeTags))
-	r.With(act("evs:volumes:listTags")).Get("/v2/{project_id}/cloudvolumes/tags", s.handle("ListVolumeTags", s.handleListVolumeTags))
+	r.With(reqctx.Op("BatchVolumeTags"), authz.Defer()).Post("/v2/{project_id}/cloudvolumes/{volume_id}/tags/action", s.handle(s.handleBatchVolumeTags))
+	r.With(reqctx.Op("ShowVolumeTags"), act("evs:volumes:listTagsForResource", vol)).Get("/v2/{project_id}/cloudvolumes/{volume_id}/tags", s.handle(s.handleShowVolumeTags))
+	r.With(reqctx.Op("ListVolumeTags"), act("evs:volumes:listTags")).Get("/v2/{project_id}/cloudvolumes/tags", s.handle(s.handleListVolumeTags))
 
 	// Types, zones and jobs (§3.4)
-	r.With(act("evs:types:get")).Get("/v2/{project_id}/types", s.handle("CinderListVolumeTypes", s.handleListVolumeTypes))
-	r.With(authz.Public()).Get("/v2/{project_id}/os-availability-zone", s.handle("CinderListAvailabilityZones", s.handleListAvailabilityZones))
-	r.With(authz.Public()).Get("/v1/{project_id}/jobs/{job_id}", s.handle("ShowJob", s.handleShowJob))
+	r.With(reqctx.Op("CinderListVolumeTypes"), act("evs:types:get")).Get("/v2/{project_id}/types", s.handle(s.handleListVolumeTypes))
+	r.With(reqctx.Op("CinderListAvailabilityZones"), authz.Public()).Get("/v2/{project_id}/os-availability-zone", s.handle(s.handleListAvailabilityZones))
+	r.With(reqctx.Op("ShowJob"), authz.Public()).Get("/v1/{project_id}/jobs/{job_id}", s.handle(s.handleShowJob))
 
 	// Quotas
-	r.With(act("evs:quotas:get")).Get("/v2/{project_id}/os-quota-sets/{target_project_id}", s.handle("CinderListQuotas", s.handleListQuotas))
+	r.With(reqctx.Op("CinderListQuotas"), act("evs:quotas:get")).Get("/v2/{project_id}/os-quota-sets/{target_project_id}", s.handle(s.handleListQuotas))
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, t Tenant) error
 
-// handle names the operation for logs, resolves the tenant and renders
-// errors in the EVS envelope, {"error": {"code": ..., "message": ...}}.
-func (s *Service) handle(op string, fn handler) http.HandlerFunc {
+// handle resolves the tenant, renders errors in the EVS envelope,
+// {"error": {"code": ..., "message": ...}}, and logs failures under the
+// operation the route named (reqctx.Op).
+func (s *Service) handle(fn handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		info := reqctx.From(r.Context())
-		info.SetOperation(op)
+		// The route named the operation (reqctx.Op) before authorizing it.
+		op := info.Operation()
 		err := fn(w, r, Tenant{Region: info.Region, ProjectID: chi.URLParam(r, "project_id")})
 		if err == nil {
 			return

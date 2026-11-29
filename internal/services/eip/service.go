@@ -146,18 +146,19 @@ func inEP(want, ep string) bool {
 
 type handler func(w http.ResponseWriter, r *http.Request, t Tenant) error
 
-func (s *Service) v1(op string, fn handler) http.HandlerFunc {
-	return s.adapt(op, apierr.StyleCodeMessage, fn)
+func (s *Service) v1(fn handler) http.HandlerFunc {
+	return s.adapt(apierr.StyleCodeMessage, fn)
 }
 
-func (s *Service) v3(op string, fn handler) http.HandlerFunc {
-	return s.adapt(op, apierr.StyleFlatRequestID, fn)
+func (s *Service) v3(fn handler) http.HandlerFunc {
+	return s.adapt(apierr.StyleFlatRequestID, fn)
 }
 
-func (s *Service) adapt(op string, style apierr.Style, fn handler) http.HandlerFunc {
+func (s *Service) adapt(style apierr.Style, fn handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		info := reqctx.From(r.Context())
-		info.SetOperation(op)
+		// The route named the operation (reqctx.Op) before authorizing it.
+		op := info.Operation()
 		t := Tenant{Region: info.Region, ProjectID: chi.URLParam(r, "project_id")}
 
 		err := fn(w, r, t)
