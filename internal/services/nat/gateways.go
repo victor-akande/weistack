@@ -215,7 +215,7 @@ func (s *Service) createGateway(ctx context.Context, t Tenant, in createGatewayI
 		_ = s.vpc.ReleaseIP(ctx, t, g.InternalNetworkID, g.NgportIP)
 		return gateway{}, err
 	}
-	s.scheduleGatewayActivation(t, g.ID)
+	s.scheduleGatewayActivation(ctx, t, g.ID)
 	return g, nil
 }
 

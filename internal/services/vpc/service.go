@@ -158,9 +158,9 @@ func (s *Service) Resume(ctx context.Context) error {
 			}
 			switch {
 			case scope.Kind == kindVPC && r.Status == VPCStatusCreating:
-				s.scheduleVPCActivation(t, r.ID)
+				s.scheduleVPCActivation(ctx, t, r.ID)
 			case scope.Kind == kindSubnet && r.Status == SubnetStatusUnknown:
-				s.scheduleSubnetActivation(t, r.ID)
+				s.scheduleSubnetActivation(ctx, t, r.ID)
 			}
 		}
 	}

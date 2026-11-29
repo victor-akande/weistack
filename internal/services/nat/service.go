@@ -210,21 +210,22 @@ func (s *Service) Resume(ctx context.Context) error {
 			}
 			switch scope.Kind {
 			case kindGateway:
-				s.scheduleGatewayActivation(t, r.ID)
+				s.scheduleGatewayActivation(ctx, t, r.ID)
 			case kindSnat:
-				s.scheduleSnatActivation(t, r.ID)
+				s.scheduleSnatActivation(ctx, t, r.ID)
 			case kindDnat:
-				s.scheduleDnatActivation(t, r.ID)
+				s.scheduleDnatActivation(ctx, t, r.ID)
 			}
 		}
 	}
 	return nil
 }
 
-func (s *Service) scheduleGatewayActivation(t Tenant, id string) {
+func (s *Service) scheduleGatewayActivation(ctx context.Context, t Tenant, id string) {
 	s.engine.Schedule(lifecycle.Task{
-		Key:  id,
-		Kind: taskGatewayCreate,
+		Key:    id,
+		Kind:   taskGatewayCreate,
+		Origin: lifecycle.OriginFrom(ctx).In(t.Region, t.ProjectID),
 		Run: func(ctx context.Context, fault error) {
 			next := StatusActive
 			if fault != nil {
@@ -243,10 +244,11 @@ func (s *Service) scheduleGatewayActivation(t Tenant, id string) {
 	})
 }
 
-func (s *Service) scheduleSnatActivation(t Tenant, id string) {
+func (s *Service) scheduleSnatActivation(ctx context.Context, t Tenant, id string) {
 	s.engine.Schedule(lifecycle.Task{
-		Key:  id,
-		Kind: taskSnatCreate,
+		Key:    id,
+		Kind:   taskSnatCreate,
+		Origin: lifecycle.OriginFrom(ctx).In(t.Region, t.ProjectID),
 		Run: func(ctx context.Context, fault error) {
 			next := StatusActive
 			if fault != nil {
@@ -265,10 +267,11 @@ func (s *Service) scheduleSnatActivation(t Tenant, id string) {
 	})
 }
 
-func (s *Service) scheduleDnatActivation(t Tenant, id string) {
+func (s *Service) scheduleDnatActivation(ctx context.Context, t Tenant, id string) {
 	s.engine.Schedule(lifecycle.Task{
-		Key:  id,
-		Kind: taskDnatCreate,
+		Key:    id,
+		Kind:   taskDnatCreate,
+		Origin: lifecycle.OriginFrom(ctx).In(t.Region, t.ProjectID),
 		Run: func(ctx context.Context, fault error) {
 			next := StatusActive
 			if fault != nil {

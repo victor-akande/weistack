@@ -176,7 +176,7 @@ func (s *Service) AttachToServer(ctx context.Context, t vpc.Tenant, portID, serv
 		return "", err
 	}
 
-	s.schedulePublicIPActivation(t, pip.ID)
+	s.schedulePublicIPActivation(ctx, t, pip.ID)
 	return pip.Address, nil
 }
 

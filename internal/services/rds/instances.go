@@ -336,7 +336,7 @@ func (s *Service) CreateInstance(ctx context.Context, t Tenant, opt CreateInstan
 	if err := s.jobs(t).Create(ctx, job.ID, job); err != nil {
 		return Instance{}, Job{}, err
 	}
-	s.schedule(t, inst.ID, *inst.Pending)
+	s.schedule(ctx, t, inst.ID, *inst.Pending)
 	return inst, job, nil
 }
 
@@ -360,11 +360,13 @@ func (s *Service) newJob(name string, inst Instance) Job {
 }
 
 // schedule queues the completion of an instance's pending operation.
-func (s *Service) schedule(t Tenant, id string, op Pending) {
+func (s *Service) schedule(ctx context.Context, t Tenant, id string, op Pending) {
 	s.engine.Schedule(lifecycle.Task{
-		Key:  id,
-		Kind: op.Kind,
-		Run:  func(ctx context.Context, fault error) { s.finish(ctx, t, id, op, fault) },
+		Key:    id,
+		Kind:   op.Kind,
+		Origin: lifecycle.OriginFrom(ctx).In(t.Region, t.ProjectID),
+		JobID:  op.JobID,
+		Run:    func(ctx context.Context, fault error) { s.finish(ctx, t, id, op, fault) },
 	})
 }
 
@@ -520,7 +522,7 @@ func (s *Service) begin(ctx context.Context, t Tenant, id, jobName, during strin
 	}); err != nil {
 		return Job{}, err
 	}
-	s.schedule(t, id, op)
+	s.schedule(ctx, t, id, op)
 	return job, nil
 }
 

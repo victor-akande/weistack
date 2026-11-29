@@ -125,7 +125,7 @@ func (s *Service) createDnatRule(ctx context.Context, t Tenant, opt createDnatRu
 		return dnatRule{}, "", err
 	}
 
-	s.scheduleDnatActivation(t, rule.ID)
+	s.scheduleDnatActivation(ctx, t, rule.ID)
 	return rule, addr, nil
 }
 
@@ -235,7 +235,7 @@ func (s *Service) batchCreateDnatRules(ctx context.Context, t Tenant, opts []cre
 	}
 
 	for _, r := range rules {
-		s.scheduleDnatActivation(t, r.ID)
+		s.scheduleDnatActivation(ctx, t, r.ID)
 	}
 	return rules, addrs, nil
 }
