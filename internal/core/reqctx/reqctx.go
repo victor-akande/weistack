@@ -31,6 +31,7 @@ type Info struct {
 
 	mu        sync.Mutex
 	operation string
+	draft     Draft
 }
 
 // SetOperation records the API operation name (for example "CreateVpc")
