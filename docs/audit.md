@@ -164,6 +164,60 @@ After a restore, the log is the archive's, and the first start records
 `audit.restored` as the next event. A reset (`POST /_weistack/reset`)
 keeps the log and records `admin.reset`.
 
+## System events
+
+Many operations finish after their request is answered: a server is
+`BUILD` for a moment before it turns `ACTIVE`, a volume extends, a
+secret's scheduled deletion falls due. Each such transition records a
+`system` event when it runs, as CTS records a `SystemAction` trace:
+
+| Kind (`op.operation`) | Trace name (`op.trace_name`) | Resource type |
+| --- | --- | --- |
+| `ecs.server.build`, `.delete`, `.start`, `.stop`, `.reboot`, `.resize` | `buildServer`, `deleteServer`, `startServer`, `stopServer`, `rebootServer`, `resizeServer` | `ecs` |
+| `ecs.volume.attach`, `.detach` | `attachVolume`, `detachVolume` | `ecs` |
+| `evs.volume.create`, `.delete`, `.extend` | `createVolume`, `deleteVolume`, `extendVolume` | `evs` |
+| `evs.snapshot.create`, `.rollback` | `createSnapshot`, `rollbackSnapshot` | `snapshot` |
+| `ims.image.save`, `.activate` | `saveImage`, `activateImage` | `ims` |
+| `vpc.vpc.create`, `vpc.subnet.create` | `createVpc`, `createSubnet` | `vpc`, `subnet` |
+| `eip.publicip.create` | `createPublicip` | `eip` |
+| `nat.gateway.create`, `nat.snat.create`, `nat.dnat.create` | `createGateway`, `createSnat`, `createDnat` | `natgateways`, `snatrules`, `dnatrules` |
+| `rds.instance.create`, `.delete`, `.restart`, `.resize`, `.enlarge`, `.backup` | `createInstance`, `deleteInstance`, `restartInstance`, `resizeInstance`, `enlargeInstance`, `backupInstance` | `instance` |
+| `kps.keypair.associate`, `.disassociate` | `associateKeypair`, `disassociateKeypair` | `keypair` |
+| `csms.secret.delete` | `deleteSecret` | `secret` |
+
+`op.service` is CTS's service type (`ECS`, `DEW` for KPS and CSMS) and
+`op.resource_id` the resource the transition changed (for KPS, the task).
+
+**Names.** Huawei documents no trace names for these transitions, so
+WeiStack derives them: the kind's verb, then its resource, in lower camel
+case (`ecs.server.build` is `buildServer`, `evs.volume.extend` is
+`extendVolume`), with the resource type of the API trace that starts the
+transition. These events have `op.derived: true`. Some derived names are
+also the names of API traces (`createVpc`); the kind (`system`, CTS's
+`SystemAction`) tells them apart.
+
+**Origin.** The event has no actor: CTS shows no user for a system action.
+`links.origin` is the request ID of the request that started the
+transition, whose own event says who asked for it, and `links.trace_id`
+is its trace: `GET /_weistack/audit?trace_id=<trace>` returns the request
+and the transitions it started together.
+`links.job_id` is the asynchronous job, when there is one, and
+`region` and `project_id` are the resource's. A transition started by
+another transition (an image's activation after its save) has the first
+one's origin. Origins are kept in memory only: a transition WeiStack
+resumes after a restart has no `links.origin`; its resource ID and job ID
+still tie it to the request.
+
+**Outcome and faults.** A transition that completes is rated `normal`. One
+that a lifecycle fault rule failed (`POST /_weistack/faults` with `"type":
+"lifecycle"`) ends the resource in its error state and is rated
+`incident`, with decision `refused` by `fault` and the rule's ID as the
+detail; a request fault's event carries its rule's ID the same way. A
+transition that crashed is rated `incident` with the detail `the task
+panicked`. A transition cancelled before it ran (its resource was deleted,
+or WeiStack was reset) records nothing: the request or the `admin.reset`
+that cancelled it is recorded.
+
 ## Threat model
 
 The log is evidence for the people who run WeiStack and the agents they
