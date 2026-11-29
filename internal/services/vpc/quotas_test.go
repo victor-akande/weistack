@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/core/ids"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
@@ -23,6 +24,13 @@ import (
 )
 
 func newEnvWithQuotas(t *testing.T, st store.Store, limits quota.Limits, exts ...Extension) *env {
+	t.Helper()
+	return newAuditedEnv(t, st, limits, nil, exts...)
+}
+
+// newAuditedEnv is newEnvWithQuotas with the server's events sent to
+// sink (nil keeps none).
+func newAuditedEnv(t *testing.T, st store.Store, limits quota.Limits, sink audit.Sink, exts ...Extension) *env {
 	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	clock := lifecycle.NewFakeClock(testEpoch)
@@ -51,7 +59,7 @@ func newEnvWithQuotas(t *testing.T, st store.Store, limits quota.Limits, exts ..
 	}
 	srv, err := server.New(server.Options{
 		Config: cfg, ProjectID: testProject, Logger: log, Store: st, Engine: engine, IDs: gen,
-		Services: []server.Service{svc},
+		Services: []server.Service{svc}, Audit: sink,
 	})
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
