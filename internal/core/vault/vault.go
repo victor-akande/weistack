@@ -6,12 +6,18 @@
 // Sealing is AES-256-GCM. Each sealed value is bound to a label, such as
 // its access key, so a sealed value copied to another record does not
 // open there.
+//
+// The vault key also yields keys for other purposes, such as signing the
+// audit log's checkpoints, through Derive. Each purpose gets its own key,
+// so no key is ever used by two algorithms.
 package vault
 
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 )
@@ -23,6 +29,9 @@ const KeyLen = 32
 // use.
 type Vault struct {
 	aead cipher.AEAD
+	// prk is the HKDF pseudorandom key extracted from the vault key: the
+	// root of every derived key.
+	prk []byte
 }
 
 // New returns a vault that uses key, which must be KeyLen bytes.
@@ -38,7 +47,25 @@ func New(key []byte) (*Vault, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Vault{aead: aead}, nil
+	prk, err := hkdf.Extract(sha256.New, key, nil)
+	if err != nil {
+		return nil, err
+	}
+	return &Vault{aead: aead, prk: prk}, nil
+}
+
+// Derive returns a KeyLen-byte key for the purpose label names, such as
+// "weistack:audit:checkpoint", with HKDF-SHA-256 (no salt, label as the
+// info). The same vault key and label always give the same key, so data
+// signed with it stays verifiable across restarts; different labels give
+// unrelated keys.
+func (v *Vault) Derive(label string) []byte {
+	key, err := hkdf.Expand(sha256.New, v.prk, label, KeyLen)
+	if err != nil {
+		// HKDF-SHA-256 fails only for outputs longer than 8,160 bytes.
+		panic("vault: " + err.Error())
+	}
+	return key
 }
 
 // NewKey generates a random vault key.
