@@ -104,18 +104,15 @@ func TestAuditEndpointNeedsTheAdministrator(t *testing.T) {
 	if err := l.Flush(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	// A refused request never reaches the route that names its
-	// operation, so they are found by kind and path.
-	_, page, _ := getAudit(t, e, url.Values{"kind": {audit.KindAdmin}})
+	// Each admin route names its operation before adminAuth, so refused
+	// reads carry the name too.
+	_, page, _ := getAudit(t, e, url.Values{"kind": {audit.KindAdmin}, "operation": {"ListAuditEvents"}})
 	var denied, allowed int
 	for _, ev := range page.Events {
-		if ev.Op.Path != "/_weistack/audit" {
-			continue
-		}
 		switch {
-		case ev.Result.Status == http.StatusOK && ev.Op.Operation == "ListAuditEvents":
+		case ev.Result.Status == http.StatusOK && ev.Decision == (audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.ByAdministrator}):
 			allowed++
-		case ev.Decision.Outcome == audit.OutcomeDenied:
+		case ev.Decision.Outcome == audit.OutcomeDenied && ev.Decision.By == audit.ByAuthentication:
 			denied++
 		}
 	}

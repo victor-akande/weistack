@@ -56,7 +56,11 @@ removed when WeiStack stops, like the rest of its state.
 Events are written in batches, fsynced every 200 ms or every 256 events,
 so a crash can lose the events of its last moments: the batch not yet
 fsynced, and events still queued. `-audit-sync` writes each event to disk
-before the request finishes, at the cost of an fsync per request. A
+before the request finishes, at the cost of an fsync per request. The
+event is written once the response is complete, so a client can have
+read a large response a moment before its event is on disk; what
+`-audit-sync` guarantees is that the connection does not move on to its
+next request until it is. A
 request waits while the writer catches up: no event is ever dropped.
 
 | Flag | Environment variable | Default | Meaning |

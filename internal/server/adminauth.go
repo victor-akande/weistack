@@ -5,8 +5,10 @@ import (
 	"net/http"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/auth"
 	"github.com/victor-akande/weistack/internal/core/identity"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 )
 
 // Under -iam=enforce the admin API answers only the administrator: it
@@ -28,6 +30,7 @@ func (s *Server) adminAuth(next http.Handler) http.Handler {
 	m := &mounted{maxBody: maxAdminBody}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.enforcing(r) {
+			reqctx.From(r.Context()).SetDecision(audit.Decision{Outcome: audit.OutcomeNotChecked})
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -50,6 +53,7 @@ func (s *Server) adminAuth(next http.Handler) http.Handler {
 			apierr.Write(w, r, apierr.StyleFlat, apiErr)
 			return
 		}
+		reqctx.From(r.Context()).SetDecision(audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.ByAdministrator})
 		next.ServeHTTP(w, r.WithContext(auth.WithIdentity(r.Context(), id)))
 	})
 }

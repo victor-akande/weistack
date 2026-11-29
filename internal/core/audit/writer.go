@@ -7,9 +7,10 @@ import (
 	"time"
 )
 
-// Writer tuning. The fsync batch bounds what a machine crash can lose to
-// 200 ms or 256 events; a killed process loses nothing once Record has
-// returned, because the event is in the queue or the kernel.
+// Writer tuning. Without Sync, Record returns once the event is queued,
+// so a killed process loses what is still in the queue, and a machine
+// crash also loses what is written but not yet fsynced (at most 200 ms or
+// 256 events). With Sync, Record returns only after the event's fsync.
 const (
 	queueLen        = 4096
 	syncEvery       = 200 * time.Millisecond
