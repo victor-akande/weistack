@@ -26,43 +26,48 @@ func (s *Server) newAdmin() http.Handler {
 	})
 	r.Route(adminPrefix, func(r chi.Router) {
 		// Open to every client, as they need these before credentials.
-		r.Get("/health", s.adminOp("Health", s.handleHealth))
+		r.With(reqctx.Op("Health")).Get("/health", s.adminOp(s.handleHealth))
 		if s.ca != nil {
-			r.Get("/ca", s.adminOp("GetCACertificate", s.handleCA))
+			r.With(reqctx.Op("GetCACertificate")).Get("/ca", s.adminOp(s.handleCA))
 		}
-		r.Group(func(r chi.Router) {
-			r.Use(s.adminAuth)
-			r.Get("/services", s.adminOp("ListServices", s.handleServices))
-			r.Get("/inventory", s.adminOp("ListInventory", s.handleInventory))
-			r.With(s.localOnly).Get("/state", s.adminOp("DumpState", s.handleState))
-			r.With(s.localOnly).Post("/reset", s.adminOp("Reset", s.handleReset))
-			if s.backups != nil {
-				r.With(s.localOnly).Get("/backup", s.adminOp("Backup", s.handleBackup))
-			}
-			if s.accounts != nil {
-				r.Get("/accounts", s.adminOp("ListAccounts", s.handleListAccounts))
-				r.Post("/accounts", s.adminOp("NewAccount", s.handleNewAccount))
-			}
-			if s.faults != nil {
-				r.Get("/faults", s.adminOp("ListFaults", s.handleListFaults))
-				r.Post("/faults", s.adminOp("AddFault", s.handleAddFault))
-				r.Delete("/faults", s.adminOp("ClearFaults", s.handleClearFaults))
-				r.Delete("/faults/{id}", s.adminOp("RemoveFault", s.handleRemoveFault))
-			}
-			if s.cfg.Metrics {
-				r.Get("/metrics", s.adminOp("Metrics", s.handleMetrics))
-			}
-		})
+		// The rest need the administrator. Each route names its operation
+		// before adminAuth runs, so a refused request has a name too.
+		admin := func(op string, mw ...func(http.Handler) http.Handler) chi.Router {
+			return r.With(append([]func(http.Handler) http.Handler{reqctx.Op(op), s.adminAuth}, mw...)...)
+		}
+		admin("ListServices").Get("/services", s.adminOp(s.handleServices))
+		admin("ListInventory").Get("/inventory", s.adminOp(s.handleInventory))
+		admin("DumpState", s.localOnly).Get("/state", s.adminOp(s.handleState))
+		admin("Reset", s.localOnly).Post("/reset", s.adminOp(s.handleReset))
+		if s.backups != nil {
+			admin("Backup", s.localOnly).Get("/backup", s.adminOp(s.handleBackup))
+		}
+		if s.accounts != nil {
+			admin("ListAccounts").Get("/accounts", s.adminOp(s.handleListAccounts))
+			admin("NewAccount").Post("/accounts", s.adminOp(s.handleNewAccount))
+		}
+		if s.faults != nil {
+			admin("ListFaults").Get("/faults", s.adminOp(s.handleListFaults))
+			admin("AddFault").Post("/faults", s.adminOp(s.handleAddFault))
+			admin("ClearFaults").Delete("/faults", s.adminOp(s.handleClearFaults))
+			admin("RemoveFault").Delete("/faults/{id}", s.adminOp(s.handleRemoveFault))
+		}
+		if s.auditReader != nil {
+			admin("ListAuditEvents").Get("/audit", s.adminOp(s.handleAudit))
+		}
+		if s.cfg.Metrics {
+			admin("Metrics").Get("/metrics", s.adminOp(s.handleMetrics))
+		}
 	})
 	return r
 }
 
-// adminOp names the operation for logs and renders handler errors.
-func (s *Server) adminOp(op string, fn func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {
+// adminOp renders an admin handler's errors. The route names the
+// operation, with reqctx.Op.
+func (s *Server) adminOp(fn func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		reqctx.From(r.Context()).SetOperation(op)
 		if err := fn(w, r); err != nil {
-			s.log.ErrorContext(r.Context(), "admin operation failed", "operation", op, "error", err)
+			s.log.ErrorContext(r.Context(), "admin operation failed", "operation", reqctx.From(r.Context()).Operation(), "error", err)
 			apierr.Write(w, r, apierr.StyleFlat, err)
 		}
 	}
@@ -184,6 +189,7 @@ func (s *Server) handleReset(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	}
+	s.recordReset(r, backup, cancelled)
 	s.log.InfoContext(r.Context(), "state reset", "cancelled_tasks", cancelled, "backup", backup)
 	return httpx.WriteJSON(w, http.StatusOK, resetResponse{Status: "reset", CancelledTasks: cancelled, Backup: backup})
 }

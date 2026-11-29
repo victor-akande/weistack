@@ -36,6 +36,10 @@ type Manifest struct {
 	Format   uint64    `json:"store_format"`
 	Created  time.Time `json:"created"`
 	VaultKey bool      `json:"vault_key_included"`
+	// AuditLastSeq is the newest audit event on disk when the archive was
+	// made: every event up to it is in the archive (events recorded while
+	// it was written may follow). 0 in archives made before v0.5.
+	AuditLastSeq uint64 `json:"audit_last_seq,omitempty"`
 }
 
 // Source is a data directory to archive.
@@ -53,7 +57,10 @@ type Source struct {
 	Exclude []string
 	// Version is the release writing the archive.
 	Version string
-	Now     func() time.Time
+	// AuditLastSeq is the newest audit event already on disk, for the
+	// manifest: the caller flushes the log first.
+	AuditLastSeq uint64
+	Now          func() time.Time
 }
 
 // Write writes an archive of src to w.
@@ -64,7 +71,7 @@ func Write(w io.Writer, src Source) (Manifest, error) {
 	if src.Now != nil {
 		now = src.Now
 	}
-	m := Manifest{Version: src.Version, Created: now().UTC().Truncate(time.Second)}
+	m := Manifest{Version: src.Version, Created: now().UTC().Truncate(time.Second), AuditLastSeq: src.AuditLastSeq}
 	if _, err := os.Stat(filepath.Join(src.Dir, src.VaultKey)); err == nil {
 		m.VaultKey = true
 	}

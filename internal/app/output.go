@@ -97,6 +97,8 @@ type jsonErrorDetail struct {
 	Status   *int             `json:"status,omitempty"`
 	Response *json.RawMessage `json:"response,omitempty"`
 	Hint     string           `json:"hint,omitempty"`
+	// Seq is the first audit event that does not verify (kind tampered).
+	Seq *uint64 `json:"seq,omitempty"`
 }
 
 func apiResponseJSON(body []byte) json.RawMessage {
@@ -137,6 +139,7 @@ func Main(ctx context.Context, env Env) int {
 		}
 		if ee != nil {
 			detail.Hint = ee.hint
+			detail.Seq = ee.seq
 			if kind == "api" {
 				status := ee.status
 				resp := apiResponseJSON(ee.body)

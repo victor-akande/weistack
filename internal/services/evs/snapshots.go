@@ -148,6 +148,7 @@ func (s *Service) handleCreateSnapshot(w http.ResponseWriter, r *http.Request, t
 		return err
 	}
 	if !s.quotas.Allows(quota.EVSSnapshots, len(snaps), 1) {
+		quota.Refuse(r.Context(), quota.EVSSnapshots)
 		s.mu.Unlock()
 		return errQuotaCountExceeded
 	}

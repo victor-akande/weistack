@@ -22,13 +22,13 @@ import (
 func (s *Service) Routes(r chi.Router) {
 	act, image := authz.Action, authz.Param("image", "image_id")
 	r.Use(authz.Service(authz.ServiceOptions{Name: "ims", Style: apierr.StyleNested}))
-	r.With(act("ims:images:list")).Get("/v2/cloudimages", s.handle("ListImages", s.handleListImages))
-	r.With(act("ims:serverImages:create")).Post("/v2/cloudimages/action", s.handle("CreateImage", s.handleCreateImage))
-	r.With(act("ims:images:updateImage", image)).Patch("/v2/cloudimages/{image_id}", s.handle("UpdateImage", s.handleUpdateImage))
-	r.With(act("ims:images:get", image)).Get("/v2/images/{image_id}", s.handle("GlanceShowImage", s.handleShowImage))
-	r.With(act("ims:images:deleteImage", image)).Delete("/v2/images/{image_id}", s.handle("GlanceDeleteImage", s.handleDeleteImage))
-	r.With(act("ims:images:getJob")).Get("/v1/{project_id}/jobs/{job_id}", s.handle("ShowJob", s.handleShowJob))
-	r.With(act("ims:quotas:get")).Get("/v1/cloudimages/quota", s.handle("ShowImageQuota", s.handleShowImageQuota))
+	r.With(reqctx.Op("ListImages"), act("ims:images:list")).Get("/v2/cloudimages", s.handle(s.handleListImages))
+	r.With(reqctx.Op("CreateImage"), act("ims:serverImages:create")).Post("/v2/cloudimages/action", s.handle(s.handleCreateImage))
+	r.With(reqctx.Op("UpdateImage"), act("ims:images:updateImage", image)).Patch("/v2/cloudimages/{image_id}", s.handle(s.handleUpdateImage))
+	r.With(reqctx.Op("GlanceShowImage"), act("ims:images:get", image)).Get("/v2/images/{image_id}", s.handle(s.handleShowImage))
+	r.With(reqctx.Op("GlanceDeleteImage"), act("ims:images:deleteImage", image)).Delete("/v2/images/{image_id}", s.handle(s.handleDeleteImage))
+	r.With(reqctx.Op("ShowJob"), act("ims:images:getJob")).Get("/v1/{project_id}/jobs/{job_id}", s.handle(s.handleShowJob))
+	r.With(reqctx.Op("ShowImageQuota"), act("ims:quotas:get")).Get("/v1/cloudimages/quota", s.handle(s.handleShowImageQuota))
 }
 
 // listLimits bounds "limit" on ListImages: 1 to 1000, 1000 when omitted.
@@ -36,12 +36,14 @@ var listLimits = pagination.Limits{Default: 1000, Min: 1, Max: 1000}
 
 type handler func(w http.ResponseWriter, r *http.Request, t Tenant) error
 
-// handle adapts a handler: it names the operation for logs, resolves the
-// tenant and renders errors in the IMS envelope.
-func (s *Service) handle(op string, fn handler) http.HandlerFunc {
+// handle adapts a handler: it resolves the tenant, renders errors in the
+// IMS envelope and logs failures under the operation the route named
+// (reqctx.Op).
+func (s *Service) handle(fn handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		info := reqctx.From(r.Context())
-		info.SetOperation(op)
+		// The route named the operation (reqctx.Op) before authorizing it.
+		op := info.Operation()
 
 		err := fn(w, r, s.tenant(r))
 		if err == nil {

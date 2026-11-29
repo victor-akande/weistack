@@ -12,6 +12,9 @@
 //	weistack backup [FILE] [flags]
 //	                              archive the data directory, running or not
 //	weistack restore FILE [flags] unpack an archive into an empty data directory
+//	weistack audit verify [flags] check the audit log's records, chain and checkpoints
+//	weistack audit tail [-n 50] [-follow] [flags]
+//	                              print the newest audit events
 //	weistack -h                   list flags
 //
 // Every subcommand accepts -output json (or WEISTACK_OUTPUT=json) for

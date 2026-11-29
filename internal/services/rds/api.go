@@ -30,29 +30,31 @@ func (s *Service) Routes(r chi.Router) {
 	act, instance := authz.Action, authz.Param("instance", "instance_id")
 	r.Route("/v3/{project_id}", func(r chi.Router) {
 		r.Use(authz.Service(authz.ServiceOptions{Name: "rds", Style: apierr.StyleFlat}))
-		r.With(act("rds:instance:listDatabaseVersion")).Get("/datastores/{database_name}", s.handle("ListDatastores", s.handleListDatastores))
-		r.With(act("rds:instance:listFlavors")).Get("/flavors/{database_name}", s.handle("ListFlavors", s.handleListFlavors))
-		r.With(act("rds:instance:create")).Post("/instances", s.handle("CreateInstance", s.handleCreate))
-		r.With(act("rds:instance:listAll")).Get("/instances", s.handle("ListInstances", s.handleList))
-		r.With(act("rds:instance:deleteInstance", instance)).Delete("/instances/{instance_id}", s.handle("DeleteInstance", s.handleDelete))
-		r.With(authz.Defer()).Post("/instances/{instance_id}/action", s.handle("InstanceAction", s.handleAction))
-		r.With(act("rds:instance:listAll")).Get("/instances/{instance_id}/storage-used-space", s.handle("ShowStorageUsedSpace", s.handleStorageUsedSpace))
-		r.With(act("rds:backup:create")).Post("/backups", s.handle("CreateManualBackup", s.handleCreateBackup))
-		r.With(act("rds:backup:list")).Get("/backups", s.handle("ListBackups", s.handleListBackups))
-		r.With(act("rds:backup:delete")).Delete("/backups/{backup_id}", s.handle("DeleteManualBackup", s.handleDeleteBackup))
-		r.With(act("rds:task:listAll")).Get("/jobs", s.handle("ListJobInfo", s.handleShowJob))
-		r.With(act("rds:instance:listQuotas")).Get("/quotas", s.handle("ShowQuotas", s.handleShowQuotas))
+		r.With(reqctx.Op("ListDatastores"), act("rds:instance:listDatabaseVersion")).Get("/datastores/{database_name}", s.handle(s.handleListDatastores))
+		r.With(reqctx.Op("ListFlavors"), act("rds:instance:listFlavors")).Get("/flavors/{database_name}", s.handle(s.handleListFlavors))
+		r.With(reqctx.Op("CreateInstance"), act("rds:instance:create")).Post("/instances", s.handle(s.handleCreate))
+		r.With(reqctx.Op("ListInstances"), act("rds:instance:listAll")).Get("/instances", s.handle(s.handleList))
+		r.With(reqctx.Op("DeleteInstance"), act("rds:instance:deleteInstance", instance)).Delete("/instances/{instance_id}", s.handle(s.handleDelete))
+		r.With(reqctx.Op("InstanceAction"), authz.Defer()).Post("/instances/{instance_id}/action", s.handle(s.handleAction))
+		r.With(reqctx.Op("ShowStorageUsedSpace"), act("rds:instance:listAll")).Get("/instances/{instance_id}/storage-used-space", s.handle(s.handleStorageUsedSpace))
+		r.With(reqctx.Op("CreateManualBackup"), act("rds:backup:create")).Post("/backups", s.handle(s.handleCreateBackup))
+		r.With(reqctx.Op("ListBackups"), act("rds:backup:list")).Get("/backups", s.handle(s.handleListBackups))
+		r.With(reqctx.Op("DeleteManualBackup"), act("rds:backup:delete")).Delete("/backups/{backup_id}", s.handle(s.handleDeleteBackup))
+		r.With(reqctx.Op("ListJobInfo"), act("rds:task:listAll")).Get("/jobs", s.handle(s.handleShowJob))
+		r.With(reqctx.Op("ShowQuotas"), act("rds:instance:listQuotas")).Get("/quotas", s.handle(s.handleShowQuotas))
 	})
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, t Tenant) error
 
-// handle adapts a handler: it names the operation for logs, resolves the
-// tenant and renders errors in the RDS envelope.
-func (s *Service) handle(op string, fn handler) http.HandlerFunc {
+// handle adapts a handler: it resolves the tenant, renders errors in the
+// RDS envelope and logs failures under the operation the route named
+// (reqctx.Op).
+func (s *Service) handle(fn handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		info := reqctx.From(r.Context())
-		info.SetOperation(op)
+		// The route named the operation (reqctx.Op) before authorizing it.
+		op := info.Operation()
 		t := Tenant{Region: info.Region, ProjectID: chi.URLParam(r, "project_id")}
 		err := fn(w, r, t)
 		if err == nil {

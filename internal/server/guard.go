@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/hostpattern"
 )
 
@@ -118,6 +119,7 @@ func (s *Server) guard(next http.Handler) http.Handler {
 		// Other machines (-lan) reach WeiStack by names it cannot know,
 		// and always need credentials, which a rebinding page lacks.
 		if s.hosts != nil && !fromNetwork(r.Context()) && !s.hosts.allows(r.Host) {
+			refusedBy(r, audit.ByHostGuard, "unknown host name")
 			s.log.WarnContext(r.Context(), "refused a request for an unknown host name",
 				"host", r.Host, "remote", r.RemoteAddr)
 			apierr.Write(w, r, apierr.StyleFlat, apierr.New(http.StatusForbidden, "WeiStack.0403",
@@ -125,6 +127,7 @@ func (s *Server) guard(next http.Handler) http.Handler {
 			return
 		}
 		if isAdminPath(r.URL.Path) && crossSite(r) {
+			refusedBy(r, audit.ByHostGuard, "cross-site request to the admin API")
 			s.log.WarnContext(r.Context(), "refused a cross-site browser request to the admin API",
 				"origin", r.Header.Get("Origin"), "path", r.URL.Path, "remote", r.RemoteAddr)
 			apierr.Write(w, r, apierr.StyleFlat, apierr.New(http.StatusForbidden, "WeiStack.0403",

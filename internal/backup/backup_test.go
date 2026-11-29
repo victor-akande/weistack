@@ -194,3 +194,37 @@ func TestPrune(t *testing.T) {
 		t.Errorf("left %v", names)
 	}
 }
+
+func TestManifestAuditLastSeq(t *testing.T) {
+	t.Parallel()
+	src := t.TempDir()
+	db, err := store.OpenBolt(filepath.Join(src, "weistack.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	const lastSeq = 42
+	s := source(src, db.Snapshot)
+	s.AuditLastSeq = lastSeq
+	var archive bytes.Buffer
+	if m, err := Write(&archive, s); err != nil || m.AuditLastSeq != lastSeq {
+		t.Fatalf("Write = %+v, %v", m, err)
+	}
+	m, err := Restore(bytes.NewReader(archive.Bytes()), filepath.Join(t.TempDir(), "r"), store.FormatVersion)
+	if err != nil || m.AuditLastSeq != lastSeq {
+		t.Fatalf("Restore = %+v, %v", m, err)
+	}
+
+	// An archive made before v0.5 has no audit_last_seq, and still reads.
+	old, err := json.Marshal(Manifest{Format: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(old), "audit_last_seq") {
+		t.Fatalf("a manifest without audit events names audit_last_seq: %s", old)
+	}
+	m, err = Restore(bytes.NewReader(archiveOf(t)), filepath.Join(t.TempDir(), "old"), store.FormatVersion)
+	if err != nil || m.AuditLastSeq != 0 {
+		t.Fatalf("Restore of a pre-v0.5 archive = %+v, %v", m, err)
+	}
+}

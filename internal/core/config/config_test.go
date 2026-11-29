@@ -48,6 +48,7 @@ func TestLoadDefaults(t *testing.T) {
 		Output:           "text",
 		MaxBodyBytes:     10 << 20,
 		MaxDataBytes:     20 << 30,
+		AuditRetention:   DefaultAuditRetention,
 		ShutdownTimeout:  10 * time.Second,
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -167,6 +168,10 @@ func TestLoadErrors(t *testing.T) {
 		{"bad env output format", nil, map[string]string{"WEISTACK_OUTPUT": "xml"}, "output format"},
 		{"bad service name", []string{"-services", "vpc,e c s"}, nil, "service name"},
 		{"zero body limit", []string{"-max-body-bytes", "0"}, nil, "max body bytes"},
+		{"audit retention below the minimum", []string{"-audit-retention", (MinAuditRetention - time.Hour).String()}, nil, "audit retention"},
+		{"audit retention in days", []string{"-audit-retention", "30d"}, nil, "audit-retention"},
+		{"bad env audit retention", nil, map[string]string{"WEISTACK_AUDIT_RETENTION": "30d"}, "WEISTACK_AUDIT_RETENTION"},
+		{"bad env audit sync", nil, map[string]string{"WEISTACK_AUDIT_SYNC": "maybe"}, "WEISTACK_AUDIT_SYNC"},
 		{"zero shutdown timeout", []string{"-shutdown-timeout", "0s"}, nil, "shutdown timeout"},
 		{"bad service port", []string{"-service-ports", "obs"}, nil, "want service=port"},
 		{"service port not a number", []string{"-service-ports", "obs=x"}, nil, "want service=port"},
@@ -208,10 +213,40 @@ func TestLoadHelp(t *testing.T) {
 	}
 }
 
+func TestAuditFlags(t *testing.T) {
+	t.Parallel()
+
+	week := MinAuditRetention.String()
+	got, err := Load(nil, env(map[string]string{"WEISTACK_AUDIT_SYNC": "true", "WEISTACK_AUDIT_RETENTION": week}), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.AuditSync || got.AuditRetention != MinAuditRetention {
+		t.Fatalf("from the environment: AuditSync = %v, AuditRetention = %s", got.AuditSync, got.AuditRetention)
+	}
+	longer := 2 * DefaultAuditRetention
+	got, err = Load([]string{"-audit-sync=false", "-audit-retention", longer.String()},
+		env(map[string]string{"WEISTACK_AUDIT_SYNC": "true", "WEISTACK_AUDIT_RETENTION": week}), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.AuditSync || got.AuditRetention != longer {
+		t.Fatalf("flags over the environment: AuditSync = %v, AuditRetention = %s", got.AuditSync, got.AuditRetention)
+	}
+
+	var usage strings.Builder
+	if _, err := Load([]string{"-h"}, env(nil), &usage); !errors.Is(err, flag.ErrHelp) {
+		t.Fatalf("-h: %v", err)
+	}
+	if !strings.Contains(usage.String(), "Go duration such as 720h") || !strings.Contains(usage.String(), "-audit-sync") {
+		t.Fatalf("the usage does not explain the audit flags:\n%s", usage.String())
+	}
+}
+
 func TestValidateReportsEveryProblem(t *testing.T) {
 	t.Parallel()
 
-	err := Config{Port: -1, Region: "x", LogFormat: "yaml", ECSMaxServers: 1, ECSMaxVCPUs: 1, EIPMaxPerProject: 1, RDSMaxInstances: 1, ProxyPassthrough: "none", Persist: true}.Validate()
+	err := Config{Port: -1, Region: "x", LogFormat: "yaml", ECSMaxServers: 1, ECSMaxVCPUs: 1, EIPMaxPerProject: 1, RDSMaxInstances: 1, ProxyPassthrough: "none", Persist: true, AuditRetention: DefaultAuditRetention}.Validate()
 	if err == nil {
 		t.Fatal("Validate succeeded, want error")
 	}

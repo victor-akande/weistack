@@ -127,6 +127,7 @@ func (s *Service) createPublicIP(ctx context.Context, t Tenant, req createPublic
 	}
 
 	if !s.quotas.Allows(quota.VPCPublicIP, len(existing), 1) {
+		quota.Refuse(ctx, quota.VPCPublicIP)
 		return publicIP{}, errPublicIPQuota()
 	}
 

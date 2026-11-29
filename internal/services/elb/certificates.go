@@ -397,6 +397,7 @@ func (s *Service) certCreate(ctx context.Context, t Tenant, in certCreateInput) 
 		return certificate{}, err
 	}
 	if !s.quotas.Allows(quota.ELBCertificate, len(existingCerts), 1) {
+		quota.Refuse(ctx, quota.ELBCertificate)
 		return certificate{}, errCertificateQuotaExceeded()
 	}
 	if err := s.certificates(t).Create(ctx, rec.ID, rec); err != nil {

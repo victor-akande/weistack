@@ -205,6 +205,7 @@ they combine.
 | See every resource and how they relate | `weistack admin GET inventory` | [Inventory](docs/inventory.md) |
 | Script it, or let an agent drive it | `weistack admin GET inventory -output json` | [Configuration, Output and exit codes](docs/configuration.md#output-and-exit-codes) |
 | Back up and restore the data | `weistack backup`, `weistack restore` | [Getting started](docs/getting-started.md#5-keep-state-across-restarts) |
+| See who did what, and check nobody changed the record | `weistack audit tail`, `weistack audit verify` | [Audit log](docs/audit.md) |
 | Run it in a GitHub Actions job | `uses: victor-akande/weistack@v0.4.1` | [In GitHub Actions](docs/github-action.md) |
 | Run it as a service for a team | the hardened systemd unit | [Web-app example, step 1](examples/web-app/README.md#1-the-cloud-machine-weistack-as-a-service) |
 
@@ -259,6 +260,7 @@ and the admin API.
 | [Injecting faults](docs/faults.md) | Failing lifecycles and requests on purpose |
 | [Quotas](docs/quotas.md) | Every limit, its default, and how to change it |
 | [Inventory](docs/inventory.md) | Every resource and how they relate, in one call |
+| [Audit log](docs/audit.md) | Every request and change, hash-chained: what is kept, `weistack audit`, and its threat model |
 | [In GitHub Actions](docs/github-action.md) | The action's inputs, outputs and examples |
 | [Coverage](docs/coverage.md) | Every operation served, with its IAM action |
 | [Services](docs/services) | How each service behaves, and its gaps |

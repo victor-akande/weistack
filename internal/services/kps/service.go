@@ -119,36 +119,37 @@ func (s *Service) routes(r chi.Router) {
 	r.Route("/v3/{project_id}", func(r chi.Router) {
 		r.Use(authz.Service(authz.ServiceOptions{Name: "kps", Style: apierr.StyleFlat, Deny: denied}))
 
-		r.With(act("kps:SSHKeyPair:create")).Post("/keypairs", s.handle("CreateKeypair", s.handleCreateKeypair))
-		r.With(act("kps:SSHKeyPair:list")).Get("/keypairs", s.handle("ListKeypairs", s.handleListKeypairs))
-		r.With(act("kps:SSHKeyPair:importPrivateKey")).Post("/keypairs/private-key/import", s.handle("ImportPrivateKey", s.handleImportPrivateKey))
-		r.With(act("kps:SSHKeyPair:exportPrivateKey")).Post("/keypairs/private-key/export", s.handle("ExportPrivateKey", s.handleExportPrivateKey))
-		r.With(act("kps:SSHKeyPair:exportPrivateKey")).Post("/keypairs/private-key/batch-export", s.handle("BatchExportPrivateKey", s.handleBatchExportPrivateKey))
-		r.With(act("kps:SSHKeyPair:bind")).Post("/keypairs/associate", s.handle("AssociateKeypair", s.handleAssociateKeypair))
-		r.With(act("kps:SSHKeyPair:unbind")).Post("/keypairs/disassociate", s.handle("DisassociateKeypair", s.handleDisassociateKeypair))
-		r.With(act("kps:SSHKeyPair:bind")).Post("/keypairs/batch-associate", s.handle("BatchAssociateKeypair", s.handleBatchAssociateKeypair))
-		r.With(act("kps:SSHKeyPair:create")).Post("/keypairs/batch-import", s.handle("BatchImportKeypair", s.handleBatchImportKeypair))
+		r.With(reqctx.Op("CreateKeypair"), act("kps:SSHKeyPair:create")).Post("/keypairs", s.handle(s.handleCreateKeypair))
+		r.With(reqctx.Op("ListKeypairs"), act("kps:SSHKeyPair:list")).Get("/keypairs", s.handle(s.handleListKeypairs))
+		r.With(reqctx.Op("ImportPrivateKey"), act("kps:SSHKeyPair:importPrivateKey")).Post("/keypairs/private-key/import", s.handle(s.handleImportPrivateKey))
+		r.With(reqctx.Op("ExportPrivateKey"), act("kps:SSHKeyPair:exportPrivateKey")).Post("/keypairs/private-key/export", s.handle(s.handleExportPrivateKey))
+		r.With(reqctx.Op("BatchExportPrivateKey"), act("kps:SSHKeyPair:exportPrivateKey")).Post("/keypairs/private-key/batch-export", s.handle(s.handleBatchExportPrivateKey))
+		r.With(reqctx.Op("AssociateKeypair"), act("kps:SSHKeyPair:bind")).Post("/keypairs/associate", s.handle(s.handleAssociateKeypair))
+		r.With(reqctx.Op("DisassociateKeypair"), act("kps:SSHKeyPair:unbind")).Post("/keypairs/disassociate", s.handle(s.handleDisassociateKeypair))
+		r.With(reqctx.Op("BatchAssociateKeypair"), act("kps:SSHKeyPair:bind")).Post("/keypairs/batch-associate", s.handle(s.handleBatchAssociateKeypair))
+		r.With(reqctx.Op("BatchImportKeypair"), act("kps:SSHKeyPair:create")).Post("/keypairs/batch-import", s.handle(s.handleBatchImportKeypair))
 
-		r.With(act("kps:SSHKeyPair:get", kp)).Get("/keypairs/{keypair_name}", s.handle("ListKeypairDetail", s.handleListKeypairDetail))
-		r.With(act("kps:SSHKeyPair:update", kp)).Put("/keypairs/{keypair_name}", s.handle("UpdateKeypairDescription", s.handleUpdateKeypairDescription))
-		r.With(act("kps:SSHKeyPair:delete", kp)).Delete("/keypairs/{keypair_name}", s.handle("DeleteKeypair", s.handleDeleteKeypair))
-		r.With(act("kps:SSHKeyPair:clearPrivateKey", kp)).Delete("/keypairs/{keypair_name}/private-key", s.handle("ClearPrivateKey", s.handleClearPrivateKey))
+		r.With(reqctx.Op("ListKeypairDetail"), act("kps:SSHKeyPair:get", kp)).Get("/keypairs/{keypair_name}", s.handle(s.handleListKeypairDetail))
+		r.With(reqctx.Op("UpdateKeypairDescription"), act("kps:SSHKeyPair:update", kp)).Put("/keypairs/{keypair_name}", s.handle(s.handleUpdateKeypairDescription))
+		r.With(reqctx.Op("DeleteKeypair"), act("kps:SSHKeyPair:delete", kp)).Delete("/keypairs/{keypair_name}", s.handle(s.handleDeleteKeypair))
+		r.With(reqctx.Op("ClearPrivateKey"), act("kps:SSHKeyPair:clearPrivateKey", kp)).Delete("/keypairs/{keypair_name}/private-key", s.handle(s.handleClearPrivateKey))
 
-		r.With(act("kps::getTask")).Get("/tasks/{task_id}", s.handle("ListKeypairTask", s.handleListKeypairTask))
-		r.With(act("kps::getRunningTask")).Get("/running-tasks", s.handle("ListRunningTask", s.handleListRunningTask))
-		r.With(act("kps::getFailedTask")).Get("/failed-tasks", s.handle("ListFailedTask", s.handleListFailedTask))
-		r.With(act("kps::deleteFailedTask")).Delete("/failed-tasks", s.handle("DeleteAllFailedTask", s.handleDeleteAllFailedTask))
-		r.With(act("kps::deleteFailedTask")).Delete("/failed-tasks/{task_id}", s.handle("DeleteFailedTask", s.handleDeleteFailedTask))
+		r.With(reqctx.Op("ListKeypairTask"), act("kps::getTask")).Get("/tasks/{task_id}", s.handle(s.handleListKeypairTask))
+		r.With(reqctx.Op("ListRunningTask"), act("kps::getRunningTask")).Get("/running-tasks", s.handle(s.handleListRunningTask))
+		r.With(reqctx.Op("ListFailedTask"), act("kps::getFailedTask")).Get("/failed-tasks", s.handle(s.handleListFailedTask))
+		r.With(reqctx.Op("DeleteAllFailedTask"), act("kps::deleteFailedTask")).Delete("/failed-tasks", s.handle(s.handleDeleteAllFailedTask))
+		r.With(reqctx.Op("DeleteFailedTask"), act("kps::deleteFailedTask")).Delete("/failed-tasks/{task_id}", s.handle(s.handleDeleteFailedTask))
 	})
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, t Tenant) error
 
-func (s *Service) handle(op string, fn handler) http.HandlerFunc {
+func (s *Service) handle(fn handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		info := reqctx.From(ctx)
-		info.SetOperation(op)
+		// The route named the operation (reqctx.Op) before authorizing it.
+		op := info.Operation()
 		t := Tenant{Region: info.Region, ProjectID: chi.URLParam(r, "project_id")}
 
 		err := fn(w, r, t)

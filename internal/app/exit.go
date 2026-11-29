@@ -18,6 +18,9 @@ type exitError struct {
 	status int
 	body   []byte
 	hint   string
+	// seq is the first audit event that does not verify, for
+	// weistack audit verify's "tampered" errors.
+	seq *uint64
 }
 
 func (e *exitError) Error() string { return e.err.Error() }

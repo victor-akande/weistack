@@ -449,6 +449,7 @@ func (s *Service) handleUploadSecretBlob(w http.ResponseWriter, r *http.Request,
 		return err
 	}
 	if !s.quotas.Allows(quota.CSMSSecret, len(existing), 1) {
+		quota.Refuse(ctx, quota.CSMSSecret)
 		s.mu.Unlock()
 		return errSecretQuota
 	}

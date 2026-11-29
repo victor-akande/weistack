@@ -251,6 +251,7 @@ func (s *Service) createKey(ctx context.Context, t tenant, n newKey) (key, error
 		}
 	}
 	if !n.Default && !s.quotas.Allows(quota.KMSCMK, custom, 1) {
+		quota.Refuse(ctx, quota.KMSCMK)
 		return key{}, errTooManyKeys
 	}
 	if err := s.keys(t.Region).Create(ctx, k.ID, k); err != nil {

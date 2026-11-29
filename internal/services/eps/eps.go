@@ -51,7 +51,7 @@ func (s *Service) Version() string { return "v1.0 (the default enterprise projec
 // (usermanual-permissions iam_11_0091): the list page names none.
 func (s *Service) Routes(r chi.Router) {
 	r.Use(authz.Service(authz.ServiceOptions{Name: "eps", Global: true, Style: apierr.StyleFlat}))
-	r.With(authz.Action("eps:enterpriseProjects:list")).Get("/v1.0/enterprise-projects", s.handleList)
+	r.With(reqctx.Op("ListEnterpriseProject"), authz.Action("eps:enterpriseProjects:list")).Get("/v1.0/enterprise-projects", s.handleList)
 }
 
 // epView mirrors the SDK model eps/v1 EpDetail.
@@ -83,7 +83,6 @@ func (s *Service) defaultProject() epView {
 // emulated, so values out of range are not refused: a bad limit or
 // offset counts as unset.
 func (s *Service) handleList(w http.ResponseWriter, r *http.Request) {
-	reqctx.From(r.Context()).SetOperation("ListEnterpriseProject")
 	q := r.URL.Query()
 	ep := s.defaultProject()
 	all := []epView{ep}

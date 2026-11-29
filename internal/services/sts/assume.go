@@ -11,7 +11,6 @@ import (
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/identity"
 	"github.com/victor-akande/weistack/internal/core/policy"
-	"github.com/victor-akande/weistack/internal/core/reqctx"
 )
 
 // Assuming an agency: POST /v5/agencies/assume (api-iam5 AssumeAgency).
@@ -81,7 +80,6 @@ type assumeResponse struct {
 
 // handleAssumeAgency serves POST /v5/agencies/assume.
 func (s *Service) handleAssumeAgency(w http.ResponseWriter, r *http.Request) {
-	reqctx.From(r.Context()).SetOperation("AssumeAgency")
 	if err := s.assumeAgency(w, r); err != nil {
 		apierr.Write(w, r, apierr.StyleFlat, err)
 	}

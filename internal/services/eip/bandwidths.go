@@ -120,6 +120,7 @@ func (s *Service) CreateSharedBandwidth(ctx context.Context, t Tenant, opt creat
 		return bandwidth{}, err
 	}
 	if !s.quotas.Allows(quota.VPCShareBandwidth, len(shared), 1) {
+		quota.Refuse(ctx, quota.VPCShareBandwidth)
 		return bandwidth{}, errSharedBandwidthQuota()
 	}
 
@@ -218,6 +219,7 @@ func (s *Service) AddPublicIPsIntoSharedBandwidth(ctx context.Context, t Tenant,
 	}
 
 	if !s.quotas.Allows(quota.VPCShareBandwidthIP, len(bw.PublicIPIDs), len(pips)) {
+		quota.Refuse(ctx, quota.VPCShareBandwidthIP)
 		return bandwidth{}, errSharedBandwidthModify()
 	}
 

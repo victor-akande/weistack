@@ -436,6 +436,7 @@ func (s *Service) createPool(ctx context.Context, t Tenant, in createPoolInput) 
 		return poolDetail{}, err
 	}
 	if !s.quotas.Allows(quota.ELBPool, len(existingPools), 1) {
+		quota.Refuse(ctx, quota.ELBPool)
 		return poolDetail{}, errResourceQuotaExceeded("pool")
 	}
 

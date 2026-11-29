@@ -266,6 +266,7 @@ func (s *Service) CreateInstance(ctx context.Context, t Tenant, opt CreateInstan
 		return Instance{}, Job{}, err
 	}
 	if !s.quotas.Allows(quota.RDSInstance, len(existing), 1) {
+		quota.Refuse(ctx, quota.RDSInstance)
 		return Instance{}, Job{}, errQuota(s.quotas.Get(quota.RDSInstance))
 	}
 	if slices.ContainsFunc(existing, func(i Instance) bool { return i.Name == opt.Name }) {

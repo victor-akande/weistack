@@ -323,10 +323,11 @@ func validTag(k, v string) bool {
 
 type handler func(w http.ResponseWriter, r *http.Request, t Tenant) error
 
-func (s *Service) handle(op string, fn handler) http.HandlerFunc {
+func (s *Service) handle(fn handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		info := reqctx.From(r.Context())
-		info.SetOperation(op)
+		// The route named the operation (reqctx.Op) before authorizing it.
+		op := info.Operation()
 		t := Tenant{Region: info.Region, ProjectID: chi.URLParam(r, "project_id")}
 
 		err := fn(w, r, t)

@@ -5,8 +5,10 @@ import (
 	"net/http"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/auth"
 	"github.com/victor-akande/weistack/internal/core/identity"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 )
 
 // Under -iam=enforce the admin API answers only the administrator: it
@@ -28,12 +30,16 @@ func (s *Server) adminAuth(next http.Handler) http.Handler {
 	m := &mounted{maxBody: maxAdminBody}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.enforcing(r) {
+			reqctx.From(r.Context()).SetDecision(audit.Decision{Outcome: audit.OutcomeNotChecked})
 			next.ServeHTTP(w, r)
 			return
 		}
 		id, err := s.verify(m, r, []string{r.URL.Path})
-		if err == nil && !s.isAdministrator(id.Principal) {
-			err = errNotAdmin
+		if err == nil {
+			s.recordActor(r, id)
+			if !s.isAdministrator(id.Principal) {
+				err = errNotAdmin
+			}
 		}
 		if err != nil {
 			var apiErr *apierr.Error
@@ -41,11 +47,13 @@ func (s *Server) adminAuth(next http.Handler) http.Handler {
 				s.log.ErrorContext(r.Context(), "checking admin credentials", "error", err)
 				apiErr = apierr.Internal(err)
 			}
+			s.authenticationFailed(r, err)
 			s.log.WarnContext(r.Context(), "refused an admin request without the administrator's credentials",
 				"path", r.URL.Path, "code", apiErr.Code, "remote", r.RemoteAddr)
 			apierr.Write(w, r, apierr.StyleFlat, apiErr)
 			return
 		}
+		reqctx.From(r.Context()).SetDecision(audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.ByAdministrator})
 		next.ServeHTTP(w, r.WithContext(auth.WithIdentity(r.Context(), id)))
 	})
 }
