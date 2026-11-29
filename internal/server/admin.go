@@ -49,6 +49,9 @@ func (s *Server) newAdmin() http.Handler {
 				r.Delete("/faults", s.adminOp("ClearFaults", s.handleClearFaults))
 				r.Delete("/faults/{id}", s.adminOp("RemoveFault", s.handleRemoveFault))
 			}
+			if s.auditReader != nil {
+				r.Get("/audit", s.adminOp("ListAuditEvents", s.handleAudit))
+			}
 			if s.cfg.Metrics {
 				r.Get("/metrics", s.adminOp("Metrics", s.handleMetrics))
 			}
@@ -184,6 +187,7 @@ func (s *Server) handleReset(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	}
+	s.recordReset(r, backup, cancelled)
 	s.log.InfoContext(r.Context(), "state reset", "cancelled_tasks", cancelled, "backup", backup)
 	return httpx.WriteJSON(w, http.StatusOK, resetResponse{Status: "reset", CancelledTasks: cancelled, Backup: backup})
 }

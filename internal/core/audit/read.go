@@ -292,12 +292,18 @@ const (
 // compare with Time, when the request arrived. It reads the segments,
 // newest first, and skips whole segments at or after Before.
 func (l *Log) Query(ctx context.Context, f Filter) ([]Event, bool, error) {
+	return QueryDir(ctx, l.opts.Dir, f)
+}
+
+// QueryDir is Query on the log in dir, read from the files only, with no
+// lock: it works on a directory a running WeiStack has open, or none has.
+func QueryDir(ctx context.Context, dir string, f Filter) ([]Event, bool, error) {
 	limit := f.Limit
 	if limit <= 0 {
 		limit = defaultLimit
 	}
 	limit = min(limit, MaxQueryLimit)
-	segs, err := listSegments(l.opts.Dir)
+	segs, err := listSegments(dir)
 	if err != nil {
 		return nil, false, err
 	}

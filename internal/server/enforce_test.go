@@ -55,7 +55,7 @@ type enforceEnv struct {
 	dir *identity.Directory
 }
 
-func newEnforceEnv(t *testing.T, mode string) *enforceEnv {
+func newEnforceEnv(t *testing.T, mode string, with ...func(*Options)) *enforceEnv {
 	t.Helper()
 	cfg, err := config.Load([]string{"-iam", mode}, func(string) string { return "" }, io.Discard)
 	if err != nil {
@@ -70,12 +70,16 @@ func newEnforceEnv(t *testing.T, mode string) *enforceEnv {
 	}
 	st := store.NewMemory()
 	t.Cleanup(func() { _ = st.Close() })
-	srv, err := New(Options{
+	opts := Options{
 		Config: cfg, ProjectID: testProject, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Store: st, Engine: lifecycle.New(lifecycle.Options{}), IDs: ids.NewSeeded(1),
 		Services:  []Service{&fakeService{name: "vpc"}, &fakeService{name: "iam"}, &fakeService{name: "obs"}},
 		Directory: dir, Tokens: fakeTokens{}, Now: func() time.Time { return enforceNow },
-	})
+	}
+	for _, w := range with {
+		w(&opts)
+	}
+	srv, err := New(opts)
 	if err != nil {
 		t.Fatal(err)
 	}

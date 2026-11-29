@@ -312,11 +312,7 @@ func (w *writer) finish() error {
 
 // system records an event WeiStack itself caused.
 func (w *writer) system(op, detail string) {
-	w.event(Event{
-		Kind:     KindSystem,
-		Op:       Op{Service: "WeiStack", Operation: op},
-		Decision: Decision{Outcome: OutcomeNotChecked, Detail: detail},
-	}, nil)
+	w.event(System(op, detail), nil)
 }
 
 // prune deletes the oldest segments whose newest event is older than the
