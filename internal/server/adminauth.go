@@ -32,8 +32,11 @@ func (s *Server) adminAuth(next http.Handler) http.Handler {
 			return
 		}
 		id, err := s.verify(m, r, []string{r.URL.Path})
-		if err == nil && !s.isAdministrator(id.Principal) {
-			err = errNotAdmin
+		if err == nil {
+			s.recordActor(r, id)
+			if !s.isAdministrator(id.Principal) {
+				err = errNotAdmin
+			}
 		}
 		if err != nil {
 			var apiErr *apierr.Error
@@ -41,6 +44,7 @@ func (s *Server) adminAuth(next http.Handler) http.Handler {
 				s.log.ErrorContext(r.Context(), "checking admin credentials", "error", err)
 				apiErr = apierr.Internal(err)
 			}
+			s.authenticationFailed(r, err)
 			s.log.WarnContext(r.Context(), "refused an admin request without the administrator's credentials",
 				"path", r.URL.Path, "code", apiErr.Code, "remote", r.RemoteAddr)
 			apierr.Write(w, r, apierr.StyleFlat, apiErr)

@@ -19,6 +19,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/auth"
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/config"
@@ -98,6 +99,9 @@ type Options struct {
 	Backups Backups
 	// Now defaults to time.Now; enforcement checks signing times with it.
 	Now func() time.Time
+	// Audit takes an event for every request. Nil keeps nothing
+	// (audit.Discard).
+	Audit audit.Sink
 	// HostedReporters report the resources of services that are served
 	// on another service's host rather than mounted themselves (EIP on
 	// VPC's, KPS and CSMS on KMS's), keyed by that host's name. They are
@@ -147,6 +151,7 @@ type Server struct {
 	inventory *inventory.Inventory
 	now       func() time.Time
 	hosts     *hostGuard // nil: any Host name
+	audit     audit.Sink
 }
 
 type mounted struct {
@@ -210,6 +215,10 @@ func New(opts Options) (*Server, error) {
 	s.backups = opts.Backups
 	s.faults = opts.Faults
 	s.now = opts.Now
+	s.audit = opts.Audit
+	if s.audit == nil {
+		s.audit = audit.Discard
+	}
 	if s.now == nil {
 		s.now = time.Now
 	}
@@ -235,6 +244,8 @@ func (s *Server) mount(svc Service) *mounted {
 	gap := func(w http.ResponseWriter, req *http.Request) {
 		apierr.Write(w, req, apierr.StyleFlat, apierr.NotImplemented(name, req.Method+" "+req.URL.Path))
 	}
+	// Before any route: chi refuses middleware added after them.
+	r.Use(captureRoute)
 	r.NotFound(gap)
 	r.MethodNotAllowed(gap)
 	svc.Routes(r)
@@ -276,7 +287,7 @@ func (s *Server) ServiceHandler(name string) (http.Handler, bool) {
 
 // wrap applies the middleware every request goes through.
 func (s *Server) wrap(h http.Handler) http.Handler {
-	return chain(h, s.requestContext, s.observe, s.recoverPanics, s.guard, cors, auth.Middleware(s.log, s.resolver()))
+	return chain(h, s.requestContext, s.recordAudit, s.observe, s.recoverPanics, s.guard, cors, auth.Middleware(s.log, s.resolver()))
 }
 
 // ServiceNames returns the enabled services in alphabetical order.

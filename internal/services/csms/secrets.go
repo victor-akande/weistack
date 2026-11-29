@@ -140,6 +140,7 @@ func (s *Service) handleCreateSecret(w http.ResponseWriter, r *http.Request, t T
 			return Secret{}, err
 		}
 		if !s.quotas.Allows(quota.CSMSSecret, len(existing), 1) {
+			quota.Refuse(ctx, quota.CSMSSecret)
 			return Secret{}, errSecretQuota
 		}
 

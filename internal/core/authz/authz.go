@@ -30,6 +30,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/actions"
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/identity"
 	"github.com/victor-akande/weistack/internal/core/policy"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
@@ -222,6 +223,7 @@ func Service(o ServiceOptions) func(http.Handler) http.Handler {
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			reqctx.From(r.Context()).SetAuthzService(o.Name)
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), serviceKey{}, &o)))
 		})
 	}
@@ -283,6 +285,7 @@ func SelfOr(param, name string, resources ...ResourceFunc) func(http.Handler) ht
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if IsCaller(r, chi.URLParam(r, param)) {
 				GateFrom(r.Context()).markConsulted()
+				decide(r, audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.BySelf})
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -298,7 +301,9 @@ func Action(name string, resources ...ResourceFunc) func(http.Handler) http.Hand
 	a := actions.MustLookup(name)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if GateFrom(r.Context()) != nil {
+			if GateFrom(r.Context()) == nil {
+				notChecked(r, a.Name)
+			} else {
 				var res []Resource
 				for _, f := range resources {
 					if x, ok := f(r); ok {
@@ -323,6 +328,7 @@ func Public() func(http.Handler) http.Handler {
 			if g := GateFrom(r.Context()); g != nil {
 				g.markConsulted()
 			}
+			decide(r, audit.Decision{Outcome: audit.OutcomeNotChecked, By: audit.ByPublic})
 			next.ServeHTTP(w, r)
 		})
 	}
@@ -333,10 +339,12 @@ func Public() func(http.Handler) http.Handler {
 // body. It returns nil when allowed or nothing is enforced, and
 // otherwise the service's denial, for the handler to return.
 func Check(r *http.Request, name string, resources ...Resource) error {
+	a := actions.MustLookup(name)
 	if GateFrom(r.Context()) == nil {
+		notChecked(r, a.Name)
 		return nil
 	}
-	return check(r, actions.MustLookup(name), resources)
+	return check(r, a, resources)
 }
 
 // CheckDependency reports whether the caller may perform an action of
@@ -347,11 +355,13 @@ func Check(r *http.Request, name string, resources ...Resource) error {
 // permission granted in the region allows it, as it would a direct call
 // to KMS; a denial is the calling service's own error.
 func CheckDependency(r *http.Request, service, name string, resources ...Resource) error {
+	a := actions.MustLookup(name)
 	if GateFrom(r.Context()) == nil {
+		notChecked(r, a.Name)
 		return nil
 	}
 	scope := Scope{Service: service, Region: reqctx.From(r.Context()).Region}
-	return checkIn(r, actions.MustLookup(name), resources, &scope)
+	return checkIn(r, a, resources, &scope)
 }
 
 // Defer marks a request whose route leaves the check to its handler
@@ -378,6 +388,7 @@ func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope) error
 	ctx := r.Context()
 	g := GateFrom(ctx)
 	g.markChecked(a.Name)
+	reqctx.From(ctx).AddAction(a.Name)
 	o := serviceFrom(ctx)
 	if o == nil {
 		// A route outside any declared service: refuse rather than guess.
@@ -391,9 +402,10 @@ func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope) error
 		scope = *in
 	}
 	if g.foreignProject(scope) {
-		return g.deny(ctx, o, a, nil, policy.Decision{}, "the project belongs to another account")
+		return g.deny(ctx, o, a, nil, policy.Decision{}, audit.ByForeignProject, "the project belongs to another account")
 	}
 	if g.principal.Admin && g.principal.Session == nil {
+		decide(r, audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.ByAdministrator})
 		return nil
 	}
 	grants, err := g.grantsFor(ctx, scope)
@@ -401,6 +413,7 @@ func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope) error
 		return err
 	}
 	if grants.All && len(grants.Session) == 0 {
+		decide(r, audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.ByAllPermissions})
 		return nil
 	}
 
@@ -414,18 +427,29 @@ func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope) error
 		urns = append(urns, g.urn(o, scope, x))
 	}
 	req := policy.Request{Action: a.Name, Aliases: a.Aliases, Resources: urns, URIs: uris, Keys: g.keys(grants.Keys)}
+	// allowed is the decision the audit event names: the identity
+	// policy that allowed the request, or, for a principal holding every
+	// permission, the session policy.
+	allowed := audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.ByAllPermissions}
 	if !grants.All {
-		if d := policy.Evaluate(req, grants.Sources); !d.Allowed {
-			return g.deny(ctx, o, a, urns, d, d.Failure())
+		d := policy.Evaluate(req, grants.Sources)
+		if !d.Allowed {
+			return g.deny(ctx, o, a, urns, d, audit.ByPolicy, d.Failure())
 		}
+		allowed = audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.ByPolicy, Policy: d.Policy, Statement: d.Sid}
 	}
 	if len(grants.Session) > 0 {
 		// Temporary credentials do what both their principal and the
 		// policies they were issued with allow.
-		if d := policy.Evaluate(req, grants.Session); !d.Allowed {
-			return g.deny(ctx, o, a, urns, d, "the session policy does not allow it: "+d.Failure())
+		d := policy.Evaluate(req, grants.Session)
+		if !d.Allowed {
+			return g.deny(ctx, o, a, urns, d, audit.BySessionPolicy, "the session policy does not allow it: "+d.Failure())
+		}
+		if grants.All {
+			allowed = audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.BySessionPolicy, Policy: d.Policy, Statement: d.Sid}
 		}
 	}
+	decide(r, allowed)
 	return nil
 }
 
@@ -436,12 +460,14 @@ func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope) error
 func Refuse(r *http.Request, name, reason string, resources ...Resource) error {
 	ctx := r.Context()
 	g := GateFrom(ctx)
+	a := actions.MustLookup(name)
 	if g == nil {
+		notChecked(r, a.Name)
 		return nil
 	}
 	g.markChecked(name)
+	reqctx.From(ctx).AddAction(a.Name)
 	o := serviceFrom(ctx)
-	a := actions.MustLookup(name)
 	if o == nil {
 		return apierr.Internal(fmt.Errorf("authz: action %s refused outside a service", a.Name))
 	}
@@ -450,15 +476,37 @@ func Refuse(r *http.Request, name, reason string, resources ...Resource) error {
 	for _, x := range resources {
 		urns = append(urns, g.urn(o, scope, x))
 	}
-	return g.deny(ctx, o, a, urns, policy.Decision{}, reason)
+	return g.deny(ctx, o, a, urns, policy.Decision{}, audit.ByRefusal, reason)
 }
 
 // Granted records that a resource-based permission (a KMS grant)
 // allowed r, so that no action was checked.
 func Granted(r *http.Request) {
-	if g := GateFrom(r.Context()); g != nil {
-		g.markConsulted()
+	g := GateFrom(r.Context())
+	if g == nil {
+		decide(r, audit.Decision{Outcome: audit.OutcomeNotChecked})
+		return
 	}
+	g.markConsulted()
+	decide(r, audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.ByGrant})
+}
+
+// The audit event records every action a request was checked for and
+// the decision, whether or not a gate exists: without one (-iam=accept)
+// the action is recorded as not checked.
+
+// decide records d as r's authorization decision. A denial already
+// recorded stays (reqctx.Info.SetDecision).
+func decide(r *http.Request, d audit.Decision) {
+	reqctx.From(r.Context()).SetDecision(d)
+}
+
+// notChecked records that r would be checked for action, with no gate
+// to check it.
+func notChecked(r *http.Request, action string) {
+	info := reqctx.From(r.Context())
+	info.AddAction(action)
+	info.SetDecision(audit.Decision{Outcome: audit.OutcomeNotChecked})
 }
 
 // Enforced reports whether r's caller is authorized at all, which is
@@ -476,7 +524,10 @@ func (g *Gate) foreignProject(scope Scope) bool {
 }
 
 // deny logs a denial and returns the service's error for it.
-func (g *Gate) deny(ctx context.Context, o *ServiceOptions, a actions.Action, urns []string, d policy.Decision, reason string) error {
+func (g *Gate) deny(ctx context.Context, o *ServiceOptions, a actions.Action, urns []string, d policy.Decision, by, reason string) error {
+	reqctx.From(ctx).SetDecision(audit.Decision{
+		Outcome: audit.OutcomeDenied, By: by, Policy: d.Policy, Statement: d.Sid, Detail: reason,
+	})
 	denial := &Denial{Action: a.Name, Resources: urns, Decision: d}
 	if reason != d.Failure() {
 		denial.Reason = reason

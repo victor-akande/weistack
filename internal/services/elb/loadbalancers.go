@@ -423,6 +423,7 @@ func (s *Service) createLoadBalancer(ctx context.Context, t Tenant, in createLoa
 		return loadBalancer{}, err
 	}
 	if !s.quotas.Allows(quota.ELBLoadBalancer, len(existingLBs), 1) {
+		quota.Refuse(ctx, quota.ELBLoadBalancer)
 		return loadBalancer{}, errLoadBalancerQuotaExceeded()
 	}
 

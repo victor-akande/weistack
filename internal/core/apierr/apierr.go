@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 )
 
@@ -212,6 +213,7 @@ type xmlBody struct {
 // the status and headers only.
 func Write(w http.ResponseWriter, r *http.Request, style Style, err error) {
 	e := From(err)
+	record(r, e)
 
 	var (
 		body        []byte
@@ -263,5 +265,16 @@ func Write(w http.ResponseWriter, r *http.Request, style Style, err error) {
 	w.WriteHeader(e.Status)
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(body)
+	}
+}
+
+// record notes the error on r's audit event: its status and code only,
+// never the hint or the cause, which may name internals. A write refused
+// by the data budget is also the request's decision.
+func record(r *http.Request, e *Error) {
+	info := reqctx.From(r.Context())
+	info.SetError(e.Status, e.Code)
+	if e.Code == CodeDataFull {
+		info.SetDecision(audit.Decision{Outcome: audit.OutcomeRefused, By: audit.ByDataBudget})
 	}
 }

@@ -79,9 +79,11 @@ func (s *Server) authenticate(m *mounted, w http.ResponseWriter, r *http.Request
 			s.log.ErrorContext(r.Context(), "checking credentials", "error", err)
 			apiErr = apierr.Internal(err)
 		}
+		s.authenticationFailed(r, err)
 		apierr.Write(w, r, apierr.StyleFlatRequestID, apiErr)
 		return nil
 	}
+	s.recordActor(r, id)
 	return r.WithContext(auth.WithIdentity(r.Context(), id))
 }
 
@@ -134,7 +136,7 @@ func (s *Server) verifyToken(r *http.Request, id auth.Identity) (auth.Identity, 
 	case err != nil:
 		return id, err
 	}
-	id.Known, id.Principal = true, p
+	id.Known, id.Principal, id.Verified = true, p, true
 	return id, nil
 }
 
@@ -161,7 +163,7 @@ func (s *Server) verifySignature(m *mounted, r *http.Request, id auth.Identity, 
 		return id, errBadSignature
 	}
 	key.succeeded()
-	id.Known, id.Principal, id.Temporary = true, key.principal, key.temporary
+	id.Known, id.Principal, id.Temporary, id.Verified = true, key.principal, key.temporary, true
 	return id, nil
 }
 

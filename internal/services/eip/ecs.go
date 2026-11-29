@@ -101,6 +101,7 @@ func (s *Service) AttachToServer(ctx context.Context, t vpc.Tenant, portID, serv
 	}
 
 	if !s.quotas.Allows(quota.VPCPublicIP, len(existing), 1) {
+		quota.Refuse(ctx, quota.VPCPublicIP)
 		return "", errPublicIPQuota()
 	}
 

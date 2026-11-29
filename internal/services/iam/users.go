@@ -183,6 +183,7 @@ func (s *Service) createUser(r *http.Request, c userChange, mandatory error) (us
 	}
 	if n, err := s.countUsers(ctx); err != nil || !s.quotas.Allows(quota.IAMUser, n, 1) {
 		if err == nil {
+			quota.Refuse(ctx, quota.IAMUser)
 			err = errTooManyUsers
 		}
 		return user{}, err

@@ -121,6 +121,7 @@ func (s *Service) CreateImage(ctx context.Context, t Tenant, opt CreateImageOpti
 		return Job{}, err
 	}
 	if !s.quotas.Allows(quota.IMSImage, len(existing), 1) {
+		quota.Refuse(ctx, quota.IMSImage)
 		return Job{}, errQuotaExceeded
 	}
 

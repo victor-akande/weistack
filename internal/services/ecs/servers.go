@@ -406,9 +406,11 @@ func (s *Service) CreateServers(ctx context.Context, t Tenant, opt CreateServerO
 		return Job{}, nil, err
 	}
 	if !s.quotas.Allows(quota.ECSInstances, used, p.count) {
+		quota.Refuse(ctx, quota.ECSInstances)
 		return Job{}, nil, errQuota("ECS", p.count, used, s.quotas.Get(quota.ECSInstances))
 	}
 	if want := p.count * p.flavor.VCPUs; !s.quotas.Allows(quota.ECSCores, usedCPUs, want) {
+		quota.Refuse(ctx, quota.ECSCores)
 		return Job{}, nil, errQuota("vCPU", want, usedCPUs, s.quotas.Get(quota.ECSCores))
 	}
 

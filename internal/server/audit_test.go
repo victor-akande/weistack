@@ -1,0 +1,362 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/audit"
+	"github.com/victor-akande/weistack/internal/core/authz"
+	"github.com/victor-akande/weistack/internal/core/config"
+	"github.com/victor-akande/weistack/internal/core/faults"
+	"github.com/victor-akande/weistack/internal/core/identity"
+	"github.com/victor-akande/weistack/internal/core/ids"
+	"github.com/victor-akande/weistack/internal/core/lifecycle"
+	"github.com/victor-akande/weistack/internal/core/policy"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
+	"github.com/victor-akande/weistack/internal/core/sigcheck"
+	"github.com/victor-akande/weistack/internal/core/store"
+)
+
+// capture is an audit sink that keeps the events, for tests.
+type capture struct {
+	mu     sync.Mutex
+	events []audit.Event
+	err    error
+}
+
+func (c *capture) Record(_ context.Context, e audit.Event) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.events = append(c.events, e)
+	return c.err
+}
+
+// last returns the last event, failing the test without one.
+func (c *capture) last(t *testing.T) audit.Event {
+	t.Helper()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.events) == 0 {
+		t.Fatal("no audit event recorded")
+	}
+	return c.events[len(c.events)-1]
+}
+
+// authzService is a fake service whose routes declare their actions as
+// real services do.
+type authzService struct{ name string }
+
+func (a authzService) Name() string    { return a.name }
+func (a authzService) Version() string { return "v1" }
+
+func (a authzService) Routes(r chi.Router) {
+	r.Group(func(r chi.Router) {
+		r.Use(authz.Service(authz.ServiceOptions{Name: "vpc", Style: apierr.StyleFlat}))
+		r.With(reqctx.Op("ListThings"), authz.Action("vpc:vpcs:list")).Get("/v1/{project_id}/things", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"things":[]}`))
+		})
+		r.With(reqctx.Op("CreateThing"), authz.Action("vpc:vpcs:create")).Post("/v1/{project_id}/things", func(w http.ResponseWriter, req *http.Request) {
+			reqctx.From(req.Context()).SetResource("thing-1", "first")
+			w.WriteHeader(http.StatusCreated)
+		})
+		r.With(reqctx.Op("ShowThing"), authz.Action("vpc:vpcs:get", authz.Param("vpc", "id"))).Get("/v1/{project_id}/things/{id}", func(w http.ResponseWriter, req *http.Request) {
+			apierr.Write(w, req, apierr.StyleFlat, apierr.New(http.StatusNotFound, "VPC.0202", "no such thing").WithHint("secret internals"))
+		})
+		r.With(authz.Action("vpc:vpcs:list")).Get("/v1/panic", func(http.ResponseWriter, *http.Request) { panic("kaboom") })
+		r.With(authz.Public()).Get("/v1/full", func(w http.ResponseWriter, req *http.Request) {
+			apierr.Write(w, req, apierr.StyleFlat, apierr.ErrDataFull)
+		})
+	})
+	r.Group(func(r chi.Router) {
+		r.Use(authz.Service(authz.ServiceOptions{Name: "vpc", Style: apierr.StyleFlat}))
+		r.With(authz.Action("eip:publicIps:list")).Get("/v1/{project_id}/publicips", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		})
+	})
+}
+
+// policyProvider gives alice one identity policy.
+type policyProvider struct{ sources []policy.Source }
+
+func (p policyProvider) Grants(context.Context, identity.Principal, authz.Scope) (authz.Grants, error) {
+	return authz.Grants{Sources: p.sources}, nil
+}
+
+type auditEnv struct {
+	srv  *Server
+	sink *capture
+}
+
+func newAuditEnv(t *testing.T, mode string, mutate func(*Options)) *auditEnv {
+	t.Helper()
+	cfg, err := config.Load([]string{"-iam", mode}, func(string) string { return "" }, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := identity.NewDirectory(enforceAccount, enforceAdmin)
+	if err := dir.Register(userKey, identity.Principal{AccountID: enforceAccount.ID, UserID: "u1", UserName: "alice"}, userSecret); err != nil {
+		t.Fatal(err)
+	}
+	p, err := policy.Parse([]byte(`{"Version":"5.0","Statement":[{"Sid":"listOnly","Effect":"Allow","Action":["vpc:vpcs:list"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := store.NewMemory()
+	t.Cleanup(func() { _ = st.Close() })
+	sink := &capture{}
+	opts := Options{
+		Config: cfg, ProjectID: testProject, Logger: slog.New(slog.DiscardHandler),
+		Store: st, Engine: lifecycle.New(lifecycle.Options{}), IDs: ids.NewSeeded(1),
+		Services:  []Service{authzService{name: "vpc"}, &fakeService{name: "ecs"}},
+		Directory: dir, Tokens: fakeTokens{}, Now: func() time.Time { return enforceNow },
+		Permissions: policyProvider{sources: []policy.Source{{Name: "alice-list", Policy: p}}},
+		Audit:       sink,
+	}
+	if mutate != nil {
+		mutate(&opts)
+	}
+	srv, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &auditEnv{srv: srv, sink: sink}
+}
+
+// send serves a request, signed by ak if set, and returns the event it left.
+func (e *auditEnv) send(t *testing.T, method, target, ak, sk string, mutate ...func(*http.Request)) (int, audit.Event) {
+	t.Helper()
+	r := request(method, target, "")
+	r.RemoteAddr = "192.0.2.7:51234"
+	r.Header.Set("User-Agent", "audit-test/1.0")
+	for _, m := range mutate {
+		m(r)
+	}
+	if ak != "" {
+		sigcheck.SignSDKHMAC(r, ak, sk, r.URL.Path, nil, enforceNow)
+	}
+	w := httptest.NewRecorder()
+	e.srv.Handler().ServeHTTP(w, r)
+	return w.Code, e.sink.last(t)
+}
+
+const auditThings = "http://vpc.localhost/v1/" + testProject + "/things"
+
+func TestAuditAcceptModeRecordsTheClaimedActor(t *testing.T) {
+	t.Parallel()
+	e := newAuditEnv(t, config.IAMAccept, nil)
+
+	// Signed with a wrong secret: accept mode does not check it.
+	code, ev := e.send(t, http.MethodGet, auditThings+"?limit=5", userKey, "wrong-secret-wrong-secret-wrong-secret!")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d", code)
+	}
+	want := audit.Actor{
+		Type: audit.ActorUser, UserID: "u1", UserName: "alice", AccountName: enforceAccount.Name,
+		PrincipalURN: "iam::" + enforceAccount.ID + ":user:alice", PrincipalID: "u1",
+		AccessKeyID: userKey, SourceIP: "192.0.2.7", UserAgent: "audit-test/1.0",
+	}
+	if ev.Actor != want {
+		t.Errorf("actor = %+v\nwant    %+v", ev.Actor, want)
+	}
+	if ev.Kind != audit.KindAPI || ev.AccountID != enforceAccount.ID || ev.ProjectID != testProject || ev.Region != "ap-southeast-1" {
+		t.Errorf("kind, account, project, region = %q %q %q %q", ev.Kind, ev.AccountID, ev.ProjectID, ev.Region)
+	}
+	if ev.Decision != (audit.Decision{Outcome: audit.OutcomeNotChecked}) {
+		t.Errorf("decision = %+v", ev.Decision)
+	}
+	op := ev.Op
+	if op.Service != "VPC" || op.Operation != "ListThings" || strings.Join(op.Actions, ",") != "vpc:vpcs:list" ||
+		op.Method != http.MethodGet || op.Path != "/v1/"+testProject+"/things" || op.Route != "/v1/{project_id}/things" {
+		t.Errorf("op = %+v", op)
+	}
+	if ev.Result.Status != 200 || ev.Result.Rating != audit.RatingNormal || ev.Result.Code != "" || ev.Result.Bytes != int64(len(`{"things":[]}`)) {
+		t.Errorf("result = %+v", ev.Result)
+	}
+	if ev.Links.RequestID == "" || ev.Links.TraceID == "" || ev.Links.SpanID == "" || !ev.Time.Equal(enforceNow) {
+		t.Errorf("links, time = %+v %v", ev.Links, ev.Time)
+	}
+
+	// Anonymous, and a resource reported by the handler.
+	_, ev = e.send(t, http.MethodPost, auditThings, "", "")
+	if ev.Actor.Type != audit.ActorAnonymous || ev.Actor.AccessKeyID != "" || ev.AccountID != "" {
+		t.Errorf("anonymous actor = %+v, account %q", ev.Actor, ev.AccountID)
+	}
+	if ev.Op.ResourceID != "thing-1" || ev.Op.ResourceName != "first" || ev.Op.Operation != "CreateThing" {
+		t.Errorf("create op = %+v", ev.Op)
+	}
+}
+
+func TestAuditEnforceRecordsTheDecision(t *testing.T) {
+	t.Parallel()
+	e := newAuditEnv(t, config.IAMEnforce, nil)
+
+	code, ev := e.send(t, http.MethodGet, auditThings, userKey, userSecret)
+	if code != http.StatusOK {
+		t.Fatalf("list = %d", code)
+	}
+	if !ev.Actor.Verified || ev.Actor.UserName != "alice" {
+		t.Errorf("actor = %+v", ev.Actor)
+	}
+	want := audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.ByPolicy, Policy: "alice-list", Statement: "listOnly"}
+	if ev.Decision != want {
+		t.Errorf("allowed decision = %+v, want %+v", ev.Decision, want)
+	}
+
+	// Denied: the operation is known though the handler never ran.
+	code, ev = e.send(t, http.MethodPost, auditThings, userKey, userSecret)
+	if code != http.StatusForbidden {
+		t.Fatalf("create = %d", code)
+	}
+	if ev.Decision.Outcome != audit.OutcomeDenied || ev.Decision.By != audit.ByPolicy || ev.Decision.Detail == "" {
+		t.Errorf("denied decision = %+v", ev.Decision)
+	}
+	if ev.Op.Operation != "CreateThing" || strings.Join(ev.Op.Actions, ",") != "vpc:vpcs:create" || ev.Op.ResourceID != "" {
+		t.Errorf("denied op = %+v", ev.Op)
+	}
+	if ev.Result.Code != "WeiStack.0403" || ev.Result.Rating != audit.RatingWarning {
+		t.Errorf("denied result = %+v", ev.Result)
+	}
+
+	// The administrator.
+	_, ev = e.send(t, http.MethodPost, auditThings, enforceAdmin.AccessKey, enforceAdmin.SecretKey)
+	if ev.Actor.Type != audit.ActorAdministrator || ev.Actor.PrincipalURN != "weistack::"+enforceAccount.ID+":administrator" || !ev.Actor.Verified {
+		t.Errorf("administrator = %+v", ev.Actor)
+	}
+	if ev.Decision != (audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.ByAdministrator}) {
+		t.Errorf("administrator's decision = %+v", ev.Decision)
+	}
+
+	// A token is verified too.
+	_, ev = e.send(t, http.MethodGet, auditThings, "", "", func(r *http.Request) { r.Header.Set("X-Auth-Token", goodToken) })
+	if !ev.Actor.Verified || ev.Actor.UserName != "alice" || ev.Actor.AccessKeyID != "" {
+		t.Errorf("token actor = %+v", ev.Actor)
+	}
+}
+
+func TestAuditRecordsAuthenticationFailures(t *testing.T) {
+	t.Parallel()
+	e := newAuditEnv(t, config.IAMEnforce, nil)
+
+	code, ev := e.send(t, http.MethodGet, auditThings, userKey, strings.Repeat("x", 40))
+	if code != http.StatusUnauthorized {
+		t.Fatalf("status = %d", code)
+	}
+	if ev.Decision != (audit.Decision{Outcome: audit.OutcomeDenied, By: audit.ByAuthentication}) {
+		t.Errorf("decision = %+v", ev.Decision)
+	}
+	if ev.Actor.Verified || ev.Actor.UserName != "alice" || ev.Result.Code != "APIGW.0301" {
+		t.Errorf("claimed actor, result = %+v %+v", ev.Actor, ev.Result)
+	}
+	// Refused before the service's routes: the host's service names it.
+	if ev.Op.Service != "VPC" || len(ev.Op.Actions) != 0 {
+		t.Errorf("op = %+v", ev.Op)
+	}
+}
+
+func TestAuditRecordsRefusalsAndErrors(t *testing.T) {
+	t.Parallel()
+	e := newAuditEnv(t, config.IAMAccept, nil)
+
+	// The host guard.
+	code, ev := e.send(t, http.MethodGet, "http://evil.example.com/vpc/v1/x/things", "", "")
+	if code != http.StatusForbidden || ev.Decision.Outcome != audit.OutcomeRefused || ev.Decision.By != audit.ByHostGuard {
+		t.Errorf("guard = %d %+v", code, ev.Decision)
+	}
+
+	// An error from apierr.Write: its code, never its hint.
+	code, ev = e.send(t, http.MethodGet, auditThings+"/abc", "", "")
+	if code != http.StatusNotFound || ev.Result.Code != "VPC.0202" || ev.Op.Route != "/v1/{project_id}/things/{id}" || ev.Op.Operation != "ShowThing" {
+		t.Errorf("error = %d %+v %+v", code, ev.Result, ev.Op)
+	}
+
+	// The data budget.
+	_, ev = e.send(t, http.MethodGet, "http://vpc.localhost/v1/full", "", "")
+	if ev.Decision.Outcome != audit.OutcomeRefused || ev.Decision.By != audit.ByDataBudget || ev.Result.Code != apierr.CodeDataFull {
+		t.Errorf("data budget = %+v %+v", ev.Decision, ev.Result)
+	}
+
+	// A panic is a recorded 500.
+	code, ev = e.send(t, http.MethodGet, "http://vpc.localhost/v1/panic", "", "")
+	if code != http.StatusInternalServerError || ev.Result.Status != 500 || ev.Result.Rating != audit.RatingIncident || ev.Result.Code != apierr.CodeInternal {
+		t.Errorf("panic = %d %+v", code, ev.Result)
+	}
+
+	// EIP's routes are VPC's, their actions EIP's.
+	_, ev = e.send(t, http.MethodGet, "http://vpc.localhost/v1/"+testProject+"/publicips", "", "")
+	if ev.Op.Service != "EIP" {
+		t.Errorf("EIP service = %q", ev.Op.Service)
+	}
+
+	// The admin API.
+	_, ev = e.send(t, http.MethodGet, "http://localhost/_weistack/health", "", "")
+	if ev.Kind != audit.KindAdmin || ev.Op.Service != "" || ev.Op.Path != "/_weistack/health" {
+		t.Errorf("admin = %q %+v", ev.Kind, ev.Op)
+	}
+}
+
+func TestAuditRecordsRequestFaults(t *testing.T) {
+	t.Parallel()
+	reg := faults.New(nil)
+	e := newAuditEnv(t, config.IAMAccept, func(o *Options) { o.Faults = reg })
+
+	code, _ := e.send(t, http.MethodPost, "http://localhost/_weistack/faults", "", "", func(r *http.Request) {
+		r.Body = io.NopCloser(strings.NewReader(`{"type":"request","service":"vpc","status":429,"times":1}`))
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("adding the fault = %d", code)
+	}
+	code, ev := e.send(t, http.MethodGet, auditThings, "", "")
+	if code != http.StatusTooManyRequests {
+		t.Fatalf("faulted = %d", code)
+	}
+	if ev.Decision != (audit.Decision{Outcome: audit.OutcomeRefused, By: audit.ByFault, Detail: "1"}) || ev.Result.Code != "APIGW.0308" {
+		t.Errorf("fault = %+v %+v", ev.Decision, ev.Result)
+	}
+}
+
+func TestAuditSinkFailureStillAnswers(t *testing.T) {
+	t.Parallel()
+	e := newAuditEnv(t, config.IAMAccept, nil)
+	e.sink.err = errors.New("disk full")
+	if code, _ := e.send(t, http.MethodGet, auditThings, "", ""); code != http.StatusOK {
+		t.Errorf("status = %d", code)
+	}
+}
+
+func TestAuditNeverRecordsSecrets(t *testing.T) {
+	t.Parallel()
+	e := newAuditEnv(t, config.IAMEnforce, nil)
+	_, ev := e.send(t, http.MethodGet, auditThings+"?X-Security-Token=canary-query", userKey, userSecret, func(r *http.Request) {
+		r.Header.Set("X-Auth-Token", "canary-token")
+	})
+	_, ev2 := e.send(t, http.MethodGet, auditThings, "", "", func(r *http.Request) { r.Header.Set("X-Auth-Token", "canary-token") })
+	for _, x := range []audit.Event{ev, ev2} {
+		s := strings.ToLower(fmtEvent(x))
+		for _, canary := range []string{"canary", strings.ToLower(userSecret), "signature="} {
+			if strings.Contains(s, canary) {
+				t.Errorf("event holds %q: %s", canary, s)
+			}
+		}
+	}
+}
+
+func fmtEvent(e audit.Event) string {
+	b, err := json.Marshal(e)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}

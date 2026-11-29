@@ -53,6 +53,10 @@ type Identity struct {
 	// is then who it belongs to. Unknown keys are accepted as in v0.1.
 	Known     bool
 	Principal identity.Principal
+	// Verified reports whether WeiStack checked the request's signature
+	// or token and found it valid (-iam=enforce, -lan, the admin API). In
+	// accept mode the identity is only claimed. It is kept in memory only.
+	Verified bool
 }
 
 // AccountOwnerPrefix marks an owner that is an account rather than a raw
@@ -232,6 +236,7 @@ func Middleware(log *slog.Logger, resolver Resolver) func(http.Handler) http.Han
 				"has_token", id.HasToken,
 				"temporary", id.Temporary,
 			)
+			RecordActor(r, id, accounts(resolver))
 			ctx := WithIdentity(r.Context(), id)
 			if resolver != nil {
 				ctx = context.WithValue(ctx, resolverKey{}, resolver)
