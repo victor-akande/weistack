@@ -126,7 +126,7 @@ func (s *Service) CreateSubnet(ctx context.Context, t Tenant, opt CreateSubnetOp
 	if err := s.subnets(t).Create(ctx, sn.ID, rec); err != nil {
 		return Subnet{}, err
 	}
-	s.scheduleSubnetActivation(t, sn.ID)
+	s.scheduleSubnetActivation(ctx, t, sn.ID)
 	return rec.view(), nil
 }
 
@@ -215,10 +215,11 @@ func checkExtraDHCPOpts(opts []ExtraDHCPOption) error {
 	return nil
 }
 
-func (s *Service) scheduleSubnetActivation(t Tenant, id string) {
+func (s *Service) scheduleSubnetActivation(ctx context.Context, t Tenant, id string) {
 	s.engine.Schedule(lifecycle.Task{
-		Key:  id,
-		Kind: taskSubnetCreate,
+		Key:    id,
+		Kind:   taskSubnetCreate,
+		Origin: lifecycle.OriginFrom(ctx).In(t.Region, t.ProjectID),
 		Run: func(ctx context.Context, fault error) {
 			status := SubnetStatusActive
 			if fault != nil {

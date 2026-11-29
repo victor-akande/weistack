@@ -473,8 +473,8 @@ func TestTaskResumeBolt(t *testing.T) {
 	if err := svc1.tasks(testTenant).Create(ctx1, disassocTask.ID, disassocTask); err != nil {
 		t.Fatalf("create disassoc task: %v", err)
 	}
-	svc1.scheduleTask(testTenant, assocTask)
-	svc1.scheduleTask(testTenant, disassocTask)
+	svc1.scheduleTask(ctx1, testTenant, assocTask)
+	svc1.scheduleTask(ctx1, testTenant, disassocTask)
 
 	// Shut down before clock advances so both tasks stay RUNNING in Bolt.
 	cancel1()

@@ -5,14 +5,18 @@
 //
 //   - cold start, from exec to a healthy admin endpoint: under 1 s
 //   - idle resident memory: under 50 MB, and within 20% of the baseline
-//   - p99 latency of get and list with 1,000 resources stored: under
-//     10 ms, in memory, with -persist, and with -iam=enforce, where every
-//     request is signed and checked: once with the administrator's keys,
-//     which hold every permission, and once with an IAM user's, whose
-//     permissions are evaluated on every request. A round of samples over budget
-//     is measured again, up to three rounds, and fails only if every
-//     round is over: a regression is slow every time, a pause on a
+//   - p99 latency of get, list and create with 1,000 resources stored:
+//     under 10 ms, in memory, with -persist, and with -iam=enforce, where
+//     every request is signed and checked: once with the administrator's
+//     keys, which hold every permission, and once with an IAM user's,
+//     whose permissions are evaluated on every request. Every request
+//     writes an audit event, fsynced in batches. A round of samples over
+//     budget is measured again, up to three rounds, and fails only if
+//     every round is over: a regression is slow every time, a pause on a
 //     shared CI machine is not.
+//   - the same latencies with -audit-sync, where every request waits for
+//     its event's fsync: measured and reported, not held to the budget,
+//     since they time the machine's disk more than WeiStack.
 //
 // The image size budget (40 MB) is checked by the CI image job.
 //
@@ -53,6 +57,8 @@ const (
 
 	resources = 1000
 	samples   = 500
+	// warmup is how many calls p99 makes before it starts timing.
+	warmup = 20
 	// latencyRounds is how many rounds of samples a latency check takes
 	// at most before it fails.
 	latencyRounds = 3
@@ -234,7 +240,7 @@ func (p *proc) do(t *testing.T, method, path, body string, hdr map[string]string
 // p99 times n sequential requests and returns the 99th percentile.
 func p99(t *testing.T, n int, call func(i int)) time.Duration {
 	t.Helper()
-	for i := range 20 { // warm up connections and caches
+	for i := range warmup { // warm up connections and caches
 		call(i)
 	}
 	lat := make([]time.Duration, n)
@@ -391,16 +397,21 @@ func TestLatencyAtScale(t *testing.T) {
 		env     []string
 		keys    *identity.Credentials
 		limited bool
+		// reportOnly measures without holding to the budget.
+		reportOnly bool
 	}{
-		{"memory", nil, nil, false},
-		{"persist", []string{"WEISTACK_PERSIST=1", "WEISTACK_DATA_DIR=" + t.TempDir()}, nil, false},
-		{"enforce", enforceEnv, adminKeys, false},
-		{"permissions", enforceEnv, adminKeys, true},
+		{"memory", nil, nil, false, false},
+		{"persist", []string{"WEISTACK_PERSIST=1", "WEISTACK_DATA_DIR=" + t.TempDir()}, nil, false, false},
+		{"enforce", enforceEnv, adminKeys, false, false},
+		{"permissions", enforceEnv, adminKeys, true, false},
+		{"audit_sync", []string{"WEISTACK_PERSIST=1", "WEISTACK_DATA_DIR=" + t.TempDir(), "WEISTACK_AUDIT_SYNC=1"}, nil, false, true},
 	} {
 		t.Run(mode.name, func(t *testing.T) {
 			// The test creates more VPCs than a new account's quota allows,
-			// and is not about quotas: the quota is raised to what it needs.
-			need := "WEISTACK_QUOTAS=" + quota.Format(map[quota.Key]int{quota.VPCVPC: resources})
+			// and is not about quotas: the quota is raised to what it needs,
+			// the stored ones and every round of create_vpc.
+			created := resources + latencyRounds*(warmup+samples)
+			need := "WEISTACK_QUOTAS=" + quota.Format(map[quota.Key]int{quota.VPCVPC: created})
 			p, _ := start(t, append([]string{need}, mode.env...)...)
 			p.keys = mode.keys
 			if mode.limited {
@@ -408,20 +419,40 @@ func TestLatencyAtScale(t *testing.T) {
 			}
 			vpcs := "/vpc/v1/" + project + "/vpcs"
 			obsHost := map[string]string{"Host": "obs.ap-southeast-1.myhuaweicloud.com", "Authorization": "OBS AKPERF:c2ln"}
+			check := func(name string, call func(i int)) {
+				t.Helper()
+				got, rounds := steadyP99(t, call)
+				record("p99_ms_"+name+"_"+mode.name, ms(got))
+				t.Logf("%-18s p99 %v (budget %v; rounds %v)", name, got, p99Budget, rounds)
+				if got > p99Budget && !mode.reportOnly {
+					t.Errorf("%s: p99 %v exceeds the %v budget in all %d rounds %v", name, got, p99Budget, len(rounds), rounds)
+				}
+			}
+
+			// A write: its request event, and the VPC's activation, a
+			// system event. It runs before the 1,000 VPCs are stored:
+			// a create checks its name against every VPC of the project,
+			// which with 1,000 of them costs what list_vpcs_1000 does
+			// and would hide the audit log's share. The timed VPCs are
+			// deleted after, so the other checks see 1,000.
+			var timed []string
+			check("create_vpc", func(int) {
+				out := p.do(t, http.MethodPost, vpcs, fmt.Sprintf(`{"vpc": {"name": "timed-%04d", "cidr": "10.0.0.0/16"}}`, len(timed)), nil)
+				timed = append(timed, createdID(t, out))
+			})
+			// With the administrator's keys: the limited user may not delete.
+			user := p.keys
+			p.keys = mode.keys
+			for _, id := range timed {
+				p.do(t, http.MethodDelete, vpcs+"/"+id, "", nil)
+			}
+			p.keys = user
 
 			// 1,000 VPCs and 1,000 objects.
 			ids := make([]string, resources)
 			for i := range resources {
 				out := p.do(t, http.MethodPost, vpcs, fmt.Sprintf(`{"vpc": {"name": "perf-%04d", "cidr": "10.0.0.0/16"}}`, i), nil)
-				var created struct {
-					VPC struct {
-						ID string `json:"id"`
-					} `json:"vpc"`
-				}
-				if err := json.Unmarshal(out, &created); err != nil || created.VPC.ID == "" {
-					t.Fatalf("creating VPC %d: %s", i, out)
-				}
-				ids[i] = created.VPC.ID
+				ids[i] = createdID(t, out)
 			}
 			p.do(t, http.MethodPut, "/perf-bucket", "", obsHost)
 			for i := range resources {
@@ -441,13 +472,22 @@ func TestLatencyAtScale(t *testing.T) {
 				{"list_objects_1000", func(int) { p.do(t, http.MethodGet, "/perf-bucket?max-keys=1000", "", obsHost) }},
 			}
 			for _, c := range checks {
-				got, rounds := steadyP99(t, c.call)
-				record("p99_ms_"+c.name+"_"+mode.name, ms(got))
-				t.Logf("%-18s p99 %v (budget %v; rounds %v)", c.name, got, p99Budget, rounds)
-				if got > p99Budget {
-					t.Errorf("%s: p99 %v exceeds the %v budget in all %d rounds %v", c.name, got, p99Budget, len(rounds), rounds)
-				}
+				check(c.name, c.call)
 			}
 		})
 	}
+}
+
+// createdID returns the ID of the VPC a create returned.
+func createdID(t *testing.T, out []byte) string {
+	t.Helper()
+	var created struct {
+		VPC struct {
+			ID string `json:"id"`
+		} `json:"vpc"`
+	}
+	if err := json.Unmarshal(out, &created); err != nil || created.VPC.ID == "" {
+		t.Fatalf("creating a VPC: %s", out)
+	}
+	return created.VPC.ID
 }

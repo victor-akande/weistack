@@ -103,17 +103,18 @@ func (s *Service) Resume(ctx context.Context) error {
 				continue
 			}
 			s.engine.Cancel(sec.ID)
-			s.scheduleDeleteTask(t, sec.ID, sec.Name, time.UnixMilli(sec.ScheduledDeleteAt).UTC())
+			s.scheduleDeleteTask(ctx, t, sec.ID, sec.Name, time.UnixMilli(sec.ScheduledDeleteAt).UTC())
 		}
 	}
 	return nil
 }
 
-func (s *Service) scheduleDeleteTask(t Tenant, secID, secName string, deleteAt time.Time) {
+func (s *Service) scheduleDeleteTask(ctx context.Context, t Tenant, secID, secName string, deleteAt time.Time) {
 	delay := deleteAt.Sub(s.clock().UTC())
 	s.engine.ScheduleAfter(delay, lifecycle.Task{
-		Key:  secID,
-		Kind: kindDeleteTransition,
+		Key:    secID,
+		Kind:   kindDeleteTransition,
+		Origin: lifecycle.OriginFrom(ctx).In(t.Region, t.ProjectID),
 		Run: func(ctx context.Context, fault error) {
 			s.runDeleteSecret(ctx, t, secID, secName, fault)
 		},
@@ -248,7 +249,7 @@ func (s *Service) handleDeleteSecretForSchedule(w http.ResponseWriter, r *http.R
 		return err
 	}
 	s.engine.Cancel(sec.ID)
-	s.scheduleDeleteTask(t, sec.ID, sec.Name, deleteAt)
+	s.scheduleDeleteTask(ctx, t, sec.ID, sec.Name, deleteAt)
 	s.mu.Unlock()
 
 	return httpx.WriteJSON(w, http.StatusOK, secretResponse{

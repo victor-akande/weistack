@@ -191,7 +191,7 @@ func (s *Service) CreateImage(ctx context.Context, t Tenant, opt CreateImageOpti
 	if err := s.jobs(t).Create(ctx, job.JobID, job); err != nil {
 		return Job{}, err
 	}
-	s.scheduleSave(t, img.ID, job.JobID)
+	s.scheduleSave(ctx, t, img.ID, job.JobID)
 	return job, nil
 }
 
@@ -218,27 +218,31 @@ func imageTags(opt CreateImageOption) ([]string, error) {
 }
 
 // scheduleSave queues the first step of image creation: queued -> saving.
-func (s *Service) scheduleSave(t Tenant, imageID, jobID string) {
+func (s *Service) scheduleSave(ctx context.Context, t Tenant, imageID, jobID string) {
 	s.engine.Schedule(lifecycle.Task{
-		Key:  imageID,
-		Kind: taskImageSave,
+		Key:    imageID,
+		Kind:   taskImageSave,
+		Origin: lifecycle.OriginFrom(ctx).In(t.Region, t.ProjectID),
+		JobID:  jobID,
 		Run: func(ctx context.Context, fault error) {
 			if fault != nil {
 				s.failCreation(ctx, t, imageID, jobID, fault)
 				return
 			}
 			if s.setStatus(ctx, t, imageID, StatusSaving) {
-				s.scheduleActivate(t, imageID, jobID)
+				s.scheduleActivate(ctx, t, imageID, jobID)
 			}
 		},
 	})
 }
 
 // scheduleActivate queues the second step: saving -> active, job done.
-func (s *Service) scheduleActivate(t Tenant, imageID, jobID string) {
+func (s *Service) scheduleActivate(ctx context.Context, t Tenant, imageID, jobID string) {
 	s.engine.Schedule(lifecycle.Task{
-		Key:  imageID,
-		Kind: taskImageActivate,
+		Key:    imageID,
+		Kind:   taskImageActivate,
+		Origin: lifecycle.OriginFrom(ctx).In(t.Region, t.ProjectID),
+		JobID:  jobID,
 		Run: func(ctx context.Context, fault error) {
 			if fault != nil {
 				s.failCreation(ctx, t, imageID, jobID, fault)
@@ -494,9 +498,9 @@ func (s *Service) Resume(ctx context.Context) error {
 			case err != nil:
 				return err
 			case img.Status == StatusQueued:
-				s.scheduleSave(t, img.ID, job.JobID)
+				s.scheduleSave(ctx, t, img.ID, job.JobID)
 			case img.Status == StatusSaving:
-				s.scheduleActivate(t, img.ID, job.JobID)
+				s.scheduleActivate(ctx, t, img.ID, job.JobID)
 			default:
 				// The image finished but the job was not closed.
 				s.finishJob(ctx, t, job.JobID, JobSuccess, "")

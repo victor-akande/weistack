@@ -97,7 +97,7 @@ func (s *Service) attachVolume(ctx context.Context, t Tenant, serverID, volumeID
 		s.volumes.FinishAttach(ctx, t.evs(), volumeID, jobID, err)
 		return "", err
 	}
-	s.scheduleAttach(t, volumeID, serverID, jobID)
+	s.scheduleAttach(ctx, t, volumeID, serverID, jobID)
 	return jobID, nil
 }
 
@@ -147,7 +147,7 @@ func (s *Service) detachVolume(ctx context.Context, t Tenant, serverID, volumeID
 		s.volumes.FinishDetach(ctx, t.evs(), volumeID, jobID, err)
 		return "", err
 	}
-	s.scheduleDetach(t, volumeID, serverID, jobID)
+	s.scheduleDetach(ctx, t, volumeID, serverID, jobID)
 	return jobID, nil
 }
 
@@ -207,10 +207,12 @@ func (s *Service) newVolumeJob(ctx context.Context, t Tenant, jobID, jobType, se
 	return s.jobs(t).Create(ctx, job.JobID, job)
 }
 
-func (s *Service) scheduleAttach(t Tenant, volumeID, serverID, jobID string) {
+func (s *Service) scheduleAttach(ctx context.Context, t Tenant, volumeID, serverID, jobID string) {
 	s.engine.Schedule(lifecycle.Task{
-		Key:  volumeID,
-		Kind: taskVolumeAttach,
+		Key:    volumeID,
+		Kind:   taskVolumeAttach,
+		Origin: lifecycle.OriginFrom(ctx).In(t.Region, t.ProjectID),
+		JobID:  jobID,
 		Run: func(ctx context.Context, fault error) {
 			s.volumes.FinishAttach(ctx, t.evs(), volumeID, jobID, fault)
 			s.finishSubJob(ctx, t, jobID, serverID, fault)
@@ -218,10 +220,12 @@ func (s *Service) scheduleAttach(t Tenant, volumeID, serverID, jobID string) {
 	})
 }
 
-func (s *Service) scheduleDetach(t Tenant, volumeID, serverID, jobID string) {
+func (s *Service) scheduleDetach(ctx context.Context, t Tenant, volumeID, serverID, jobID string) {
 	s.engine.Schedule(lifecycle.Task{
-		Key:  volumeID,
-		Kind: taskVolumeDetach,
+		Key:    volumeID,
+		Kind:   taskVolumeDetach,
+		Origin: lifecycle.OriginFrom(ctx).In(t.Region, t.ProjectID),
+		JobID:  jobID,
 		Run: func(ctx context.Context, fault error) {
 			s.volumes.FinishDetach(ctx, t.evs(), volumeID, jobID, fault)
 			s.finishSubJob(ctx, t, jobID, serverID, fault)

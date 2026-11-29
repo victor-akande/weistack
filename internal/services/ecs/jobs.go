@@ -133,11 +133,11 @@ func (s *Service) resumeSubJob(ctx context.Context, t Tenant, job Job, sub SubJo
 	case sub.JobType == jobDeleteSingleServer && gone:
 		s.finishSubJob(ctx, t, job.JobID, id, nil) // the delete had completed
 	case sub.JobType == jobDeleteSingleServer:
-		s.scheduleDelete(t, id, job.JobID)
+		s.scheduleDelete(ctx, t, id, job.JobID)
 	case gone:
 		s.finishSubJob(ctx, t, job.JobID, id, errors.New("the ECS no longer exists"))
 	case sub.JobType == jobCreateSingleServer && srv.Status == StatusBuild:
-		s.scheduleBuild(t, id, job.JobID)
+		s.scheduleBuild(ctx, t, id, job.JobID)
 	case sub.JobType == jobAttachVolume || sub.JobType == jobDetachVolume:
 		volID, op, ok, err := s.volumes.PendingAttach(ctx, t.evs(), job.JobID)
 		if err != nil {
@@ -147,12 +147,12 @@ func (s *Service) resumeSubJob(ctx context.Context, t Tenant, job Job, sub SubJo
 		case !ok:
 			s.finishSubJob(ctx, t, job.JobID, id, nil)
 		case op == "attach":
-			s.scheduleAttach(t, volID, id, job.JobID)
+			s.scheduleAttach(ctx, t, volID, id, job.JobID)
 		default:
-			s.scheduleDetach(t, volID, id, job.JobID)
+			s.scheduleDetach(ctx, t, volID, id, job.JobID)
 		}
 	case srv.Pending != nil && srv.Pending.JobID == job.JobID:
-		s.scheduleOp(t, id, *srv.Pending) // a start, stop, reboot or resize
+		s.scheduleOp(ctx, t, id, *srv.Pending) // a start, stop, reboot or resize
 	default:
 		s.finishSubJob(ctx, t, job.JobID, id, nil) // the work had completed
 	}

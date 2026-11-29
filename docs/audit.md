@@ -77,6 +77,70 @@ uploads (507 `WeiStack.0507`) while the log goes on recording, refusals
 included. A data directory close to its limit reaches it sooner than
 before v0.5.
 
+## Trace names
+
+An API event's `op.trace_name` and `op.resource_type` are the names CTS
+gives the operation (`createVpc`, `vpc`), from WeiStack's trace
+catalogue:
+
+- **Documented** names are copied from Huawei's list of operations CTS
+  records, irregular spellings included (`createSecurity-group`).
+- **Derived** names, marked `op.derived: true`, are WeiStack's own, for
+  operations Huawei lists no trace for: the operation's verb and
+  resource in lower camel case, as Huawei names its own.
+
+`op.read_only` marks queries, which CTS shows only when its
+configuration asks for read traces. An operation not in the catalogue
+yet has no trace name.
+
+## Request and response bodies
+
+An API event keeps the request and response bodies, stripped of secrets
+(below), when all of these hold:
+
+- the body is JSON: its `Content-Type` is `application/json` or a
+  `+json` type;
+- it is at most 16 KiB. A larger body is not kept at all, rather than
+  cut: a cut JSON document cannot be stripped safely;
+- it is one complete JSON document. A request body is copied as the
+  service reads it, so one the service does not read to the end (it
+  refused the request first) is not kept either.
+
+These are never kept: query strings and headers, request or response;
+the bodies of the admin API (`/_weistack/...`), which can carry state,
+keys and backups; OBS bodies (objects, and OBS's XML), whatever their
+type; and bodies of any other type, such as XML or zip archives. The
+event still records the status and the number of bytes sent.
+
+Keeping a body costs at most 16 KiB of memory for each side of a
+request in flight, and never delays it: nothing is read ahead of the
+service.
+
+## Secrets
+
+Before a body is kept, the value of every field with one of these names
+is replaced by `HIDDEN_DUE_TO_SECURITY_REASONS`, Huawei's own marker,
+at any depth, in objects and arrays alike, whatever the case of the
+name (`Password` is hidden as `password` is):
+
+`password`, `original_password`, `adminPass`, `admin_pass`, `secret`,
+`secret_string`, `secret_binary`, `secret_blob`, `plain_text`,
+`plain_text_base64`, `private_key`, `user_data`, `token_code`,
+`secret_access_key`, `security_token`, `securitytoken`, `id_token`,
+`access_token`, `refresh_token`, `materials`, `random_data`.
+
+A field holding an object or an array is replaced whole. An operation's
+trace can list more fields to hide, by path: that is how a field secret
+in one operation only, such as the `message` KMS signs, is hidden. The
+kept
+body is re-encoded compactly, with its keys sorted and its numbers as
+sent.
+
+A test sends a unique value in every one of these fields, in query
+strings and in token headers to every route, and checks that none
+appears in the log's files, the admin API, `weistack audit tail`, the
+request log or a backup.
+
 ## The hash chain and checkpoints
 
 Each event's `hash` is the SHA-256 of the previous event's hash followed
@@ -163,6 +227,60 @@ which the next start repairs and records as `audit.recovered`).
 After a restore, the log is the archive's, and the first start records
 `audit.restored` as the next event. A reset (`POST /_weistack/reset`)
 keeps the log and records `admin.reset`.
+
+## System events
+
+Many operations finish after their request is answered: a server is
+`BUILD` for a moment before it turns `ACTIVE`, a volume extends, a
+secret's scheduled deletion falls due. Each such transition records a
+`system` event when it runs, as CTS records a `SystemAction` trace:
+
+| Kind (`op.operation`) | Trace name (`op.trace_name`) | Resource type |
+| --- | --- | --- |
+| `ecs.server.build`, `.delete`, `.start`, `.stop`, `.reboot`, `.resize` | `buildServer`, `deleteServer`, `startServer`, `stopServer`, `rebootServer`, `resizeServer` | `ecs` |
+| `ecs.volume.attach`, `.detach` | `attachVolume`, `detachVolume` | `ecs` |
+| `evs.volume.create`, `.delete`, `.extend` | `createVolume`, `deleteVolume`, `extendVolume` | `evs` |
+| `evs.snapshot.create`, `.rollback` | `createSnapshot`, `rollbackSnapshot` | `snapshot` |
+| `ims.image.save`, `.activate` | `saveImage`, `activateImage` | `ims` |
+| `vpc.vpc.create`, `vpc.subnet.create` | `createVpc`, `createSubnet` | `vpc`, `subnet` |
+| `eip.publicip.create` | `createPublicip` | `eip` |
+| `nat.gateway.create`, `nat.snat.create`, `nat.dnat.create` | `createGateway`, `createSnat`, `createDnat` | `natgateways`, `snatrules`, `dnatrules` |
+| `rds.instance.create`, `.delete`, `.restart`, `.resize`, `.enlarge`, `.backup` | `createInstance`, `deleteInstance`, `restartInstance`, `resizeInstance`, `enlargeInstance`, `backupInstance` | `instance` |
+| `kps.keypair.associate`, `.disassociate` | `associateKeypair`, `disassociateKeypair` | `keypair` |
+| `csms.secret.delete` | `deleteSecret` | `secret` |
+
+`op.service` is CTS's service type (`ECS`, `DEW` for KPS and CSMS) and
+`op.resource_id` the resource the transition changed (for KPS, the task).
+
+**Names.** Huawei documents no trace names for these transitions, so
+WeiStack derives them: the kind's verb, then its resource, in lower camel
+case (`ecs.server.build` is `buildServer`, `evs.volume.extend` is
+`extendVolume`), with the resource type of the API trace that starts the
+transition. These events have `op.derived: true`. Some derived names are
+also the names of API traces (`createVpc`); the kind (`system`, CTS's
+`SystemAction`) tells them apart.
+
+**Origin.** The event has no actor: CTS shows no user for a system action.
+`links.origin` is the request ID of the request that started the
+transition, whose own event says who asked for it, and `links.trace_id`
+is its trace: `GET /_weistack/audit?trace_id=<trace>` returns the request
+and the transitions it started together.
+`links.job_id` is the asynchronous job, when there is one, and
+`region` and `project_id` are the resource's. A transition started by
+another transition (an image's activation after its save) has the first
+one's origin. Origins are kept in memory only: a transition WeiStack
+resumes after a restart has no `links.origin`; its resource ID and job ID
+still tie it to the request.
+
+**Outcome and faults.** A transition that completes is rated `normal`. One
+that a lifecycle fault rule failed (`POST /_weistack/faults` with `"type":
+"lifecycle"`) ends the resource in its error state and is rated
+`incident`, with decision `refused` by `fault` and the rule's ID as the
+detail; a request fault's event carries its rule's ID the same way. A
+transition that crashed is rated `incident` with the detail `the task
+panicked`. A transition cancelled before it ran (its resource was deleted,
+or WeiStack was reset) records nothing: the request or the `admin.reset`
+that cancelled it is recorded.
 
 ## Threat model
 

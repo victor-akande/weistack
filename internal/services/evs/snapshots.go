@@ -177,7 +177,7 @@ func (s *Service) handleCreateSnapshot(w http.ResponseWriter, r *http.Request, t
 	}
 	s.mu.Unlock()
 
-	s.scheduleSnapshotCreate(t, sn.ID)
+	s.scheduleSnapshotCreate(r.Context(), t, sn.ID)
 	return httpx.WriteJSON(w, http.StatusAccepted, snapshotResponse{
 		Snapshot: snapshotDetail(sn, t.ProjectID),
 	})
@@ -392,7 +392,7 @@ func (s *Service) handleRollbackSnapshot(w http.ResponseWriter, r *http.Request,
 		return err
 	}
 
-	s.scheduleSnapshotRollback(t, v.ID)
+	s.scheduleSnapshotRollback(r.Context(), t, v.ID)
 	return httpx.WriteJSON(w, http.StatusAccepted, rollbackSnapshotResponse{
 		Rollback: rollbackInfo{VolumeID: v.ID},
 	})

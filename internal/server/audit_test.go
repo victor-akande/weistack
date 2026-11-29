@@ -100,7 +100,7 @@ type auditEnv struct {
 	sink *capture
 }
 
-func newAuditEnv(t *testing.T, mode string, mutate func(*Options)) *auditEnv {
+func newAuditEnv(t testing.TB, mode string, mutate func(*Options)) *auditEnv {
 	t.Helper()
 	cfg, err := config.Load([]string{"-iam", mode}, func(string) string { return "" }, io.Discard)
 	if err != nil {

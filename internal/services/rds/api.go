@@ -336,7 +336,7 @@ func (s *Service) Resume(ctx context.Context) error {
 				return fmt.Errorf("rds: decoding %s/%s: %w", key, rec.ID, err)
 			}
 			if inst.Pending != nil {
-				s.schedule(t, inst.ID, *inst.Pending)
+				s.schedule(ctx, t, inst.ID, *inst.Pending)
 			}
 		}
 	}

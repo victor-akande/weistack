@@ -222,6 +222,7 @@ func TestUpgradeFromReleasedData(t *testing.T) {
 			if err := db.Close(); err != nil {
 				t.Fatal(err)
 			}
+			checkUpgradeAudit(t, data, dir)
 
 			if ids.AccessKey != "" {
 				// The user's secret key is sealed by the vault key: under

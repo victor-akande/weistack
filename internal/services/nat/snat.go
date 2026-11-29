@@ -192,7 +192,7 @@ func (s *Service) createSnatRule(ctx context.Context, t Tenant, opt createSnatRu
 		return snatRule{}, nil, err
 	}
 
-	s.scheduleSnatActivation(t, rule.ID)
+	s.scheduleSnatActivation(ctx, t, rule.ID)
 	return rule, addrs, nil
 }
 

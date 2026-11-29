@@ -114,7 +114,7 @@ func (s *Service) batch(ctx context.Context, t Tenant, a action, ids []string) (
 		}); err != nil {
 			return Job{}, err
 		}
-		s.scheduleOp(t, id, op)
+		s.scheduleOp(ctx, t, id, op)
 	}
 	return job, nil
 }
@@ -207,15 +207,17 @@ func (s *Service) ResizeServer(ctx context.Context, t Tenant, id string, opt Res
 	}); err != nil {
 		return Job{}, err
 	}
-	s.scheduleOp(t, id, op)
+	s.scheduleOp(ctx, t, id, op)
 	return job, nil
 }
 
 // scheduleOp queues the completion of a pending operation.
-func (s *Service) scheduleOp(t Tenant, serverID string, op PendingOp) {
+func (s *Service) scheduleOp(ctx context.Context, t Tenant, serverID string, op PendingOp) {
 	s.engine.Schedule(lifecycle.Task{
-		Key:  serverID,
-		Kind: op.Kind,
+		Key:    serverID,
+		Kind:   op.Kind,
+		Origin: lifecycle.OriginFrom(ctx).In(t.Region, t.ProjectID),
+		JobID:  op.JobID,
 		Run: func(ctx context.Context, fault error) {
 			now := s.now().UTC()
 			failed := fault != nil
