@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/victor-akande/weistack/internal/core/actions"
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/core/identity"
@@ -254,6 +255,115 @@ func TestEveryRouteNamesItsOperation(t *testing.T) {
 	for name := range bodyOperations {
 		if !seen[name] {
 			t.Errorf("body-dependent route %q does not exist", name)
+		}
+	}
+}
+
+// untracedServices are the authz services whose operations are not all
+// in the trace catalogue yet. TestEveryRouteIsTraced fails for a listed
+// service that is fully traced, so the list only shrinks: remove a
+// service once its traces_<service>.go covers every operation.
+var untracedServices = map[string]bool{
+	"csms": true, "ecs": true, "elb": true, "eps": true, "evs": true, "iam": true, "ims": true,
+	"kms": true, "kps": true, "nat": true, "obs": true, "rds": true, "sts": true, "vpc": true,
+}
+
+// routeOperations are the operations a route serves beyond the one the
+// probe reaches: those its body selects (every bodyOperations route),
+// and for OBS's one catch-all route those its method, query and headers
+// select. Each must be traced in place of the probed one, which only a
+// request whose body selects nothing ends with (BatchAction).
+var routeOperations = map[string][]string{
+	"ecs POST /v1/{project_id}/cloudservers/action":                   {"BatchStartServers", "BatchStopServers", "BatchRebootServers"},
+	"ecs POST /v1/{project_id}/cloudservers/{server_id}/tags/action":  {"BatchCreateServerTags", "BatchDeleteServerTags"},
+	"evs POST /v2/{project_id}/cloudvolumes/{volume_id}/tags/action":  {"BatchCreateVolumeTags", "BatchDeleteVolumeTags"},
+	"vpc POST /v2.0/{project_id}/publicips/{publicip_id}/tags/action": {"BatchCreatePublicipTags", "BatchDeletePublicipTags"},
+	"rds POST /v3/{project_id}/instances/{instance_id}/action":        {"StartInstanceRestartAction", "StartResizeFlavorAction", "StartInstanceEnlargeVolumeAction"},
+	// The operations OBS implements (obs/api.go, route). The bucket
+	// configuration reads ("GetBucket?acl") and the unimplemented
+	// subresources are named by their query; the OBS traces decide
+	// which of those to add here.
+	"obs GET /*": {
+		"ListBuckets", "CreateBucket", "HeadBucket", "DeleteBucket", "GetBucketLocation",
+		"ListMultipartUploads", "ListObjects", "ListObjectsV2", "DeleteObjects",
+		"PutBucketEncryption", "DeleteBucketEncryption",
+		"InitiateMultipartUpload", "UploadPart", "CompleteMultipartUpload", "AbortMultipartUpload", "ListParts",
+		"PutObject", "CopyObject", "GetObject", "HeadObject", "DeleteObject",
+	},
+}
+
+// allGrants holds every permission.
+type allGrants struct{}
+
+func (allGrants) Grants(context.Context, identity.Principal, authz.Scope) (authz.Grants, error) {
+	return authz.Grants{All: true}, nil
+}
+
+// TestEveryRouteIsTraced checks that every operation a route serves has
+// a trace in the catalogue, except in untracedServices, and that every
+// entry of the catalogue is an operation some route serves. Entries
+// whose operation has a dot are system events, named by task kind
+// ("ecs.server.build"), and are checked against the lifecycle's tasks.
+func TestEveryRouteIsTraced(t *testing.T) {
+	served := map[string]map[string]bool{} // authz service -> operations a route names
+	required := map[string][]string{}      // authz service -> operations that need a trace
+	seenRoutes := map[string]bool{}
+	probeRoutesAs(t, "{}", allGrants{}, func(p probe) {
+		name := p.service + " " + p.method + " " + p.route
+		seenRoutes[name] = true
+		svc, op := p.info.Draft().AuthzService, p.info.Operation()
+		if svc == "" || op == "" {
+			t.Errorf("%s: authz service %q, operation %q", name, svc, op)
+			return
+		}
+		if served[svc] == nil {
+			served[svc] = map[string]bool{}
+		}
+		served[svc][op] = true
+		ops := []string{op}
+		if more, ok := routeOperations[name]; ok {
+			ops = more
+		}
+		for _, o := range ops {
+			served[svc][o] = true
+			required[svc] = append(required[svc], o)
+			if _, ok := actions.LookupTrace(svc, o); !ok && !untracedServices[svc] {
+				t.Errorf("%s: no trace for %s %s", name, svc, o)
+			}
+		}
+	})
+	for name := range routeOperations {
+		if !seenRoutes[name] {
+			t.Errorf("routeOperations lists %q, which does not exist", name)
+		}
+	}
+	for name := range bodyOperations {
+		if _, ok := routeOperations[name]; !ok {
+			t.Errorf("body-dependent route %q does not list its operations in routeOperations", name)
+		}
+	}
+	for svc := range untracedServices {
+		ops, ok := required[svc]
+		if !ok {
+			t.Errorf("untracedServices lists %q, which serves no route", svc)
+			continue
+		}
+		missing := 0
+		for _, o := range ops {
+			if _, ok := actions.LookupTrace(svc, o); !ok {
+				missing++
+			}
+		}
+		if missing == 0 {
+			t.Errorf("%s is fully traced: remove it from untracedServices", svc)
+		}
+	}
+	for _, tr := range actions.Traces() {
+		if strings.Contains(tr.Operation, ".") {
+			continue // a system event's task kind
+		}
+		if !served[tr.Service][tr.Operation] {
+			t.Errorf("trace %s %s (%s) names no operation a route serves", tr.Service, tr.Operation, tr.Name)
 		}
 	}
 }
