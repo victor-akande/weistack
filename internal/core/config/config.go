@@ -39,8 +39,12 @@ const (
 	DefaultOutput       = "text"
 	DefaultMaxBodyBytes = 10 << 20 // 10 MiB; services that stream (OBS) opt out per route.
 	// DefaultMaxDataBytes is how much data WeiStack keeps: 20 GiB.
-	DefaultMaxDataBytes     = 20 << 30
-	DefaultShutdownTimeout  = 10 * time.Second
+	DefaultMaxDataBytes    = 20 << 30
+	DefaultShutdownTimeout = 10 * time.Second
+	// DefaultAuditRetention is how long the audit log keeps events: 30
+	// days. MinAuditRetention, 7 days, covers CTS's query window.
+	DefaultAuditRetention   = 720 * time.Hour
+	MinAuditRetention       = 168 * time.Hour
 	DefaultECSMaxServers    = 20
 	DefaultECSMaxVCPUs      = 80
 	DefaultEIPMaxPerProject = 50
@@ -156,6 +160,11 @@ type Config struct {
 	// MaxDataBytes caps the data WeiStack keeps: records and object
 	// data, on disk or in memory. 0 is no limit.
 	MaxDataBytes int64
+	// AuditSync fsyncs each audit event before its response is written,
+	// in place of batches.
+	AuditSync bool
+	// AuditRetention is how long whole audit segments are kept.
+	AuditRetention time.Duration
 	// ShutdownTimeout bounds how long in-flight requests may drain.
 	ShutdownTimeout time.Duration
 }
@@ -234,6 +243,8 @@ func LoadArgs(args []string, getenv func(string) string, stderr io.Writer) (Conf
 	fs.BoolVar(&cfg.Metrics, "metrics", env.bool("METRICS"), "serve Prometheus metrics at /_weistack/metrics")
 	fs.Int64Var(&cfg.MaxBodyBytes, "max-body-bytes", env.int64("MAX_BODY_BYTES", DefaultMaxBodyBytes), "maximum request body size for JSON APIs")
 	fs.Int64Var(&cfg.MaxDataBytes, "max-data-bytes", env.int64("MAX_DATA_BYTES", DefaultMaxDataBytes), "most bytes of records and object data WeiStack keeps (0: no limit)")
+	fs.BoolVar(&cfg.AuditSync, "audit-sync", env.bool("AUDIT_SYNC"), "write each audit event to disk (fsync) before its request finishes, in place of batches every 200 ms")
+	fs.DurationVar(&cfg.AuditRetention, "audit-retention", env.duration("AUDIT_RETENTION", DefaultAuditRetention), "how long the audit log keeps events, as a Go duration such as 720h (30d does not parse); at least 168h")
 	fs.DurationVar(&cfg.ShutdownTimeout, "shutdown-timeout", env.duration("SHUTDOWN_TIMEOUT", DefaultShutdownTimeout), "time allowed for in-flight requests to finish on shutdown")
 
 	rest, err := parseInterspersed(fs, args)
@@ -333,6 +344,9 @@ func (c Config) Validate() error {
 	}
 	if c.MaxDataBytes < 0 {
 		errs = append(errs, fmt.Errorf("data limit %d must not be negative (0 is no limit)", c.MaxDataBytes))
+	}
+	if c.AuditRetention < MinAuditRetention {
+		errs = append(errs, fmt.Errorf("audit retention %s must be at least %s (7 days, as a Go duration such as 720h)", c.AuditRetention, MinAuditRetention))
 	}
 	if c.LifecycleDelay < 0 {
 		errs = append(errs, fmt.Errorf("lifecycle delay %s must not be negative", c.LifecycleDelay))
