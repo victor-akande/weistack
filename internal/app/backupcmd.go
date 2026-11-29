@@ -13,6 +13,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/backup"
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
@@ -28,6 +29,9 @@ type restoreOutput struct {
 	MadeBy   string `json:"made_by"`
 	MadeAt   string `json:"made_at"`
 	VaultKey bool   `json:"vault_key"`
+	// AuditLastSeq is the newest audit event the archive's manifest
+	// names; 0 for archives made before v0.5.
+	AuditLastSeq uint64 `json:"audit_last_seq"`
 }
 
 // backupCommand archives the data directory: weistack backup [FILE]
@@ -63,7 +67,11 @@ func backupCommand(ctx context.Context, env Env) error {
 	from := "directory"
 	write := func(w io.Writer) error {
 		snapshot := func(fn func(store.Snapshot) error) error { return store.SnapshotFile(db, fn) }
-		_, err := backup.Write(w, backupSource(cfg, snapshot))
+		lastSeq, err := audit.LastSeqIn(filepath.Join(cfg.DataDir, auditDir))
+		if err != nil {
+			return fmt.Errorf("backup: the audit log: %w", err)
+		}
+		_, err = backup.Write(w, backupSource(cfg, snapshot, lastSeq))
 		return err
 	}
 	if err := probeOffline(db); errors.Is(err, store.ErrInUse) {
@@ -140,12 +148,21 @@ func restoreCommand(env Env) error {
 	if err != nil {
 		return dataError(err)
 	}
+	archive := filepath.Base(file)
+	if file == "-" {
+		archive = "stdin"
+	}
+	if err := markRestored(cfg.DataDir, restoredMark{Archive: archive, AuditLastSeq: m.AuditLastSeq, Time: time.Now().UTC()}); err != nil {
+		return dataError(fmt.Errorf("restore: marking the restore for the audit log: %w", err))
+	}
 	if cfg.Output == config.OutputJSON {
 		return writeJSON(env.Stdout, restoreOutput{
 			DataDir:  cfg.DataDir,
 			MadeBy:   m.Version,
 			MadeAt:   m.Created.UTC().Format(time.RFC3339),
 			VaultKey: m.VaultKey,
+			// Add-only: older scripts ignore it.
+			AuditLastSeq: m.AuditLastSeq,
 		})
 	}
 	fmt.Fprintf(env.Stderr, "restored a backup made by WeiStack %s on %s into %s; start WeiStack with -persist -data-dir %s\n",

@@ -144,6 +144,8 @@ func Run(ctx context.Context, env Env) error {
 			return backupCommand(ctx, env)
 		case "restore":
 			return restoreCommand(env)
+		case "audit":
+			return auditCommand(ctx, env)
 		}
 	}
 
@@ -183,6 +185,28 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		return dataError(err)
 	}
 
+	vlt, err := loadVault(cfg)
+	if err != nil {
+		return err
+	}
+	// The audit log closes after everything that records to it has
+	// stopped: the HTTP servers (below, before serve returns) and the
+	// lifecycle engine (whose deferred stop runs first). Closing writes
+	// the last checkpoint.
+	auditLog, removeAuditDir, err := openAudit(cfg, vlt, log)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cerr := auditLog.Close(); cerr != nil && err == nil {
+			err = dataError(fmt.Errorf("closing the audit log: %w", cerr))
+		}
+		removeAuditDir()
+	}()
+	if err := recordRestored(ctx, cfg, auditLog); err != nil {
+		return err
+	}
+
 	// Faults injected through the admin API reach the lifecycle engine
 	// and the server alike.
 	injected := faults.New(nil)
@@ -213,16 +237,14 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		return err
 	}
 	directory := identity.NewDirectory(account, admin)
-	vlt, err := loadVault(cfg)
-	if err != nil {
-		return err
-	}
 	// Services write through the data budget; the server's own uses
-	// (reset, dumps, backups) bypass it.
+	// (reset, dumps, backups) bypass it. The audit log counts toward it
+	// but is never refused: a full budget refuses service writes first.
 	data := budget.New(cfg.MaxDataBytes)
 	if sized, ok := st.(interface{ Size() int64 }); ok {
 		data.Track(sized.Size)
 	}
+	data.Track(auditLog.Size)
 	services, hosted, err := buildServices(ctx, cfg, projectID, objectDir, budget.Store(st, data), data, engine, gen, log, directory, vlt)
 	if err != nil {
 		return err
@@ -245,7 +267,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 
 	var backups server.Backups
 	if db, ok := st.(*store.Bolt); ok {
-		backups = &dataBackups{cfg: cfg, db: db, log: log, now: time.Now}
+		backups = &dataBackups{cfg: cfg, db: db, audit: auditLog, log: log, now: time.Now}
 	}
 	srv, err := server.New(server.Options{
 		Config:          cfg,
@@ -264,6 +286,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		Faults:          injected,
 		Backups:         backups,
 		Sealer:          vlt,
+		Audit:           auditLog,
 		Proxy: server.ProxyOptions{
 			CA: ca, Domains: cfg.ProxyDomains, Bypass: bypass, Passthrough: cfg.ProxyPassthrough,
 		},

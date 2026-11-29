@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/victor-akande/weistack/internal/backup"
+	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/services/obs"
@@ -29,24 +30,33 @@ const (
 
 // backupSource describes the data directory to archive, with the
 // database copied by snapshot.
-func backupSource(cfg config.Config, snapshot func(func(store.Snapshot) error) error) backup.Source {
+// The audit log's lock file is left out; its segments go in, and
+// auditLastSeq is the newest event already on disk.
+func backupSource(cfg config.Config, snapshot func(func(store.Snapshot) error) error, auditLastSeq uint64) backup.Source {
 	return backup.Source{
 		Dir: cfg.DataDir, Database: databaseFile, Snapshot: snapshot, VaultKey: vaultKeyFile,
-		Exclude: []string{backupsDir, objectsDir + "/" + obs.TempDir},
-		Version: version.Version,
+		Exclude:      []string{backupsDir, objectsDir + "/" + obs.TempDir, auditDir + "/" + audit.LockFile},
+		Version:      version.Version,
+		AuditLastSeq: auditLastSeq,
 	}
 }
 
 // dataBackups archives a running WeiStack's persisted data.
 type dataBackups struct {
-	cfg config.Config
-	db  *store.Bolt
-	log *slog.Logger
-	now func() time.Time
+	cfg   config.Config
+	db    *store.Bolt
+	audit *audit.Log
+	log   *slog.Logger
+	now   func() time.Time
 }
 
-func (b *dataBackups) Write(_ context.Context, w io.Writer) error {
-	_, err := backup.Write(w, backupSource(b.cfg, b.db.Snapshot))
+// Write flushes the audit log before the snapshot, so that the archive
+// holds every event recorded before it and the manifest can say which.
+func (b *dataBackups) Write(ctx context.Context, w io.Writer) error {
+	if err := b.audit.Flush(ctx); err != nil {
+		return fmt.Errorf("backup: flushing the audit log: %w", err)
+	}
+	_, err := backup.Write(w, backupSource(b.cfg, b.db.Snapshot, b.audit.LastSeq()))
 	return err
 }
 

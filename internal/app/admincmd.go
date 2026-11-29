@@ -73,6 +73,11 @@ func adminCommand(ctx context.Context, env Env) error {
 // adminRequest sends a request to the admin API of the WeiStack cfg
 // describes, signed with the administrator's keys.
 func adminRequest(ctx context.Context, cfg config.Config, env Env, method, path, body string) (*http.Response, error) {
+	return adminRequestAs(ctx, cfg, env, "", method, path, body)
+}
+
+// adminRequestAs is adminRequest with a User-Agent ("" for Go's).
+func adminRequestAs(ctx context.Context, cfg config.Config, env Env, agent, method, path, body string) (*http.Response, error) {
 	creds, _, err := loadAdmin(cfg, slog.New(slog.NewTextHandler(env.Stderr, nil)))
 	if err != nil {
 		return nil, err
@@ -84,6 +89,9 @@ func adminRequest(ctx context.Context, cfg config.Config, env Env, method, path,
 	}
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if agent != "" {
+		req.Header.Set("User-Agent", agent)
 	}
 	sigcheck.SignSDKHMAC(req, creds.AccessKey, creds.SecretKey, req.URL.Path, []byte(body), time.Now())
 	res, err := http.DefaultClient.Do(req)

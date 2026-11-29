@@ -236,14 +236,15 @@ func TestJSONOutputCommands(t *testing.T) {
 		MadeBy   string `json:"made_by"`
 		MadeAt   string `json:"made_at"`
 		VaultKey bool   `json:"vault_key"`
+		AuditSeq uint64 `json:"audit_last_seq"`
 	}](t, res.stdout)
-	if rWithKey.DataDir != restoreDir || rWithKey.MadeBy != version.Version || !rWithKey.VaultKey {
+	if rWithKey.DataDir != restoreDir || rWithKey.MadeBy != version.Version || !rWithKey.VaultKey || rWithKey.AuditSeq == 0 {
 		t.Fatalf("restore JSON = %+v", rWithKey)
 	}
 	if ts, err := time.Parse(time.RFC3339, rWithKey.MadeAt); err != nil || !strings.HasSuffix(rWithKey.MadeAt, "Z") || ts.IsZero() {
 		t.Fatalf("restore made_at = %q, %v", rWithKey.MadeAt, err)
 	}
-	assertFieldOrder(t, res.stdout, "data_dir", "made_by", "made_at", "vault_key")
+	assertFieldOrder(t, res.stdout, "data_dir", "made_by", "made_at", "vault_key", "audit_last_seq")
 
 	// restore archive with vault_key: false (-vault-key-file kept apart)
 	apartData := t.TempDir()
@@ -269,6 +270,7 @@ func TestJSONOutputCommands(t *testing.T) {
 		MadeBy   string `json:"made_by"`
 		MadeAt   string `json:"made_at"`
 		VaultKey bool   `json:"vault_key"`
+		AuditSeq uint64 `json:"audit_last_seq"`
 	}](t, res.stdout)
 	if rWithoutKey.VaultKey {
 		t.Fatalf("expected vault_key=false, got %+v", rWithoutKey)
