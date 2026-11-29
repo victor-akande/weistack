@@ -280,6 +280,7 @@ func (s *Service) createMember(ctx context.Context, t Tenant, poolID string, in 
 		return memberView{}, err
 	}
 	if !s.quotas.Allows(quota.ELBMember, len(allMembers), 1) {
+		quota.Refuse(ctx, quota.ELBMember)
 		return memberView{}, errMemberQuotaExceeded()
 	}
 

@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/audit"
 )
 
 // With -lan, other machines reach WeiStack on a listener of their own
@@ -40,6 +41,7 @@ var errLocalOnly = apierr.New(http.StatusForbidden, "WeiStack.0403",
 func (s *Server) localOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if fromNetwork(r.Context()) {
+			refusedBy(r, audit.ByHostGuard, "admin operation from another machine")
 			s.log.WarnContext(r.Context(), "refused an admin operation from another machine",
 				"path", r.URL.Path, "remote", r.RemoteAddr)
 			apierr.Write(w, r, apierr.StyleFlat, errLocalOnly)

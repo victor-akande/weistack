@@ -686,6 +686,7 @@ func (s *Service) createListener(ctx context.Context, t Tenant, in createListene
 		return listener{}, err
 	}
 	if !s.quotas.Allows(quota.ELBListener, len(allListeners), 1) {
+		quota.Refuse(ctx, quota.ELBListener)
 		return listener{}, errListenerQuotaExceeded()
 	}
 

@@ -96,6 +96,7 @@ func checkQuota[T any](ctx context.Context, limits quota.Limits, col store.Colle
 		return err
 	}
 	if !limits.Allows(key, len(existing), want) {
+		quota.Refuse(ctx, key)
 		return exceeded()
 	}
 	return nil

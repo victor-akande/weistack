@@ -43,9 +43,11 @@ func (s *Server) authenticateOBS(w http.ResponseWriter, r *http.Request, receive
 			s.log.ErrorContext(ctx, "checking OBS credentials", "error", err)
 			apiErr = apierr.Internal(err)
 		}
+		s.authenticationFailed(r, err)
 		apierr.Write(w, r, apierr.StyleXML, apiErr)
 		return nil
 	}
+	s.recordActor(r, id)
 	ctx = auth.WithIdentity(ctx, id)
 	if chunks != nil {
 		ctx = sigcheck.WithChunkVerifier(ctx, chunks)
@@ -106,7 +108,7 @@ func (s *Server) verifyOBS(r *http.Request, received *url.URL) (auth.Identity, *
 		return id, nil, errOBSBadSignature
 	}
 	key.succeeded()
-	id.AccessKey, id.Known, id.Principal, id.Temporary = ak, true, key.principal, key.temporary
+	id.AccessKey, id.Known, id.Principal, id.Temporary, id.Verified = ak, true, key.principal, key.temporary, true
 	return id, chunks, nil
 }
 

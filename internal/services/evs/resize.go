@@ -94,6 +94,7 @@ func (s *Service) resizeVolume(ctx context.Context, t Tenant, volumeID string, n
 		usedGB += vol.SizeGB
 	}
 	if !s.quotas.Allows(quota.EVSGigabytes, usedGB, newSize-v.SizeGB) {
+		quota.Refuse(ctx, quota.EVSGigabytes)
 		return "", errQuotaGigabytesExceeded
 	}
 

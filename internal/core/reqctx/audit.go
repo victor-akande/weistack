@@ -14,6 +14,8 @@ type Draft struct {
 	// Actor is the identity: the claimed one from auth.Middleware, then
 	// the verified one once a signature or token is checked.
 	Actor audit.Actor
+	// AccountID is the account the actor acts for, recorded with it.
+	AccountID string
 	// AuthzService is the authz.ServiceOptions name of the routes that
 	// served the request ("vpc", "csms"), which can differ from Info.Service,
 	// the host's service ("kms" for CSMS).
@@ -46,6 +48,18 @@ func (i *Info) SetActor(a audit.Actor) {
 		return
 	}
 	i.draft.Actor = a
+}
+
+// SetActorIn records the identity and the account it acts for, with
+// SetActor's precedence: a claimed actor never replaces a verified one,
+// nor its account.
+func (i *Info) SetActorIn(accountID string, a audit.Actor) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.draft.Actor.Verified && !a.Verified {
+		return
+	}
+	i.draft.Actor, i.draft.AccountID = a, accountID
 }
 
 // SetAuthzService records the authz service name of the matched routes.

@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/faults"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 )
@@ -49,6 +50,7 @@ func (s *Server) injectFault(m *mounted, w http.ResponseWriter, r *http.Request)
 		case <-t.C:
 		case <-r.Context().Done():
 			t.Stop()
+			refusedBy(r, audit.ByFault, rule.ID)
 			return true
 		}
 	}
@@ -59,6 +61,7 @@ func (s *Server) injectFault(m *mounted, w http.ResponseWriter, r *http.Request)
 	if name == "obs" {
 		style = apierr.StyleXML
 	}
+	refusedBy(r, audit.ByFault, rule.ID)
 	apierr.Write(w, r, style, faultError(name, rule))
 	return true
 }

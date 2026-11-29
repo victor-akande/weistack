@@ -49,6 +49,7 @@ func (s *Service) CreateBucket(ctx context.Context, owner, region, name string) 
 		return Bucket{}, err
 	}
 	if !s.quotas.Allows(quota.OBSBuckets, len(owned), 1) {
+		quota.Refuse(ctx, quota.OBSBuckets)
 		return Bucket{}, errTooManyBuckets
 	}
 	b := Bucket{Name: name, Owner: owner, Region: region, Created: s.now().UTC()}

@@ -523,6 +523,7 @@ func (s *Service) l7CreatePolicy(ctx context.Context, t Tenant, in l7CreatePolic
 		return l7PolicyDetail{}, err
 	}
 	if !s.quotas.Allows(quota.ELBL7Policy, len(allPolicies), 1) {
+		quota.Refuse(ctx, quota.ELBL7Policy)
 		return l7PolicyDetail{}, errResourceQuotaExceeded("l7policy")
 	}
 	onListener := 0
@@ -532,6 +533,7 @@ func (s *Service) l7CreatePolicy(ctx context.Context, t Tenant, in l7CreatePolic
 		}
 	}
 	if !s.quotas.Allows(quota.ELBL7PoliciesPerListener, onListener, 1) {
+		quota.Refuse(ctx, quota.ELBL7PoliciesPerListener)
 		return l7PolicyDetail{}, errResourceQuotaExceeded("l7policies_per_listener")
 	}
 

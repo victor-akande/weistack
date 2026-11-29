@@ -444,6 +444,7 @@ func (s *Service) checkVolumeQuotaLocked(ctx context.Context, t Tenant, wantCoun
 		return err
 	}
 	if !s.quotas.Allows(quota.EVSVolumes, len(vols), wantCount) {
+		quota.Refuse(ctx, quota.EVSVolumes)
 		return errQuotaCountExceeded
 	}
 	var usedGB int
@@ -451,6 +452,7 @@ func (s *Service) checkVolumeQuotaLocked(ctx context.Context, t Tenant, wantCoun
 		usedGB += v.SizeGB
 	}
 	if !s.quotas.Allows(quota.EVSGigabytes, usedGB, wantGB) {
+		quota.Refuse(ctx, quota.EVSGigabytes)
 		return errQuotaGigabytesExceeded
 	}
 	return nil

@@ -190,6 +190,7 @@ func (s *Service) ResizeServer(ctx context.Context, t Tenant, id string, opt Res
 		return Job{}, err
 	}
 	if target.VCPUs > current.VCPUs && !s.quotas.Allows(quota.ECSCores, usedCPUs, target.VCPUs-current.VCPUs) {
+		quota.Refuse(ctx, quota.ECSCores)
 		return Job{}, errQuota("vCPU", target.VCPUs-current.VCPUs, usedCPUs, s.quotas.Get(quota.ECSCores))
 	}
 

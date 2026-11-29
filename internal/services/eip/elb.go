@@ -126,6 +126,7 @@ func (s *Service) CreateForELB(ctx context.Context, t vpc.Tenant, lbID, vipPortI
 	}
 
 	if !s.quotas.Allows(quota.VPCPublicIP, len(existing), 1) {
+		quota.Refuse(ctx, quota.VPCPublicIP)
 		return "", "", errPublicIPQuota()
 	}
 
