@@ -18,6 +18,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/victor-akande/weistack/internal/core/actions"
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/auth"
@@ -155,12 +156,18 @@ type Server struct {
 	audit     audit.Sink
 	// auditReader serves GET /_weistack/audit; nil leaves it out.
 	auditReader AuditReader
+	// lookupTrace finds an operation's trace: actions.LookupTrace, or a
+	// test's catalogue.
+	lookupTrace func(service, operation string) (actions.Trace, bool)
 }
 
 type mounted struct {
 	svc     Service
 	handler http.Handler
 	maxBody int64
+	// streamed services (OBS) take bodies of any size; the audit log
+	// keeps none of them.
+	streamed bool
 }
 
 var serviceNameRE = regexp.MustCompile(`^[a-z][a-z0-9]*$`)
@@ -223,6 +230,7 @@ func New(opts Options) (*Server, error) {
 		s.audit = audit.Discard
 	}
 	s.auditReader, _ = s.audit.(AuditReader)
+	s.lookupTrace = actions.LookupTrace
 	if s.now == nil {
 		s.now = time.Now
 	}
@@ -257,6 +265,7 @@ func (s *Server) mount(svc Service) *mounted {
 	m := &mounted{svc: svc, handler: r, maxBody: s.cfg.MaxBodyBytes}
 	if bl, ok := svc.(BodyLimiter); ok {
 		m.maxBody = bl.MaxBodyBytes()
+		m.streamed = m.maxBody <= 0
 	}
 	return m
 }

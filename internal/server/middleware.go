@@ -142,38 +142,55 @@ func cors(next http.Handler) http.Handler {
 	})
 }
 
-// statusWriter records the status and size of a response.
+// statusWriter records the status and size of a response, and for the
+// audit log the start of a JSON body.
 type statusWriter struct {
 	http.ResponseWriter
 	status int
 	bytes  int64
 	wrote  bool
+	// body, when set, keeps the response body for the audit event; keep
+	// decides at the first write whether this response's is kept.
+	body *bodyCapture
+	keep func(http.Header) bool
+}
+
+// started notes the first write of the response.
+func (w *statusWriter) started(status int) {
+	w.status, w.wrote = status, true
+	if w.body != nil && (w.keep == nil || !w.keep(w.Header())) {
+		w.body = nil
+	}
 }
 
 func (w *statusWriter) WriteHeader(status int) {
 	if !w.wrote {
-		w.status = status
-		w.wrote = true
+		w.started(status)
 	}
 	w.ResponseWriter.WriteHeader(status)
 }
 
 func (w *statusWriter) Write(p []byte) (int, error) {
 	if !w.wrote {
-		w.status = http.StatusOK
-		w.wrote = true
+		w.started(http.StatusOK)
 	}
 	n, err := w.ResponseWriter.Write(p)
 	w.bytes += int64(n)
+	if w.body != nil {
+		w.body.add(p[:n])
+	}
 	return n, err
 }
 
 // ReadFrom keeps the underlying writer's fast path (sendfile) available
-// when a handler streams a file with io.Copy.
+// when a handler streams a file with io.Copy, unless the audit log keeps
+// this response's body.
 func (w *statusWriter) ReadFrom(src io.Reader) (int64, error) {
 	if !w.wrote {
-		w.status = http.StatusOK
-		w.wrote = true
+		w.started(http.StatusOK)
+	}
+	if w.body != nil {
+		src = io.TeeReader(src, w.body)
 	}
 	n, err := io.Copy(w.ResponseWriter, src)
 	w.bytes += n

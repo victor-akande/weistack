@@ -3,11 +3,15 @@ package server
 import (
 	"context"
 	"errors"
+	"io"
+	"mime"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/victor-akande/weistack/internal/core/actions"
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/auth"
@@ -29,14 +33,15 @@ func (s *Server) recordAudit(next http.Handler) http.Handler {
 		// latency is measured on the monotonic one.
 		arrived, start := s.now(), time.Now()
 		sw := &statusWriter{ResponseWriter: w}
+		req := s.captureBodies(r, sw)
 		// Deferred, so that a panic recoverPanics passes on (an aborted
 		// handler) still leaves its event.
-		defer func() { s.recordEvent(r, sw, arrived, time.Since(start)) }()
+		defer func() { s.recordEvent(r, sw, req, arrived, time.Since(start)) }()
 		next.ServeHTTP(sw, r)
 	})
 }
 
-func (s *Server) recordEvent(r *http.Request, sw *statusWriter, arrived time.Time, latency time.Duration) {
+func (s *Server) recordEvent(r *http.Request, sw *statusWriter, req *bodyCapture, arrived time.Time, latency time.Duration) {
 	info := reqctx.From(r.Context())
 	d := info.Draft()
 	status := sw.statusCode()
@@ -73,6 +78,16 @@ func (s *Server) recordEvent(r *http.Request, sw *statusWriter, arrived time.Tim
 	if status >= http.StatusBadRequest {
 		e.Result.Code = d.Code
 	}
+	// Operations not in the trace catalogue yet keep these empty.
+	trace, traced := s.lookupTrace(d.AuthzService, e.Op.Operation)
+	if traced {
+		e.Op.TraceName, e.Op.ResourceType = trace.Name, trace.Resource
+		e.Op.ReadOnly, e.Op.Derived = trace.ReadOnly, trace.Source == actions.Derived
+	}
+	if s.keepsBodies(info) {
+		e.Request = req.stripped(audit.SideRequest, trace.Secrets)
+		e.Response = sw.body.stripped(audit.SideResponse, trace.Secrets)
+	}
 	switch {
 	case isAdminPath(r.URL.Path):
 		e.Kind = audit.KindAdmin
@@ -89,6 +104,125 @@ func (s *Server) recordEvent(r *http.Request, sw *statusWriter, arrived time.Tim
 	if err := s.audit.Record(ctx, e); err != nil {
 		s.log.ErrorContext(ctx, "recording the audit event", "error", err, "request_id", info.RequestID)
 	}
+}
+
+// An event keeps the request and response bodies of an API call, with
+// every secret replaced by audit.HiddenValue (audit.Strip), when they are
+// JSON and at most audit.MaxBodyBytes each. Nothing else of a request is
+// kept: never a header, a query string, an admin API body (it can carry
+// state dumps, keys and backups), the body of a service that streams
+// (OBS objects), or a body of another type (XML, zips). A body larger
+// than the cap is not kept at all, since a cut document cannot be
+// stripped safely; nor is one the handler did not read to the end.
+//
+// The request body is copied as the handler reads it, never read ahead
+// of it, and the response as it is written. Each copy holds at most
+// audit.MaxBodyBytes, and is dropped as soon as the body outgrows it.
+
+// bodyCapture holds the start of a body, up to audit.MaxBodyBytes. A nil
+// *bodyCapture keeps nothing.
+type bodyCapture struct {
+	buf  []byte
+	over bool
+}
+
+// Write implements io.Writer, for io.TeeReader; it never fails.
+func (c *bodyCapture) Write(p []byte) (int, error) {
+	c.add(p)
+	return len(p), nil
+}
+
+func (c *bodyCapture) add(p []byte) {
+	if c.over || len(p) == 0 {
+		return
+	}
+	if len(c.buf)+len(p) > audit.MaxBodyBytes {
+		c.drop()
+		return
+	}
+	c.buf = append(c.buf, p...)
+}
+
+// drop keeps nothing of the body, now or later.
+func (c *bodyCapture) drop() { c.over, c.buf = true, nil }
+
+// stripped returns the body for the event: stripped JSON, or "" when
+// none is kept.
+func (c *bodyCapture) stripped(side string, paths []string) string {
+	if c == nil || c.over || len(c.buf) == 0 {
+		return ""
+	}
+	out, ok := audit.Strip(c.buf, side, paths)
+	if !ok {
+		return ""
+	}
+	return out
+}
+
+// teeBody copies a request body into a bodyCapture as the handler reads
+// it. keep is asked at the first read, once routing has named the
+// service.
+type teeBody struct {
+	io.ReadCloser
+	c       *bodyCapture
+	keep    func() bool
+	decided bool
+}
+
+func (b *teeBody) Read(p []byte) (int, error) {
+	if !b.decided {
+		b.decided = true
+		if !b.keep() {
+			b.c.drop()
+		}
+	}
+	n, err := b.ReadCloser.Read(p)
+	b.c.add(p[:n])
+	return n, err
+}
+
+// captureBodies sets r and sw up to keep the JSON bodies of an API call,
+// and returns the request body's capture (nil when none is kept).
+func (s *Server) captureBodies(r *http.Request, sw *statusWriter) *bodyCapture {
+	if isAdminPath(r.URL.Path) {
+		return nil
+	}
+	info := reqctx.From(r.Context())
+	sw.body = &bodyCapture{}
+	sw.keep = func(h http.Header) bool { return isJSON(h.Get("Content-Type")) && s.keepsBodies(info) }
+	if r.Body == nil || r.Body == http.NoBody || r.ContentLength > audit.MaxBodyBytes || !isJSON(r.Header.Get("Content-Type")) {
+		return nil
+	}
+	c := &bodyCapture{}
+	if r.ContentLength > 0 {
+		c.buf = make([]byte, 0, r.ContentLength)
+	}
+	r.Body = &teeBody{ReadCloser: r.Body, c: c, keep: func() bool { return s.keepsBodies(info) }}
+	return c
+}
+
+// keepsBodies reports whether the event of the request info describes
+// may keep its bodies: not for the admin API, nor for a service that
+// streams its bodies, nor before routing found a service.
+func (s *Server) keepsBodies(info *reqctx.Info) bool {
+	if info.Service == adminService {
+		return false
+	}
+	m, ok := s.services[info.Service]
+	return ok && !m.streamed
+}
+
+// isJSON reports whether a Content-Type is JSON: application/json or a
+// +json type.
+func isJSON(contentType string) bool {
+	if contentType == "" {
+		return false
+	}
+	mt, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return false
+	}
+	return mt == "application/json" || strings.HasSuffix(mt, "+json")
 }
 
 // captureRoute records the route pattern and project of a service
