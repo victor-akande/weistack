@@ -40,13 +40,13 @@ func (s *Service) Resume(ctx context.Context) error {
 				}
 				switch v.Pending.Op {
 				case "create":
-					s.scheduleCreate(t, v.ID, v.Pending.JobID, v.Pending.AttachTo)
+					s.scheduleCreate(ctx, t, v.ID, v.Pending.JobID, v.Pending.AttachTo)
 				case "delete":
-					s.scheduleDelete(t, v.ID, v.Pending.JobID)
+					s.scheduleDelete(ctx, t, v.ID, v.Pending.JobID)
 				case "extend":
-					s.resumeExtend(t, v.ID, v.Pending.JobID, v.Pending.NewSize)
+					s.resumeExtend(ctx, t, v.ID, v.Pending.JobID, v.Pending.NewSize)
 				case "rollback":
-					s.scheduleSnapshotRollback(t, v.ID)
+					s.scheduleSnapshotRollback(ctx, t, v.ID)
 				}
 			}
 		case kindSnapshot:
@@ -56,7 +56,7 @@ func (s *Service) Resume(ctx context.Context) error {
 					return fmt.Errorf("evs: decoding %s/%s: %w", key, rec.ID, err)
 				}
 				if sn.Status == statusCreating {
-					s.scheduleSnapshotCreate(t, sn.ID)
+					s.scheduleSnapshotCreate(ctx, t, sn.ID)
 				}
 			}
 		}
@@ -64,10 +64,12 @@ func (s *Service) Resume(ctx context.Context) error {
 	return nil
 }
 
-func (s *Service) resumeExtend(t Tenant, volumeID, jobID string, newSize int) {
+func (s *Service) resumeExtend(ctx context.Context, t Tenant, volumeID, jobID string, newSize int) {
 	s.engine.Schedule(lifecycle.Task{
-		Key:  volumeID,
-		Kind: taskVolumeExtend,
+		Key:    volumeID,
+		Kind:   taskVolumeExtend,
+		Origin: lifecycle.OriginFrom(ctx).In(t.Region, t.ProjectID),
+		JobID:  jobID,
 		Run: func(ctx context.Context, fault error) {
 			now := s.now().UTC().Format(volumeTimeLayout)
 			if fault != nil {
@@ -111,10 +113,11 @@ func (s *Service) resumeExtend(t Tenant, volumeID, jobID string, newSize int) {
 	})
 }
 
-func (s *Service) scheduleSnapshotRollback(t Tenant, volumeID string) {
+func (s *Service) scheduleSnapshotRollback(ctx context.Context, t Tenant, volumeID string) {
 	s.engine.Schedule(lifecycle.Task{
-		Key:  volumeID,
-		Kind: taskSnapshotRollback,
+		Key:    volumeID,
+		Kind:   taskSnapshotRollback,
+		Origin: lifecycle.OriginFrom(ctx).In(t.Region, t.ProjectID),
 		Run: func(ctx context.Context, fault error) {
 			now := s.now().UTC().Format(volumeTimeLayout)
 			s.mu.Lock()
@@ -136,10 +139,11 @@ func (s *Service) scheduleSnapshotRollback(t Tenant, volumeID string) {
 	})
 }
 
-func (s *Service) scheduleSnapshotCreate(t Tenant, snapshotID string) {
+func (s *Service) scheduleSnapshotCreate(ctx context.Context, t Tenant, snapshotID string) {
 	s.engine.Schedule(lifecycle.Task{
-		Key:  snapshotID,
-		Kind: taskSnapshotCreate,
+		Key:    snapshotID,
+		Kind:   taskSnapshotCreate,
+		Origin: lifecycle.OriginFrom(ctx).In(t.Region, t.ProjectID),
 		Run: func(ctx context.Context, fault error) {
 			now := s.now().UTC().Format(volumeTimeLayout)
 			s.mu.Lock()

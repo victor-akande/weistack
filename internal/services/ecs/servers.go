@@ -544,7 +544,7 @@ func (s *Service) CreateServers(ctx context.Context, t Tenant, opt CreateServerO
 		return Job{}, nil, err
 	}
 	for _, id := range ids {
-		s.scheduleBuild(t, id, job.JobID)
+		s.scheduleBuild(ctx, t, id, job.JobID)
 	}
 	return job, ids, nil
 }
@@ -593,10 +593,12 @@ func (s *Service) releaseAddresses(ctx context.Context, t Tenant, srv Server) {
 }
 
 // scheduleBuild queues BUILD -> ACTIVE for one server.
-func (s *Service) scheduleBuild(t Tenant, serverID, jobID string) {
+func (s *Service) scheduleBuild(ctx context.Context, t Tenant, serverID, jobID string) {
 	s.engine.Schedule(lifecycle.Task{
-		Key:  serverID,
-		Kind: taskServerBuild,
+		Key:    serverID,
+		Kind:   taskServerBuild,
+		Origin: lifecycle.OriginFrom(ctx).In(t.Region, t.ProjectID),
+		JobID:  jobID,
 		Run: func(ctx context.Context, fault error) {
 			now := s.now().UTC()
 			failed := fault != nil
@@ -742,7 +744,7 @@ func (s *Service) deleteServers(ctx context.Context, t Tenant, ids []string, del
 		}); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return Job{}, err
 		}
-		s.scheduleDelete(t, id, job.JobID)
+		s.scheduleDelete(ctx, t, id, job.JobID)
 	}
 	return job, nil
 }
@@ -766,10 +768,12 @@ func (s *Service) closeOtherSubJobs(ctx context.Context, t Tenant, serverID, kee
 }
 
 // scheduleDelete queues the removal of one server.
-func (s *Service) scheduleDelete(t Tenant, serverID, jobID string) {
+func (s *Service) scheduleDelete(ctx context.Context, t Tenant, serverID, jobID string) {
 	s.engine.Schedule(lifecycle.Task{
-		Key:  serverID,
-		Kind: taskServerDelete,
+		Key:    serverID,
+		Kind:   taskServerDelete,
+		Origin: lifecycle.OriginFrom(ctx).In(t.Region, t.ProjectID),
+		JobID:  jobID,
 		Run: func(ctx context.Context, fault error) {
 			if fault != nil {
 				_, err := s.servers(t).Update(ctx, serverID, func(srv *Server) error {

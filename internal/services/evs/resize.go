@@ -131,7 +131,7 @@ func (s *Service) resizeVolume(ctx context.Context, t Tenant, volumeID string, n
 		return "", err
 	}
 
-	s.scheduleExtend(t, volumeID, jobID)
+	s.scheduleExtend(ctx, t, volumeID, jobID)
 	return jobID, nil
 }
 
@@ -186,10 +186,12 @@ func (s *Service) checkResizeLocal(v volume, newSize int) error {
 	}
 }
 
-func (s *Service) scheduleExtend(t Tenant, volumeID, jobID string) {
+func (s *Service) scheduleExtend(ctx context.Context, t Tenant, volumeID, jobID string) {
 	s.engine.Schedule(lifecycle.Task{
-		Key:  volumeID,
-		Kind: taskVolumeExtend,
+		Key:    volumeID,
+		Kind:   taskVolumeExtend,
+		Origin: lifecycle.OriginFrom(ctx).In(t.Region, t.ProjectID),
+		JobID:  jobID,
 		Run: func(ctx context.Context, fault error) {
 			s.finishExtend(ctx, t, volumeID, jobID, fault)
 		},

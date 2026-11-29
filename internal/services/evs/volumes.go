@@ -255,7 +255,7 @@ func (s *Service) handleCreateVolume(w http.ResponseWriter, r *http.Request, t T
 	s.mu.Unlock()
 
 	for _, v := range vols {
-		s.scheduleCreate(t, v.ID, j.JobID, body.ServerID)
+		s.scheduleCreate(r.Context(), t, v.ID, j.JobID, body.ServerID)
 	}
 
 	return httpx.WriteJSON(w, http.StatusAccepted, createVolumeResponse{
@@ -337,7 +337,7 @@ func (s *Service) handleDeleteVolume(w http.ResponseWriter, r *http.Request, t T
 		return err
 	}
 
-	s.scheduleDelete(t, id, j.JobID)
+	s.scheduleDelete(r.Context(), t, id, j.JobID)
 	return httpx.WriteJSON(w, http.StatusOK, deleteVolumeResponse{JobID: j.JobID})
 }
 
@@ -353,10 +353,12 @@ func canDeleteVolume(v volume) bool {
 	}
 }
 
-func (s *Service) scheduleCreate(t Tenant, volumeID, jobID, attachTo string) {
+func (s *Service) scheduleCreate(ctx context.Context, t Tenant, volumeID, jobID, attachTo string) {
 	s.engine.Schedule(lifecycle.Task{
-		Key:  volumeID,
-		Kind: taskVolumeCreate,
+		Key:    volumeID,
+		Kind:   taskVolumeCreate,
+		Origin: lifecycle.OriginFrom(ctx).In(t.Region, t.ProjectID),
+		JobID:  jobID,
 		Run: func(ctx context.Context, fault error) {
 			now := s.now().UTC().Format(volumeTimeLayout)
 			if fault != nil {
@@ -403,10 +405,12 @@ func (s *Service) scheduleCreate(t Tenant, volumeID, jobID, attachTo string) {
 	})
 }
 
-func (s *Service) scheduleDelete(t Tenant, volumeID, jobID string) {
+func (s *Service) scheduleDelete(ctx context.Context, t Tenant, volumeID, jobID string) {
 	s.engine.Schedule(lifecycle.Task{
-		Key:  volumeID,
-		Kind: taskVolumeDelete,
+		Key:    volumeID,
+		Kind:   taskVolumeDelete,
+		Origin: lifecycle.OriginFrom(ctx).In(t.Region, t.ProjectID),
+		JobID:  jobID,
 		Run: func(ctx context.Context, fault error) {
 			now := s.now().UTC().Format(volumeTimeLayout)
 			if fault != nil {

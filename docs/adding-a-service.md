@@ -68,7 +68,7 @@ send, and fall back to the emulator's default project.
 | Need | Package | Notes |
 | --- | --- | --- |
 | Store resources | `core/store` | `store.Of[T](s, store.Scope{Region, ProjectID, Kind})`; `Update` is an atomic read-modify-write |
-| Delayed transitions | `core/lifecycle` | `engine.Schedule(lifecycle.Task{Key: id, Kind: "ecs.server.build", Run: ...})`; `engine.Cancel(id)` on delete |
+| Delayed transitions | `core/lifecycle` | `engine.Schedule(lifecycle.Task{Key: id, Kind: "ecs.server.build", Origin: lifecycle.OriginFrom(ctx).In(t.Region, t.ProjectID), Run: ...})`; `engine.Cancel(id)` on delete. Each kind needs a system trace in `core/actions/traces_system.go` ([audit](audit.md#system-events)) |
 | IDs | `core/ids` | `UUID()` for resources, `Hex32()` for jobs |
 | Errors | `core/apierr` | `apierr.Write(w, r, style, err)` with the service's envelope style |
 | Paging | `core/pagination` | `ParseMarker`/`ByMarker`, `ParseOffset`/`ByOffset` |

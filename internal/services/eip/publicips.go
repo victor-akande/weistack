@@ -198,14 +198,15 @@ func (s *Service) createPublicIP(ctx context.Context, t Tenant, req createPublic
 		return publicIP{}, err
 	}
 
-	s.schedulePublicIPActivation(t, pip.ID)
+	s.schedulePublicIPActivation(ctx, t, pip.ID)
 	return pip, nil
 }
 
-func (s *Service) schedulePublicIPActivation(t Tenant, id string) {
+func (s *Service) schedulePublicIPActivation(ctx context.Context, t Tenant, id string) {
 	s.engine.Schedule(lifecycle.Task{
-		Key:  id,
-		Kind: taskPublicIPCreate,
+		Key:    id,
+		Kind:   taskPublicIPCreate,
+		Origin: lifecycle.OriginFrom(ctx).In(t.Region, t.ProjectID),
 		Run: func(ctx context.Context, fault error) {
 			failed := fault != nil
 			_, err := s.publicips(t).Update(ctx, id, func(p *publicIP) error {

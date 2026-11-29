@@ -208,9 +208,10 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 	}
 
 	// Faults injected through the admin API reach the lifecycle engine
-	// and the server alike.
+	// and the server alike. Every task the engine runs records a system
+	// event.
 	injected := faults.New(nil)
-	engine := lifecycle.New(lifecycle.Options{Delay: cfg.LifecycleDelay, Logger: log, Faults: injected})
+	engine := lifecycle.New(lifecycle.Options{Delay: cfg.LifecycleDelay, Logger: log, Faults: injected, Audit: auditLog})
 	engineCtx, stopEngine := context.WithCancel(context.Background())
 	engineDone := make(chan struct{})
 	go func() {

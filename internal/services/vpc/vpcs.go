@@ -77,7 +77,7 @@ func (s *Service) CreateVPC(ctx context.Context, t Tenant, opt CreateVPCOption) 
 	if err := s.vpcs(t).Create(ctx, v.ID, v); err != nil {
 		return VPC{}, err
 	}
-	s.scheduleVPCActivation(t, v.ID)
+	s.scheduleVPCActivation(ctx, t, v.ID)
 	return v, nil
 }
 
@@ -98,10 +98,11 @@ func (s *Service) checkVPCNameFree(ctx context.Context, t Tenant, name, exceptID
 	return nil
 }
 
-func (s *Service) scheduleVPCActivation(t Tenant, id string) {
+func (s *Service) scheduleVPCActivation(ctx context.Context, t Tenant, id string) {
 	s.engine.Schedule(lifecycle.Task{
-		Key:  id,
-		Kind: taskVPCCreate,
+		Key:    id,
+		Kind:   taskVPCCreate,
+		Origin: lifecycle.OriginFrom(ctx).In(t.Region, t.ProjectID),
 		Run: func(ctx context.Context, fault error) {
 			status := VPCStatusOK
 			if fault != nil {

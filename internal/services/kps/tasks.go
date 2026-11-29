@@ -53,21 +53,22 @@ func (s *Service) Resume(ctx context.Context) error {
 			if task.Status != taskStatusRunning {
 				continue
 			}
-			s.scheduleTask(t, task)
+			s.scheduleTask(ctx, t, task)
 		}
 	}
 	return nil
 }
 
-func (s *Service) scheduleTask(t Tenant, task Task) {
+func (s *Service) scheduleTask(ctx context.Context, t Tenant, task Task) {
 	kind := taskAssociate
 	if task.Operation == taskOpUnbind {
 		kind = taskDisassociate
 	}
 	taskID := task.ID
 	s.engine.Schedule(lifecycle.Task{
-		Key:  taskID,
-		Kind: kind,
+		Key:    taskID,
+		Kind:   kind,
+		Origin: lifecycle.OriginFrom(ctx).In(t.Region, t.ProjectID),
 		Run: func(ctx context.Context, fault error) {
 			s.runTask(ctx, t, taskID, fault)
 		},
@@ -192,7 +193,7 @@ func (s *Service) handleAssociateKeypair(w http.ResponseWriter, r *http.Request,
 	if err := s.tasks(t).Create(ctx, task.ID, task); err != nil {
 		return err
 	}
-	s.scheduleTask(t, task)
+	s.scheduleTask(ctx, t, task)
 
 	return httpx.WriteJSON(w, http.StatusAccepted, taskActionResponse{
 		TaskID:   task.ID,
@@ -224,7 +225,7 @@ func (s *Service) handleDisassociateKeypair(w http.ResponseWriter, r *http.Reque
 	if err := s.tasks(t).Create(ctx, task.ID, task); err != nil {
 		return err
 	}
-	s.scheduleTask(t, task)
+	s.scheduleTask(ctx, t, task)
 
 	return httpx.WriteJSON(w, http.StatusAccepted, taskActionResponse{
 		TaskID:   task.ID,
@@ -287,7 +288,7 @@ func (s *Service) handleBatchAssociateKeypair(w http.ResponseWriter, r *http.Req
 		if err := s.tasks(t).Create(ctx, task.ID, task); err != nil {
 			return err
 		}
-		s.scheduleTask(t, task)
+		s.scheduleTask(ctx, t, task)
 		results = append(results, taskActionResponse{
 			TaskID:   task.ID,
 			ServerID: serverID,

@@ -13,8 +13,13 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/victor-akande/weistack/internal/core/actions"
+	"github.com/victor-akande/weistack/internal/core/audit"
+	"github.com/victor-akande/weistack/internal/core/faults"
 )
 
 // Task is one deferred piece of work.
@@ -25,10 +30,16 @@ type Task struct {
 	// Kind names the transition, for example "ecs.server.build". It is
 	// logged and is what a FaultInjector matches on.
 	Kind string
+	// Origin is the request (and tenant) the task follows from, for its
+	// audit event: lifecycle.OriginFrom(ctx).In(region, projectID).
+	Origin Origin
+	// JobID is the asynchronous job the task completes, when there is one.
+	JobID string
 	// Run performs the transition. fault is non-nil when a FaultInjector
 	// asked for this transition to fail; Run should then move the
 	// resource to its error state instead. Run executes on the engine's
-	// goroutine and must not block for long.
+	// goroutine and must not block for long. Its context carries the
+	// task's Origin, so the tasks it schedules inherit it (OriginFrom).
 	Run func(ctx context.Context, fault error)
 }
 
@@ -50,6 +61,9 @@ type Options struct {
 	Logger *slog.Logger
 	// Faults is optional.
 	Faults FaultInjector
+	// Audit records a system event for every task that runs. It
+	// defaults to audit.Discard.
+	Audit audit.Sink
 }
 
 // Engine schedules and runs Tasks. Create one with New and start it with
@@ -59,6 +73,7 @@ type Engine struct {
 	clock  Clock
 	log    *slog.Logger
 	faults FaultInjector
+	audit  audit.Sink
 
 	mu      sync.Mutex
 	queue   taskHeap
@@ -78,6 +93,7 @@ func New(opts Options) *Engine {
 		clock:   opts.Clock,
 		log:     opts.Logger,
 		faults:  opts.Faults,
+		audit:   opts.Audit,
 		changed: make(chan struct{}),
 		wake:    make(chan struct{}, 1),
 	}
@@ -86,6 +102,9 @@ func New(opts Options) *Engine {
 	}
 	if e.log == nil {
 		e.log = slog.Default()
+	}
+	if e.audit == nil {
+		e.audit = audit.Discard
 	}
 	return e
 }
@@ -233,21 +252,75 @@ func (e *Engine) Run(ctx context.Context) {
 }
 
 // exec runs one task, containing panics so a bug in one transition cannot
-// take down every other resource's lifecycle.
+// take down every other resource's lifecycle, then records its system
+// event.
 func (e *Engine) exec(ctx context.Context, t Task) {
+	start := e.clock.Now()
+	var fault error
 	defer func() {
+		panicked := false
 		if r := recover(); r != nil {
+			panicked = true
 			e.log.ErrorContext(ctx, "lifecycle task panicked",
 				"kind", t.Kind, "key", t.Key, "panic", r, "stack", string(debug.Stack()))
 		}
+		e.record(ctx, t, start, fault, panicked)
 	}()
 
-	var fault error
 	if e.faults != nil {
 		fault = e.faults.Fault(t.Kind, t.Key)
 	}
-	e.log.DebugContext(ctx, "lifecycle transition", "kind", t.Kind, "key", t.Key, "fault", fault != nil)
-	t.Run(ctx, fault)
+	e.log.DebugContext(ctx, "lifecycle transition", "kind", t.Kind, "key", t.Key, "fault", fault != nil,
+		"origin", t.Origin.RequestID, "principal", t.Origin.Principal)
+	t.Run(withOrigin(ctx, t.Origin), fault)
+}
+
+// detailPanicked is the Decision.Detail of a task that panicked.
+const detailPanicked = "the task panicked"
+
+// record writes the system event of a task that ran. Run reports no
+// outcome, so the event's comes from the engine: a task given a fault
+// ends in its error state (rating incident, refused by the fault's rule),
+// one that panicked is an incident, any other is normal. The actor stays
+// empty, as CTS shows no user for a SystemAction; Links.Origin leads to
+// the request event that holds it.
+func (e *Engine) record(ctx context.Context, t Task, start time.Time, fault error, panicked bool) {
+	prefix, _, _ := strings.Cut(t.Kind, ".")
+	ev := audit.Event{
+		Time:      start,
+		Kind:      audit.KindSystem,
+		Region:    t.Origin.Region,
+		ProjectID: t.Origin.ProjectID,
+		AccountID: t.Origin.AccountID,
+		Op: audit.Op{
+			Service:    audit.ServiceType(prefix),
+			Operation:  t.Kind,
+			ResourceID: t.Key,
+		},
+		Result: audit.Result{
+			Rating:    audit.RatingNormal,
+			LatencyMS: e.clock.Now().Sub(start).Milliseconds(),
+		},
+		Decision: audit.Decision{Outcome: audit.OutcomeNotChecked},
+		Links:    audit.Links{TraceID: t.Origin.TraceID, JobID: t.JobID, Origin: t.Origin.RequestID},
+	}
+	if tr, ok := actions.LookupTrace(prefix, t.Kind); ok {
+		ev.Op.TraceName, ev.Op.ResourceType = tr.Name, tr.Resource
+		ev.Op.Derived = tr.Source == actions.Derived
+	}
+	switch {
+	case fault != nil:
+		ev.Result.Rating = audit.RatingIncident
+		ev.Decision = audit.Decision{Outcome: audit.OutcomeRefused, By: audit.ByFault, Detail: faults.RuleOf(fault)}
+	case panicked:
+		ev.Result.Rating = audit.RatingIncident
+		ev.Decision.Detail = detailPanicked
+	}
+	// The event of a task that ran while the server shuts down is still
+	// recorded: the audit log closes after the engine stops.
+	if err := e.audit.Record(context.WithoutCancel(ctx), ev); err != nil {
+		e.log.ErrorContext(ctx, "lifecycle: recording the system event", "kind", t.Kind, "key", t.Key, "err", err)
+	}
 }
 
 type item struct {
