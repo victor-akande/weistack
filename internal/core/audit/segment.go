@@ -93,11 +93,11 @@ func chainHash(prev string, body []byte) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// withHash turns the JSON of an event with Hash "" into its line.
+// withHash turns the JSON of an event with Hash "" into its line, a new
+// slice: Verify hashes body again afterwards. append sizes the copy, so
+// no length is computed here.
 func withHash(body []byte, hash string) []byte {
-	n := len(body) - 2 // drop `"}`
-	line := make([]byte, 0, n+len(hash)+3)
-	line = append(line, body[:n]...)
+	line := append([]byte(nil), body[:len(body)-2]...) // drop `"}`
 	line = append(line, hash...)
 	return append(line, '"', '}', '\n')
 }
