@@ -54,7 +54,9 @@ WEISTACK_PERSIST=1 WEISTACK_IAM=enforce weistack   # the same, from the environm
 | `-persist` | `WEISTACK_PERSIST` | off | Keep state on disk across restarts |
 | `-data-dir` | `WEISTACK_DATA_DIR` | `~/.local/share/weistack` (`/data` in the image) | Where `-persist` keeps state and object data. macOS: `~/Library/Application Support/weistack`; Windows: `%LocalAppData%\weistack` |
 | `-vault-key-file` | `WEISTACK_VAULT_KEY_FILE` | `vault-key.json` in `-data-dir` | With `-persist`, the key that seals stored secret keys and KMS key material, kept apart from the data. Move the existing file there; WeiStack refuses to start while a key is also left in the data directory |
-| `-max-data-bytes` | `WEISTACK_MAX_DATA_BYTES` | `21474836480` (20 GiB) | Most data WeiStack keeps: records and object data, on disk or in memory. Past it, new resources and uploads get 507 `WeiStack.0507`; changes and deletes still work. `0` is no limit. Reset backups are not counted |
+| `-max-data-bytes` | `WEISTACK_MAX_DATA_BYTES` | `21474836480` (20 GiB) | Most data WeiStack keeps: records, object data and the audit log, on disk or in memory. Past it, new resources and uploads get 507 `WeiStack.0507`; changes and deletes still work, and the audit log goes on recording. `0` is no limit. Reset backups are not counted |
+| `-audit-sync` | `WEISTACK_AUDIT_SYNC` | off | Write each [audit](audit.md) event to disk (fsync) before its request finishes, in place of batches every 200 ms |
+| `-audit-retention` | `WEISTACK_AUDIT_RETENTION` | `720h` (30 days) | How long the [audit log](audit.md) keeps events, as a Go duration such as `720h` (`30d` does not parse). At least `168h` |
 
 ### Proxy and TLS
 
@@ -86,6 +88,8 @@ WEISTACK_PERSIST=1 WEISTACK_IAM=enforce weistack   # the same, from the environm
 | `weistack admin METHOD PATH [BODY]` | Call the admin API, signed with the administrator's keys, for example `weistack admin GET services` |
 | `weistack backup [FILE]` | Archive the data directory, whether WeiStack is running on it or not; `-` writes to stdout |
 | `weistack restore FILE` | Unpack an archive into an empty data directory |
+| `weistack audit verify` | Check the [audit log](audit.md)'s every record, chain and checkpoint; exit `5` with the first bad sequence when it was tampered with |
+| `weistack audit tail [-n 50] [-follow]` | Print the newest audit events, and with `-follow` the ones after |
 
 Commands that talk to a running emulator or its data take the same flags
 it was started with, such as `-data-dir` or `-port`. The flags may come
@@ -96,14 +100,14 @@ everything is an argument.
 ## Output and exit codes
 
 Every one-shot command (`version`, `healthcheck`, `ca`, `credentials`,
-`admin`, `backup` and `restore`) accepts `-output text|json` (or
+`admin`, `backup`, `restore` and `audit`) accepts `-output text|json` (or
 `WEISTACK_OUTPUT`). `version` accepts only `-output` and `-h`. The
 server itself accepts `-output` and ignores it; its logs use
 `-log-format`.
 
 In `json` mode, stdout carries one JSON document followed by a newline:
 an object for each command except `admin`, which passes the response
-body through unchanged. The status notes that commands print to stderr
+body through unchanged, and `audit tail`, which prints one event per line. The status notes that commands print to stderr
 in `text` mode (such as where credentials came from or what `backup`
 wrote) are omitted, since their fields are in the JSON. Log lines may
 still go to stderr.
@@ -122,6 +126,7 @@ for a data directory problem, and `1` for anything else.
 | `3` | `unreachable` | No WeiStack answered: the HTTP request failed before any response, such as a refused connection, a timeout or a DNS failure |
 | `4` | `api` | WeiStack answered with a status outside 2xx (`admin`, `healthcheck`, and `backup` when it asks a running server) |
 | `5` | `data` | The data directory, the TLS directory, the credentials or a backup archive is the problem: missing, not WeiStack's, in use, not empty (`restore`), written by a newer release, unsafe permissions, or a damaged archive |
+| `5` | `tampered` | `audit verify` found a record, link or checkpoint that does not verify; the JSON error adds `"seq"`, the first event that does not |
 
 ### JSON stdout
 
@@ -133,7 +138,9 @@ for a data directory problem, and `1` for anything else.
 | `credentials` | `{"source": "<from>", "created": false, "access_key": "...", "secret_key": "...", "env": {"HUAWEICLOUD_SDK_AK": "...", "HUAWEICLOUD_SDK_SK": "...", "HW_ACCESS_KEY": "...", "HW_SECRET_KEY": "..."}}` (`env` has those four keys) |
 | `admin` | The response body, unchanged, on 2xx. Every admin endpoint answers JSON except `metrics`, `ca` and `backup`, whose bytes pass through unchanged in both modes |
 | `backup` | `{"file": "<path>", "data_dir": "<dir>", "from": "server"}` when a running WeiStack made it, or `"from": "directory"` when read from the directory |
-| `restore` | `{"data_dir": "<dir>", "made_by": "<version>", "made_at": "<RFC 3339 UTC>", "vault_key": true}` (`vault_key` is `false` when the archive holds no vault key) |
+| `restore` | `{"data_dir": "<dir>", "made_by": "<version>", "made_at": "<RFC 3339 UTC>", "vault_key": true, "audit_last_seq": 42}` (`vault_key` is `false` when the archive holds no vault key; `audit_last_seq` is the newest audit event the archive holds, `0` for archives made before v0.5) |
+| `audit verify` | `{"intact": true, "dir": "<dir>/audit", "events": 42, "first_seq": 1, "last_seq": 42, "segments": 1, "checkpoints": 2, "truncated": false}` |
+| `audit tail` | One audit event per line, oldest first (see [Audit log](audit.md)) |
 
 ### Errors
 
@@ -146,6 +153,7 @@ mode, stderr receives one JSON document:
 
 - `kind`, `exit_code` and `message` are always present. `message` has no
   `weistack: ` prefix.
+- `seq` appears only for `tampered` errors.
 - `status` and `response` appear only for `api` errors. `response` is
   the body as JSON when it is valid JSON, and a JSON string otherwise.
 - When the response carried an `X-WeiStack-Hint` header,
@@ -209,6 +217,7 @@ Every header can be read by pages in a browser (CORS).
 | `GET /_weistack/ca` | The proxy's CA certificate, as PEM |
 | `GET /_weistack/accounts` | Every account: the primary one and those added |
 | `POST /_weistack/accounts` | Add an account, `{"name": "partner"}`; returns its root user's keys |
+| `GET /_weistack/audit` | The [audit log](audit.md)'s events, newest first, filtered by `since`, `until`, `request_id`, `trace_id`, `principal`, `resource_id`, `operation`, `outcome` and `kind`, paged with `limit` and `marker` |
 | `GET /_weistack/metrics` | Prometheus metrics (only with `-metrics`) |
 | `GET`, `POST`, `DELETE /_weistack/faults` | List, add and clear injected faults; `DELETE /_weistack/faults/{id}` removes one (see [Injecting faults](faults.md)) |
 

@@ -102,6 +102,9 @@ signs.
 - **Denial of service on the machine itself.** Request rates are not
   limited, and the data limit is checked per write, not under one lock,
   so it can be exceeded by about one write per concurrent client.
+- **Whoever controls the data directory and the vault key** can rewrite
+  the [audit log](audit.md) so that it still verifies; see its threat
+  model for what the hash chain does and does not show.
 - **The real cloud.** WeiStack never contacts Huawei Cloud. Treat any
   real credentials you use with it as exposed.
 

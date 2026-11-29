@@ -1,0 +1,196 @@
+# Audit log
+
+WeiStack keeps one audit log: a record of every request it answers and
+every change it makes on its own, in order, hash-chained so that edits
+show. `weistack audit` and `GET /_weistack/audit` read it.
+
+## What is recorded
+
+One event per request, whatever its outcome: allowed, denied by IAM,
+refused (a quota, the data limit, an injected fault, the host guard), or
+failed. Requests to the admin API (`/_weistack/...`) are recorded too,
+reading the audit log included. WeiStack records events of its own as
+well, of kind `system`:
+
+| Operation | When |
+| --- | --- |
+| `audit.started` | A new log starts: the first start of a data directory, or the first start after upgrading from a release without a log (v0.4 and before) |
+| `audit.recovered` | A start found the last record cut short by a crash, and cut it off; the detail says how many bytes |
+| `audit.pruned` | Retention deleted old segments; the detail names the first event kept and the hash it chains to |
+| `audit.restored` | The first start after `weistack restore`; the detail names the archive and its `audit_last_seq` |
+| `admin.reset` | `POST /_weistack/reset`; the detail names the reset's backup and the transitions it cancelled |
+
+An event holds:
+
+- `seq`, its place in the log (1, 2, 3 ... never reused), `time` (when the
+  request arrived) and `recorded` (when it was written);
+- `kind`: `api`, `admin` or `system`;
+- `region`, `project_id`, `account_id`;
+- `actor`: who, as WeiStack knows them: the user, agency session or
+  administrator, the principal URN, the access key ID, the source address
+  and user agent. `verified` is `true` only when WeiStack checked the
+  signature or token: under `-iam=accept` (the default) the identity is
+  only what the client claimed;
+- `op`: the service, the operation (`CreateVpc`), the IAM actions
+  checked, the resource, the method and path (never the query string);
+- `result`: the status, the error code, the bytes sent and the latency;
+- `decision`: `allowed`, `denied`, `refused` or `not_checked`, what
+  decided (a policy, the administrator, a quota ...) and why;
+- `links`: the request ID (`X-Request-Id`) and the W3C trace and span
+  IDs, which tie the event to WeiStack's own log and to your traces;
+- `request` and `response`: the JSON bodies with every secret field
+  replaced by `HIDDEN_DUE_TO_SECURITY_REASONS`, when they are kept;
+- `prev_hash` and `hash`: the chain.
+
+**Secrets are never recorded.** No raw body, query string or header is
+stored: not passwords, secret keys, tokens, security tokens, private
+keys, secret values or object data.
+
+## Where it is kept
+
+With `-persist`, in `audit/` in the data directory, as segment files
+`<first seq>.seg` of JSON lines. A segment ends at 64 MiB or at midnight
+UTC. Without `-persist`, the log is in a temporary directory that is
+removed when WeiStack stops, like the rest of its state.
+
+Events are written in batches, fsynced every 200 ms or every 256 events,
+so a crash can lose the events of its last moments: the batch not yet
+fsynced, and events still queued. `-audit-sync` writes each event to disk
+before the request finishes, at the cost of an fsync per request. A
+request waits while the writer catches up: no event is ever dropped.
+
+| Flag | Environment variable | Default | Meaning |
+| --- | --- | --- | --- |
+| `-audit-sync` | `WEISTACK_AUDIT_SYNC` | off | fsync each event before its request finishes |
+| `-audit-retention` | `WEISTACK_AUDIT_RETENTION` | `720h` (30 days) | How long whole segments are kept, as a Go duration: `720h`, not `30d`. At least `168h` (7 days) |
+
+Segments whose newest event is older than the retention are deleted at
+start and every hour, oldest first, never the one being written.
+
+The log counts toward `-max-data-bytes`, but its writes are never
+refused: once the limit is reached, services refuse new resources and
+uploads (507 `WeiStack.0507`) while the log goes on recording, refusals
+included. A data directory close to its limit reaches it sooner than
+before v0.5.
+
+## The hash chain and checkpoints
+
+Each event's `hash` is the SHA-256 of the previous event's hash followed
+by the event itself (its JSON with `hash` empty); the first event chains
+to 64 zeros. Every 1,000 events, at the end of each segment and when
+WeiStack stops, a checkpoint records the newest sequence and hash with an
+HMAC-SHA-256, keyed by a key derived from the vault key (the same key
+that seals stored secrets: `vault-key.json` in the data directory, or
+`-vault-key-file`).
+
+Starting WeiStack never checks the whole chain, which would slow every
+start; `weistack audit verify` does.
+
+## Commands
+
+```bash
+weistack audit verify -data-dir ~/.local/share/weistack
+weistack audit tail -n 20
+weistack audit tail -follow -output json
+```
+
+**`weistack audit verify [-data-dir DIR] [-output json]`** checks every
+record, the chain between them and between segments, and each
+checkpoint's MAC. It reads the files without taking the log's lock, so it
+works whether WeiStack is running on the directory or not; a running
+WeiStack's newest record may be half-written, which verify accepts, as it
+accepts a record cut short by a crash. It needs the vault key: give it
+`-vault-key-file` when WeiStack is started with one. A WeiStack without
+`-persist` has no log to verify once it stops.
+
+| Exit code | `kind` | When |
+| --- | --- | --- |
+| `0` | | Every record, link and checkpoint verifies. Prints the events, sequences, segments and checkpoints checked |
+| `5` | `tampered` | A record was edited, removed or reordered, a segment is missing, or a checkpoint's MAC is wrong (or the vault key is not the one the log was written with). The message and `seq` name the first event that does not verify |
+| `5` | `data` | No log in the data directory, or no vault key |
+
+```json
+{"error": {"kind": "tampered", "exit_code": 5, "message": "audit verify: ...: event 42 does not verify: the record was edited: it is not as WeiStack writes it", "hint": "...", "seq": 42}}
+```
+
+**`weistack audit tail [-n 50] [-follow] [-output json]`** prints the
+newest events, oldest first: one line each (time, outcome, status, actor,
+service, operation, request ID), or one JSON event per line. `-follow`
+then prints new events as they are recorded, until interrupted. It reads
+`audit/` in the data directory when there is a log there, running or not;
+otherwise it asks the WeiStack on `-port` through the admin API, signed
+with the administrator's keys, which is how to read a WeiStack without
+`-persist`. Its own reads of the API are recorded like any other request,
+but `-follow` does not print them.
+
+## The admin API
+
+`GET /_weistack/audit` returns events newest first:
+
+```json
+{"events": [{"seq": 42, "time": "2026-11-29T10:00:00Z", "kind": "api", "...": "..."}], "next_marker": "41"}
+```
+
+| Parameter | Meaning |
+| --- | --- |
+| `since`, `until` | RFC 3339 times, on when the request arrived; `until` is exclusive |
+| `request_id`, `trace_id` | One request, or one trace |
+| `principal` | A principal URN, such as `iam::<account>:user:alice` |
+| `resource_id`, `operation` | A resource, or an operation such as `CreateVpc` |
+| `outcome` | `allowed`, `denied`, `refused` or `not_checked` |
+| `kind` | `api`, `admin` or `system` |
+| `limit` | Events per page, 1 to 1000; default 100 |
+| `marker` | The previous page's `next_marker`. The last page has none |
+
+Filters match exactly. A bad parameter is `400 WeiStack.0400` with a hint.
+Like every admin endpoint, it needs the administrator's credentials under
+`-iam=enforce` and over `-lan`; `weistack admin GET audit` signs the call.
+Reading the log is itself recorded.
+
+## Backups, restores and resets
+
+`audit/` is in every backup. A backup made while WeiStack runs flushes the
+log first; its manifest records `audit_last_seq`, the newest event already
+on disk, and every event up to it is in the archive (events recorded while
+the archive was written may follow, and the last of them may be cut short,
+which the next start repairs and records as `audit.recovered`).
+`weistack restore` prints it (`audit_last_seq` in JSON).
+
+After a restore, the log is the archive's, and the first start records
+`audit.restored` as the next event. A reset (`POST /_weistack/reset`)
+keeps the log and records `admin.reset`.
+
+## Threat model
+
+The log is evidence for the people who run WeiStack and the agents they
+let use it. What it can show:
+
+- **Edits.** Changing any byte of a record, even whitespace, makes
+  `verify` fail at that event, unless every hash after it is recomputed
+  too and no checkpoint follows (see below).
+- **Removals and reordering in the middle.** A missing or moved event
+  breaks the chain at the first one out of place, and a missing segment
+  breaks it between the segments around it.
+- **Forged checkpoints.** A checkpoint's MAC needs the vault key, so a
+  rewritten chain before the last checkpoint fails at that checkpoint.
+
+What it cannot show:
+
+- **Someone who has the data directory and the vault key** can rewrite
+  the whole chain, checkpoints included, and `verify` will pass. That is
+  the machine's owner, and anyone who can act as them. Keeping the vault
+  key apart from the data (`-vault-key-file`) raises the bar to having
+  both.
+- **Changes after the last checkpoint.** The hashes need no key, so
+  whoever can write the data directory can delete the newest events, or
+  append events of their own, after the last checkpoint, and the chain
+  still verifies (the next start then signs it). Compare `verify`'s last
+  sequence with an earlier backup's `audit_last_seq`, or with a copy kept
+  elsewhere, to notice a deletion.
+- **Deleting the oldest segments**, which looks like retention, except
+  that no `audit.pruned` event says so. Deleting the whole log looks
+  like a log that was never started, except to the same comparison.
+- **What the client claimed.** Under `-iam=accept`, the actor is only
+  what the request said; `verified: false` marks it.
+- **Events lost to a crash** in its last moments, unless `-audit-sync`
+  is on.
