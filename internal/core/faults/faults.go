@@ -212,7 +212,29 @@ func (g *Registry) take(match func(Rule) bool) (Rule, bool) {
 	return Rule{}, false
 }
 
-// Fault implements lifecycle.FaultInjector.
+// Injected is the error a lifecycle fault gives the task it fails. Find
+// it with errors.As to learn which rule fired.
+type Injected struct {
+	// RuleID is the ID of the rule that fired.
+	RuleID string
+	// Kind is the transition it failed, such as "ecs.server.build".
+	Kind string
+}
+
+func (e *Injected) Error() string { return "injected fault " + e.RuleID + " on " + e.Kind }
+
+// RuleOf returns the ID of the rule that injected err, or "" when err is
+// not (and does not wrap) an *Injected.
+func RuleOf(err error) string {
+	var in *Injected
+	if errors.As(err, &in) {
+		return in.RuleID
+	}
+	return ""
+}
+
+// Fault implements lifecycle.FaultInjector. The error it returns is an
+// *Injected.
 func (g *Registry) Fault(kind, key string) error {
 	r, ok := g.take(func(r Rule) bool {
 		if r.Type != TypeLifecycle || r.Resource != "" && r.Resource != key {
@@ -224,7 +246,7 @@ func (g *Registry) Fault(kind, key string) error {
 	if !ok {
 		return nil
 	}
-	return fmt.Errorf("injected fault %s on %s", r.ID, kind)
+	return &Injected{RuleID: r.ID, Kind: kind}
 }
 
 // Request returns the request fault to apply to a request of service,

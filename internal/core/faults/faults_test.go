@@ -2,8 +2,30 @@ package faults
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 )
+
+func TestLifecycleFaultCarriesRuleID(t *testing.T) {
+	t.Parallel()
+	g := New(nil)
+	r, err := g.Add(Rule{Type: TypeLifecycle, Transition: "vpc.vpc.create", Times: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fault := g.Fault("vpc.vpc.create", "vpc-1")
+	var in *Injected
+	if !errors.As(fmt.Errorf("wrapped: %w", fault), &in) || in.RuleID != r.ID || in.Kind != "vpc.vpc.create" {
+		t.Fatalf("fault = %#v, want an *Injected for rule %s", fault, r.ID)
+	}
+	// The text services and tests already see is unchanged.
+	if want := "injected fault " + r.ID + " on vpc.vpc.create"; fault.Error() != want {
+		t.Errorf("text = %q, want %q", fault.Error(), want)
+	}
+	if RuleOf(fault) != r.ID || RuleOf(errors.New("other")) != "" || RuleOf(nil) != "" {
+		t.Error("RuleOf")
+	}
+}
 
 func TestCheck(t *testing.T) {
 	t.Parallel()
