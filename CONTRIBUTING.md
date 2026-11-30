@@ -109,6 +109,38 @@ fixed:
 | `priority/medium` | Wrong behaviour with a workaround, or a fidelity gap a client notices | When planned |
 | `priority/low` | Cosmetic, or a rare edge case | When convenient |
 
+## Proposing and adding a service
+
+A new service follows the same issue-first path as a fix, with a design
+step before any code, because a service is many pull requests and its
+choices are hard to undo once data is stored.
+
+1. **Propose.** Open an issue with the **New service** form: the
+   service, what it's for, the operations proposed, and what is left
+   out. It is labelled `new-service` and `needs-triage`.
+2. **Design.** A maintainer researches the service and writes the
+   design as a comment on the issue, from Huawei's documentation, never
+   from memory:
+   - the operations, request and response shapes, and every documented
+     error code;
+   - the IAM actions each operation checks, its dependencies on other
+     services, and the system policies and roles;
+   - the quotas and their real defaults;
+   - the CTS trace name of each operation, and any secret fields beyond
+     the global list;
+   - the asynchronous states and their lifecycle tasks;
+   - what is stored, since stored data must open in every later release;
+   - the SDK and Terraform tests that will prove it;
+   - the pull requests it will be built in, as a task list.
+3. **Approve.** Once the design is agreed, the issue is labelled
+   `design-approved` and assigned. Nothing is built before then.
+4. **Build.** Each pull request covers one part of the plan, says
+   `Part of #N`, and ticks its task off the list. The last one says
+   `Closes #N`. Every operation meets the definition of done in
+   [Adding a service](docs/adding-a-service.md).
+5. **Close.** The issue closes with the last pull request, and the
+   release notes name the new service.
+
 ## Fidelity
 
 WeiStack's job is to behave like Huawei Cloud. Any place where we knowingly

@@ -1,0 +1,61 @@
+name: New service
+description: Propose emulating another Huawei Cloud service, or a large part of one.
+title: "service(<service>): "
+labels: ["new-service", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A new service is designed before it is built: this issue holds the scope everyone agrees on, and every pull request that builds it links back here.
+        For a single missing operation on a service WeiStack already has, use **Feature request** instead.
+
+  - type: input
+    id: service
+    attributes:
+      label: Service
+      description: Huawei's name and abbreviation, with a link to its API reference.
+      placeholder: "Cloud Container Engine (CCE): https://support.huaweicloud.com/intl/en-us/api-cce/"
+    validations:
+      required: true
+
+  - type: textarea
+    id: why
+    attributes:
+      label: What it's for
+      description: The workflows it unlocks (a Terraform stack, an SDK app, a CI job) and who needs it.
+    validations:
+      required: true
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: Proposed scope
+      description: |
+        The operations to emulate first (SDK operation names), and what is left out. Aim for what real clients use:
+        the Terraform resources and data sources, and the SDK calls a typical app makes.
+      placeholder: |
+        In: CreateCluster, ShowCluster, ListClusters, DeleteCluster, ...
+        Terraform: huaweicloud_cce_cluster, huaweicloud_cce_node_pool
+        Out (for now): add-ons, cluster upgrades
+    validations:
+      required: true
+
+  - type: textarea
+    id: depends
+    attributes:
+      label: Other services it depends on
+      description: Optional. For example, it needs VPC subnets, EVS disks or KMS keys.
+
+  - type: textarea
+    id: clients
+    attributes:
+      label: Clients to test with
+      description: Optional. SDK languages and versions, Terraform provider version, CLI.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched the open issues and docs/coverage.md for this service.
+          required: true
