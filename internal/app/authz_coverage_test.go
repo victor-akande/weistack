@@ -264,7 +264,7 @@ func TestEveryRouteNamesItsOperation(t *testing.T) {
 // service that is fully traced, so the list only shrinks: remove a
 // service once its traces_<service>.go covers every operation.
 var untracedServices = map[string]bool{
-	"csms": true, "ecs": true, "elb": true, "eps": true, "evs": true, "iam": true, "ims": true,
+	"csms": true, "ecs": true, "eps": true, "evs": true, "iam": true, "ims": true,
 	"kms": true, "kps": true, "nat": true, "rds": true, "sts": true, "vpc": true,
 }
 
