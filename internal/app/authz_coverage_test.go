@@ -195,6 +195,7 @@ var bodyOperations = map[string]string{
 	"evs POST /v2/{project_id}/cloudvolumes/{volume_id}/tags/action":  "create or delete, by the body",
 	"vpc POST /v2.0/{project_id}/publicips/{publicip_id}/tags/action": "create or delete, by the body (EIP)",
 	"rds POST /v3/{project_id}/instances/{instance_id}/action":        "restart, resize or enlarge, by the body",
+	"vpc PUT /v1/{project_id}/publicips/{publicip_id}":                "bind, unbind or update, by the body (EIP)",
 }
 
 // opAtAuthz holds every permission, and notes the operation each request
@@ -265,7 +266,7 @@ func TestEveryRouteNamesItsOperation(t *testing.T) {
 // service once its traces_<service>.go covers every operation.
 var untracedServices = map[string]bool{
 	"csms": true, "ecs": true, "eps": true, "evs": true, "iam": true, "ims": true,
-	"kms": true, "kps": true, "nat": true, "rds": true, "sts": true, "vpc": true,
+	"kms": true, "kps": true, "rds": true, "sts": true,
 }
 
 // routeOperations are the operations a route serves beyond the one the
@@ -279,6 +280,7 @@ var routeOperations = map[string][]string{
 	"evs POST /v2/{project_id}/cloudvolumes/{volume_id}/tags/action":  {"BatchCreateVolumeTags", "BatchDeleteVolumeTags"},
 	"vpc POST /v2.0/{project_id}/publicips/{publicip_id}/tags/action": {"BatchCreatePublicipTags", "BatchDeletePublicipTags"},
 	"rds POST /v3/{project_id}/instances/{instance_id}/action":        {"StartInstanceRestartAction", "StartResizeFlavorAction", "StartInstanceEnlargeVolumeAction"},
+	"vpc PUT /v1/{project_id}/publicips/{publicip_id}":                {"UpdatePublicip", "BindPublicip", "UnbindPublicip"},
 	// The operations OBS serves (obs/api.go, route), with the bucket
 	// configuration reads it answers, named by their query
 	// ("GetBucket?acl"), and the two operations Huawei names but WeiStack
