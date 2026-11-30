@@ -11,6 +11,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/identity"
 	"github.com/victor-akande/weistack/internal/core/policy"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 )
 
 // Assuming an agency: POST /v5/agencies/assume (api-iam5 AssumeAgency).
@@ -113,6 +114,10 @@ func (s *Service) assumeAgency(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	accountID, pathName := m[1], m[2]
+	// The trace names the agency and session: by the URN the body gives
+	// until the session exists, then by its ID.
+	info := reqctx.From(ctx)
+	info.SetResource(b.AgencyURN, b.SessionName)
 
 	res := authz.Resource{URN: b.AgencyURN}
 	if err := authz.Check(r, "sts:agencies:assume", res); err != nil {
@@ -179,6 +184,7 @@ func (s *Service) assumeAgency(w http.ResponseWriter, r *http.Request) error {
 	var out assumeResponse
 	out.SourceIdentity = b.SourceIdentity
 	out.AssumedAgency.URN, out.AssumedAgency.ID = p.URN(acct), agencyID+":"+b.SessionName
+	info.SetResource(out.AssumedAgency.ID, "")
 	out.Credentials.AccessKeyID, out.Credentials.SecretAccessKey = creds.AccessKey, creds.SecretKey
 	out.Credentials.SecurityToken, out.Credentials.Expiration = creds.SecurityToken, creds.ExpiresAt.UTC().Format(v5Time)
 	return httpx.WriteJSON(w, http.StatusOK, out)

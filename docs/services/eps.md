@@ -21,3 +21,10 @@ created when the emulator started.
 
 EPS's error codes are not emulated, so the list refuses nothing: a `limit`
 or `offset` that is not a valid number counts as not given.
+
+## Audit
+
+Listing enterprise projects is recorded in the [audit log](../audit.md) as
+`listEnterpriseProject` (resource type `enterpriseProject`), a read. Huawei's
+EPS trace table lists only writes, so the name is WeiStack's, and the event
+is marked derived. No field of the list is hidden.
