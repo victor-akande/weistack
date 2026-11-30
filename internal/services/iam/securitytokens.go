@@ -14,6 +14,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/identity"
 	policydoc "github.com/victor-akande/weistack/internal/core/policy"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 )
 
 // Classic temporary credentials: POST /v3.0/OS-CREDENTIAL/securitytokens
@@ -97,6 +98,7 @@ func (s *Service) handleCreateSecurityToken(w http.ResponseWriter, r *http.Reque
 		}
 		p, err = s.tokenCaller(r, tokenID)
 	case slices.Equal(id.Methods, []string{"assume_role"}):
+		reqctx.From(r.Context()).SetOperation("CreateTemporaryAccessKeyByAgency")
 		if id.AssumeRole == nil {
 			return errRequired("assume_role")
 		}
@@ -126,6 +128,12 @@ func (s *Service) handleCreateSecurityToken(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		return err
 	}
+	// The trace names the access key, and whom it acts as.
+	actsAs := p.UserName
+	if p.Agency() {
+		actsAs = p.AgencyName
+	}
+	reqctx.From(r.Context()).SetResource(creds.AccessKey, actsAs)
 	s.log.InfoContext(r.Context(), "temporary credentials issued", "access_key", creds.AccessKey,
 		"user", p.UserName, "agency", p.AgencyName, "expires_at", creds.ExpiresAt)
 	return httpx.WriteJSON(w, http.StatusCreated, struct {

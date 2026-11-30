@@ -20,6 +20,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	policydoc "github.com/victor-akande/weistack/internal/core/policy"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
@@ -273,6 +274,7 @@ func (s *Service) handleCreatePolicyV5(w http.ResponseWriter, r *http.Request) e
 	if err := s.policies(ctx).Create(ctx, p.ID, p); err != nil {
 		return err
 	}
+	reqctx.From(ctx).SetResource(p.ID, p.Name)
 	v, err := s.v5Policy(ctx, p)
 	if err != nil {
 		return err
@@ -552,6 +554,8 @@ func (s *Service) attach(sub policySubject, on bool) handler {
 		if id == nil || *id == "" {
 			return errV5Input
 		}
+		// The trace names the user, group or agency the body names.
+		reqctx.From(r.Context()).SetResource(*id, "")
 		ctx := r.Context()
 		s.mu.Lock()
 		defer s.mu.Unlock()
