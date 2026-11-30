@@ -1,0 +1,30 @@
+{
+  "source": "docs",
+  "status": 200,
+  "body": {
+    "tags": [
+      {
+        "key": "env",
+        "values": [
+          "prod",
+          "test"
+        ]
+      },
+      {
+        "key": "owner",
+        "values": [
+          "alice"
+        ]
+      },
+      {
+        "key": "team",
+        "values": [
+          "ops"
+        ]
+      }
+    ],
+    "page_info": {
+      "current_count": 3
+    }
+  }
+}

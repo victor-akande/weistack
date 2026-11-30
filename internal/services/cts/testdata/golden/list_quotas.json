@@ -1,0 +1,18 @@
+{
+  "source": "docs",
+  "status": 200,
+  "body": {
+    "resources": [
+      {
+        "type": "data_tracker",
+        "used": 0,
+        "quota": 100
+      },
+      {
+        "type": "system_tracker",
+        "used": 1,
+        "quota": 1
+      }
+    ]
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "source": "sdk-model",
+  "status": 400,
+  "body": {
+    "error_code": "CTS.0202",
+    "error_msg": "The value of the tracker_type parameter is incorrect."
+  }
+}

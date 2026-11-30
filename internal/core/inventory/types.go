@@ -129,6 +129,10 @@ var (
 	// KPS.
 	KPSKeypairs = Type{"kps", "keypairs"}
 
+	// CTS.
+	CTSTrackers      = Type{"cts", "trackers"}
+	CTSNotifications = Type{"cts", "notifications"}
+
 	// OBS: obs.buckets is documented.
 	OBSBuckets = Type{"obs", "buckets"}
 
@@ -159,7 +163,7 @@ var catalogue = func() map[Type]TypeInfo {
 		NATTransitSubnets, NATTransitIPs,
 		ELBPools, ELBHealthMonitors, ELBL7Policies, ELBCertificates,
 		ELBIPGroups, ELBSecurityPolicies,
-		KPSKeypairs, RDSBackups)
+		KPSKeypairs, RDSBackups, CTSTrackers, CTSNotifications)
 	add(InRegion, true, OBSBuckets)
 	add(Global, true, IAMUsers, IAMGroups, IAMRoles, IAMPolicies, IAMAgencies)
 	return m

@@ -34,10 +34,20 @@ the real cloud.
    denied with `Policy doesn't allow <action> to be performed.`
 4. A second `terraform plan` must find no changes. This catches every read
    that disagrees with what was written.
-5. `terraform destroy` deletes everything, and the emulator must hold
-   nothing but what outlives a project's resources in the cloud: job
-   history, public images, the default security group, and the accounts'
-   projects and root users.
+5. `terraform destroy` deletes everything.
+6. CTS (`cts/main.tf`) runs in two passes over the project's one system
+   tracker, with a data tracker on an OBS bucket, a key event notification
+   with no SMN topic, the configuration, and the `cts_traces` data source
+   finding the data tracker's `createTracker` trace. The first pass
+   applies, plans again with no changes, removes the trackers and the
+   notification from the state and imports them back, plans again, and
+   destroys: the system tracker is reset and disabled, and must still be
+   there. The second, with `delete_tracker` and tags, finds it disabled,
+   enables it, plans with no changes, and destroys, which deletes it.
+7. The emulator must then hold nothing but what outlives a project's
+   resources in the cloud: job history, public images, the default
+   security group, the accounts' projects and root users, and CTS's
+   configuration.
 
 ```bash
 make test-terraform

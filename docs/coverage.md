@@ -10,7 +10,7 @@ A request for anything else answers `501 WeiStack.0501`. The pages under
 
 | Service | API versions | Operations |
 | --- | --- | --- |
-| [CTS](#cts) | v3 (traces, configuration) | 6 |
+| [CTS](#cts) | v3 (traces, trackers, notifications, tags) | 24 |
 | [ECS](#ecs) | v1, v2.1 | 24 |
 | [ELB](#elb) | v3 (dedicated) | 82 |
 | [EPS](#eps) | v1.0 (the default enterprise project) | 1 |
@@ -30,11 +30,29 @@ Endpoint: `cts.{region}.myhuaweicloud.com`. Details: [CTS](services/cts.md).
 
 | Method | Path | IAM action |
 | --- | --- | --- |
+| `POST` | `/v3/{domain_id}/checkbucket` | `cts:tracker:list` |
 | `GET` | `/v3/{domain_id}/resources` | `cts:trace:listResource` |
 | `GET` | `/v3/{project_id}/configuration` | None needed |
 | `PUT` | `/v3/{project_id}/configuration` | None needed |
+| `POST` | `/v3/{project_id}/cts-tracker/resource-instances/count` | `cts:resource:count` |
+| `POST` | `/v3/{project_id}/cts-tracker/resource-instances/filter` | `cts:resource:filter` |
+| `GET` | `/v3/{project_id}/cts-tracker/tags` | `cts:tag:listForProject` |
+| `POST` | `/v3/{project_id}/cts-tracker/{resource_id}/tags/create` | `cts:tag:create` |
+| `DELETE` | `/v3/{project_id}/cts-tracker/{resource_id}/tags/delete` | `cts:tag:delete` |
+| `DELETE` | `/v3/{project_id}/cts-tracker/{resource_id}/tags/{key}` | `cts:resourceTag:delete` |
+| `GET` | `/v3/{project_id}/cts-tracker/{resource_id}/tags` | `cts:tag:listForResource` |
+| `POST` | `/v3/{project_id}/cts-tracker/{resource_id}/tags` | `cts:resourceTag:create` |
+| `GET` | `/v3/{project_id}/notifications/{notification_type}` | `cts:notification:list` |
+| `DELETE` | `/v3/{project_id}/notifications` | `cts:notification:delete` |
+| `POST` | `/v3/{project_id}/notifications` | `cts:notification:create` |
+| `PUT` | `/v3/{project_id}/notifications` | `cts:notification:update` |
 | `GET` | `/v3/{project_id}/operations` | `cts:notification:listOperation` |
+| `GET` | `/v3/{project_id}/quotas` | `cts:quota:get` |
 | `GET` | `/v3/{project_id}/traces` | `cts:trace:list` |
+| `POST` | `/v3/{project_id}/tracker` | `cts:tracker:create` |
+| `PUT` | `/v3/{project_id}/tracker` | `cts:tracker:update` |
+| `DELETE` | `/v3/{project_id}/trackers` | `cts:tracker:delete` |
+| `GET` | `/v3/{project_id}/trackers` | `cts:tracker:list` |
 | `GET` | `/v3/{project_id}/user-resources` | `cts:trace:listTraceUser` |
 
 ## ECS

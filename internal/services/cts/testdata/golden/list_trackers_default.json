@@ -1,0 +1,34 @@
+{
+  "source": "docs",
+  "status": 200,
+  "body": {
+    "trackers": [
+      {
+        "id": "<uuid>",
+        "create_time": 1796032800000,
+        "is_support_validate": false,
+        "is_organization_tracker": false,
+        "agency_name": "cts_admin_trust",
+        "lts": {
+          "is_lts_enabled": false,
+          "log_group_name": "CTS",
+          "log_topic_name": "system-trace"
+        },
+        "tracker_type": "system",
+        "domain_id": "<hex32>",
+        "project_id": "0123456789abcdef0123456789abcdef",
+        "tracker_name": "system",
+        "status": "enabled",
+        "is_support_trace_files_encryption": false,
+        "obs_info": {
+          "bucket_name": "",
+          "file_prefix_name": "",
+          "is_obs_created": false,
+          "is_authorized_bucket": false,
+          "bucket_lifecycle": 0,
+          "is_sort_by_service": true
+        }
+      }
+    ]
+  }
+}

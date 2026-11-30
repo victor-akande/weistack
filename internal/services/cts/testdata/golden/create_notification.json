@@ -1,0 +1,42 @@
+{
+  "source": "docs",
+  "status": 201,
+  "body": {
+    "notification_id": "<uuid>",
+    "notification_name": "key_events",
+    "operation_type": "customized",
+    "operations": [
+      {
+        "service_type": "CTS",
+        "resource_type": "tracker",
+        "trace_names": [
+          "createTracker",
+          "deleteTracker"
+        ]
+      }
+    ],
+    "notify_user_list": [
+      {
+        "user_group": "admin",
+        "user_list": [
+          "alice",
+          "bob"
+        ]
+      }
+    ],
+    "status": "enabled",
+    "topic_id": "urn:smn:ap-southeast-1:0123456789abcdef0123456789abcdef:alerts",
+    "notification_type": "smn",
+    "project_id": "0123456789abcdef0123456789abcdef",
+    "create_time": 1796032800000,
+    "filter": {
+      "condition": "OR",
+      "is_support_filter": true,
+      "rule": [
+        "code != 200",
+        "trace_rating = normal"
+      ]
+    },
+    "agency_name": "cts_admin_trust"
+  }
+}

@@ -19,7 +19,24 @@ Legend: **Yes** implemented, **No** returns `501 WeiStack.0501`.
 | ListOperations | `GET /v3/{project_id}/operations` | Yes | The trace names WeiStack records, by service and resource type |
 | ListUserResources | `GET /v3/{project_id}/user-resources` | Yes | The users whose traces the list shows, over the last 30 days |
 | ListTraceResources | `GET /v3/{domain_id}/resources` | Yes | CTS's own resource types: `trace`, `notification`, `tracker` |
-| Trackers, key event notifications, quotas, tags, CheckObsBuckets | `/v3/{project_id}/tracker`, `/trackers`, `/notifications`, `/quotas`, ... | No | |
+| CreateTracker | `POST /v3/{project_id}/tracker` | Yes | Answers 201 with the tracker |
+| UpdateTracker | `PUT /v3/{project_id}/tracker` | Yes | Changes only the fields sent; answers 200 with no body |
+| ListTrackers | `GET /v3/{project_id}/trackers` | Yes | `tracker_name` and `tracker_type` are exact filters |
+| DeleteTracker | `DELETE /v3/{project_id}/trackers` | Yes | `tracker_type` defaults to `data`; with no name, every data tracker |
+| ListQuotas | `GET /v3/{project_id}/quotas` | Yes | `data_tracker` (`cts.data_tracker`) and `system_tracker` (1) |
+| CheckObsBuckets | `POST /v3/{domain_id}/checkbucket` | Yes | Answers for each bucket from WeiStack's OBS |
+| CreateNotification | `POST /v3/{project_id}/notifications` | Yes | Stored, enabled; nothing is sent (no SMN yet) |
+| UpdateNotification | `PUT /v3/{project_id}/notifications` | Yes | Replaces the notification |
+| DeleteNotification | `DELETE /v3/{project_id}/notifications` | Yes | `notification_id` is a comma list; unknown IDs are skipped |
+| ListNotifications | `GET /v3/{project_id}/notifications/{notification_type}` | Yes | `smn` or `fun`; a notification with no topic is under `smn` |
+| BatchCreateResourceTags | `POST /v3/{project_id}/cts-tracker/{resource_id}/tags/create` | Yes | Answers 200 with no body |
+| BatchDeleteResourceTags | `DELETE /v3/{project_id}/cts-tracker/{resource_id}/tags/delete` | Yes | By key, or by key and value |
+| AddResourceTag | `POST /v3/{project_id}/cts-tracker/{resource_id}/tags` | Yes | |
+| DeleteResourceTag | `DELETE /v3/{project_id}/cts-tracker/{resource_id}/tags/{key}` | Yes | |
+| ListResourcesTag | `GET /v3/{project_id}/cts-tracker/{resource_id}/tags` | Yes | |
+| ListProjectsTag | `GET /v3/{project_id}/cts-tracker/tags` | Yes | By key; `marker` is the last key of the previous page |
+| ListFilterResources | `POST /v3/{project_id}/cts-tracker/resource-instances/filter` | Yes | `limit` and `offset` from the query or the body |
+| ListCountResources | `POST /v3/{project_id}/cts-tracker/resource-instances/count` | Yes | |
 
 ## The trace list
 
@@ -70,14 +87,13 @@ from, so a server's build leads back to who created it.
 - **Tenants.** A project sees its own region and project's traces, plus
   those of its account that name no project (OBS).
 - **Data traces.** OBS object reads and writes are never in the management
-  list. `trace_type=data` shows a data tracker's; data trackers are not
-  served yet, so it returns an empty list.
+  list. `trace_type=data` shows them for data trackers: see below.
 - **Not shown at all**: the admin API (`/_weistack/*`), WeiStack's own log
   events (start, pruning, restore), and requests with no trace name. `GET
   /_weistack/audit` and `weistack audit tail` show everything.
 
 The `system` tracker exists from the start, enabled: traces are shown with no
-setup.
+setup. While it is disabled or deleted, new traces are hidden (below).
 
 ## Configuration
 
@@ -86,3 +102,79 @@ setup.
 requires both flags (`400 CTS.0003` otherwise), keeps the service list
 whatever `is_support_read_only` is (Terraform reads it back), and answers
 `204`. Each region and project has its own.
+
+## Trackers
+
+A project has one management tracker, `system`, and up to
+`cts.data_tracker` data trackers (100 by default, as on Huawei; see
+[quotas](../quotas.md)).
+
+- **The system tracker exists from the start**, enabled, as if CTS had
+  been switched on. It is stored the first time the project's trackers
+  are used (listed, created, changed or tagged), with an ID and creation
+  time that then stay the same. Terraform's `huaweicloud_cts_tracker` finds
+  it and updates it. It can be disabled, and deleted
+  (`tracker_type=system`); creating it again gives a new one.
+- **What a tracker shows.** A trace is shown only if the system tracker
+  was enabled when its request arrived or when it was recorded: traces of
+  requests made while it was disabled or deleted are not shown, and the
+  tracker's own `updateTracker` and `deleteTracker` show either side of
+  the change. Traces recorded before a deletion stay visible. This hides
+  traces from CTS only: WeiStack's own log keeps every event, and `GET
+  /_weistack/audit` and `weistack audit tail` show them.
+- **Data trackers** follow one OBS bucket's object reads (`READ`), writes
+  (`WRITE`) or both. `trace_type=data` with `tracker_name` shows the
+  bucket's object events of the operations the tracker followed, recorded
+  while it was enabled; without `tracker_name`, those of every data
+  tracker of the project. A deleted data tracker shows nothing. The
+  management filters (`service_type`, `user`, ...) do not apply to data
+  traces; the time range and paging do. The bucket must exist in
+  WeiStack's OBS and be the account's (`400 CTS.0211`), cannot change
+  (`CTS.0212`), and one bucket's reads or writes can be followed by one
+  tracker only (`CTS.0209`).
+- **Updates** change only the fields sent, so a status-only `PUT` keeps
+  the rest; `obs_info`, `management_event_selector` and `data_bucket`, when
+  sent, replace the stored ones. Unknown fields are ignored (Terraform's
+  data tracker update sends `aegncy_name`).
+- **Transfer.** `obs_info`, `is_lts_enabled`, `kms_id`,
+  `is_support_trace_files_encryption` and `is_support_validate` are
+  checked and stored as documented, but **no trace file, digest file or
+  LTS stream is written** in this release. `bucket_name: ""` turns
+  transfer off. `is_obs_created` creates the bucket in WeiStack's OBS, as
+  the caller (`CTS.0215` if it exists). A transfer bucket that does not
+  exist is accepted, and the tracker then shows `status: error`, `detail:
+  noBucket`, as Huawei does when the bucket is deleted. `compress_type` is
+  echoed only when it was sent. With LTS on, `group_id` and `stream_id`
+  are stable IDs, `log_group_name` is `CTS` and `log_topic_name` is
+  `system-trace` or the data tracker's name. A `kms_id` is checked with
+  WeiStack's KMS (`CTS.0222`).
+- **Errors** are Huawei's documented `CTS.0200` to `CTS.0231`, and
+  `CTS.0003` for anything else malformed. Deleting or updating a missing
+  tracker is `404 CTS.0214`.
+
+## Key event notifications
+
+Notifications are stored, listed, updated and deleted as documented, but
+**nothing is sent**: delivery waits for SMN, which WeiStack does not
+emulate yet. `topic_id` may be empty (as Terraform sends without an SMN
+topic), an SMN topic URN (`urn:smn:...`, listed under `smn`) or a
+FunctionGraph URN (`urn:fss:...`, listed under `fun`). Names are 1 to 64
+letters, digits and underscores; a project holds at most 100. Huawei
+documents no error code for notifications, so a duplicate name, the limit,
+an unknown `notification_id` on update and any malformed field are all
+`400 CTS.0003`. Deleting IDs that do not exist succeeds (204). `filter` is
+returned only when one was set, so an update without one removes it.
+
+## Tags
+
+Trackers take up to 20 tags under the resource type `cts-tracker`, by
+Huawei's tag rules (keys up to 128 characters, values up to 255, letters,
+digits, spaces and `_.:=+-@`, values `/` too; keys starting `_sys_` are
+refused). A malformed tag is `400 CTS.0003` and an unknown tracker `404
+CTS.0214`. `ListFilterResources` matches tag keys (and values, when given)
+exactly and `resource_name` as a substring.
+
+## Inventory
+
+Trackers (`cts.trackers`) and notifications (`cts.notifications`) are in
+the inventory. The system tracker appears once it is stored.

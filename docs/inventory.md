@@ -98,6 +98,8 @@ policies, jobs, tasks and access keys are not.
 | Type | Service | Huawei name |
 | --- | --- | --- |
 | `csms.secrets` | CSMS | Documented |
+| `cts.notifications` | CTS (key event notifications) | WeiStack's |
+| `cts.trackers` | CTS | WeiStack's |
 | `ecs.cloudservers` | ECS | Documented |
 | `elb.certificates` | ELB | WeiStack's |
 | `elb.healthmonitors` | ELB | WeiStack's |

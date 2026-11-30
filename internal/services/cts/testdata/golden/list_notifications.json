@@ -1,0 +1,19 @@
+{
+  "source": "docs",
+  "status": 200,
+  "body": {
+    "notifications": [
+      {
+        "notification_id": "<uuid>",
+        "notification_name": "no_topic",
+        "operation_type": "complete",
+        "operations": [],
+        "notify_user_list": [],
+        "status": "enabled",
+        "notification_type": "smn",
+        "project_id": "0123456789abcdef0123456789abcdef",
+        "create_time": 1796032800000
+      }
+    ]
+  }
+}

@@ -3,6 +3,7 @@ package cts
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/identity"
 	"github.com/victor-akande/weistack/internal/core/ids"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
+	"github.com/victor-akande/weistack/internal/core/quota"
 	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/core/vault"
 	"github.com/victor-akande/weistack/internal/server"
@@ -29,6 +32,8 @@ const (
 	testRegion  = CentralRegion
 	otherRegion = "eu-west-101"
 	testDelay   = 2 * time.Second
+	// testAccessKey signs every request the tests send.
+	testAccessKey = "AKCTSTEST0000000000"
 )
 
 var testEpoch = time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
@@ -43,16 +48,35 @@ type env struct {
 	dir     *identity.Directory
 	vault   *vault.Vault
 	acct    identity.Account
+	buckets *fakeBuckets
 	handler http.Handler
+}
+
+// envOptions change newEnv's defaults.
+type envOptions struct {
+	quotas quota.Limits
+	// store is the store to use; a fresh in-memory one by default. The
+	// caller closes it.
+	store store.Store
+	// key is the vault key; a fresh one by default.
+	key []byte
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	return newEnvWith(t, envOptions{})
+}
+
+func newEnvWith(t *testing.T, o envOptions) *env {
+	t.Helper()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	clock := lifecycle.NewFakeClock(testEpoch)
-	key, err := vault.NewKey()
-	if err != nil {
-		t.Fatal(err)
+	key := o.key
+	if key == nil {
+		var err error
+		if key, err = vault.NewKey(); err != nil {
+			t.Fatal(err)
+		}
 	}
 	vlt, err := vault.New(key)
 	if err != nil {
@@ -67,12 +91,16 @@ func newEnv(t *testing.T) *env {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); engine.Run(ctx) }()
-	st := store.NewMemory()
+	st := o.store
+	if st == nil {
+		mem := store.NewMemory()
+		t.Cleanup(func() { _ = mem.Close() })
+		st = mem
+	}
 	t.Cleanup(func() {
 		cancel()
 		<-done
 		_ = trail.Close()
-		_ = st.Close()
 	})
 
 	acct, err := identity.NewAccount()
@@ -84,7 +112,11 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	dir := identity.NewDirectory(acct, adm)
-	svc, err := New(Deps{Store: st, Logger: logger, Log: trail, Vault: vlt, Accounts: dir, Now: clock.Now})
+	buckets := &fakeBuckets{account: acct.ID, buckets: map[string]string{}}
+	svc, err := New(Deps{
+		Store: st, Logger: logger, Log: trail, Vault: vlt, Accounts: dir, Now: clock.Now,
+		IDs: ids.NewSeeded(11), Quotas: o.quotas, Buckets: buckets,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +131,51 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &env{svc: svc, log: trail, engine: engine, clock: clock, dir: dir, vault: vlt, acct: acct, handler: srv.Handler()}
+	return &env{svc: svc, log: trail, engine: engine, clock: clock, dir: dir, vault: vlt, acct: acct, buckets: buckets, handler: srv.Handler()}
+}
+
+// fakeBuckets is OBS: bucket names and the account that owns each.
+type fakeBuckets struct {
+	mu      sync.Mutex
+	account string // the account buckets made through CTS belong to
+	buckets map[string]string
+	fail    bool // CreateBucket fails
+}
+
+func (f *fakeBuckets) add(name, account string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.buckets[name] = account
+}
+
+func (f *fakeBuckets) remove(name string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.buckets, name)
+}
+
+func (f *fakeBuckets) has(name string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, ok := f.buckets[name]
+	return ok
+}
+
+func (f *fakeBuckets) BucketAccount(_ context.Context, name string) (string, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	a, ok := f.buckets[name]
+	return a, ok, nil
+}
+
+func (f *fakeBuckets) CreateBucket(_ context.Context, _, _, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail {
+		return errors.New("OBS refused")
+	}
+	f.buckets[name] = f.account
+	return nil
 }
 
 // call sends a request to CTS in region; path's {project} is the test
@@ -112,6 +188,9 @@ func (e *env) callIn(t *testing.T, region, method, path, body string) (int, []by
 	}
 	r := httptest.NewRequest(method, strings.ReplaceAll(path, "{project}", testProject), rd)
 	r.Host = "cts." + region + ".myhuaweicloud.com"
+	// A key WeiStack does not know, as -iam=accept takes it: the owner of
+	// the buckets CTS makes.
+	r.Header.Set("Authorization", "SDK-HMAC-SHA256 Access="+testAccessKey+", SignedHeaders=host, Signature=00")
 	if body != "" {
 		r.Header.Set("Content-Type", "application/json")
 	}

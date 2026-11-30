@@ -216,6 +216,7 @@ type scope struct {
 	account string // the account the request acts for
 	primary string // the account of events that name none
 	cfg     configuration
+	system  []window // when the system tracker was enabled (D4)
 }
 
 func (s *Service) scopeOf(ctx context.Context, t tenant) (scope, error) {
@@ -223,7 +224,11 @@ func (s *Service) scopeOf(ctx context.Context, t tenant) (scope, error) {
 	if err != nil {
 		return scope{}, err
 	}
-	return scope{tenant: t, account: s.accountID(ctx), primary: s.accounts.Account().ID, cfg: cfg}, nil
+	system, err := s.systemWindows(ctx, t)
+	if err != nil {
+		return scope{}, err
+	}
+	return scope{tenant: t, account: s.accountID(ctx), primary: s.accounts.Account().ID, cfg: cfg, system: system}, nil
 }
 
 // shows reports whether the tenant's management trace list shows e: an
@@ -259,12 +264,6 @@ func (sc *scope) owns(e *audit.Event) bool {
 	}
 	return e.ProjectID == sc.tenant.ProjectID || (e.ProjectID == "" && account == sc.account)
 }
-
-// trackerShows reports whether the system tracker showed e when it was
-// recorded. The system tracker exists from the start, enabled (D4); the
-// tracker APIs, which can disable or delete it, are not served yet, so
-// it shows every event.
-func (*scope) trackerShows(*audit.Event) bool { return true }
 
 // traceQuery is ListTraces's query.
 type traceQuery struct {
@@ -415,14 +414,6 @@ func (s *Service) handleListTraces(w http.ResponseWriter, r *http.Request, t ten
 		out.MetaData.Marker = out.Traces[len(out.Traces)-1].TraceID
 	}
 	return httpx.WriteJSON(w, http.StatusOK, out)
-}
-
-// dataTraces answers trace_type=data: the OBS data events of the named
-// data tracker's bucket, recorded while the tracker existed. Data
-// trackers are not served yet, so no tracker exists and the list is
-// empty.
-func (s *Service) dataTraces(context.Context, *scope, *traceQuery) ([]audit.Event, bool, error) {
-	return nil, false, nil
 }
 
 // traceIDs makes CTS trace IDs from event sequence numbers: UUIDs (RFC
