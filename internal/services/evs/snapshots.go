@@ -13,6 +13,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/pagination"
 	"github.com/victor-akande/weistack/internal/core/quota"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
@@ -178,6 +179,7 @@ func (s *Service) handleCreateSnapshot(w http.ResponseWriter, r *http.Request, t
 	s.mu.Unlock()
 
 	s.scheduleSnapshotCreate(r.Context(), t, sn.ID)
+	reqctx.From(r.Context()).SetResource(sn.ID, sn.Name)
 	return httpx.WriteJSON(w, http.StatusAccepted, snapshotResponse{
 		Snapshot: snapshotDetail(sn, t.ProjectID),
 	})

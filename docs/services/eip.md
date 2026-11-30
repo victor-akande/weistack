@@ -217,6 +217,35 @@ Each route checks Huawei's EIP action (`eip:publicIps:*`,
 `vpc:<region>:<account-id>:bandwidth:<id>`). Under `-iam=enforce`, denials
 use the route's v1 or v3 error envelope.
 
+## Audit
+
+Every request is recorded in the [audit log](../audit.md) under service
+`vpc`, with the trace name CTS shows for it on Huawei's VPC page (EIP
+has no page of its own): `createEip`, `deleteEip`, `modifyBandwidth` for
+both bandwidth updates, and `associateInstance` and
+`disassociateInstance` for the v3 routes. Resource types are `eip` and
+`bandwidth`, and `publicip` on v3.
+
+The v1 update is named by its body: a `port_id` records `bindEip` (as
+operation `BindPublicip`); a null or empty `port_id`, or an empty
+`publicip` object, records `unbindEip` (`UnbindPublicip`); an update of
+the alias or IP version alone stays `UpdatePublicip`.
+
+Huawei lists no EIP read, and none of the shared bandwidth, tag or v3
+update operations. Those are named from the SDK operation in lower camel
+case and marked derived: `updatePublicip`, `createSharedBandwidth`,
+`deleteSharedBandwidth`, `addPublicipsIntoSharedBandwidth`,
+`removePublicipsFromSharedBandwidth`, `createPublicipTag`,
+`deletePublicipTag`, `batchCreatePublicipTags` and
+`batchDeletePublicipTags` (the tag action route records one or the
+other, by its `action`), and the reads (`listPublicips`,
+`showPublicip`, `listBandwidths`, `showBandwidth`, `showPublicipTags`,
+`listPublicipTags`, `listPublicipsByTags`).
+
+A create records the ID it made, and every other route the ID its path
+names, also when it is denied. No EIP request or response carries a
+secret, so nothing is hidden beyond the audit log's global field names.
+
 ## Client compatibility
 
 Every operation marked **Yes** or **Partial** is exercised through Huawei

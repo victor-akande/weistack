@@ -20,6 +20,7 @@ import (
 func (s *Service) Routes(r chi.Router) {
 	act, vol := authz.Action, authz.Param("volume", "volume_id")
 	r.Use(authz.Service(authz.ServiceOptions{Name: "evs", Style: apierr.StyleNested}))
+	r.Use(auditResource("volume_id", "snapshot_id", "job_id", "target_project_id"))
 
 	// Volumes (§3.1)
 	r.With(reqctx.Op("CreateVolume"), act("evs:volumes:create")).Post("/v2.1/{project_id}/cloudvolumes", s.handle(s.handleCreateVolume))

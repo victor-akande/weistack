@@ -55,6 +55,10 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	op, fn := s.route(c)
 	info.SetOperation(op)
+	// The audit event names what the request addresses, denied or not.
+	if id := c.target.auditID(); id != "" {
+		info.SetResource(id, id)
+	}
 	if err := s.authorize(c, op); err != nil {
 		s.fail(c, op, err)
 		return

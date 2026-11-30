@@ -119,34 +119,34 @@ func (s *Service) routes(r chi.Router) {
 		r.With(reqctx.Op("CreateSecret"), act("csms:secret:create", s.createSecretResource)).Post("/secrets", s.handle(s.handleCreateSecret))
 		r.With(reqctx.Op("ListSecrets"), act("csms:secret:list", anySecret)).Get("/secrets", s.handle(s.handleListSecrets))
 		r.With(reqctx.Op("UploadSecretBlob"), act("csms:secret:create", s.restoreSecretResource)).Post("/secrets/restore", s.handle(s.handleUploadSecretBlob))
-		r.With(reqctx.Op("ShowSecret"), act("csms:secret:get", secName)).Get("/secrets/{secret_name}", s.handle(s.handleShowSecret))
-		r.With(reqctx.Op("UpdateSecret"), act("csms:secret:update", secName)).Put("/secrets/{secret_name}", s.handle(s.handleUpdateSecret))
-		r.With(reqctx.Op("DeleteSecret"), act("csms:secret:delete", secName)).Delete("/secrets/{secret_name}", s.handle(s.handleDeleteSecret))
-		r.With(reqctx.Op("DownloadSecretBlob"), act("csms:secret:get", secName)).Post("/secrets/{secret_name}/backup", s.handle(s.handleDownloadSecretBlob))
+		r.With(reqctx.Op("ShowSecret"), s.reportSecret, act("csms:secret:get", secName)).Get("/secrets/{secret_name}", s.handle(s.handleShowSecret))
+		r.With(reqctx.Op("UpdateSecret"), s.reportSecret, act("csms:secret:update", secName)).Put("/secrets/{secret_name}", s.handle(s.handleUpdateSecret))
+		r.With(reqctx.Op("DeleteSecret"), s.reportSecret, act("csms:secret:delete", secName)).Delete("/secrets/{secret_name}", s.handle(s.handleDeleteSecret))
+		r.With(reqctx.Op("DownloadSecretBlob"), s.reportSecret, act("csms:secret:get", secName)).Post("/secrets/{secret_name}/backup", s.handle(s.handleDownloadSecretBlob))
 
 		// Versions
-		r.With(reqctx.Op("CreateSecretVersion"), act("csms:secret:createVersion", secName)).Post("/secrets/{secret_name}/versions", s.handle(s.handleCreateSecretVersion))
-		r.With(reqctx.Op("ListSecretVersions"), act("csms:secret:listVersion", secName)).Get("/secrets/{secret_name}/versions", s.handle(s.handleListSecretVersions))
-		r.With(reqctx.Op("ShowSecretVersion"), act("csms:secret:getVersion", secName)).Get("/secrets/{secret_name}/versions/{version_id}", s.handle(s.handleShowSecretVersion))
-		r.With(reqctx.Op("UpdateVersion"), act("csms:secret:updateVersion", secName)).Put("/secrets/{secret_name}/versions/{version_id}", s.handle(s.handleUpdateVersion))
+		r.With(reqctx.Op("CreateSecretVersion"), s.reportSecret, act("csms:secret:createVersion", secName)).Post("/secrets/{secret_name}/versions", s.handle(s.handleCreateSecretVersion))
+		r.With(reqctx.Op("ListSecretVersions"), s.reportSecret, act("csms:secret:listVersion", secName)).Get("/secrets/{secret_name}/versions", s.handle(s.handleListSecretVersions))
+		r.With(reqctx.Op("ShowSecretVersion"), s.reportSecret, act("csms:secret:getVersion", secName)).Get("/secrets/{secret_name}/versions/{version_id}", s.handle(s.handleShowSecretVersion))
+		r.With(reqctx.Op("UpdateVersion"), s.reportSecret, act("csms:secret:updateVersion", secName)).Put("/secrets/{secret_name}/versions/{version_id}", s.handle(s.handleUpdateVersion))
 
 		// Stages
-		r.With(reqctx.Op("ShowSecretStage"), act("csms:secret:getStage", secName)).Get("/secrets/{secret_name}/stages/{stage_name}", s.handle(s.handleShowSecretStage))
-		r.With(reqctx.Op("UpdateSecretStage"), act("csms:secret:updateStage", secName)).Put("/secrets/{secret_name}/stages/{stage_name}", s.handle(s.handleUpdateSecretStage))
-		r.With(reqctx.Op("DeleteSecretStage"), act("csms:secret:deleteStage", secName)).Delete("/secrets/{secret_name}/stages/{stage_name}", s.handle(s.handleDeleteSecretStage))
+		r.With(reqctx.Op("ShowSecretStage"), s.reportSecret, act("csms:secret:getStage", secName)).Get("/secrets/{secret_name}/stages/{stage_name}", s.handle(s.handleShowSecretStage))
+		r.With(reqctx.Op("UpdateSecretStage"), s.reportSecret, act("csms:secret:updateStage", secName)).Put("/secrets/{secret_name}/stages/{stage_name}", s.handle(s.handleUpdateSecretStage))
+		r.With(reqctx.Op("DeleteSecretStage"), s.reportSecret, act("csms:secret:deleteStage", secName)).Delete("/secrets/{secret_name}/stages/{stage_name}", s.handle(s.handleDeleteSecretStage))
 
 		// Scheduled deletion & restore
-		r.With(reqctx.Op("DeleteSecretForSchedule"), act("csms:secret:scheduleDeletion", secName)).Post("/secrets/{secret_name}/scheduled-deleted-tasks/create", s.handle(s.handleDeleteSecretForSchedule))
-		r.With(reqctx.Op("RestoreSecret"), act("csms:secret:restoreSecret", secName)).Post("/secrets/{secret_name}/scheduled-deleted-tasks/cancel", s.handle(s.handleRestoreSecret))
+		r.With(reqctx.Op("DeleteSecretForSchedule"), s.reportSecret, act("csms:secret:scheduleDeletion", secName)).Post("/secrets/{secret_name}/scheduled-deleted-tasks/create", s.handle(s.handleDeleteSecretForSchedule))
+		r.With(reqctx.Op("RestoreSecret"), s.reportSecret, act("csms:secret:restoreSecret", secName)).Post("/secrets/{secret_name}/scheduled-deleted-tasks/cancel", s.handle(s.handleRestoreSecret))
 
 		// Tags & password generation
 		r.With(reqctx.Op("GenerateRandomPassword"), authz.Public()).Post("/csms/generate-password", s.handle(s.handleGenerateRandomPassword))
 		r.With(reqctx.Op("ListProjectSecretsTags"), act("csms::listProjectTags")).Get("/csms/tags", s.handle(s.handleListProjectSecretsTags))
 		r.With(reqctx.Op("ListResourceInstances"), act("csms:secret:getSecretsByTag", anySecret)).Post("/csms/resource_instances/action", s.handle(s.handleListResourceInstances))
-		r.With(reqctx.Op("CreateSecretTag"), act("csms:secret:createTag", secByID)).Post("/csms/{secret_id}/tags", s.handle(s.handleCreateSecretTag))
-		r.With(reqctx.Op("ListSecretTags"), act("csms:secret:listTags", secByID)).Get("/csms/{secret_id}/tags", s.handle(s.handleListSecretTags))
-		r.With(reqctx.Op("BatchCreateOrDeleteTags"), act("csms:secret:batchCreateOrDeleteTags", secByID)).Post("/csms/{secret_id}/tags/action", s.handle(s.handleBatchCreateOrDeleteTags))
-		r.With(reqctx.Op("DeleteSecretTag"), act("csms:secret:deleteTag", secByID)).Delete("/csms/{secret_id}/tags/{key}", s.handle(s.handleDeleteSecretTag))
+		r.With(reqctx.Op("CreateSecretTag"), s.reportSecret, act("csms:secret:createTag", secByID)).Post("/csms/{secret_id}/tags", s.handle(s.handleCreateSecretTag))
+		r.With(reqctx.Op("ListSecretTags"), s.reportSecret, act("csms:secret:listTags", secByID)).Get("/csms/{secret_id}/tags", s.handle(s.handleListSecretTags))
+		r.With(reqctx.Op("BatchCreateOrDeleteTags"), s.reportSecret, act("csms:secret:batchCreateOrDeleteTags", secByID)).Post("/csms/{secret_id}/tags/action", s.handle(s.handleBatchCreateOrDeleteTags))
+		r.With(reqctx.Op("DeleteSecretTag"), s.reportSecret, act("csms:secret:deleteTag", secByID)).Delete("/csms/{secret_id}/tags/{key}", s.handle(s.handleDeleteSecretTag))
 	})
 }
 
@@ -159,6 +159,29 @@ func (s *Service) secretByIDResource(r *http.Request) (authz.Resource, bool) {
 		return authz.Resource{}, false
 	}
 	return authz.Resource{Type: "secretName", Path: sec.Name}, true
+}
+
+// reportSecret records the secret the path names on the request's audit
+// event, before the route authorizes it: its name and ID, whichever the
+// path holds, and the other when the secret exists.
+func (s *Service) reportSecret(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		info := reqctx.From(ctx)
+		t := Tenant{Region: info.Region, ProjectID: chi.URLParam(r, "project_id")}
+		if name := chi.URLParam(r, "secret_name"); name != "" {
+			info.SetResource("", name)
+			if sec, err := s.secrets(t).Get(ctx, name); err == nil {
+				info.SetResource(sec.ID, "")
+			}
+		} else if id := chi.URLParam(r, "secret_id"); id != "" {
+			info.SetResource(id, "")
+			if sec, ok, err := s.findSecretByID(ctx, t, id); err == nil && ok {
+				info.SetResource("", sec.Name)
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // createSecretResource extracts the target secret name from a CreateSecret body

@@ -16,6 +16,16 @@ type target struct {
 	Key    string
 }
 
+// auditID is how CTS names the target: the bucket, or for an object
+// "<bucket>:<key>", as Huawei's data traces do. It is "" for the service
+// itself (ListBuckets).
+func (t target) auditID() string {
+	if t.Key == "" {
+		return t.Bucket
+	}
+	return t.Bucket + ":" + t.Key
+}
+
 // resolve works out the bucket and key a request addresses, in either
 // style:
 //

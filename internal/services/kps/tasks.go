@@ -14,6 +14,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
@@ -169,6 +170,7 @@ func (s *Service) handleAssociateKeypair(w http.ResponseWriter, r *http.Request,
 	if err := validateAssociateRequest(req); err != nil {
 		return err
 	}
+	reportKeypair(r, req.KeypairName)
 
 	ctx := r.Context()
 	if ok, err := s.taskKeypairVisible(ctx, t, req.KeypairName); err != nil {
@@ -210,6 +212,8 @@ func (s *Service) handleDisassociateKeypair(w http.ResponseWriter, r *http.Reque
 	if req.Server == nil || req.Server.ID == "" {
 		return errParam
 	}
+	// Unbinding names no key pair, only the server.
+	reqctx.From(r.Context()).SetResource(req.Server.ID, "")
 	if err := validateTaskAuth(req.Server.Auth); err != nil {
 		return err
 	}

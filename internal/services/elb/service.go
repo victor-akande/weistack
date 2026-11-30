@@ -391,6 +391,12 @@ func requestID(r *http.Request) string {
 	return reqctx.From(r.Context()).RequestID
 }
 
+// created records the resource a create made on the request's audit
+// event; its ID is known only once it exists.
+func created(r *http.Request, id, name string) {
+	reqctx.From(r.Context()).SetResource(id, name)
+}
+
 func decode(r *http.Request, dst any) error {
 	if err := httpx.DecodeJSON(r, dst); err != nil {
 		return errInvalidInput("body")

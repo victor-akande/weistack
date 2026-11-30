@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/victor-akande/weistack/internal/core/httpx"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
@@ -106,7 +107,11 @@ func (s *Service) createGroup(r *http.Request, name, description string, e group
 		return group{}, err
 	}
 	g := group{ID: s.ids.Hex32(), Name: name, Description: description, CreatedAt: s.now().UTC()}
-	return g, s.groups(ctx).Create(ctx, g.ID, g)
+	if err := s.groups(ctx).Create(ctx, g.ID, g); err != nil {
+		return group{}, err
+	}
+	reqctx.From(ctx).SetResource(g.ID, g.Name)
+	return g, nil
 }
 
 // updateGroup renames or redescribes the group in the path.

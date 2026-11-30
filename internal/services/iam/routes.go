@@ -33,12 +33,14 @@ func v5Denied(d *authz.Denial) *apierr.Error {
 func (s *Service) Routes(r chi.Router) {
 	r.Group(func(r chi.Router) {
 		r.Use(authz.Service(authz.ServiceOptions{Name: "iam", Global: true, Style: apierr.StyleFlat, Deny: classicDenied}))
+		r.Use(recordPathResource)
 		s.classicRoutes(r)
 		s.roleRoutes(r)
 		s.classicAgencyRoutes(r)
 	})
 	r.Group(func(r chi.Router) {
 		r.Use(authz.Service(authz.ServiceOptions{Name: "iam", Global: true, Style: apierr.StyleFlat, Deny: v5Denied}))
+		r.Use(recordPathResource)
 		s.v5Routes(r)
 		s.policyRoutes(r)
 		s.v5AgencyRoutes(r)
@@ -104,7 +106,7 @@ func (s *Service) roleRoutes(r chi.Router) {
 	r.With(reqctx.Op("KeystoneListPermissions"), act("iam:roles:list")).Get("/v3/roles", s.handle(s.handleListRoles))
 	r.With(reqctx.Op("KeystoneShowPermission"), act("iam:roles:get")).Get("/v3/roles/{role_id}", s.handle(s.handleShowRole))
 
-	r.With(reqctx.Op("CreateCloudServiceCustomPolicy"), act("iam:roles:create")).Post("/v3.0/OS-ROLE/roles", s.handle(s.handleCreateCustomRole))
+	r.With(reqctx.Op("CreateCloudServiceCustomPolicy"), act("iam:roles:create")).Post("/v3.0/OS-ROLE/roles", s.handle(createdRole(s.handleCreateCustomRole)))
 	r.With(reqctx.Op("ListCustomPolicies"), act("iam:roles:list")).Get("/v3.0/OS-ROLE/roles", s.handle(s.handleListCustomRoles))
 	r.With(reqctx.Op("ShowCustomPolicy"), act("iam:roles:get")).Get("/v3.0/OS-ROLE/roles/{role_id}", s.handle(s.handleShowCustomRole))
 	r.With(reqctx.Op("UpdateCloudServiceCustomPolicy"), act("iam:roles:update")).Patch("/v3.0/OS-ROLE/roles/{role_id}", s.handle(s.handleUpdateCustomRole))

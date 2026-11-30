@@ -19,6 +19,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
 	"github.com/victor-akande/weistack/internal/core/quota"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
@@ -482,6 +483,7 @@ func (s *Service) handleUploadSecretBlob(w http.ResponseWriter, r *http.Request,
 	}
 	s.mu.Unlock()
 
+	reqctx.From(ctx).SetResource(restored.ID, restored.Name)
 	return httpx.WriteJSON(w, http.StatusOK, secretResponse{
 		Secret: toSecretView(restored, acctID),
 	})

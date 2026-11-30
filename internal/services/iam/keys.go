@@ -13,6 +13,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/auth"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/identity"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
@@ -161,6 +162,8 @@ func (s *Service) createKey(ctx context.Context, u user, description string) (ac
 		if err != nil {
 			return accessKey{}, "", err
 		}
+		// The trace names the key by its ID, which is no secret.
+		reqctx.From(ctx).SetResource(k.ID, "")
 		return k, creds.SecretKey, s.register(ctx, k, u)
 	}
 }

@@ -140,6 +140,7 @@ func (s *Service) handleCreateIPGroup(w http.ResponseWriter, r *http.Request, t 
 	if err != nil {
 		return err
 	}
+	created(r, detail.Group.ID, detail.Group.Name)
 	return httpx.WriteJSON(w, http.StatusCreated, ipgEnvelope{
 		RequestID: requestID(r),
 		IPGroup:   ipgToWire(t, detail),

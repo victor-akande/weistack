@@ -195,6 +195,10 @@ var bodyOperations = map[string]string{
 	"evs POST /v2/{project_id}/cloudvolumes/{volume_id}/tags/action":  "create or delete, by the body",
 	"vpc POST /v2.0/{project_id}/publicips/{publicip_id}/tags/action": "create or delete, by the body (EIP)",
 	"rds POST /v3/{project_id}/instances/{instance_id}/action":        "restart, resize or enlarge, by the body",
+	"vpc PUT /v1/{project_id}/publicips/{publicip_id}":                "bind, unbind or update, by the body (EIP)",
+	"iam POST /v3/auth/tokens":                                        "password, password and MFA, or token, by the body's methods",
+	"iam POST /v3.0/OS-CREDENTIAL/securitytokens":                     "token or assume_role, by the body's methods",
+	"kms POST /v1.0/{project_id}/kms/{key_id}/tags/action":            "create or delete, by the body",
 }
 
 // opAtAuthz holds every permission, and notes the operation each request
@@ -260,13 +264,10 @@ func TestEveryRouteNamesItsOperation(t *testing.T) {
 }
 
 // untracedServices are the authz services whose operations are not all
-// in the trace catalogue yet. TestEveryRouteIsTraced fails for a listed
-// service that is fully traced, so the list only shrinks: remove a
-// service once its traces_<service>.go covers every operation.
-var untracedServices = map[string]bool{
-	"csms": true, "ecs": true, "elb": true, "eps": true, "evs": true, "iam": true, "ims": true,
-	"kms": true, "kps": true, "nat": true, "obs": true, "rds": true, "sts": true, "vpc": true,
-}
+// in the trace catalogue yet. It is empty: every service is traced, and a
+// new service must arrive with its traces_<service>.go. TestEveryRouteIsTraced
+// fails for a listed service that is fully traced, so the list only shrinks.
+var untracedServices = map[string]bool{}
 
 // routeOperations are the operations a route serves beyond the one the
 // probe reaches: those its body selects (every bodyOperations route),
@@ -279,15 +280,24 @@ var routeOperations = map[string][]string{
 	"evs POST /v2/{project_id}/cloudvolumes/{volume_id}/tags/action":  {"BatchCreateVolumeTags", "BatchDeleteVolumeTags"},
 	"vpc POST /v2.0/{project_id}/publicips/{publicip_id}/tags/action": {"BatchCreatePublicipTags", "BatchDeletePublicipTags"},
 	"rds POST /v3/{project_id}/instances/{instance_id}/action":        {"StartInstanceRestartAction", "StartResizeFlavorAction", "StartInstanceEnlargeVolumeAction"},
-	// The operations OBS implements (obs/api.go, route). The bucket
-	// configuration reads ("GetBucket?acl") and the unimplemented
-	// subresources are named by their query; the OBS traces decide
-	// which of those to add here.
+	"vpc PUT /v1/{project_id}/publicips/{publicip_id}":                {"UpdatePublicip", "BindPublicip", "UnbindPublicip"},
+	"iam POST /v3/auth/tokens":                                        {"KeystoneCreateUserToken", "KeystoneCreateUserTokenByPasswordAndMfa", "KeystoneCreateScopedToken"},
+	"iam POST /v3.0/OS-CREDENTIAL/securitytokens":                     {"CreateTemporaryAccessKey", "CreateTemporaryAccessKeyByAgency"},
+	"kms POST /v1.0/{project_id}/kms/{key_id}/tags/action":            {"BatchCreateKmsTags", "BatchDeleteKmsTags"},
+	// The operations OBS serves (obs/api.go, route), with the bucket
+	// configuration reads it answers, named by their query
+	// ("GetBucket?acl"), and the two operations Huawei names but WeiStack
+	// answers 501 (PostObject, CopyPart). Subresources WeiStack does not
+	// implement ("Bucket?replication") and refused methods have no trace.
 	"obs GET /*": {
 		"ListBuckets", "CreateBucket", "HeadBucket", "DeleteBucket", "GetBucketLocation",
-		"ListMultipartUploads", "ListObjects", "ListObjectsV2", "DeleteObjects",
+		"ListMultipartUploads", "ListObjects", "ListObjectsV2", "DeleteObjects", "PostObject",
 		"PutBucketEncryption", "DeleteBucketEncryption",
-		"InitiateMultipartUpload", "UploadPart", "CompleteMultipartUpload", "AbortMultipartUpload", "ListParts",
+		"GetBucket?acl", "GetBucket?policy", "GetBucket?lifecycle", "GetBucket?cors", "GetBucket?tagging",
+		"GetBucket?website", "GetBucket?encryption", "GetBucket?versioning", "GetBucket?logging",
+		"GetBucket?notification", "GetBucket?quota", "GetBucket?customdomain", "GetBucket?requestPayment",
+		"GetBucket?storagePolicy", "GetBucket?storageClass", "GetBucket?storageinfo",
+		"InitiateMultipartUpload", "UploadPart", "CopyPart", "CompleteMultipartUpload", "AbortMultipartUpload", "ListParts",
 		"PutObject", "CopyObject", "GetObject", "HeadObject", "DeleteObject",
 	},
 }

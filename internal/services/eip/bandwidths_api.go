@@ -7,6 +7,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/pagination"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 )
 
 func (s *Service) handleListBandwidths(w http.ResponseWriter, r *http.Request, t Tenant) error {
@@ -80,6 +81,7 @@ func (s *Service) handleCreateSharedBandwidth(w http.ResponseWriter, r *http.Req
 	if err != nil {
 		return err
 	}
+	reqctx.From(r.Context()).SetResource(bw.ID, bw.Name)
 	resp, err := s.toBandwidthResp(r.Context(), t, bw)
 	if err != nil {
 		return err

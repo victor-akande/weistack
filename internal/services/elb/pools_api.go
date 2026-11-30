@@ -252,6 +252,7 @@ func (s *Service) handleCreatePool(w http.ResponseWriter, r *http.Request, t Ten
 	if err != nil {
 		return err
 	}
+	created(r, detail.Pool.ID, detail.Pool.Name)
 	return httpx.WriteJSON(w, http.StatusCreated, poolEnvelope{
 		RequestID: requestID(r),
 		Pool:      toPoolResponse(t, detail),

@@ -143,6 +143,7 @@ func (s *Service) handleCreateHealthMonitor(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		return err
 	}
+	created(r, hm.ID, hm.Name)
 	return httpx.WriteJSON(w, http.StatusCreated, healthMonitorEnvelope{
 		RequestID:     requestID(r),
 		HealthMonitor: toHealthMonitorResponse(t, hm),

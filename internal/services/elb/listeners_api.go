@@ -330,6 +330,7 @@ func (s *Service) handleCreateListener(w http.ResponseWriter, r *http.Request, t
 	if err != nil {
 		return err
 	}
+	created(r, rec.ID, rec.Name)
 	return httpx.WriteJSON(w, http.StatusCreated, listenerEnvelope{
 		RequestID: requestID(r),
 		Listener:  toListenerWire(t, rec),

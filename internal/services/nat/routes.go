@@ -8,6 +8,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
+	"github.com/victor-akande/weistack/internal/services/vpc"
 )
 
 // Routes implements server.Service.
@@ -27,6 +28,7 @@ func (s *Service) Routes(r chi.Router) {
 			Style: apierr.StyleFlatRequestID,
 			Deny:  denied,
 		}))
+		r.Use(vpc.PathResource)
 
 		// §3.1 Public NAT gateways, §3.2 SNAT rules, §3.3 DNAT rules.
 		r.Route("/v2/{project_id}", func(r chi.Router) {

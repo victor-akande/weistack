@@ -155,6 +155,19 @@ are named `CreateMysqlInstance`, as in the API reference's example; the others
 | --- | --- | --- | --- |
 | `rds.instance` | 20 | `413 DBS.200046` | Yes |
 
+## Audit
+
+Every request is in the audit log ([docs/audit.md](../audit.md)) under
+the name CTS gives it, from Huawei's list of RDS for MySQL traces, none
+derived: `createInstance`, `deleteInstance`, `instanceRestart`,
+`instanceAction` (changing the flavor and enlarging the storage, one
+name for both), `createManualSnapshot` and `deleteManualSnapshot`
+(resource type `backup`), and the queries `getDataStoreVersion`,
+`getFlavor`, `queryInstanceList`, `queryStorageUsedSpace`,
+`queryBackupsByCondition`, `queryTaskListV3` and `getRdsQuotas`. A
+create names the new instance or backup, and asynchronous requests their
+job. The administrator `password` of a create is hidden.
+
 ## Error codes
 
 Errors are `{"error_code": "...", "error_msg": "..."}`.

@@ -14,6 +14,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/auth"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/identity"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
@@ -131,6 +132,7 @@ func (s *Service) handleCreateToken(w http.ResponseWriter, r *http.Request) erro
 	}
 	id := req.Auth.Identity
 	now := s.now().UTC()
+	info := reqctx.From(ctx)
 	var (
 		u       user
 		methods []string
@@ -138,9 +140,16 @@ func (s *Service) handleCreateToken(w http.ResponseWriter, r *http.Request) erro
 	)
 	switch {
 	case slices.Contains(id.Methods, "password"):
+		if slices.Contains(id.Methods, "totp") {
+			// WeiStack checks no MFA code, but the request is an MFA login.
+			info.SetOperation("KeystoneCreateUserTokenByPasswordAndMfa")
+		}
 		if id.Password == nil || id.Password.User == nil {
 			return errRequired("password")
 		}
+		// The trace names the user the token is for, as the request
+		// names it until the login succeeds.
+		info.SetResource(id.Password.User.ID, id.Password.User.Name)
 		acct, ok := s.loginAccount(ctx, id.Password.User)
 		if !ok {
 			return errAuthRequired
@@ -150,6 +159,7 @@ func (s *Service) handleCreateToken(w http.ResponseWriter, r *http.Request) erro
 		u, err = s.passwordLogin(r, id.Password.User, now)
 		methods = []string{"password"}
 	case slices.Contains(id.Methods, "token"):
+		info.SetOperation("KeystoneCreateScopedToken")
 		if id.Token == nil || id.Token.ID == "" {
 			return errRequired("token")
 		}
@@ -167,6 +177,7 @@ func (s *Service) handleCreateToken(w http.ResponseWriter, r *http.Request) erro
 	if err != nil {
 		return err
 	}
+	info.SetResource(u.ID, u.Name)
 	tok := token{AccountID: s.account(ctx).ID, UserID: u.ID, Methods: methods, IssuedAt: now, ExpiresAt: now.Add(tokenLifetime)}
 	if sc := req.Auth.Scope; sc != nil {
 		switch {
