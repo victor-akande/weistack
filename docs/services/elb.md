@@ -438,6 +438,31 @@ Under `-iam=enforce`, denials return `403 WeiStack.0403` with an
 `ELB ReadOnlyAccess` and `ELB Administrator` grant the corresponding
 actions.
 
+## Audit
+
+Every ELB request is recorded in the [audit log](../audit.md) under the
+trace name CTS shows for it, with CTS's resource type (`loadbalancer`,
+`listener`, `pool`, `member`, `healthmonitor`, `certificate`, `l7policy`,
+`l7rule`) and the resource's ID: from the path, or for a create, the new
+resource's. A refused request names the resource in its path too.
+
+- **Documented names** are Huawei's, copied as Huawei writes them:
+  `createLoadbalancer`, `createL7policy`, and `createl7rule` beside
+  `updateL7rule`. The forced and cascading deletes record the plain
+  delete (`deleteLoadbalancer`, `deleteListener`, `deletePool`).
+- **Derived names**, marked `derived` in the event, are WeiStack's for
+  what Huawei lists no trace for: `deleteMember` (Huawei lists only the
+  console's `batchUpdateMember`), `batchAddAvailableZones` and
+  `batchRemoveAvailableZones`, the IP group (`ipgroup`) and custom
+  security policy (`securitypolicy`) writes, the tag writes
+  (`changeLoadbalancerTags`, `createLoadbalancerTag`,
+  `deleteLoadbalancerTag` and the listener ones), and every read
+  (`listLoadbalancers`, `showLoadbalancer`, `listFlavors`, ...), which
+  are marked read-only.
+- **Hidden fields:** a certificate's `private_key` and, for the SM pair,
+  `enc_private_key`, in requests and responses. The certificates
+  themselves (`certificate`, `enc_certificate`) are public and kept.
+
 ## Client compatibility
 
 Every operation above is exercised through Huawei Cloud's official Go SDK
