@@ -14,6 +14,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
 	"github.com/victor-akande/weistack/internal/core/quota"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/core/zones"
 )
@@ -257,6 +258,11 @@ func (s *Service) handleCreateVolume(w http.ResponseWriter, r *http.Request, t T
 	for _, v := range vols {
 		s.scheduleCreate(r.Context(), t, v.ID, j.JobID, body.ServerID)
 	}
+	audited := reqctx.From(r.Context())
+	if count == 1 {
+		audited.SetResource(vols[0].ID, vols[0].Name)
+	}
+	audited.SetJob(j.JobID)
 
 	return httpx.WriteJSON(w, http.StatusAccepted, createVolumeResponse{
 		JobID:     j.JobID,
@@ -338,6 +344,7 @@ func (s *Service) handleDeleteVolume(w http.ResponseWriter, r *http.Request, t T
 	}
 
 	s.scheduleDelete(r.Context(), t, id, j.JobID)
+	reqctx.From(r.Context()).SetJob(j.JobID)
 	return httpx.WriteJSON(w, http.StatusOK, deleteVolumeResponse{JobID: j.JobID})
 }
 
