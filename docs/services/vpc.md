@@ -179,6 +179,25 @@ Errors of the v3 API (security groups) are
 | `VPC.9904` | 404 | Security group, rule, remote group or address group does not exist |
 | `VPC.9905` | 409 | Subnet quota exceeded, or v3 security group or security group rule quota exceeded |
 
+## Audit
+
+Every request is recorded in the [audit log](../audit.md) with the trace
+name and resource type CTS shows for it on Huawei's VPC page, spelling
+included: `createVpc`, `modifyVpc` and `modifySubnet` for the updates,
+`createSecurity-group`, `deleteSecurity-group-rule`, and resource types
+`vpc`, `subnet`, `ports`, `security_groups` and `security-group-rules`.
+The v1 and v3 security group routes share their names, as on Huawei's
+page. Huawei lists the VPC, subnet, port and security group reads (in
+some regions), and they are recorded as read traces.
+
+The tag and quota reads are not listed; their names are derived and
+marked so: `showVpcTags`, `showSubnetTags`, `showSecurityGroupTags`,
+`showQuota` and `showQuotaV3` (resource type `quota`).
+
+A create records the ID it made, and every other route the ID its path
+names, also when it is denied. No VPC request or response carries a
+secret, so nothing is hidden beyond the audit log's global field names.
+
 ## Client compatibility
 
 Every operation marked **Yes** above is exercised through Huawei Cloud's

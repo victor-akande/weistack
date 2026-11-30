@@ -421,6 +421,31 @@ routes and require no permission. Under `-iam=enforce`, denials return `403 VPC.
 `NAT ReadOnlyAccess` and `NAT Administrator` grant the corresponding
 actions.
 
+## Audit
+
+Every request is recorded in the [audit log](../audit.md) with the trace
+name and resource type from Huawei's NAT Gateway CTS page: `natgateways`,
+`snatrules` and `dnatrules` for public NAT (`createSnatRule`,
+`listSnatRule`, singular as Huawei writes it), and `privateNat`,
+`transitSubnet`, `transitIp`, `privateSnatRule` and `privateDnatRule`
+for private NAT. Public gateway tag writes record Huawei's one
+`batchUpdateTags` trace (resource type `tag`), on the v2.0 and v3 paths
+and on the VPC endpoint alike; private tag writes record
+`batchCreateDelete<Resource>Tag`.
+
+Huawei's table gives the gateway list `showSnatRule` and the SNAT rule
+details `listSnatRule`, an apparent error; WeiStack records
+`listNatGateway` and `showSnatRule`, marked derived. Also derived: the
+batch DNAT create (`batchCreateNatGatewayDnatRules`) and the reads
+Huawei does not list (`listNatGatewaySpecs`, `listSpecs`,
+`listNatGatewayQuotas`, `showNatGatewayTag`, `listNatGatewayTag`, and the
+`list...ByTags` queries).
+
+A create records the ID it made (the batch DNAT create records none),
+and every other route the ID its path names, also when it is denied. No
+NAT request or response carries a secret, so nothing is hidden beyond
+the audit log's global field names.
+
 ## Client compatibility
 
 Every operation above is exercised through Huawei Cloud's official Go SDK
