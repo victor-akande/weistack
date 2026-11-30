@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/auth"
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/budget"
@@ -35,6 +36,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/vault"
 	"github.com/victor-akande/weistack/internal/server"
 	"github.com/victor-akande/weistack/internal/services/csms"
+	"github.com/victor-akande/weistack/internal/services/cts"
 	"github.com/victor-akande/weistack/internal/services/ecs"
 	"github.com/victor-akande/weistack/internal/services/eip"
 	"github.com/victor-akande/weistack/internal/services/elb"
@@ -246,7 +248,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		data.Track(sized.Size)
 	}
 	data.Track(auditLog.Size)
-	services, hosted, err := buildServices(ctx, cfg, projectID, objectDir, budget.Store(st, data), data, engine, gen, log, directory, vlt)
+	services, hosted, err := buildServices(ctx, cfg, projectID, objectDir, budget.Store(st, data), data, engine, gen, log, directory, vlt, auditLog)
 	if err != nil {
 		return err
 	}
@@ -451,7 +453,7 @@ func tokenChecker(services []server.Service) auth.TokenChecker {
 func buildServices(
 	ctx context.Context, cfg config.Config, projectID, objectDir string,
 	st store.Store, data *budget.Budget, engine *lifecycle.Engine, gen *ids.Generator, log *slog.Logger, directory *identity.Directory,
-	vlt *vault.Vault,
+	vlt *vault.Vault, trail audit.Reader,
 ) ([]server.Service, map[string][]inventory.Reporter, error) {
 	// KMS keys encrypt for OBS, ECS disks and RDS: it comes first.
 	kmsSvc, err := kms.New(kms.Deps{
@@ -595,11 +597,16 @@ func buildServices(
 	if err != nil {
 		return nil, nil, err
 	}
+	// CTS reads the audit log; it never writes to it.
+	ctsSvc, err := cts.New(cts.Deps{Store: st, Logger: log, Log: trail, Vault: vlt, Accounts: directory})
+	if err != nil {
+		return nil, nil, err
+	}
 	hosted := map[string][]inventory.Reporter{
 		"vpc": {eipSvc},
 		"kms": {kpsSvc, csmsSvc},
 	}
-	return []server.Service{vpcSvc, natSvc, elbSvc, imsSvc, ecsSvc, evsSvc, obsSvc, rdsSvc, iamSvc, stsSvc, epsSvc, kmsSvc}, hosted, nil
+	return []server.Service{vpcSvc, natSvc, elbSvc, imsSvc, ecsSvc, evsSvc, obsSvc, rdsSvc, iamSvc, stsSvc, epsSvc, kmsSvc, ctsSvc}, hosted, nil
 }
 
 // objectDataDir returns the directory for OBS object bodies and a

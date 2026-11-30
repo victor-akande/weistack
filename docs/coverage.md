@@ -10,6 +10,7 @@ A request for anything else answers `501 WeiStack.0501`. The pages under
 
 | Service | API versions | Operations |
 | --- | --- | --- |
+| [CTS](#cts) | v3 (traces, configuration) | 6 |
 | [ECS](#ecs) | v1, v2.1 | 24 |
 | [ELB](#elb) | v3 (dedicated) | 82 |
 | [EPS](#eps) | v1.0 (the default enterprise project) | 1 |
@@ -22,6 +23,19 @@ A request for anything else answers `501 WeiStack.0501`. The pages under
 | [RDS](#rds) | v3 | 12 |
 | [STS](#sts) | v5 (caller identity, authorization messages, assuming agencies) | 3 |
 | [VPC](#vpc) | v1, v3 | 66 |
+
+## CTS
+
+Endpoint: `cts.{region}.myhuaweicloud.com`. Details: [CTS](services/cts.md).
+
+| Method | Path | IAM action |
+| --- | --- | --- |
+| `GET` | `/v3/{domain_id}/resources` | `cts:trace:listResource` |
+| `GET` | `/v3/{project_id}/configuration` | None needed |
+| `PUT` | `/v3/{project_id}/configuration` | None needed |
+| `GET` | `/v3/{project_id}/operations` | `cts:notification:listOperation` |
+| `GET` | `/v3/{project_id}/traces` | `cts:trace:list` |
+| `GET` | `/v3/{project_id}/user-resources` | `cts:trace:listTraceUser` |
 
 ## ECS
 

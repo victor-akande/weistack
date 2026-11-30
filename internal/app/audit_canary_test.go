@@ -268,11 +268,45 @@ func checkCanaries(t *testing.T, flows map[string]canaryFlow) {
 			break
 		}
 	}
+	// CTS's view: every trace ListTraces shows, reads included, page by
+	// page.
+	ctsBase := "/cts/v3/" + c.project
+	c.mustDo(t, http.MethodPut, ctsBase+"/configuration", `{"is_sync_global_trace":true,"is_support_read_only":true}`, http.StatusNoContent)
+	from := strconv.FormatInt(time.Now().Add(-2*time.Hour).UnixMilli(), 10)
+	var ctsView bytes.Buffer
+	traces := 0
+	for next := ""; ; {
+		q := ctsBase + "/traces?trace_type=system&limit=200&from=" + from
+		if next != "" {
+			q += "&next=" + next
+		}
+		out := c.mustDo(t, http.MethodGet, q, "", http.StatusOK)
+		ctsView.WriteString(out)
+		var page struct {
+			Traces   []json.RawMessage `json:"traces"`
+			MetaData struct {
+				Marker string `json:"marker"`
+			} `json:"meta_data"`
+		}
+		if err := json.Unmarshal([]byte(out), &page); err != nil {
+			t.Fatal(err)
+		}
+		traces += len(page.Traces)
+		if next = page.MetaData.Marker; next == "" {
+			break
+		}
+	}
+	if traces == 0 {
+		t.Error("CTS ListTraces shows no trace of the sweep")
+	}
 	if err := inst.stop(t); err != nil {
 		t.Fatal(err)
 	}
 
-	places := map[string][]byte{"GET /_weistack/audit": api.Bytes(), "the request log": []byte(inst.stdout.String())}
+	places := map[string][]byte{
+		"GET /_weistack/audit": api.Bytes(), "the request log": []byte(inst.stdout.String()),
+		"CTS ListTraces": ctsView.Bytes(),
+	}
 	segs, err := filepath.Glob(filepath.Join(data, auditDir, "*.seg"))
 	if err != nil || len(segs) == 0 {
 		t.Fatalf("segments: %v, %v", segs, err)

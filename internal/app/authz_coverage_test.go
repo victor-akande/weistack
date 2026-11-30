@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/victor-akande/weistack/internal/core/actions"
+	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/core/identity"
@@ -61,6 +62,8 @@ var openRoutes = map[string]string{
 	"iam GET /v3.0/OS-QUOTA/domains/{domain_id}":                     "documented: no permission needed",
 	"iam GET /v3.0/OS-QUOTA/projects/{project_id}":                   "documented: no permission needed",
 	"kms POST /v1/{project_id}/csms/generate-password":               "documented: no permission needed",
+	"cts GET /v3/{project_id}/configuration":                         "documented: no permission needed",
+	"cts PUT /v3/{project_id}/configuration":                         "documented: no permission needed",
 }
 
 // KMS names the key in the body of most operations, and checks the
@@ -123,7 +126,7 @@ func probeRoutesAs(t *testing.T, body string, grants authz.Provider, visit func(
 	st := store.NewMemory()
 	t.Cleanup(func() { _ = st.Close() })
 	services, _, err := buildServices(t.Context(), cfg, "0123456789abcdef0123456789abcdef", t.TempDir(), st, nil,
-		lifecycle.New(lifecycle.Options{Logger: log}), ids.New(), log, identity.NewDirectory(acct, adm), vlt)
+		lifecycle.New(lifecycle.Options{Logger: log}), ids.New(), log, identity.NewDirectory(acct, adm), vlt, audit.DirReader(t.TempDir()))
 	if err != nil {
 		t.Fatal(err)
 	}

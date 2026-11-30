@@ -1,0 +1,5 @@
+{
+  "source": "docs",
+  "status": 200,
+  "body": {"resources": [{"service_type": "CTS", "resource": ["trace", "notification", "tracker"]}]}
+}
