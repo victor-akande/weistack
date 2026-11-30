@@ -208,6 +208,11 @@ func (s *Service) schedulePublicIPActivation(ctx context.Context, t Tenant, id s
 		Kind:   taskPublicIPCreate,
 		Origin: lifecycle.OriginFrom(ctx).In(t.Region, t.ProjectID),
 		Run: func(ctx context.Context, fault error) {
+			// Updates read the EIP and write it back under s.mu; without
+			// the lock, they could write PENDING_CREATE back over this
+			// change, and the EIP would stay busy for good.
+			s.mu.Lock()
+			defer s.mu.Unlock()
 			failed := fault != nil
 			_, err := s.publicips(t).Update(ctx, id, func(p *publicIP) error {
 				switch {
