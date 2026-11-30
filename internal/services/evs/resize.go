@@ -11,6 +11,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
 	"github.com/victor-akande/weistack/internal/core/quota"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
@@ -54,6 +55,7 @@ func (s *Service) handleResizeVolume(w http.ResponseWriter, r *http.Request, t T
 	if err != nil {
 		return err
 	}
+	reqctx.From(r.Context()).SetJob(jobID)
 	return httpx.WriteJSON(w, http.StatusAccepted, resizeVolumeResponse{JobID: jobID})
 }
 

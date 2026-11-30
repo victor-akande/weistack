@@ -293,6 +293,7 @@ func (s *Service) handleCreateL7Policy(w http.ResponseWriter, r *http.Request, t
 	if err != nil {
 		return err
 	}
+	created(r, detail.Policy.ID, detail.Policy.Name)
 	return httpx.WriteJSON(w, http.StatusCreated, l7PolicyEnvelope{
 		RequestID: requestID(r),
 		L7Policy:  l7ToPolicyWire(t, detail),

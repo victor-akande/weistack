@@ -12,6 +12,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/quota"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
@@ -188,7 +189,11 @@ func (s *Service) createUser(r *http.Request, c userChange, mandatory error) (us
 		}
 		return user{}, err
 	}
-	return u, s.users(ctx).Create(ctx, u.ID, u)
+	if err := s.users(ctx).Create(ctx, u.ID, u); err != nil {
+		return user{}, err
+	}
+	reqctx.From(ctx).SetResource(u.ID, u.Name)
+	return u, nil
 }
 
 // updateUser applies c to the user named in the path.

@@ -231,3 +231,20 @@ decrypted either):
   ]
 }
 ```
+
+## Audit
+
+Every CSMS request is recorded in the [audit log](../audit.md) under the
+trace name CTS gives it (`createSecret`, `forceDeleteSecret`,
+`scheduleDelSecret`, `putSecretVersion`, and so on), with resource type
+`secret`, the secret's name as the resource name and its ID as the
+resource ID, also when the request is refused. Huawei lists no trace for
+generating a password, so WeiStack names it `generateRandomPassword`,
+marked derived. Reading a version's value (`showSecretVersion`) and
+backing a secret up (`backupSecret`) are recorded as writes, not
+read-only queries, so every read of a secret value is seen.
+
+Secret values are never kept: `secret_string`, `secret_binary`,
+`secret_blob` and a generated `password` are hidden. The `secret` object
+CSMS answers with is hidden whole too, as the global name `secret` is;
+the trace's resource fields still name the secret.

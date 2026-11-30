@@ -167,3 +167,18 @@ Huawei publishes no internal names for them, so WeiStack names them
 `kps_full` and `kps_readonly`, as it does `csms_full` and `csms_readonly`.
 The Nova routes check `ecs:serverKeypairs:*`, which neither policy grants:
 ECS's system policies do.
+
+## Audit
+
+Every KPS request is recorded in the [audit log](../audit.md) under the
+trace name CTS gives it, with resource type `keypair` (`keypair-task` for
+tasks). As in CTS, creating and importing both record
+`createOrImportKeypair`, single and batch export both `exportPrivateKey`,
+and single and batch bind both `bindKeypair`. A key pair's name is its
+resource ID and name; an unbind names only the server, whose ID is the
+resource ID. Exporting a private key is recorded as a write, not a
+read-only query.
+
+Private keys are never kept (`private_key`, in every trace), nor is a
+batch export's zip, and the root password or key a bind or unbind sends
+(`server.auth.key`) is hidden.

@@ -6,6 +6,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
+	"github.com/victor-akande/weistack/internal/services/vpc"
 )
 
 // RoutesV1 mounts EIP and bandwidth v1 routes inside /v1/{project_id}.
@@ -16,6 +17,7 @@ func (s *Service) RoutesV1(r chi.Router) {
 
 	r.Group(func(r chi.Router) {
 		r.Use(authz.Service(authz.ServiceOptions{Name: "vpc", Style: apierr.StyleCodeMessage}))
+		r.Use(vpc.PathResource)
 
 		r.With(reqctx.Op("CreatePublicip"), act("eip:publicIps:create")).Post("/publicips", s.v1(s.handleCreatePublicIP))
 		r.With(reqctx.Op("ListPublicips"), act("eip:publicIps:list")).Get("/publicips", s.v1(s.handleListPublicIPs))
@@ -37,6 +39,7 @@ func (s *Service) RoutesV20(r chi.Router) {
 
 	r.Group(func(r chi.Router) {
 		r.Use(authz.Service(authz.ServiceOptions{Name: "vpc", Style: apierr.StyleCodeMessage}))
+		r.Use(vpc.PathResource)
 
 		r.With(reqctx.Op("CreateSharedBandwidth"), act("eip:bandwidths:create")).Post("/bandwidths", s.v1(s.handleCreateSharedBandwidth))
 		r.With(reqctx.Op("UpdatePrePaidBandwidth"), act("eip:bandwidths:update", bw)).Put("/bandwidths/{bandwidth_id}", s.v1(s.handleUpdatePrePaidBandwidth))
@@ -61,6 +64,7 @@ func (s *Service) Routes(r chi.Router) {
 	r.Route("/v3/{project_id}/eip", func(r chi.Router) {
 		r.Group(func(r chi.Router) {
 			r.Use(authz.Service(authz.ServiceOptions{Name: "vpc", Style: apierr.StyleFlatRequestID}))
+			r.Use(vpc.PathResource)
 
 			r.With(reqctx.Op("ListPublicipsV3"), act("eip:publicIps:list")).Get("/publicips", s.v3(s.handleListPublicIPsV3))
 			r.With(reqctx.Op("ShowPublicipV3"), act("eip:publicIps:get", pip)).Get("/publicips/{publicip_id}", s.v3(s.handleShowPublicIPV3))

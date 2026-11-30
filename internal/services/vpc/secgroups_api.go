@@ -64,6 +64,7 @@ func (s *Service) handleCreateSecurityGroup(w http.ResponseWriter, r *http.Reque
 	if req.DryRun {
 		return writeDryRun(w, r)
 	}
+	reqctx.From(r.Context()).SetResource(g.ID, g.Name)
 	return httpx.WriteJSON(w, http.StatusCreated, securityGroupResponse{RequestID: requestID(r), SecurityGroup: g})
 }
 
@@ -136,6 +137,7 @@ func (s *Service) handleCreateSecurityGroupRule(w http.ResponseWriter, r *http.R
 	if req.DryRun {
 		return writeDryRun(w, r)
 	}
+	reqctx.From(r.Context()).SetResource(rule.ID, "")
 	return httpx.WriteJSON(w, http.StatusCreated, securityGroupRuleResponse{RequestID: requestID(r), SecurityGroupRule: rule})
 }
 

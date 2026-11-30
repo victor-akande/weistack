@@ -210,6 +210,7 @@ func (s *Service) handleCreatePrivateNat(w http.ResponseWriter, r *http.Request,
 	if err != nil {
 		return err
 	}
+	reqctx.From(r.Context()).SetResource(g.ID, g.Name)
 	return httpx.WriteJSON(w, http.StatusCreated, privateNatEnvelope{
 		Gateway:   toPrivateGatewayResp(t, g),
 		RequestID: privateGWRequestID(r),
@@ -323,6 +324,7 @@ func (s *Service) handleCreateTransitSubnet(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		return err
 	}
+	reqctx.From(r.Context()).SetResource(ts.ID, ts.Name)
 	return httpx.WriteJSON(w, http.StatusCreated, transitSubnetEnvelope{
 		TransitSubnet: toTransitSubnetResp(t, ts, ipCount),
 		RequestID:     privateGWRequestID(r),

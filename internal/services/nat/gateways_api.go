@@ -11,6 +11,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/pagination"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 )
 
 // decodePublic decodes a public NAT JSON request body: malformed JSON or an
@@ -185,6 +186,7 @@ func (s *Service) handleCreateNatGateway(w http.ResponseWriter, r *http.Request,
 	if err != nil {
 		return err
 	}
+	reqctx.From(r.Context()).SetResource(g.ID, g.Name)
 	return httpx.WriteJSON(w, http.StatusCreated, natGatewayEnvelope{
 		NatGateway: toGatewayResp(t, g),
 	})

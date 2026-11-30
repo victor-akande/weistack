@@ -185,6 +185,7 @@ func (s *Service) handleCreateTransitIP(w http.ResponseWriter, r *http.Request, 
 	if err != nil {
 		return err
 	}
+	reqctx.From(r.Context()).SetResource(ti.ID, "")
 	return httpx.WriteJSON(w, http.StatusCreated, transitIPEnvelope{
 		TransitIP: toTransitIPResp(t, ti),
 		RequestID: privateRequestID(r),
@@ -263,6 +264,7 @@ func (s *Service) handleCreatePrivateSnat(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		return err
 	}
+	reqctx.From(r.Context()).SetResource(view.Rule.ID, "")
 	return httpx.WriteJSON(w, http.StatusCreated, privateSnatEnvelope{
 		SnatRule:  toPrivateSnatResp(t, view),
 		RequestID: privateRequestID(r),
@@ -367,6 +369,7 @@ func (s *Service) handleCreatePrivateDnat(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		return err
 	}
+	reqctx.From(r.Context()).SetResource(view.Rule.ID, "")
 	return httpx.WriteJSON(w, http.StatusCreated, privateDnatEnvelope{
 		DnatRule:  toPrivateDnatResp(t, view),
 		RequestID: privateRequestID(r),

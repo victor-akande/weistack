@@ -90,8 +90,17 @@ catalogue:
   resource in lower camel case, as Huawei names its own.
 
 `op.read_only` marks queries, which CTS shows only when its
-configuration asks for read traces. An operation not in the catalogue
-yet has no trace name.
+configuration asks for read traces. Every operation of every service
+is in the catalogue, and a test keeps it so. Each service's page under
+[services](services/) has an "Audit" section naming its derived traces
+and the fields it hides beyond the global list.
+
+A request whose body chooses the operation (an ECS batch action, a tag
+action, an EIP bind or unbind, a token by password or by token) is
+traced as the operation it chose. If its body chooses none, it is
+refused and has no trace name. One request gives one trace, even when
+it acts on several resources: the resource ID is then left out, and
+the request body lists them.
 
 ## Request and response bodies
 

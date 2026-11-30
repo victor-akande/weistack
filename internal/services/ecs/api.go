@@ -24,6 +24,7 @@ import (
 func (s *Service) Routes(r chi.Router) {
 	act, server, keypair := authz.Action, authz.Param("instance", "server_id"), authz.Param("keypair", "keypair_name")
 	r.Use(authz.Service(authz.ServiceOptions{Name: "ecs", Style: apierr.StyleNested}))
+	r.Use(auditResource("server_id", "keypair_name", "job_id"))
 	r.With(reqctx.Op("ListFlavors"), act("ecs:cloudServerFlavors:get")).Get("/v1/{project_id}/cloudservers/flavors", s.handle(s.handleListFlavors))
 	r.With(reqctx.Op("ShowServerLimits"), act("ecs:cloudServerQuotas:get")).Get("/v1/{project_id}/cloudservers/limits", s.handle(s.handleShowLimits))
 
@@ -169,6 +170,11 @@ func (s *Service) handleCreateServers(w http.ResponseWriter, r *http.Request, t 
 	if err != nil {
 		return err
 	}
+	info := reqctx.From(r.Context())
+	if len(ids) == 1 {
+		info.SetResource(ids[0], req.Server.Name)
+	}
+	info.SetJob(job.JobID)
 	return httpx.WriteJSON(w, http.StatusOK, createServersResponse{JobID: job.JobID, ServerIDs: ids})
 }
 
@@ -257,6 +263,7 @@ func (s *Service) handleDeleteServers(w http.ResponseWriter, r *http.Request, t 
 	for _, ref := range req.Servers {
 		ids = append(ids, ref.ID)
 	}
+	auditServers(r, ids)
 	if err := authz.Check(r, "ecs:cloudServers:deleteServers", instances(ids)...); err != nil {
 		return err
 	}
@@ -264,6 +271,7 @@ func (s *Service) handleDeleteServers(w http.ResponseWriter, r *http.Request, t 
 	if err != nil {
 		return err
 	}
+	reqctx.From(r.Context()).SetJob(job.JobID)
 	return httpx.WriteJSON(w, http.StatusOK, jobResponse{JobID: job.JobID})
 }
 
@@ -299,6 +307,7 @@ func (s *Service) handleBatchAction(w http.ResponseWriter, r *http.Request, t Te
 	case req.Start != nil && req.Stop == nil && req.Reboot == nil:
 		info.SetOperation("BatchStartServers")
 		ids := refIDs(req.Start.Servers)
+		auditServers(r, ids)
 		if err := authz.Check(r, "ecs:cloudServers:start", instances(ids)...); err != nil {
 			return err
 		}
@@ -306,6 +315,7 @@ func (s *Service) handleBatchAction(w http.ResponseWriter, r *http.Request, t Te
 	case req.Stop != nil && req.Start == nil && req.Reboot == nil:
 		info.SetOperation("BatchStopServers")
 		ids := refIDs(req.Stop.Servers)
+		auditServers(r, ids)
 		if err := authz.Check(r, "ecs:cloudServers:stop", instances(ids)...); err != nil {
 			return err
 		}
@@ -313,6 +323,7 @@ func (s *Service) handleBatchAction(w http.ResponseWriter, r *http.Request, t Te
 	case req.Reboot != nil && req.Start == nil && req.Stop == nil:
 		info.SetOperation("BatchRebootServers")
 		ids := refIDs(req.Reboot.Servers)
+		auditServers(r, ids)
 		if err := authz.Check(r, "ecs:cloudServers:reboot", instances(ids)...); err != nil {
 			return err
 		}
@@ -323,6 +334,7 @@ func (s *Service) handleBatchAction(w http.ResponseWriter, r *http.Request, t Te
 	if err != nil {
 		return err
 	}
+	info.SetJob(job.JobID)
 	return httpx.WriteJSON(w, http.StatusOK, jobResponse{JobID: job.JobID})
 }
 
@@ -356,6 +368,7 @@ func (s *Service) handleResize(w http.ResponseWriter, r *http.Request, t Tenant)
 	if err != nil {
 		return err
 	}
+	reqctx.From(r.Context()).SetJob(job.JobID)
 	return httpx.WriteJSON(w, http.StatusOK, jobResponse{JobID: job.JobID})
 }
 

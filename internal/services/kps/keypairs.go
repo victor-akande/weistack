@@ -283,6 +283,7 @@ func (s *Service) handleCreateKeypair(w http.ResponseWriter, r *http.Request, t 
 	if err := httpx.DecodeJSON(r, &req); err != nil || req.Keypair == nil {
 		return errParam
 	}
+	reportKeypair(r, req.Keypair.Name)
 	kp, privKey, err := s.createKeypair(r.Context(), r, t, *req.Keypair)
 	if err != nil {
 		return err

@@ -439,6 +439,45 @@ API reports usage and limit without refusing creates.
 | `iam.group` | 20 | — | No |
 | `iam.agency` | 50 | — | No |
 
+## Audit
+
+Every IAM and STS request is recorded in the [audit log](../audit.md) under
+the trace name CTS gives it, copied from Huawei's IAM tables, irregular
+spellings included (`createRole` acts on resource type `Policy`, and IAM
+5.0's access keys on `AccessKey`). STS operations are in the IAM 5.0 table
+(`agencyAssume`, `callerIdentity`, `decodeAuthorizationMessage`).
+
+- **The operation follows the body.** A token request is `createTokenByPwd`
+  for a password, `createTokenByMfa` for a password with a `totp` method
+  (WeiStack checks no MFA code), and `createTokenByToken` when it rescopes a
+  token. Temporary credentials are `createV3SecurityTokenByToken`, or
+  `createV3SecurityTokenByAssumeRole` with the `assume_role` method.
+- **The resource.** A token request names the user it is for (as the
+  request names it, if the login fails), never the token. Creates name what
+  they created; temporary credentials and access keys name the access key
+  ID, which is not a secret. Other operations name the resource in their
+  path, also when they are denied; attaching an IAM 5.0 policy names the
+  user, group or agency in the body. Assuming an agency names the session
+  (`<agency ID>:<session>`), or the agency URN if it is refused.
+- **Derived names.** Huawei lists no trace for these, so WeiStack names
+  them and marks the events derived: `createTokenByToken`,
+  `keystoneListAuthDomains`, the group grants on a project and on all
+  projects (`keystoneAssociateGroupWithProjectPermission`,
+  `keystoneRemoveProjectPermissionFromGroup`, `updateDomainGroupInheritRole`,
+  `deleteDomainGroupInheritedRole`), the agency grant checks and the
+  all-projects agency list (`checkDomainPermissionForAgency`,
+  `checkProjectPermissionForAgency`, `checkAllProjectsPermissionForAgency`,
+  `listAllProjectsPermissionsForAgency`), the agency grants on enterprise
+  projects (`associateRoleToAgencyOnEnterpriseProject`,
+  `revokeRoleFromAgencyOnEnterpriseProject`), `updatePolicyV5` and
+  `listEntitiesForPolicyV5`.
+- **Hidden fields.** Passwords (`password`, `original_password`), MFA codes
+  (`token_code`, and a login's `auth.identity.totp.user.passcode`), the token
+  a request rescopes or exchanges (`auth.identity.token.id`), secret keys
+  (`secret`, `secret_access_key`) and security tokens (`securitytoken`,
+  `security_token`) are recorded as `HIDDEN_DUE_TO_SECURITY_REASONS`. The
+  token in the `X-Subject-Token` header is never recorded.
+
 ## Error codes
 
 Only codes from Huawei's published IAM error table are used. Classic IAM's

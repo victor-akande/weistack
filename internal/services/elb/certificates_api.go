@@ -172,6 +172,7 @@ func (s *Service) handleCreateCertificate(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		return err
 	}
+	created(r, rec.ID, rec.Name)
 	return httpx.WriteJSON(w, http.StatusCreated, certEnvelope{
 		RequestID:   requestID(r),
 		Certificate: certToWire(t, rec),

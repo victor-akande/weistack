@@ -16,6 +16,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	policydoc "github.com/victor-akande/weistack/internal/core/policy"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
@@ -303,6 +304,7 @@ func (s *Service) handleCreateAgency(w http.ResponseWriter, r *http.Request) err
 	if err := s.agencies(ctx).Create(ctx, a.ID, a); err != nil {
 		return err
 	}
+	reqctx.From(ctx).SetResource(a.ID, a.Name)
 	return httpx.WriteJSON(w, http.StatusCreated, map[string]classicAgencyView{"agency": s.classicView(ctx, a, false)})
 }
 
@@ -415,6 +417,8 @@ func (s *Service) agencyEPGrants(grant bool) handler {
 		if len(b.RoleAssignments) == 0 {
 			return errRequired("role_assignments")
 		}
+		// The trace names the first agency the body names.
+		reqctx.From(ctx).SetResource(b.RoleAssignments[0].AgencyID, "")
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		var todo []assignment
@@ -580,7 +584,11 @@ func (s *Service) createV5Agency(ctx context.Context, a agency) error {
 		}
 		return err
 	}
-	return s.agencies(ctx).Create(ctx, a.ID, a)
+	if err := s.agencies(ctx).Create(ctx, a.ID, a); err != nil {
+		return err
+	}
+	reqctx.From(ctx).SetResource(a.ID, a.Name)
+	return nil
 }
 
 // GET /v5/agencies[?path_prefix=…]

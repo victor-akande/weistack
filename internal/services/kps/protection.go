@@ -221,6 +221,7 @@ func (s *Service) handleImportPrivateKey(w http.ResponseWriter, r *http.Request,
 		req.Keypair.KeyProtection.Encryption == nil {
 		return errParam
 	}
+	reportKeypair(r, req.Keypair.Name)
 
 	ctx := r.Context()
 	kp, err := s.getKeypair(ctx, t, req.Keypair.Name)
@@ -267,6 +268,7 @@ func (s *Service) handleExportPrivateKey(w http.ResponseWriter, r *http.Request,
 	if req.Keypair == nil || req.Keypair.Name == "" {
 		return errParam
 	}
+	reportKeypair(r, req.Keypair.Name)
 
 	ctx := r.Context()
 	kp, err := s.getKeypair(ctx, t, req.Keypair.Name)

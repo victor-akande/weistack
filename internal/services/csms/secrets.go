@@ -10,6 +10,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/quota"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
@@ -197,6 +198,7 @@ func (s *Service) handleCreateSecret(w http.ResponseWriter, r *http.Request, t T
 		"secret_id", sec.ID,
 		"kms_key_id", sec.KMSKeyID,
 	)
+	reqctx.From(ctx).SetResource(sec.ID, sec.Name)
 	return httpx.WriteJSON(w, http.StatusOK, secretResponse{
 		Secret: toSecretView(sec, s.accountID(ctx)),
 	})

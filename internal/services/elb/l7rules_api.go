@@ -163,6 +163,7 @@ func (s *Service) handleCreateL7Rule(w http.ResponseWriter, r *http.Request, t T
 	if err != nil {
 		return err
 	}
+	created(r, rec.ID, "")
 	return httpx.WriteJSON(w, http.StatusCreated, l7RuleEnvelope{
 		RequestID: requestID(r),
 		Rule:      l7ToRuleWire(t, rec),

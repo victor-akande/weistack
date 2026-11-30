@@ -130,6 +130,7 @@ func (s *Service) handleCreateSecurityPolicy(w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		return err
 	}
+	created(r, detail.Policy.ID, detail.Policy.Name)
 	return httpx.WriteJSON(w, http.StatusCreated, secpolEnvelope{
 		RequestID:      requestID(r),
 		SecurityPolicy: secpolToWire(t, detail),

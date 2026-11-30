@@ -291,6 +291,24 @@ type updatePublicIPSpec struct {
 	Alias         *string
 }
 
+// binds reports whether the update binds the EIP to a port: it names one.
+func (spec updatePublicIPSpec) binds() bool {
+	return spec.PortID != nil && *spec.PortID != ""
+}
+
+// unbinds reports whether the update unbinds the EIP: port_id is null or
+// "", or the body sets nothing at all ({}), as Terraform sends.
+func (spec updatePublicIPSpec) unbinds() bool {
+	switch {
+	case spec.PortID != nil:
+		return *spec.PortID == ""
+	case spec.PortIDPresent:
+		return true
+	default:
+		return spec.Alias == nil && spec.IPVersion == nil
+	}
+}
+
 func (s *Service) updatePublicIP(ctx context.Context, t Tenant, id string, spec updatePublicIPSpec) (publicIP, error) {
 	if (spec.PortIDPresent || spec.PortID != nil) && spec.IPVersion != nil {
 		return publicIP{}, errInvalidPublicIP("port_id and ip_version cannot be set at the same time")
@@ -302,21 +320,10 @@ func (s *Service) updatePublicIP(ctx context.Context, t Tenant, id string, spec 
 		return publicIP{}, errInvalidPublicIP("alias is invalid")
 	}
 
-	var (
-		bindPortID string
-		doBind     bool
-		doUnbind   bool
-	)
-	switch {
-	case spec.PortID != nil && *spec.PortID != "":
-		doBind = true
+	doBind, doUnbind := spec.binds(), spec.unbinds()
+	var bindPortID string
+	if doBind {
 		bindPortID = *spec.PortID
-	case spec.PortID != nil && *spec.PortID == "":
-		doUnbind = true
-	case spec.PortIDPresent && spec.PortID == nil:
-		doUnbind = true
-	case !spec.PortIDPresent && spec.PortID == nil && spec.Alias == nil && spec.IPVersion == nil:
-		doUnbind = true
 	}
 
 	s.mu.Lock()

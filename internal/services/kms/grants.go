@@ -11,6 +11,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/auth"
 	"github.com/victor-akande/weistack/internal/core/authz"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
@@ -350,6 +351,7 @@ func (s *Service) handleRetireGrant(w http.ResponseWriter, r *http.Request, t te
 	if !keyIDRE.MatchString(b.KeyID) {
 		return errKeyID
 	}
+	reqctx.From(r.Context()).SetResource(b.KeyID, "")
 	// The retiring principal retires the grant whatever its policies.
 	userID, _ := s.caller(r.Context())
 	g, err := s.keyGrant(r.Context(), t.Region, b)

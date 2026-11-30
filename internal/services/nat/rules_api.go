@@ -9,6 +9,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/pagination"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 )
 
 // --- Public SNAT wire types (§3.2) ---
@@ -171,6 +172,7 @@ func (s *Service) handleCreateSnatRule(w http.ResponseWriter, r *http.Request, t
 	if err != nil {
 		return err
 	}
+	reqctx.From(r.Context()).SetResource(rule.ID, "")
 	return httpx.WriteJSON(w, http.StatusCreated, snatRuleResponse{
 		SnatRule: toSnatRuleResponseBody(t, rule, addrs),
 	})
@@ -270,6 +272,7 @@ func (s *Service) handleCreateDnatRule(w http.ResponseWriter, r *http.Request, t
 	if err != nil {
 		return err
 	}
+	reqctx.From(r.Context()).SetResource(rule.ID, "")
 	return httpx.WriteJSON(w, http.StatusCreated, dnatRuleResponse{
 		DnatRule: toDnatRuleResponseBody(t, rule, addr),
 	})
