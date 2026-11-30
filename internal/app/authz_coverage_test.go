@@ -264,12 +264,10 @@ func TestEveryRouteNamesItsOperation(t *testing.T) {
 }
 
 // untracedServices are the authz services whose operations are not all
-// in the trace catalogue yet. TestEveryRouteIsTraced fails for a listed
-// service that is fully traced, so the list only shrinks: remove a
-// service once its traces_<service>.go covers every operation.
-var untracedServices = map[string]bool{
-	"ecs": true, "evs": true, "ims": true, "rds": true,
-}
+// in the trace catalogue yet. It is empty: every service is traced, and a
+// new service must arrive with its traces_<service>.go. TestEveryRouteIsTraced
+// fails for a listed service that is fully traced, so the list only shrinks.
+var untracedServices = map[string]bool{}
 
 // routeOperations are the operations a route serves beyond the one the
 // probe reaches: those its body selects (every bodyOperations route),
