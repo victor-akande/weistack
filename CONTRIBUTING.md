@@ -84,17 +84,20 @@ maintainers find themselves.
    it is reproduced, they label it `confirmed`, and add a comment on
    the blast radius: the services and surfaces affected (API, CLI,
    stored data, audit log, Terraform, SDK), the IAM modes, and whether
-   data from earlier releases is involved. They then set one priority
-   label (below), the `area/` labels, and `regression` when it worked
-   in an earlier release. Finally they assign the issue.
-3. **Fix.** Branch `fix/<issue>-<short-topic>` from `main`, for example
+   data from earlier releases is involved. They then propose the
+   labels: one priority (below), the `area/` labels, `regression` when
+   it worked in an earlier release, and `awaiting-approval`.
+3. **Approve.** The project lead reviews the proposed labels, changes
+   any they disagree with, removes `awaiting-approval` and assigns the
+   issue. Work starts only after that.
+4. **Fix.** Branch `fix/<issue>-<short-topic>` from `main`, for example
    `fix/142-vpc-cidr-overlap`. The pull request says `Fixes #142`, gives
    the root cause, and adds a **regression test that fails without the
    fix**. A change that breaks clients or stored data is marked
    `fix(scope)!:` with a `BREAKING CHANGE:` footer and labelled
    `breaking-change`. Before 1.0, a breaking change waits for the next
    minor release and never ships in a patch release.
-4. **Close.** Merging the pull request closes the issue, and the release
+5. **Close.** Merging the pull request closes the issue, and the release
    notes list it.
 
 ### Priority
@@ -132,8 +135,11 @@ choices are hard to undo once data is stored.
    - what is stored, since stored data must open in every later release;
    - the SDK and Terraform tests that will prove it;
    - the pull requests it will be built in, as a task list.
-3. **Approve.** Once the design is agreed, the issue is labelled
-   `design-approved` and assigned. Nothing is built before then.
+3. **Approve.** The maintainer proposes the labels (the `area/` label
+   for the new service, and `awaiting-approval`). The project lead
+   reviews the design and the labels, adds `design-approved`, removes
+   `awaiting-approval` and assigns the issue. Only the project lead adds
+   `design-approved`, and nothing is built before it.
 4. **Build.** Each pull request covers one part of the plan, says
    `Part of #N`, and ticks its task off the list. The last one says
    `Closes #N`. Every operation meets the definition of done in
