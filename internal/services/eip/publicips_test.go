@@ -459,3 +459,43 @@ func TestV3ErrorAndModelShapes(t *testing.T) {
 		t.Fatalf("unexpected v3 model values: %+v", resp)
 	}
 }
+
+// TestPublicIPActivationIsNotLost: an update reads the EIP and writes it
+// back under the service's lock. The activation task must not run in
+// between, or the update writes back PENDING_CREATE over its result and
+// the EIP stays busy for good.
+func TestPublicIPActivationIsNotLost(t *testing.T) {
+	t.Parallel()
+	e := newPIPEnv(t)
+	ctx := t.Context()
+	pip, err := e.svc.createPublicIP(ctx, pipTestTenant, pipPerReq("bw-raced", 5))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// An update in flight: it holds the lock and has read the EIP.
+	e.svc.mu.Lock()
+	read, err := e.svc.publicips(pipTestTenant).Get(ctx, pip.ID)
+	if err != nil {
+		e.svc.mu.Unlock()
+		t.Fatal(err)
+	}
+	// The activation falls due, and has its chance to run.
+	e.clock.Advance(pipTestDelay)
+	short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	_ = e.engine.WaitIdle(short)
+	cancel()
+	// The update writes back what it read.
+	read.Alias = "renamed"
+	err = e.svc.publicips(pipTestTenant).Put(ctx, read.ID, read)
+	e.svc.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	e.settle(t)
+	got, err := e.svc.getPublicIP(ctx, pipTestTenant, pip.ID)
+	if err != nil || got.Status != StatusDown || got.Alias != "renamed" {
+		t.Fatalf("after the update and the activation: %+v, %v; want DOWN and renamed", got, err)
+	}
+}
