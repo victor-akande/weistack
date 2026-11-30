@@ -188,6 +188,7 @@ func (s *Service) handleCreateMember(w http.ResponseWriter, r *http.Request, t T
 	if err != nil {
 		return err
 	}
+	created(r, v.Member.ID, v.Member.Name)
 	return httpx.WriteJSON(w, http.StatusCreated, memberResponse{
 		RequestID: requestID(r),
 		Member:    toMemberWire(t, v),

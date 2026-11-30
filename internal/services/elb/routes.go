@@ -1,6 +1,8 @@
 package elb
 
 import (
+	"net/http"
+
 	"github.com/go-chi/chi/v5"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
@@ -10,7 +12,7 @@ import (
 
 // Routes implements server.Service.
 func (s *Service) Routes(r chi.Router) {
-	act := authz.Action
+	act := actOn
 	lb := authz.Param("loadbalancer", "loadbalancer_id")
 	lsn := authz.Param("listener", "listener_id")
 	pl := authz.Param("pool", "pool_id")
@@ -59,7 +61,7 @@ func (s *Service) Routes(r chi.Router) {
 
 			// §3.4 Members.
 			r.With(reqctx.Op("CreateMember"), act("elb:members:create")).Post("/pools/{pool_id}/members", s.handle(s.handleCreateMember))
-			r.With(reqctx.Op("ListMembers"), act("elb:members:list")).Get("/pools/{pool_id}/members", s.handle(s.handleListMembers))
+			r.With(reqctx.Op("ListMembers"), inPath("pool_id"), act("elb:members:list")).Get("/pools/{pool_id}/members", s.handle(s.handleListMembers))
 			r.With(reqctx.Op("ShowMember"), act("elb:members:show", mem)).Get("/pools/{pool_id}/members/{member_id}", s.handle(s.handleShowMember))
 			r.With(reqctx.Op("UpdateMember"), act("elb:members:update", mem)).Put("/pools/{pool_id}/members/{member_id}", s.handle(s.handleUpdateMember))
 			r.With(reqctx.Op("DeleteMember"), act("elb:members:delete", mem)).Delete("/pools/{pool_id}/members/{member_id}", s.handle(s.handleDeleteMember))
@@ -87,7 +89,7 @@ func (s *Service) Routes(r chi.Router) {
 			r.With(reqctx.Op("UpdateL7Policy"), act("elb:l7policies:update", pol)).Put("/l7policies/{l7policy_id}", s.handle(s.handleUpdateL7Policy))
 			r.With(reqctx.Op("DeleteL7Policy"), act("elb:l7policies:delete", pol)).Delete("/l7policies/{l7policy_id}", s.handle(s.handleDeleteL7Policy))
 			r.With(reqctx.Op("CreateL7Rule"), act("elb:l7rules:create")).Post("/l7policies/{l7policy_id}/rules", s.handle(s.handleCreateL7Rule))
-			r.With(reqctx.Op("ListL7Rules"), act("elb:l7rules:list")).Get("/l7policies/{l7policy_id}/rules", s.handle(s.handleListL7Rules))
+			r.With(reqctx.Op("ListL7Rules"), inPath("l7policy_id"), act("elb:l7rules:list")).Get("/l7policies/{l7policy_id}/rules", s.handle(s.handleListL7Rules))
 			r.With(reqctx.Op("ShowL7Rule"), act("elb:l7rules:show", rule)).Get("/l7policies/{l7policy_id}/rules/{l7rule_id}", s.handle(s.handleShowL7Rule))
 			r.With(reqctx.Op("UpdateL7Rule"), act("elb:l7rules:update", rule)).Put("/l7policies/{l7policy_id}/rules/{l7rule_id}", s.handle(s.handleUpdateL7Rule))
 			r.With(reqctx.Op("DeleteL7Rule"), act("elb:l7rules:delete", rule)).Delete("/l7policies/{l7policy_id}/rules/{l7rule_id}", s.handle(s.handleDeleteL7Rule))
@@ -143,4 +145,33 @@ func (s *Service) Routes(r chi.Router) {
 			r.With(reqctx.Op("ListListenerTags"), act("elb:listenerTags:get")).Get("/listeners/tags", s.handle(s.handleListListenerTags))
 		})
 	})
+}
+
+// actOn is authz.Action that first records, on the request's audit event,
+// the resource its first resource function names (the ID in the path),
+// so a denied request names the resource it was refused on too.
+func actOn(name string, resources ...authz.ResourceFunc) func(http.Handler) http.Handler {
+	check := authz.Action(name, resources...)
+	return func(next http.Handler) http.Handler {
+		checked := check(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if len(resources) > 0 {
+				if res, ok := resources[0](r); ok {
+					reqctx.From(r.Context()).SetResource(res.Path, "")
+				}
+			}
+			checked.ServeHTTP(w, r)
+		})
+	}
+}
+
+// inPath records the path parameter param as the request's resource, for
+// routes that name it without authorizing on it (a pool's members).
+func inPath(param string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			reqctx.From(r.Context()).SetResource(chi.URLParam(r, param), "")
+			next.ServeHTTP(w, r)
+		})
+	}
 }

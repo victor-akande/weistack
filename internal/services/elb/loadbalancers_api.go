@@ -453,6 +453,7 @@ func (s *Service) handleCreateLoadBalancer(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		return err
 	}
+	created(r, lb.ID, lb.Name)
 	wire, err := s.toLoadBalancerWire(r.Context(), t, lb)
 	if err != nil {
 		return err
