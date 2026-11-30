@@ -33,6 +33,7 @@ func (e vpcExtension) RoutesV20(r chi.Router) {
 			Style: apierr.StyleFlatRequestID,
 			Deny:  denied,
 		}))
+		r.Use(vpc.PathResource)
 		e.s.mountPublicTagRoutes(r, act, gw)
 	})
 }

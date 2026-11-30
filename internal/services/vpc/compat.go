@@ -13,6 +13,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/pagination"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
@@ -293,6 +294,7 @@ func (s *Service) handleCreateGroupV1(w http.ResponseWriter, r *http.Request, t 
 	if err != nil {
 		return v1Error(err)
 	}
+	reqctx.From(r.Context()).SetResource(g.ID, g.Name)
 	out, err := s.v1Group(r.Context(), t, g.ID)
 	if err != nil {
 		return err
@@ -377,6 +379,7 @@ func (s *Service) handleCreateRuleV1(w http.ResponseWriter, r *http.Request, t T
 	if err != nil {
 		return v1Error(err)
 	}
+	reqctx.From(r.Context()).SetResource(rule.ID, "")
 	return httpx.WriteJSON(w, http.StatusOK, v1RuleResponse{SecurityGroupRule: rule.toV1()})
 }
 

@@ -24,6 +24,7 @@ func (s *Service) Routes(r chi.Router) {
 		authz.Param("port", "port_id")
 	r.Route("/v2.0/{project_id}", func(r chi.Router) {
 		r.Use(authz.Service(authz.ServiceOptions{Name: "vpc", Style: apierr.StyleCodeMessage}))
+		r.Use(PathResource)
 		r.With(reqctx.Op("ShowVpcTags"), act("vpc:vpcs:listTags", authz.Param("vpc", "id"))).Get("/vpcs/{id}/tags", s.v1(s.handleShowVPCTags))
 		r.With(reqctx.Op("ShowSubnetTags"), act("vpc:subnets:listTags", authz.Param("subnet", "id"))).Get("/subnets/{id}/tags", s.v1(s.handleShowSubnetTags))
 		r.With(reqctx.Op("ShowSecurityGroupTags"), act("vpc:securityGroups:listTags", authz.Param("securityGroup", "id"))).Get("/security-groups/{id}/tags", s.v1(s.handleShowSecurityGroupTags))
@@ -33,6 +34,7 @@ func (s *Service) Routes(r chi.Router) {
 	})
 	r.Route("/v1/{project_id}", func(r chi.Router) {
 		r.Use(authz.Service(authz.ServiceOptions{Name: "vpc", Style: apierr.StyleCodeMessage}))
+		r.Use(PathResource)
 		r.With(reqctx.Op("CreateVpc"), act("vpc:vpcs:create")).Post("/vpcs", s.v1(s.handleCreateVPC))
 		r.With(reqctx.Op("ListVpcs"), act("vpc:vpcs:list")).Get("/vpcs", s.v1(s.handleListVPCs))
 		r.With(reqctx.Op("ShowVpc"), act("vpc:vpcs:get", vpc)).Get("/vpcs/{vpc_id}", s.v1(s.handleShowVPC))
@@ -66,6 +68,7 @@ func (s *Service) Routes(r chi.Router) {
 	})
 	r.Route("/v3/{project_id}/vpc", func(r chi.Router) {
 		r.Use(authz.Service(authz.ServiceOptions{Name: "vpc", Style: apierr.StyleFlatRequestID}))
+		r.Use(PathResource)
 		r.With(reqctx.Op("CreateSecurityGroup"), act("vpc:securityGroups:create")).Post("/security-groups", s.v3(s.handleCreateSecurityGroup))
 		r.With(reqctx.Op("ListSecurityGroups"), act("vpc:securityGroups:list")).Get("/security-groups", s.v3(s.handleListSecurityGroups))
 		r.With(reqctx.Op("ShowSecurityGroup"), act("vpc:securityGroups:get", group)).Get("/security-groups/{security_group_id}", s.v3(s.handleShowSecurityGroup))
@@ -145,6 +148,7 @@ func (s *Service) handleCreateVPC(w http.ResponseWriter, r *http.Request, t Tena
 	if err != nil {
 		return err
 	}
+	reqctx.From(r.Context()).SetResource(v.ID, v.Name)
 	return httpx.WriteJSON(w, http.StatusOK, vpcResponse{VPC: v})
 }
 
@@ -211,6 +215,7 @@ func (s *Service) handleCreateSubnet(w http.ResponseWriter, r *http.Request, t T
 	if err != nil {
 		return err
 	}
+	reqctx.From(r.Context()).SetResource(sn.ID, sn.Name)
 	return httpx.WriteJSON(w, http.StatusOK, subnetResponse{Subnet: sn})
 }
 

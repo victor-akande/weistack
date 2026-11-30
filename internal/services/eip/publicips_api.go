@@ -11,6 +11,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/pagination"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
@@ -43,6 +44,7 @@ func (s *Service) handleCreatePublicIP(w http.ResponseWriter, r *http.Request, t
 	if err != nil {
 		return err
 	}
+	reqctx.From(r.Context()).SetResource(pip.ID, pip.Alias)
 	return httpx.WriteJSON(w, http.StatusOK, createPublicIPResponse{
 		PublicIP: toPublicIPCreateResp(t, pip),
 	})
@@ -98,13 +100,22 @@ func (s *Service) handleUpdatePublicIP(w http.ResponseWriter, r *http.Request, t
 	if req.PublicIP == nil {
 		return errInvalidPublicIP("publicip is required")
 	}
-	id := chi.URLParam(r, "publicip_id")
-	pip, err := s.updatePublicIP(r.Context(), t, id, updatePublicIPSpec{
+	spec := updatePublicIPSpec{
 		PortIDPresent: req.PublicIP.portIDPresent,
 		PortID:        req.PublicIP.PortID,
 		IPVersion:     req.PublicIP.IPVersion,
 		Alias:         req.PublicIP.Alias,
-	})
+	}
+	// CTS names a binding and an unbinding apart (bindEip, unbindEip);
+	// an update that does neither stays UpdatePublicip.
+	switch {
+	case spec.binds():
+		reqctx.From(r.Context()).SetOperation("BindPublicip")
+	case spec.unbinds():
+		reqctx.From(r.Context()).SetOperation("UnbindPublicip")
+	}
+	id := chi.URLParam(r, "publicip_id")
+	pip, err := s.updatePublicIP(r.Context(), t, id, spec)
 	if err != nil {
 		return err
 	}
