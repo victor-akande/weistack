@@ -215,6 +215,24 @@ Like every admin endpoint, it needs the administrator's credentials under
 `-iam=enforce` and over `-lan`; `weistack admin GET audit` signs the call.
 Reading the log is itself recorded.
 
+## CTS
+
+The [CTS](services/cts.md) service is a view of this log: it reads it
+and never writes it. `ListTraces` shows API and system events that have
+a trace name, in the caller's region and project. It never shows admin
+events or WeiStack's own events such as `audit.started`.
+
+- IAM, STS and EPS traces show in `ap-southeast-1`, or in every region
+  when the CTS configuration's `is_sync_global_trace` is on.
+- Read traces show only when the configuration asks for them
+  (`is_support_read_only`, or the service in
+  `support_read_only_services`). They are recorded either way.
+- A trace's `trace_id` is a stable UUID derived from the event's
+  sequence number and the vault key, so it differs between data
+  directories.
+- CTS queries reach the last 7 days, while the log keeps
+  `-audit-retention`.
+
 ## Backups, restores and resets
 
 `audit/` is in every backup. A backup made while WeiStack runs flushes the
