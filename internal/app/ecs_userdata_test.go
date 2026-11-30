@@ -140,17 +140,21 @@ func TestBackupHidesServerUserData(t *testing.T) {
 	if _, err := runCommand(t, map[string]string{"WEISTACK_DATA_DIR": data}, "backup", archive); err != nil {
 		t.Fatal(err)
 	}
+	// Every file: the store, and the audit log that kept the responses
+	// serving the user data back.
+	segments := 0
 	for name, b := range backupFiles(t, archive) {
-		// The audit log keeps the responses that served the user data
-		// back; hiding it there is the audit canary tests' concern.
 		if strings.HasPrefix(name, auditDir+"/") {
-			continue
+			segments++
 		}
 		for _, secret := range []string{userData, canary} {
 			if i := bytes.Index(b, []byte(secret)); i >= 0 {
 				t.Errorf("%s in the backup holds the user data in clear text: …%s…", name, snippet(b, i))
 			}
 		}
+	}
+	if segments == 0 {
+		t.Error("the backup holds no audit log: the test no longer checks it")
 	}
 
 	restored := filepath.Join(t.TempDir(), "restored")

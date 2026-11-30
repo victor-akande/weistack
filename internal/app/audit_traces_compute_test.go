@@ -253,9 +253,8 @@ func TestComputeTraces(t *testing.T) {
 // TestComputeUserDataHidden: a server echoes its user data in its
 // details under "OS-EXT-SRV-ATTR:user_data", which the global secret
 // names miss; ShowServer, ListServersDetails and UpdateServer hide it by
-// path. This is a canary test of its own rather than a canaryFlow: the
-// server's record keeps its user data, which TestAuditCanary would find
-// in the backup it makes.
+// path. The store seals the user data, which TestBackupHidesServerUserData
+// checks in a backup.
 func TestComputeUserDataHidden(t *testing.T) {
 	t.Parallel()
 	data, tls := t.TempDir(), t.TempDir()
