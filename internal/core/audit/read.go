@@ -290,8 +290,12 @@ const (
 // Query returns matching events, newest first, and whether more match
 // beyond Limit (0 means 100, at most MaxQueryLimit). Since and Until
 // compare with Time, when the request arrived. It reads the segments,
-// newest first, and skips whole segments at or after Before.
+// newest first, and skips whole segments at or after Before. Every event
+// recorded before the call is included.
 func (l *Log) Query(ctx context.Context, f Filter) ([]Event, bool, error) {
+	if err := l.readable(ctx); err != nil {
+		return nil, false, err
+	}
 	return QueryDir(ctx, l.opts.Dir, f)
 }
 

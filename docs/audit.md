@@ -62,6 +62,9 @@ read a large response a moment before its event is on disk; what
 `-audit-sync` guarantees is that the connection does not move on to its
 next request until it is. A
 request waits while the writer catches up: no event is ever dropped.
+Reads through `GET /_weistack/audit` and CTS first wait for every event
+already recorded to be written (not fsynced), so a client that sends its
+next request on the same connection sees the previous one's event.
 
 | Flag | Environment variable | Default | Meaning |
 | --- | --- | --- | --- |
