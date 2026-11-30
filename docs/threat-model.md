@@ -8,8 +8,9 @@ cloud.
 ## What is worth protecting
 
 - **The data** under `-persist` (`-data-dir`): every resource, object
-  bodies, the account, and the vault key that seals stored secret keys
-  and KMS key material (unless `-vault-key-file` keeps it elsewhere).
+  bodies, the account, and the vault key that seals stored secret keys,
+  KMS key material and servers' user data (unless `-vault-key-file`
+  keeps it elsewhere).
 - **The local CA's key** (`-tls-dir`, `ca-key.pem`): clients that trust
   the CA accept the certificates it signs.
 - **The administrator's keys** (`admin-credentials.json` beside the CA,

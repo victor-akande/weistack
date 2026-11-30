@@ -17,6 +17,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
 	"github.com/victor-akande/weistack/internal/core/quota"
 	"github.com/victor-akande/weistack/internal/core/store"
+	"github.com/victor-akande/weistack/internal/core/vault"
 	"github.com/victor-akande/weistack/internal/server"
 	"github.com/victor-akande/weistack/internal/services/eip"
 	"github.com/victor-akande/weistack/internal/services/evs"
@@ -36,7 +37,21 @@ const (
 var (
 	testTenant = Tenant{Region: testRegion, ProjectID: testProject}
 	testEpoch  = time.Date(2026, 11, 10, 9, 30, 0, 0, time.UTC)
+	// testVault seals user data in every test service.
+	testVault = mustVault()
 )
+
+func mustVault() *vault.Vault {
+	key, err := vault.NewKey()
+	if err != nil {
+		panic(err)
+	}
+	v, err := vault.New(key)
+	if err != nil {
+		panic(err)
+	}
+	return v
+}
 
 // env is an ECS service behind the real server router, driven by a fake
 // clock.
@@ -117,7 +132,7 @@ func newEnvLimits(t *testing.T, st store.Store, seedDir string, limits quota.Lim
 	}
 	svc, err := New(Deps{
 		Quotas: limits,
-		Store:  st, Engine: engine, IDs: gen, Logger: log, Now: clock.Now, SeedDir: seedDir,
+		Store:  st, Engine: engine, IDs: gen, Logger: log, Vault: testVault, Now: clock.Now, SeedDir: seedDir,
 		Network: network, EIPs: eips, Images: images, Volumes: volumes,
 	})
 	if err != nil {

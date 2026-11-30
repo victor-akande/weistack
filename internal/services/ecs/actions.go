@@ -268,10 +268,10 @@ func (s *Service) UpdateServer(ctx context.Context, t Tenant, id string, opt Upd
 		if opt.Description != nil {
 			srv.Description = *opt.Description
 		}
-		if opt.UserData != nil {
-			srv.UserData = *opt.UserData
-		}
 		srv.Updated = now
+		if opt.UserData != nil {
+			return s.setUserData(srv, *opt.UserData)
+		}
 		return nil
 	})
 	if errors.Is(err, store.ErrNotFound) {
@@ -281,7 +281,7 @@ func (s *Service) UpdateServer(ctx context.Context, t Tenant, id string, opt Upd
 }
 
 // updateResult renders the Nova form of a server returned by an update.
-func (s *Service) updateResult(t Tenant, srv Server) UpdateServerResult {
+func (s *Service) updateResult(ctx context.Context, t Tenant, srv Server) UpdateServerResult {
 	base := "https://ecs." + t.Region + ".myhuaweicloud.com/v2.1/" + t.ProjectID
 	res := UpdateServerResult{
 		ID:          srv.ID,
@@ -315,9 +315,7 @@ func (s *Service) updateResult(t Tenant, srv Server) UpdateServerResult {
 		addrs = append(addrs, UpdateServerAddress{Version: 4, Addr: nic.IP})
 	}
 	res.Addresses[srv.VPCID] = addrs
-	if srv.UserData != "" {
-		res.UserData = &srv.UserData
-	}
+	res.UserData = s.userData(ctx, srv)
 	return res
 }
 

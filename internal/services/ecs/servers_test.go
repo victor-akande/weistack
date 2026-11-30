@@ -1128,7 +1128,7 @@ func TestCreateServerPublicIPErrorRollsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	ecsSvc, err := New(Deps{
-		Store: st, Engine: engine, IDs: gen, Logger: log, Now: clock.Now,
+		Store: st, Engine: engine, IDs: gen, Logger: log, Vault: testVault, Now: clock.Now,
 		Network: vpcSvc, EIPs: eipSvc, Images: imsSvc, Volumes: evsSvc,
 	})
 	if err != nil {
@@ -1204,7 +1204,7 @@ func TestCreateServerWithoutEIPServiceIgnoresPublicIP(t *testing.T) {
 		t.Fatal(err)
 	}
 	ecsSvc, err := New(Deps{
-		Store: st, Engine: engine, IDs: gen, Logger: log, Now: clock.Now,
+		Store: st, Engine: engine, IDs: gen, Logger: log, Vault: testVault, Now: clock.Now,
 		Network: vpcSvc, Images: imsSvc, Volumes: evsSvc, // EIPs intentionally nil
 	})
 	if err != nil {
@@ -1333,7 +1333,7 @@ func TestCreateServerEVSQuotaExceeded(t *testing.T) {
 		t.Fatal(err)
 	}
 	ecsSvc, err := New(Deps{
-		Store: st, Engine: engine, IDs: gen, Logger: log, Now: clock.Now,
+		Store: st, Engine: engine, IDs: gen, Logger: log, Vault: testVault, Now: clock.Now,
 		Network: vpcSvc, Images: imsSvc, Volumes: evsSvc,
 	})
 	if err != nil {

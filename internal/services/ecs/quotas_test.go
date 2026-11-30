@@ -225,6 +225,7 @@ func TestShowServerLimitsNilEIPs(t *testing.T) {
 		Engine:  e.engine,
 		IDs:     ids.NewSeeded(21),
 		Logger:  log,
+		Vault:   testVault,
 		Network: e.network,
 		EIPs:    nil,
 		Images:  e.images,

@@ -513,7 +513,7 @@ func buildServices(
 
 	ecsSvc, err := ecs.New(ecs.Deps{
 		Quotas: cfg.Quotas,
-		Store:  st, Engine: engine, IDs: gen, Logger: log, SeedDir: cfg.SeedDir,
+		Store:  st, Engine: engine, IDs: gen, Logger: log, Vault: vlt, SeedDir: cfg.SeedDir,
 		Network: vpcSvc, EIPs: eipSvc, Images: imsSvc, Volumes: evsSvc, Keys: kmsSvc,
 		Quota: ecs.Quota{Servers: cfg.ECSMaxServers, VCPUs: cfg.ECSMaxVCPUs},
 	})

@@ -53,7 +53,7 @@ WEISTACK_PERSIST=1 WEISTACK_IAM=enforce weistack   # the same, from the environm
 | --- | --- | --- | --- |
 | `-persist` | `WEISTACK_PERSIST` | off | Keep state on disk across restarts |
 | `-data-dir` | `WEISTACK_DATA_DIR` | `~/.local/share/weistack` (`/data` in the image) | Where `-persist` keeps state and object data. macOS: `~/Library/Application Support/weistack`; Windows: `%LocalAppData%\weistack` |
-| `-vault-key-file` | `WEISTACK_VAULT_KEY_FILE` | `vault-key.json` in `-data-dir` | With `-persist`, the key that seals stored secret keys and KMS key material, kept apart from the data. Move the existing file there; WeiStack refuses to start while a key is also left in the data directory |
+| `-vault-key-file` | `WEISTACK_VAULT_KEY_FILE` | `vault-key.json` in `-data-dir` | With `-persist`, the key that seals stored secret keys, KMS key material and servers' user data, kept apart from the data. Move the existing file there; WeiStack refuses to start while a key is also left in the data directory |
 | `-max-data-bytes` | `WEISTACK_MAX_DATA_BYTES` | `21474836480` (20 GiB) | Most data WeiStack keeps: records, object data and the audit log, on disk or in memory. Past it, new resources and uploads get 507 `WeiStack.0507`; changes and deletes still work, and the audit log goes on recording. `0` is no limit. Reset backups are not counted |
 | `-audit-sync` | `WEISTACK_AUDIT_SYNC` | off | Write each [audit](audit.md) event to disk (fsync) before its request finishes, in place of batches every 200 ms |
 | `-audit-retention` | `WEISTACK_AUDIT_RETENTION` | `720h` (30 days) | How long the [audit log](audit.md) keeps events, as a Go duration such as `720h` (`30d` does not parse). At least `168h` |
