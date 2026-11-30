@@ -196,6 +196,9 @@ var bodyOperations = map[string]string{
 	"vpc POST /v2.0/{project_id}/publicips/{publicip_id}/tags/action": "create or delete, by the body (EIP)",
 	"rds POST /v3/{project_id}/instances/{instance_id}/action":        "restart, resize or enlarge, by the body",
 	"vpc PUT /v1/{project_id}/publicips/{publicip_id}":                "bind, unbind or update, by the body (EIP)",
+	"iam POST /v3/auth/tokens":                                        "password, password and MFA, or token, by the body's methods",
+	"iam POST /v3.0/OS-CREDENTIAL/securitytokens":                     "token or assume_role, by the body's methods",
+	"kms POST /v1.0/{project_id}/kms/{key_id}/tags/action":            "create or delete, by the body",
 }
 
 // opAtAuthz holds every permission, and notes the operation each request
@@ -265,8 +268,7 @@ func TestEveryRouteNamesItsOperation(t *testing.T) {
 // service that is fully traced, so the list only shrinks: remove a
 // service once its traces_<service>.go covers every operation.
 var untracedServices = map[string]bool{
-	"csms": true, "ecs": true, "eps": true, "evs": true, "iam": true, "ims": true,
-	"kms": true, "kps": true, "rds": true, "sts": true,
+	"ecs": true, "evs": true, "ims": true, "rds": true,
 }
 
 // routeOperations are the operations a route serves beyond the one the
@@ -281,6 +283,9 @@ var routeOperations = map[string][]string{
 	"vpc POST /v2.0/{project_id}/publicips/{publicip_id}/tags/action": {"BatchCreatePublicipTags", "BatchDeletePublicipTags"},
 	"rds POST /v3/{project_id}/instances/{instance_id}/action":        {"StartInstanceRestartAction", "StartResizeFlavorAction", "StartInstanceEnlargeVolumeAction"},
 	"vpc PUT /v1/{project_id}/publicips/{publicip_id}":                {"UpdatePublicip", "BindPublicip", "UnbindPublicip"},
+	"iam POST /v3/auth/tokens":                                        {"KeystoneCreateUserToken", "KeystoneCreateUserTokenByPasswordAndMfa", "KeystoneCreateScopedToken"},
+	"iam POST /v3.0/OS-CREDENTIAL/securitytokens":                     {"CreateTemporaryAccessKey", "CreateTemporaryAccessKeyByAgency"},
+	"kms POST /v1.0/{project_id}/kms/{key_id}/tags/action":            {"BatchCreateKmsTags", "BatchDeleteKmsTags"},
 	// The operations OBS serves (obs/api.go, route), with the bucket
 	// configuration reads it answers, named by their query
 	// ("GetBucket?acl"), and the two operations Huawei names but WeiStack

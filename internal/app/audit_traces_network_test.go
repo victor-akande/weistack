@@ -62,9 +62,10 @@ func TestNetworkTraces(t *testing.T) {
 	pipID := netField(t, admin.mustDo(t, http.MethodPost, pipBase,
 		`{"publicip":{"type":"5_bgp"},"bandwidth":{"name":"traced-bw","size":5,"share_type":"PER"}}`, http.StatusOK), "publicip", "id")
 	netSettle(t, admin, http.MethodPut, pipBase+"/"+pipID, `{"publicip":{"alias":"traced-eip"}}`, http.StatusOK)
-	admin.mustDo(t, http.MethodPut, pipBase+"/"+pipID, `{"publicip":{}}`, http.StatusOK)
+	// Each update leaves the EIP busy for a moment, so these wait it out.
+	netSettle(t, admin, http.MethodPut, pipBase+"/"+pipID, `{"publicip":{}}`, http.StatusOK)
 	// No such port: refused, but named a binding all the same.
-	admin.mustDo(t, http.MethodPut, pipBase+"/"+pipID, `{"publicip":{"port_id":"00000000-0000-0000-0000-000000000000"}}`, http.StatusBadRequest)
+	netSettle(t, admin, http.MethodPut, pipBase+"/"+pipID, `{"publicip":{"port_id":"00000000-0000-0000-0000-000000000000"}}`, http.StatusBadRequest)
 	tags := "/vpc/v2.0/" + p + "/publicips/" + pipID + "/tags/action"
 	admin.mustDo(t, http.MethodPost, tags, `{"action":"create","tags":[{"key":"k","value":"v"}]}`, http.StatusNoContent)
 	admin.mustDo(t, http.MethodPost, tags, `{"action":"delete","tags":[{"key":"k"}]}`, http.StatusNoContent)
