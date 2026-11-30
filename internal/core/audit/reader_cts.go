@@ -21,8 +21,12 @@ type Reader interface {
 	Select(ctx context.Context, f Filter, keep func(*Event) bool) ([]Event, bool, error)
 }
 
-// Select implements Reader on the log's directory.
+// Select implements Reader on the log's directory. Every event recorded
+// before the call is included.
 func (l *Log) Select(ctx context.Context, f Filter, keep func(*Event) bool) ([]Event, bool, error) {
+	if err := l.readable(ctx); err != nil {
+		return nil, false, err
+	}
 	return SelectDir(ctx, l.opts.Dir, f, keep)
 }
 

@@ -279,6 +279,21 @@ func (l *Log) Flush(ctx context.Context) error {
 	return l.send(ctx, request{op: opFlush, done: make(chan error, 1)})
 }
 
+// written returns once every event queued before it is written to the
+// segment files, where readers find it; it does not wait for an fsync.
+// Query and Select call it, so a read sees every event recorded before
+// it, such as the one of a request a client has just had answered.
+func (l *Log) written(ctx context.Context) error {
+	return l.send(ctx, request{op: opWritten, done: make(chan error, 1)})
+}
+
+// readable waits for written, unless ctx ends. A closed or failed log is
+// read as its files hold it.
+func (l *Log) readable(ctx context.Context) error {
+	_ = l.written(ctx)
+	return ctx.Err()
+}
+
 // pruneNow runs retention pruning now, for tests of the hourly run.
 func (l *Log) pruneNow(ctx context.Context) error {
 	return l.send(ctx, request{op: opPrune, done: make(chan error, 1)})

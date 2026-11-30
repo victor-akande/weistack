@@ -25,6 +25,9 @@ const (
 	opEvent = iota
 	opFlush
 	opPrune
+	// opWritten replies once every request queued before it is written
+	// to the segment, without waiting for an fsync, so readers see it.
+	opWritten
 )
 
 type request struct {
@@ -110,6 +113,9 @@ func (w *writer) handle(r request) {
 	case opPrune:
 		w.prune()
 		w.wait(r.done)
+	case opWritten:
+		w.writeOut()
+		r.done <- w.err
 	}
 }
 

@@ -845,3 +845,60 @@ func benchmarkRecord(b *testing.B, sync bool) {
 		b.Fatal(err)
 	}
 }
+
+// TestReadsSeeEarlierEvents: Query and Select include every event
+// recorded before them, even one the writer has not handled yet, as when
+// a client reads the log right after its request was answered.
+func TestReadsSeeEarlierEvents(t *testing.T) {
+	t.Parallel()
+	opts := testOptions(t, newClock())
+	gate := make(chan struct{})
+	entered := make(chan struct{})
+	var once sync.Once
+	opts.beforeHandle = func() {
+		once.Do(func() {
+			close(entered)
+			<-gate
+		})
+	}
+	l := open(t, opts)
+	var released sync.Once
+	release := func() { released.Do(func() { close(gate) }) }
+	t.Cleanup(release) // runs before open's Close, so a failure cannot hang
+	ctx := context.Background()
+	queue(t, l, 1)
+	<-entered // the writer holds the event, not yet written
+
+	type result struct {
+		n   int
+		err error
+	}
+	reads := make(chan result, 2)
+	go func() {
+		evs, _, err := l.Query(ctx, Filter{Kinds: []string{KindAPI}})
+		reads <- result{len(evs), err}
+	}()
+	go func() {
+		evs, _, err := l.Select(ctx, Filter{Kinds: []string{KindAPI}}, nil)
+		reads <- result{len(evs), err}
+	}()
+	select {
+	case r := <-reads:
+		t.Fatalf("a read returned %+v before the event it follows was written", r)
+	case <-time.After(20 * time.Millisecond):
+	}
+	release()
+	for range 2 {
+		if r := <-reads; r.err != nil || r.n != 1 {
+			t.Fatalf("read = %+v, want the one event", r)
+		}
+	}
+
+	// A closed log is read as its files hold it.
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if evs, _, err := l.Query(ctx, Filter{Kinds: []string{KindAPI}}); err != nil || len(evs) != 1 {
+		t.Fatalf("Query on a closed log = %d events, %v", len(evs), err)
+	}
+}
