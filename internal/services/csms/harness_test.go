@@ -231,9 +231,12 @@ func (e *env) expect(t *testing.T, goldenName, method, path, body string) []byte
 func (e *env) settle(t *testing.T, d time.Duration) {
 	t.Helper()
 	e.clock.Advance(d)
-	deadline := time.Now().Add(2 * time.Second)
-	for e.engine.Pending() > 0 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
+	// WaitIdle, not Pending: a task that has left the queue but is still
+	// running counts as pending no longer, and the test would race it.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := e.engine.WaitIdle(ctx); err != nil {
+		t.Fatalf("lifecycle tasks did not settle: %v", err)
 	}
 }
 
