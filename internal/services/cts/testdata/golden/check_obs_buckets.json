@@ -1,0 +1,28 @@
+{
+  "source": "docs",
+  "status": 200,
+  "body": {
+    "buckets": [
+      {
+        "bucket_name": "bucket1",
+        "bucket_location": "ap-southeast-1",
+        "is_support_trace_files_encryption": false,
+        "check_bucket_response": {
+          "response_code": 200,
+          "success": true
+        }
+      },
+      {
+        "bucket_name": "bucket2",
+        "bucket_location": "ap-southeast-1",
+        "is_support_trace_files_encryption": false,
+        "check_bucket_response": {
+          "error_code": "OBS.NoSuchBucket",
+          "error_message": "The specified bucket does not exist.",
+          "response_code": 404,
+          "success": false
+        }
+      }
+    ]
+  }
+}

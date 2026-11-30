@@ -1,0 +1,8 @@
+{
+  "source": "sdk-model",
+  "status": 404,
+  "body": {
+    "error_code": "CTS.0214",
+    "error_msg": "The tracker does not exist."
+  }
+}

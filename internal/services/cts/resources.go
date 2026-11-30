@@ -11,6 +11,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/inventory"
+	"github.com/victor-akande/weistack/internal/core/store"
 )
 
 // ListOperations, ListUserResources and ListTraceResources: what the
@@ -151,9 +152,36 @@ func (s *Service) handleListTraceResources(w http.ResponseWriter, _ *http.Reques
 	}{[]traceResourceView{{ServiceType: "CTS", Resource: []string{"trace", "notification", "tracker"}}}})
 }
 
-// ReportResources implements inventory.Reporter. The configuration is a
-// setting, not a resource; trackers and notifications will be reported
-// once they are served.
-func (s *Service) ReportResources(context.Context, func(inventory.Resource) error) error {
-	return nil
+// ReportResources implements inventory.Reporter: trackers (the system
+// tracker once it is in the store, which the first use of the project's
+// trackers does) and key event notifications. The configuration is a
+// setting, not a resource.
+func (s *Service) ReportResources(ctx context.Context, emit func(inventory.Resource) error) error {
+	err := inventory.Each(ctx, s.store, kindTracker, func(_ store.Scope, k tracker) error {
+		return emit(inventory.Resource{
+			Type: inventory.CTSTrackers, ID: k.ID, Name: k.Name, AccountID: k.DomainID,
+			RegionID: k.Region, ProjectID: k.ProjectID, Created: k.Created, State: inventory.Succeeded,
+			Tags: tagMap(k.Tags),
+		})
+	})
+	if err != nil {
+		return err
+	}
+	return inventory.Each(ctx, s.store, kindNotification, func(_ store.Scope, n notification) error {
+		return emit(inventory.Resource{
+			Type: inventory.CTSNotifications, ID: n.ID, Name: n.Name, AccountID: n.DomainID,
+			RegionID: n.Region, ProjectID: n.ProjectID, Created: n.Created, State: inventory.Succeeded,
+		})
+	})
+}
+
+func tagMap(tags []tag) map[string]string {
+	if len(tags) == 0 {
+		return nil
+	}
+	m := make(map[string]string, len(tags))
+	for _, t := range tags {
+		m[t.Key] = t.Value
+	}
+	return m
 }

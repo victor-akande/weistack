@@ -598,7 +598,10 @@ func buildServices(
 		return nil, nil, err
 	}
 	// CTS reads the audit log; it never writes to it.
-	ctsSvc, err := cts.New(cts.Deps{Store: st, Logger: log, Log: trail, Vault: vlt, Accounts: directory})
+	ctsSvc, err := cts.New(cts.Deps{
+		Store: st, Logger: log, Log: trail, Vault: vlt, Accounts: directory,
+		IDs: gen, Quotas: cfg.Quotas, Buckets: ctsBuckets{obsSvc}, Keys: kmsSvc,
+	})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -607,6 +610,18 @@ func buildServices(
 		"kms": {kpsSvc, csmsSvc},
 	}
 	return []server.Service{vpcSvc, natSvc, elbSvc, imsSvc, ecsSvc, evsSvc, obsSvc, rdsSvc, iamSvc, stsSvc, epsSvc, kmsSvc, ctsSvc}, hosted, nil
+}
+
+// ctsBuckets is OBS as CTS's trackers use it.
+type ctsBuckets struct{ obs *obs.Service }
+
+func (b ctsBuckets) BucketAccount(ctx context.Context, name string) (string, bool, error) {
+	return b.obs.BucketAccount(ctx, name)
+}
+
+func (b ctsBuckets) CreateBucket(ctx context.Context, owner, region, name string) error {
+	_, err := b.obs.CreateBucket(ctx, owner, region, name)
+	return err
 }
 
 // objectDataDir returns the directory for OBS object bodies and a

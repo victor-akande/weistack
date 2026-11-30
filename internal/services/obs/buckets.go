@@ -75,6 +75,21 @@ func (s *Service) bucketFor(ctx context.Context, owner, name string) (Bucket, er
 	return b, nil
 }
 
+// BucketAccount reports whether a bucket exists and the account that
+// owns it: "" when its owner is an access key WeiStack does not know.
+// Other services (CTS's trackers) use it to check a bucket they are
+// given.
+func (s *Service) BucketAccount(ctx context.Context, name string) (account string, ok bool, err error) {
+	b, err := s.buckets().Get(ctx, name)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return s.bucketAccount(b.Owner), true, nil
+}
+
 // ListBuckets returns the buckets owned by owner, sorted by name.
 func (s *Service) ListBuckets(ctx context.Context, owner string) ([]Bucket, error) {
 	out, err := s.buckets().List(ctx, func(b Bucket) bool { return b.Owner == owner })

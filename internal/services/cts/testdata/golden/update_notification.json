@@ -1,0 +1,16 @@
+{
+  "source": "docs",
+  "status": 200,
+  "body": {
+    "notification_id": "<uuid>",
+    "notification_name": "key_events",
+    "operation_type": "complete",
+    "operations": [],
+    "notify_user_list": [],
+    "status": "disabled",
+    "topic_id": "urn:smn:ap-southeast-1:0123456789abcdef0123456789abcdef:alerts",
+    "notification_type": "smn",
+    "project_id": "0123456789abcdef0123456789abcdef",
+    "create_time": 1796032800000
+  }
+}

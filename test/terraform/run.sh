@@ -70,6 +70,8 @@ mkdir "$work/assume"
 cp "$here"/assume/*.tf "$here/.terraform.lock.hcl" "$work/assume/"
 mkdir "$work/restricted"
 cp "$here"/restricted/*.tf "$here/.terraform.lock.hcl" "$work/restricted/"
+mkdir "$work/cts"
+cp "$here"/cts/*.tf "$here/.terraform.lock.hcl" "$work/cts/"
 cd "$work"
 export TF_IN_AUTOMATION=1 TF_INPUT=0 TF_VAR_project_id="$project"
 # The admin API is called with `weistack admin`, which signs as the
@@ -114,6 +116,7 @@ step "terraform init"
 terraform init -no-color >/dev/null
 terraform -chdir=assume init -no-color >/dev/null
 terraform -chdir=restricted init -no-color >/dev/null
+terraform -chdir=cts init -no-color >/dev/null
 
 # From here on every request goes through WeiStack.
 export HTTPS_PROXY="http://127.0.0.1:$port" HTTP_PROXY="http://127.0.0.1:$port"
@@ -288,6 +291,55 @@ echo "No changes."
 step "terraform destroy"
 terraform destroy -auto-approve -no-color -var evs_size=30
 
+# CTS (cts/main.tf): two passes over the project's one system tracker.
+cts() { terraform -chdir=cts "$@" -no-color >"$work/cts.txt" 2>&1 || { cat "$work/cts.txt"; exit 1; }; }
+cts_no_changes() {
+	set +e
+	terraform -chdir=cts plan -detailed-exitcode -no-color "$@" >"$work/cts_plan.txt" 2>&1
+	local plan=$?
+	set -e
+	if [[ $plan -ne 0 ]]; then
+		cat "$work/cts_plan.txt"
+		echo "CTS plan exited $plan: it must find no changes" >&2
+		exit 1
+	fi
+}
+cts_outputs() {
+	terraform -chdir=cts output -json cts | python3 -c '
+import json, sys
+out = json.load(sys.stdin)
+want = {"system_status": "enabled", "system_lts": "system-trace", "data_status": "enabled",
+        "data_topic": "tf-cts-objects", "notification_on": "enabled"}
+if out != want:
+    sys.exit(f"unexpected CTS outputs: {out}")'
+}
+
+step "CTS, pass 1: apply, plan, import, destroy (the system tracker stays, disabled)"
+cts apply -auto-approve
+cts_outputs
+cts_no_changes
+for addr in huaweicloud_cts_tracker.system huaweicloud_cts_data_tracker.objects huaweicloud_cts_notification.changes; do
+	cts state rm "$addr"
+done
+cts import huaweicloud_cts_tracker.system system
+cts import huaweicloud_cts_data_tracker.objects tf-cts-objects
+cts import huaweicloud_cts_notification.changes tf_cts_changes
+cts_no_changes
+cts destroy -auto-approve
+admin_api GET state | python3 -c '
+import json, sys
+state = json.load(sys.stdin)["resources"]
+trackers = [r["data"] for scope, recs in state.items() if scope.endswith("/cts.tracker") for r in recs]
+if [(k["type"], k["status"]) for k in trackers] != [("system", "disabled")]:
+    sys.exit(f"after pass 1 the trackers are {trackers}")'
+echo "The system tracker is kept, disabled."
+
+step "CTS, pass 2: delete_tracker and tags: apply, plan, destroy (the system tracker goes)"
+cts apply -auto-approve -var delete_tracker=true -var with_tags=true
+cts_outputs
+cts_no_changes -var delete_tracker=true -var with_tags=true
+cts destroy -auto-approve -var delete_tracker=true -var with_tags=true
+
 step "Checking that nothing is left"
 unset HTTPS_PROXY HTTP_PROXY
 admin_api GET state | python3 -c '
@@ -301,7 +353,10 @@ def records(kind):
 # the project default security group with its rules outlive the
 # scenario, as in the real cloud. Every other IAM record (groups, keys,
 # roles, grants, policies, attachments) must be gone.
-kept = ("job", "ims.image", "kms.key", "iam.account", "iam.project", "iam.user", "iam.group", "vpc.secgroup", "vpc.secgroup-rule")
+# CTS's configuration is a setting, and the system tracker's visibility
+# windows outlive it, as its historical traces do.
+kept = ("job", "ims.image", "kms.key", "iam.account", "iam.project", "iam.user", "iam.group", "vpc.secgroup", "vpc.secgroup-rule",
+        "cts.configuration", "cts.visibility")
 left = {scope: len(recs) for scope, recs in state.items()
         if recs and not scope.endswith(kept)}
 users = [u["name"] for u in records("iam.user") if not u.get("root")]

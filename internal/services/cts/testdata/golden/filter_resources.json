@@ -1,0 +1,24 @@
+{
+  "source": "docs",
+  "status": 200,
+  "body": {
+    "resources": [
+      {
+        "resource_id": "<uuid>",
+        "resource_detail": "",
+        "tags": [
+          {
+            "key": "env",
+            "value": "test"
+          },
+          {
+            "key": "owner",
+            "value": "alice"
+          }
+        ],
+        "resource_name": "tagged"
+      }
+    ],
+    "total_count": 1
+  }
+}
