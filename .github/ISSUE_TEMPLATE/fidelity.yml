@@ -1,0 +1,68 @@
+name: Fidelity gap
+description: WeiStack answers differently from real Huawei Cloud (a field, a status, an error code, an order).
+title: "fidelity(<service>): "
+labels: ["fidelity", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        WeiStack's job is to behave like Huawei Cloud, so a difference is a bug.
+
+        **Remove secrets, access keys, tokens, account IDs, IP addresses and host names** from everything you paste: issues are public.
+
+  - type: input
+    id: operation
+    attributes:
+      label: Service and operation
+      description: The SDK operation name, if you know it.
+      placeholder: "VPC CreateVpc"
+    validations:
+      required: true
+
+  - type: input
+    id: doc
+    attributes:
+      label: Huawei documentation
+      description: A link to the API page that shows the real behaviour.
+    validations:
+      required: true
+
+  - type: textarea
+    id: huawei
+    attributes:
+      label: What Huawei Cloud does
+      description: Quote the documentation or a real response (redacted).
+    validations:
+      required: true
+
+  - type: textarea
+    id: weistack
+    attributes:
+      label: What WeiStack does
+      description: The request you sent and WeiStack's response.
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: WeiStack version
+      description: The output of `weistack version`.
+    validations:
+      required: true
+
+  - type: textarea
+    id: impact
+    attributes:
+      label: What it breaks
+      description: Optional. For example, a Terraform plan that never settles, or an SDK that fails to parse the response.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I removed secrets, keys, tokens, account IDs, IP addresses and host names from this report.
+          required: true
+        - label: I searched the open issues for this gap.
+          required: true

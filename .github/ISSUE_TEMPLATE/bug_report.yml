@@ -1,0 +1,104 @@
+name: Bug report
+description: WeiStack crashes, loses or corrupts data, or does something it shouldn't.
+title: "bug(<service>): "
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **Security problems do not go here**: report them privately (see SECURITY.md).
+        If WeiStack works but answers differently from Huawei Cloud, use the **Fidelity gap** form instead.
+
+        **Remove secrets, access keys, tokens, IP addresses and host names** from everything you paste: issues are public.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw. Paste error output and the response body, if any.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: What should have happened. If it is what Huawei Cloud does, link the API page.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The smallest set of commands, SDK code or Terraform that shows the bug, from a fresh start.
+      placeholder: |
+        1. weistack -persist -data-dir ./data
+        2. hcloud VPC CreateVpc --cli-region=ap-southeast-1 ...
+        3. ...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: How often does it happen?
+      options:
+        - Every time
+        - Sometimes
+        - Once, and I couldn't make it happen again
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: WeiStack version
+      description: The output of `weistack version` (it includes the commit).
+      placeholder: "weistack v0.4.1 (commit b6e2c5d, built 2026-11-28)"
+    validations:
+      required: true
+
+  - type: input
+    id: last-good
+    attributes:
+      label: Last version that worked
+      description: If this used to work, the last version where it did. Leave empty if it never did or you don't know.
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Describe machines generically ("two Linux hosts, client and server"), without IPs or host names.
+      value: |
+        - OS and architecture:
+        - Installed with (release binary, Docker image, GitHub Action, go install, built from source):
+        - Flags or environment it runs with (-iam, -persist, -lan, ...):
+        - Client and its version (Huawei SDK, Terraform provider, hcloud, other):
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: WeiStack's log around the failure (`-log-format json` helps). Include the request ID if you have it.
+      render: text
+
+  - type: textarea
+    id: fix
+    attributes:
+      label: Possible cause or fix
+      description: Optional. Anything you found while looking into it.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I removed secrets, keys, tokens, IP addresses and host names from this report.
+          required: true
+        - label: This is not a security vulnerability (those go to a private advisory).
+          required: true
+        - label: I searched the open issues for this bug.
+          required: true
