@@ -201,6 +201,28 @@ Creating a server whose system and data disks exceed [EVS](evs.md#quotas)
 volume count or gigabyte quotas (`evs.volumes`, `evs.gigabytes`) fails with
 `400 Ecs.0021`.
 
+## Audit
+
+Every request is in the audit log ([docs/audit.md](../audit.md)) under
+the name CTS gives it, from Huawei's list of ECS traces: `createServer`
+(both create versions), `deleteServer`, `startServer`, `stopServer`,
+`rebootServer` (batch and single), `updateServer`, `resizeServer`,
+`attachVolume`, `detachVolume`, `addOrDeleteServersTags` (adding and
+deleting tags), and the reads Huawei lists (`showServer`,
+`listServersDetails`, `showJob`, ...), resource type `ecs`.
+
+- The Nova key pair routes have no ECS trace; they take DEW's key pair
+  names (`createOrImportKeypair`, `listKeypairs`, `listKeypairDetail`,
+  `deleteKeypair`, resource type `keypair`) and are marked derived. A key
+  pair's ID is its name.
+- A batch request (delete, start, stop, reboot) is one event; it names
+  the server as its resource when it acts on one, and lists them all in
+  its request body otherwise. Asynchronous requests record their job ID.
+- Hidden: `adminPass`, `user_data` and `metadata.admin_pass` in creates,
+  a created key pair's `private_key`, and the user data servers echo in
+  their details (`OS-EXT-SRV-ATTR:user_data` in ShowServer,
+  ListServersDetails and UpdateServer responses).
+
 ## Error codes
 
 ECS errors are `{"error": {"code": "...", "message": "..."}}`.
