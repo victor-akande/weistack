@@ -265,7 +265,7 @@ func TestEveryRouteNamesItsOperation(t *testing.T) {
 // service once its traces_<service>.go covers every operation.
 var untracedServices = map[string]bool{
 	"csms": true, "ecs": true, "elb": true, "eps": true, "evs": true, "iam": true, "ims": true,
-	"kms": true, "kps": true, "nat": true, "obs": true, "rds": true, "sts": true, "vpc": true,
+	"kms": true, "kps": true, "nat": true, "rds": true, "sts": true, "vpc": true,
 }
 
 // routeOperations are the operations a route serves beyond the one the
@@ -279,15 +279,20 @@ var routeOperations = map[string][]string{
 	"evs POST /v2/{project_id}/cloudvolumes/{volume_id}/tags/action":  {"BatchCreateVolumeTags", "BatchDeleteVolumeTags"},
 	"vpc POST /v2.0/{project_id}/publicips/{publicip_id}/tags/action": {"BatchCreatePublicipTags", "BatchDeletePublicipTags"},
 	"rds POST /v3/{project_id}/instances/{instance_id}/action":        {"StartInstanceRestartAction", "StartResizeFlavorAction", "StartInstanceEnlargeVolumeAction"},
-	// The operations OBS implements (obs/api.go, route). The bucket
-	// configuration reads ("GetBucket?acl") and the unimplemented
-	// subresources are named by their query; the OBS traces decide
-	// which of those to add here.
+	// The operations OBS serves (obs/api.go, route), with the bucket
+	// configuration reads it answers, named by their query
+	// ("GetBucket?acl"), and the two operations Huawei names but WeiStack
+	// answers 501 (PostObject, CopyPart). Subresources WeiStack does not
+	// implement ("Bucket?replication") and refused methods have no trace.
 	"obs GET /*": {
 		"ListBuckets", "CreateBucket", "HeadBucket", "DeleteBucket", "GetBucketLocation",
-		"ListMultipartUploads", "ListObjects", "ListObjectsV2", "DeleteObjects",
+		"ListMultipartUploads", "ListObjects", "ListObjectsV2", "DeleteObjects", "PostObject",
 		"PutBucketEncryption", "DeleteBucketEncryption",
-		"InitiateMultipartUpload", "UploadPart", "CompleteMultipartUpload", "AbortMultipartUpload", "ListParts",
+		"GetBucket?acl", "GetBucket?policy", "GetBucket?lifecycle", "GetBucket?cors", "GetBucket?tagging",
+		"GetBucket?website", "GetBucket?encryption", "GetBucket?versioning", "GetBucket?logging",
+		"GetBucket?notification", "GetBucket?quota", "GetBucket?customdomain", "GetBucket?requestPayment",
+		"GetBucket?storagePolicy", "GetBucket?storageClass", "GetBucket?storageinfo",
+		"InitiateMultipartUpload", "UploadPart", "CopyPart", "CompleteMultipartUpload", "AbortMultipartUpload", "ListParts",
 		"PutObject", "CopyObject", "GetObject", "HeadObject", "DeleteObject",
 	},
 }
