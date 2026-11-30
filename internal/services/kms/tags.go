@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/victor-akande/weistack/internal/core/quota"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 )
 
 // Key tags (api-dew "Tag Management"): at most 20 per key, keys of 1 to
@@ -133,6 +134,10 @@ func (s *Service) handleBatchTags(w http.ResponseWriter, r *http.Request, t tena
 	}
 	if b.Action != "create" && b.Action != "delete" {
 		return errAction
+	}
+	if b.Action == "delete" {
+		// The route serves both actions; CTS names a delete apart.
+		reqctx.From(r.Context()).SetOperation("BatchDeleteKmsTags")
 	}
 	if len(b.Tags) == 0 {
 		return errTagList

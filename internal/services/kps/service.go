@@ -129,17 +129,38 @@ func (s *Service) routes(r chi.Router) {
 		r.With(reqctx.Op("BatchAssociateKeypair"), act("kps:SSHKeyPair:bind")).Post("/keypairs/batch-associate", s.handle(s.handleBatchAssociateKeypair))
 		r.With(reqctx.Op("BatchImportKeypair"), act("kps:SSHKeyPair:create")).Post("/keypairs/batch-import", s.handle(s.handleBatchImportKeypair))
 
-		r.With(reqctx.Op("ListKeypairDetail"), act("kps:SSHKeyPair:get", kp)).Get("/keypairs/{keypair_name}", s.handle(s.handleListKeypairDetail))
-		r.With(reqctx.Op("UpdateKeypairDescription"), act("kps:SSHKeyPair:update", kp)).Put("/keypairs/{keypair_name}", s.handle(s.handleUpdateKeypairDescription))
-		r.With(reqctx.Op("DeleteKeypair"), act("kps:SSHKeyPair:delete", kp)).Delete("/keypairs/{keypair_name}", s.handle(s.handleDeleteKeypair))
-		r.With(reqctx.Op("ClearPrivateKey"), act("kps:SSHKeyPair:clearPrivateKey", kp)).Delete("/keypairs/{keypair_name}/private-key", s.handle(s.handleClearPrivateKey))
+		r.With(reqctx.Op("ListKeypairDetail"), reportResource, act("kps:SSHKeyPair:get", kp)).Get("/keypairs/{keypair_name}", s.handle(s.handleListKeypairDetail))
+		r.With(reqctx.Op("UpdateKeypairDescription"), reportResource, act("kps:SSHKeyPair:update", kp)).Put("/keypairs/{keypair_name}", s.handle(s.handleUpdateKeypairDescription))
+		r.With(reqctx.Op("DeleteKeypair"), reportResource, act("kps:SSHKeyPair:delete", kp)).Delete("/keypairs/{keypair_name}", s.handle(s.handleDeleteKeypair))
+		r.With(reqctx.Op("ClearPrivateKey"), reportResource, act("kps:SSHKeyPair:clearPrivateKey", kp)).Delete("/keypairs/{keypair_name}/private-key", s.handle(s.handleClearPrivateKey))
 
-		r.With(reqctx.Op("ListKeypairTask"), act("kps::getTask")).Get("/tasks/{task_id}", s.handle(s.handleListKeypairTask))
+		r.With(reqctx.Op("ListKeypairTask"), reportResource, act("kps::getTask")).Get("/tasks/{task_id}", s.handle(s.handleListKeypairTask))
 		r.With(reqctx.Op("ListRunningTask"), act("kps::getRunningTask")).Get("/running-tasks", s.handle(s.handleListRunningTask))
 		r.With(reqctx.Op("ListFailedTask"), act("kps::getFailedTask")).Get("/failed-tasks", s.handle(s.handleListFailedTask))
 		r.With(reqctx.Op("DeleteAllFailedTask"), act("kps::deleteFailedTask")).Delete("/failed-tasks", s.handle(s.handleDeleteAllFailedTask))
-		r.With(reqctx.Op("DeleteFailedTask"), act("kps::deleteFailedTask")).Delete("/failed-tasks/{task_id}", s.handle(s.handleDeleteFailedTask))
+		r.With(reqctx.Op("DeleteFailedTask"), reportResource, act("kps::deleteFailedTask")).Delete("/failed-tasks/{task_id}", s.handle(s.handleDeleteFailedTask))
 	})
+}
+
+// reportResource records the key pair or task the path names on the
+// request's audit event, before the route authorizes it. A key pair's
+// name is its ID in KPS's API, so it is both.
+func reportResource(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		info := reqctx.From(r.Context())
+		if name := chi.URLParam(r, "keypair_name"); name != "" {
+			info.SetResource(name, name)
+		} else {
+			info.SetResource(chi.URLParam(r, "task_id"), "")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// reportKeypair records the key pair a body names on the request's audit
+// event.
+func reportKeypair(r *http.Request, name string) {
+	reqctx.From(r.Context()).SetResource(name, name)
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, t Tenant) error

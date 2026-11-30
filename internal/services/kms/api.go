@@ -61,10 +61,10 @@ func (s *Service) Routes(r chi.Router) {
 
 		r.With(reqctx.Op("ListKmsTags"), act("kms::listAllTags")).Get("/tags", s.handle(s.handleListAllTags))
 		r.With(reqctx.Op("ListKmsByTags"), act("kms:cmk:listKeysByTag")).Post("/resource_instances/action", s.handle(s.handleListByTags))
-		r.With(reqctx.Op("ShowKmsTags"), act("kms:cmk:getTags", keyParam)).Get("/{key_id}/tags", s.handle(s.handleKeyTags))
-		r.With(reqctx.Op("CreateKmsTag"), act("kms:cmk:createTag", keyParam)).Post("/{key_id}/tags", s.handle(s.handleCreateTag))
-		r.With(reqctx.Op("DeleteTag"), act("kms:cmk:deleteTag", keyParam)).Delete("/{key_id}/tags/{key}", s.handle(s.handleDeleteTag))
-		r.With(reqctx.Op("BatchCreateKmsTags"), act("kms:cmk:createTags", keyParam)).Post("/{key_id}/tags/action", s.handle(s.handleBatchTags))
+		r.With(reqctx.Op("ShowKmsTags"), reportKey, act("kms:cmk:getTags", keyParam)).Get("/{key_id}/tags", s.handle(s.handleKeyTags))
+		r.With(reqctx.Op("CreateKmsTag"), reportKey, act("kms:cmk:createTag", keyParam)).Post("/{key_id}/tags", s.handle(s.handleCreateTag))
+		r.With(reqctx.Op("DeleteTag"), reportKey, act("kms:cmk:deleteTag", keyParam)).Delete("/{key_id}/tags/{key}", s.handle(s.handleDeleteTag))
+		r.With(reqctx.Op("BatchCreateKmsTags"), reportKey, act("kms:cmk:createTags", keyParam)).Post("/{key_id}/tags/action", s.handle(s.handleBatchTags))
 
 		r.With(reqctx.Op("ShowUserInstances"), act("kms::getInstance")).Get("/user-instances", s.handle(s.handleUserInstances))
 		r.With(reqctx.Op("ShowUserQuotas"), act("kms::getQuota")).Get("/user-quotas", s.handle(s.handleUserQuotas))
@@ -137,14 +137,32 @@ func (s *Service) authorized(r *http.Request, t tenant, action, keyID string) (k
 	if keyID == "" {
 		return key{}, errMissing
 	}
+	// The audit event names the key, also when the caller is refused.
+	info := reqctx.From(r.Context())
+	info.SetResource(keyID, "")
 	if k, ok := s.grantedKey(r.Context(), t, action, keyID); ok {
 		authz.Granted(r)
+		info.SetResource(k.ID, k.Alias)
 		return k, nil
 	}
 	if err := authorize(r, action, keyID); err != nil {
 		return key{}, err
 	}
-	return s.find(r.Context(), t, keyID)
+	k, err := s.find(r.Context(), t, keyID)
+	if err != nil {
+		return key{}, err
+	}
+	info.SetResource(k.ID, k.Alias)
+	return k, nil
+}
+
+// reportKey records the key the path names on the request's audit event,
+// before the route authorizes it.
+func reportKey(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reqctx.From(r.Context()).SetResource(chi.URLParam(r, "key_id"), "")
+		next.ServeHTTP(w, r)
+	})
 }
 
 func write(w http.ResponseWriter, v any) error { return httpx.WriteJSON(w, http.StatusOK, v) }
@@ -169,6 +187,7 @@ func (s *Service) handleCreateKey(w http.ResponseWriter, r *http.Request, t tena
 	if err != nil {
 		return err
 	}
+	reqctx.From(r.Context()).SetResource(k.ID, k.Alias)
 	return write(w, struct {
 		KeyInfo keyInfo `json:"key_info"`
 	}{keyInfo{KeyID: k.ID, DomainID: k.AccountID}})

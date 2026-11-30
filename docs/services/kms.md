@@ -183,3 +183,21 @@ the key `kms:<region>:<account-id>:KeyId:<key-id>`: `kms:cmk:create`,
 `kms:cmk:crypto` and `kms:cmk:encrypt`), `kms:cmk:createDataKey`
 (`kms:dek:create`), and so on. The system permission `KMS Administrator`
 grants them all.
+
+## Audit
+
+Every KMS request is recorded in the [audit log](../audit.md) under the
+trace name CTS gives it (`createKey`, `scheduleKeyDeletion`,
+`createDataKey`, `getPublickey`, `genRandom`, and so on), with resource
+type `cmk` (`rng` for random numbers) and the key's ID as the resource ID,
+also when the request is refused. A batch tag request that deletes is
+`batchDeleteKmsTags`. Huawei lists no trace for creating or listing
+grants, so WeiStack names them `createGrant` and `listGrants`, marked
+derived.
+
+Key use (encrypt, decrypt, data keys, sign, verify, MAC, random) is
+recorded as a write, not a read-only query. Plaintext, data keys and
+random bytes are never kept: `plain_text`, `plain_text_base64` and
+`random_data` are hidden in every trace, and decrypt-datakey's `data_key`,
+the `message` of sign, verify and the MAC operations, and their
+`signature` and `mac` are hidden in theirs.
