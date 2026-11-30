@@ -1,0 +1,5 @@
+{
+  "source": "docs",
+  "status": 200,
+  "body": {"operations": [{"service_type": "CTS", "resource_type": "configuration", "operation_list": ["showConfiguration", "updateConfiguration"]}]}
+}

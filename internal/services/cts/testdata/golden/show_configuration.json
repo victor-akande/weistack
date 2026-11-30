@@ -1,0 +1,5 @@
+{
+  "source": "docs",
+  "status": 200,
+  "body": {"is_sync_global_trace": false, "is_support_read_only": false, "support_read_only_services": ["ECS"]}
+}

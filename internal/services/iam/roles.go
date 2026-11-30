@@ -98,7 +98,13 @@ func readOnly(services ...string) []systemStatement {
 
 // tenantServices are the services of the account-wide roles Tenant
 // Administrator and Tenant Guest, which cover every service but IAM.
-var tenantServices = []string{"ecs", "evs", "ims", "vpc", "obs", "rds", "eps", "nat", "elb", "kms", "kps", "csms"}
+var tenantServices = []string{"ecs", "evs", "ims", "vpc", "obs", "rds", "eps", "nat", "elb", "kms", "kps", "csms", "cts"}
+
+// tenantGuest is Tenant Guest's statements: the reads of every service
+// but IAM. Their get and list actions cover most; the rest are OBS's
+// headBucket and CTS's tracker searches (List actions named filter and
+// count).
+var tenantGuest = append(readOnly(tenantServices...), allow("obs:bucket:headBucket", "cts:resource:filter", "cts:resource:count")...)
 
 // OBS's documented permissions (usermanual-permissions iam_01_0001,
 // and the statement of Huawei's policy example in iam_01_0019).
@@ -127,7 +133,7 @@ var vpcAdministrator = []string{
 var systemRoles = []systemRole{
 	{"system_all_1001", "FullAccess", "Full permissions for all services that support policy-based authorization", "BASE", typeGlobal, true, allow("*:*:*")},
 	{"te_admin", "Tenant Administrator", "Tenant Administrator (Exclude IAM)", "BASE", typeBoth, false, []systemStatement{{Not: true, Actions: []string{"iam:*:*"}}}},
-	{"readonly", "Tenant Guest", "Tenant Guest (Exclude IAM)", "BASE", typeBoth, false, append(readOnly(tenantServices...), allow("obs:bucket:headBucket")...)},
+	{"readonly", "Tenant Guest", "Tenant Guest (Exclude IAM)", "BASE", typeBoth, false, tenantGuest},
 	{"secu_admin", "Security Administrator", "Full permissions for Identity and Access Management", "BASE", typeGlobal, false, allow("iam:*:*")},
 
 	{"server_adm", "Server Administrator", "Server Administrator", "BASE", typeProject, false, allow(
@@ -179,6 +185,14 @@ var systemRoles = []systemRole{
 	{"kps_readonly", "DEW KeypairReadOnlyAccess", "Read-only permissions of KPS in DEW Users with this permission can only view KPS data.", "KPS", typeProject, true, allow(
 		"kps:domainKeypairs:get", "kps:domainKeypairs:list", "kps:domainKeypairs:gettask",
 		"kps:domainKeypairs:getrunningtask", "kps:domainKeypairs:getfailtask")},
+	// CTS (productdesc-cts cts_01_0006): the administrator role is all of
+	// CTS plus read-only access to every service but IAM; read-only
+	// access is the four reads the permissions table lists. Huawei
+	// publishes the role's internal name (cts_adm), not the policies'.
+	{"cts_adm", "CTS Administrator", "CTS Administrator", "CTS", typeProject, false, append(allow("cts:*:*"), tenantGuest...)},
+	{"cts_full", "CTS FullAccess", "Full permissions for CTS.", "CTS", typeProject, true, allow("cts:*:*")},
+	{"cts_readonly", "CTS ReadOnlyAccess", "Read-only permissions for CTS.", "CTS", typeProject, true, allow(
+		"cts:trace:list", "cts:quota:get", "cts:tracker:list", "cts:notification:list")},
 	{"system_all_10", "EPS FullAccess", "All operations on the Enterprise Project Management service", "EPS", typeGlobal, true, allow("eps:*:*")},
 }
 

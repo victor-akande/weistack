@@ -97,6 +97,43 @@ func TestSystemRolesKPSMatrix(t *testing.T) {
 	}
 }
 
+// The CTS table (productdesc-cts cts_01_0006, Table 3): read-only may
+// query traces, quotas, trackers and notifications, and nothing else;
+// the administrator also reads every other service but IAM.
+func TestSystemRolesCTSMatrix(t *testing.T) {
+	t.Parallel()
+	perms := []string{"CTS FullAccess", "CTS ReadOnlyAccess", "CTS Administrator"}
+	checkMatrix(t, perms, map[string][]bool{
+		"cts:trace:list":          {true, true, true},
+		"cts:quota:get":           {true, true, true},
+		"cts:tracker:create":      {true, false, true},
+		"cts:tracker:update":      {true, false, true},
+		"cts:tracker:list":        {true, true, true},
+		"cts:tracker:delete":      {true, false, true},
+		"cts:notification:create": {true, false, true},
+		"cts:notification:update": {true, false, true},
+		"cts:notification:list":   {true, true, true},
+		"cts:notification:delete": {true, false, true},
+		"cts:tag:create":          {true, false, true},
+		"cts:tag:delete":          {true, false, true},
+	})
+	readOnly := map[string]bool{"cts:trace:list": true, "cts:quota:get": true, "cts:tracker:list": true, "cts:notification:list": true}
+	for _, a := range actions.All() {
+		cts := ofService(a, "cts")
+		if got := systemAllows(t, "CTS FullAccess", a.Name); got != cts {
+			t.Errorf("CTS FullAccess allows %s = %v", a.Name, got)
+		}
+		if got := systemAllows(t, "CTS ReadOnlyAccess", a.Name); got != readOnly[a.Name] {
+			t.Errorf("CTS ReadOnlyAccess allows %s = %v", a.Name, got)
+		}
+		read := a.Level == actions.List || a.Level == actions.Read
+		iam := strings.HasPrefix(a.Name, "iam:") || strings.HasPrefix(a.Name, "sts:")
+		if got, want := systemAllows(t, "CTS Administrator", a.Name), cts || (read && !iam); got != want {
+			t.Errorf("CTS Administrator allows %s (%s) = %v, want %v", a.Name, a.Level, got, want)
+		}
+	}
+}
+
 // The VPC table (productdesc-vpc overview_permission): VPC Administrator
 // has everything but security groups and their rules.
 func TestSystemRolesVPCMatrix(t *testing.T) {
