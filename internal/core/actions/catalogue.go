@@ -271,6 +271,32 @@ var all = []Action{
 	{"obs:object:abortMultipartUpload", nil, Write, "object"},
 	{"obs:object:listMultipartUploadParts", nil, List, "object"},
 
+	// CTS: support.huaweicloud.com/intl/en-us/api-cts/cts_api_1005.html
+	// (classic) and the identity policy table, which has every action;
+	// the classic and IAM 5.0 names are the same, so there are no
+	// aliases. Trackers and notifications are the only resource types.
+	{"cts:trace:list", nil, List, ""},
+	{"cts:trace:listTraceUser", nil, List, ""},
+	{"cts:trace:listResource", nil, List, ""},
+	{"cts:tracker:create", nil, Write, ""},
+	{"cts:tracker:update", nil, Write, "tracker"},
+	{"cts:tracker:list", nil, List, ""},
+	{"cts:tracker:delete", nil, Write, "tracker"},
+	{"cts:notification:create", nil, Write, ""},
+	{"cts:notification:update", nil, Write, "notification"},
+	{"cts:notification:delete", nil, Write, "notification"},
+	{"cts:notification:list", nil, List, ""},
+	{"cts:notification:listOperation", nil, List, ""},
+	{"cts:quota:get", nil, Read, ""},
+	{"cts:tag:create", nil, Tagging, "tracker"},
+	{"cts:tag:delete", nil, Tagging, "tracker"},
+	{"cts:tag:listForResource", nil, List, ""},
+	{"cts:tag:listForProject", nil, List, ""},
+	{"cts:resource:filter", nil, List, ""},
+	{"cts:resource:count", nil, List, ""},
+	{"cts:resourceTag:create", nil, Write, "tracker"},
+	{"cts:resourceTag:delete", nil, Write, "tracker"},
+
 	// EPS: support.huaweicloud.com/intl/en-us/usermanual-permissions/iam_11_0091.html
 	{"eps:enterpriseProjects:list", nil, List, "enterpriseProject"},
 

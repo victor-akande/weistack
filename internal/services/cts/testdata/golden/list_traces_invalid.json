@@ -1,0 +1,5 @@
+{
+  "source": "docs",
+  "status": 400,
+  "body": {"error_code": "CTS.0003", "error_msg": "The message body is empty or invalid."}
+}

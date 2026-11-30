@@ -1,0 +1,39 @@
+{
+  "source": "docs",
+  "status": 200,
+  "body": {
+    "traces": [
+      {
+        "resource_id": "vpc-web",
+        "trace_name": "createVpc",
+        "trace_rating": "normal",
+        "trace_type": "ApiCall",
+        "code": "200",
+        "api_version": "v1",
+        "record_time": 1796032800000,
+        "trace_id": "<uuid>",
+        "time": 1796032800000,
+        "user": {
+          "id": "u-alice",
+          "name": "alice",
+          "user_name": "alice",
+          "domain": {"id": "<string>", "name": "<string>"},
+          "account_id": "<string>",
+          "access_key_id": "AKALICE",
+          "principal_urn": "<string>",
+          "principal_id": "u-alice",
+          "principal_is_root_user": "false",
+          "type": "User"
+        },
+        "service_type": "VPC",
+        "resource_type": "vpc",
+        "source_ip": "192.0.2.7",
+        "resource_name": "web",
+        "request_id": "0123456789abcdef0123456789abcdef",
+        "read_only": false,
+        "operation_id": "CreateVpc"
+      }
+    ],
+    "meta_data": {"count": 1}
+  }
+}
