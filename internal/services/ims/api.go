@@ -22,6 +22,7 @@ import (
 func (s *Service) Routes(r chi.Router) {
 	act, image := authz.Action, authz.Param("image", "image_id")
 	r.Use(authz.Service(authz.ServiceOptions{Name: "ims", Style: apierr.StyleNested}))
+	r.Use(auditResource("image_id", "job_id"))
 	r.With(reqctx.Op("ListImages"), act("ims:images:list")).Get("/v2/cloudimages", s.handle(s.handleListImages))
 	r.With(reqctx.Op("CreateImage"), act("ims:serverImages:create")).Post("/v2/cloudimages/action", s.handle(s.handleCreateImage))
 	r.With(reqctx.Op("UpdateImage"), act("ims:images:updateImage", image)).Patch("/v2/cloudimages/{image_id}", s.handle(s.handleUpdateImage))
@@ -146,6 +147,9 @@ func (s *Service) handleCreateImage(w http.ResponseWriter, r *http.Request, t Te
 	if err != nil {
 		return err
 	}
+	info := reqctx.From(r.Context())
+	info.SetResource(job.Entities.ImageID, opt.Name)
+	info.SetJob(job.JobID)
 	return httpx.WriteJSON(w, http.StatusOK, createImageResponse{JobID: job.JobID})
 }
 

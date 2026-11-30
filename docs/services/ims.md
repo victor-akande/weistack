@@ -105,6 +105,17 @@ and configurable with `-quotas` (see [Quotas](../quotas.md)).
 | --- | --- | --- | --- |
 | `ims.image` | 20 | `400 IMG.0015` | Yes |
 
+## Audit
+
+Every request is in the audit log ([docs/audit.md](../audit.md)) under
+the name CTS gives it, from Huawei's list of IMS traces: `createImage`,
+`updateImage`, `listImages`, `queryImage` and `queryImageQuota`
+(resource type `ims`), and `deleteImage` for the Glance delete, whose
+resource type is `image`, as Huawei records native OpenStack calls. A
+create names the new image and its job. Huawei lists no trace for
+querying a job, so that one is derived: `showJob`. IMS takes no secrets,
+so nothing beyond the global list is hidden.
+
 ## Error codes
 
 IMS errors are `{"error": {"code": "...", "message": "..."}}`.

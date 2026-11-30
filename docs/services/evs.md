@@ -175,6 +175,23 @@ The following are outside scope and return `501 WeiStack.0501` unless noted:
 - Tag-filtered resource queries (`resource_instances/action`)
 - Backups (`backup_id` on create returns `400 EVS.1006`)
 
+## Audit
+
+Every request is in the audit log ([docs/audit.md](../audit.md)) under
+the name CTS gives it. Huawei lists `createVolume`, `updateVolume`,
+`deleteVolume`, `extendVolume` and `batchCreateVolumeTags` (resource
+type `evs`); a create names the new volume (when it makes one) and every
+asynchronous request its job.
+
+Derived (marked so in each event), as Huawei lists no trace for them:
+`batchDeleteVolumeTags`; the reads `listVolumes`, `showVolume`,
+`showVolumeTags`, `listVolumeTags`, `cinderListVolumeTypes`,
+`cinderListAvailabilityZones`, `showJob` and `cinderListQuotas`; and
+every snapshot operation (`createSnapshot`, `listSnapshots`,
+`showSnapshot`, `updateSnapshot`, `deleteSnapshot`,
+`rollbackSnapshot`), with resource type `snapshot`. EVS takes no
+secrets, so nothing beyond the global list is hidden.
+
 ## Error codes
 
 Every EVS route uses the nested error envelope

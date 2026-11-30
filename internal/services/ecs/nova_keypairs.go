@@ -10,6 +10,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/pagination"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 )
 
 // novaKeypairLimits bounds "limit" on NovaListKeypairs (1..1000, default 1000).
@@ -126,6 +127,8 @@ func (s *Service) handleNovaCreateKeypair(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		return err
 	}
+	// A key pair has no ID: its name is the resource's ID.
+	reqctx.From(r.Context()).SetResource(out.Name, out.Name)
 	return httpx.WriteJSON(w, http.StatusOK, novaCreateKeypairResponse{
 		Keypair: novaKeypairWire{
 			Fingerprint: out.Fingerprint,

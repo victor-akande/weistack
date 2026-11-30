@@ -9,6 +9,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/services/evs"
 )
@@ -67,6 +68,7 @@ func (s *Service) handleAttachVolume(w http.ResponseWriter, r *http.Request, t T
 		w.WriteHeader(http.StatusAccepted)
 		return nil
 	}
+	reqctx.From(r.Context()).SetJob(jobID)
 	return httpx.WriteJSON(w, http.StatusOK, jobResponse{JobID: jobID})
 }
 
@@ -125,6 +127,7 @@ func (s *Service) handleDetachVolume(w http.ResponseWriter, r *http.Request, t T
 	if err != nil {
 		return err
 	}
+	reqctx.From(r.Context()).SetJob(jobID)
 	return httpx.WriteJSON(w, http.StatusOK, jobResponse{JobID: jobID})
 }
 
