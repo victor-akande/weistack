@@ -1,0 +1,23 @@
+name: Feature request
+description: A Huawei Cloud service, operation or WeiStack feature you'd like.
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: textarea
+    id: want
+    attributes:
+      label: What you'd like
+      description: The service or operation (with its Huawei API page), or the WeiStack feature.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: What it's for
+      description: What you are building or testing that needs it.
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: What you do today
+      description: Optional. Any workaround you use.

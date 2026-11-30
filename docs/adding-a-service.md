@@ -97,6 +97,16 @@ Rules that keep the emulator correct under load:
 6. [`docs/coverage.md`](coverage.md) is regenerated with
    `go test ./internal/app -run TestCoverageDoc -update`. The test fails
    while the page is out of date.
+7. The route names its operation with `reqctx.Op` before it is
+   authorized, and the operation has an entry in the trace catalogue
+   (`internal/core/actions/traces_<service>.go`): CTS's trace name and
+   resource type, and the paths of any secret fields the global list
+   misses. Creates record the new resource with `SetResource`.
+   `TestEveryRouteIsTraced` fails until every route is traced, and the
+   canary test fails if a secret reaches the audit log.
+
+A new service starts from an issue and an approved design: see
+"Proposing and adding a service" in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 Anything not implemented must fall through to the default handler, which
 returns `501 WeiStack.0501` naming the operation.
