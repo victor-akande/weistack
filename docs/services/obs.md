@@ -224,6 +224,31 @@ quota). Re-creating a bucket the account already owns keeps its existing
 | --- | --- | --- | --- |
 | `obs.buckets` | 100 | `400 TooManyBuckets` | Yes |
 
+## Audit
+
+Every OBS request is in the [audit log](../audit.md), under the trace
+names CTS gives it:
+
+- **Bucket operations** are management traces: names such as
+  `createBucket`, `listAllMyBuckets` and `setBucketEncryption` (OBS uses
+  `set`, not `put`, for bucket configuration), resource type `bucket`, and
+  the bucket's name as resource ID and name.
+- **Object operations** are data traces: names such as `PUT.OBJECT`,
+  `POST.UPLOAD.INIT` and `DELETE.OBJECT`, resource type `OBJECT`, and
+  `<bucket>:<key>` as resource ID and name. A batch delete
+  (`POST.OBJECT.MULTIDELETE`) names the bucket. On Huawei Cloud only a data
+  tracker on the bucket records these; WeiStack's log has them all.
+- Reads (`headBucket`, the `getBucket*` configuration reads, `GET.OBJECT`,
+  `HEAD.OBJECT`, `LIST.OBJECT.UPLOAD`) are marked `read_only`.
+- Two names are WeiStack's own (`derived`), as Huawei lists no trace for
+  them: `getBucketPolicy` and `getBucketRequestPayment`.
+- Bucket configuration WeiStack does not implement (`?replication`, object
+  subresources and the like) is recorded with its operation but no trace
+  name.
+
+No OBS body is kept: neither objects nor XML configuration. Headers are
+never kept, so SSE-C keys and signatures are not either.
+
 ## Error codes
 
 Errors are S3-style XML: `<Error><Code>..</Code><Message>..</Message>
