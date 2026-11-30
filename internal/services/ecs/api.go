@@ -350,7 +350,7 @@ func (s *Service) handleUpdateServer(w http.ResponseWriter, r *http.Request, t T
 	if err != nil {
 		return err
 	}
-	return httpx.WriteJSON(w, http.StatusOK, updateServerResponse{Server: s.updateResult(t, srv)})
+	return httpx.WriteJSON(w, http.StatusOK, updateServerResponse{Server: s.updateResult(r.Context(), t, srv)})
 }
 
 func (s *Service) handleResize(w http.ResponseWriter, r *http.Request, t Tenant) error {

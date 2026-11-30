@@ -18,6 +18,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
 	"github.com/victor-akande/weistack/internal/core/quota"
 	"github.com/victor-akande/weistack/internal/core/store"
+	"github.com/victor-akande/weistack/internal/core/vault"
 	"github.com/victor-akande/weistack/internal/core/zones"
 	"github.com/victor-akande/weistack/internal/services/eip"
 	"github.com/victor-akande/weistack/internal/services/evs"
@@ -48,6 +49,8 @@ type Deps struct {
 	Engine *lifecycle.Engine
 	IDs    *ids.Generator
 	Logger *slog.Logger
+	// Vault seals the user data of servers.
+	Vault *vault.Vault
 	// Network resolves VPCs, subnets and security groups and hands out
 	// private IP addresses.
 	Network *vpc.Service
@@ -83,6 +86,7 @@ type Service struct {
 	engine *lifecycle.Engine
 	ids    *ids.Generator
 	log    *slog.Logger
+	vault  *vault.Vault
 	now    func() time.Time
 
 	network  *vpc.Service
@@ -103,8 +107,8 @@ type Service struct {
 
 // New returns the ECS service. It fails if the seed data is invalid.
 func New(d Deps) (*Service, error) {
-	if d.Store == nil || d.Engine == nil || d.IDs == nil || d.Logger == nil || d.Network == nil || d.Images == nil || d.Volumes == nil {
-		return nil, errors.New("ecs: Store, Engine, IDs, Logger, Network, Images and Volumes are required")
+	if d.Store == nil || d.Engine == nil || d.IDs == nil || d.Logger == nil || d.Vault == nil || d.Network == nil || d.Images == nil || d.Volumes == nil {
+		return nil, errors.New("ecs: Store, Engine, IDs, Logger, Vault, Network, Images and Volumes are required")
 	}
 	if d.Now == nil {
 		d.Now = time.Now
@@ -114,7 +118,7 @@ func New(d Deps) (*Service, error) {
 		return nil, err
 	}
 	s := &Service{
-		store: d.Store, engine: d.Engine, ids: d.IDs, log: d.Logger, now: d.Now,
+		store: d.Store, engine: d.Engine, ids: d.IDs, log: d.Logger, vault: d.Vault, now: d.Now,
 		network: d.Network, eips: d.EIPs, images: d.Images, volumes: d.Volumes, keys: d.Keys, keypairs: d.Keypairs, quotas: d.Quotas,
 		flavors:      flavors,
 		flavorByName: make(map[string]FlavorSpec, len(flavors)),

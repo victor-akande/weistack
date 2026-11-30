@@ -454,7 +454,6 @@ func (s *Service) CreateServers(ctx context.Context, t Tenant, opt CreateServerO
 			AvailabilityZone:    p.az,
 			SecurityGroups:      p.groups,
 			KeyName:             opt.KeyName,
-			UserData:            opt.UserData,
 			Metadata:            opt.Metadata,
 			Tags:                p.tags,
 			EnterpriseProjectID: enterpriseProject(opt),
@@ -469,6 +468,10 @@ func (s *Service) CreateServers(ctx context.Context, t Tenant, opt CreateServerO
 		}
 		if p.count > 1 {
 			srv.Name = fmt.Sprintf("%s-%04d", opt.Name, i+1)
+		}
+		if err := s.setUserData(&srv, opt.UserData); err != nil {
+			rollback()
+			return Job{}, nil, err
 		}
 		servers = append(servers, srv)
 		cur := &servers[len(servers)-1]
@@ -854,9 +857,7 @@ func (s *Service) detail(ctx context.Context, t Tenant, srv Server, disks []evs.
 	if srv.KeyName != "" {
 		d.KeyName = &srv.KeyName
 	}
-	if srv.UserData != "" {
-		d.UserData = &srv.UserData
-	}
+	d.UserData = s.userData(ctx, srv)
 	if srv.LaunchedAt != "" {
 		d.LaunchedAt = &srv.LaunchedAt
 	}

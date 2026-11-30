@@ -113,7 +113,7 @@ func newMemEnv(t *testing.T) *memEnv {
 		t.Fatalf("evs.New: %v", err)
 	}
 	ecsSvc, err := ecs.New(ecs.Deps{
-		Store: st, Engine: engine, IDs: gen, Logger: log, Now: clock.Now,
+		Store: st, Engine: engine, IDs: gen, Logger: log, Vault: vlt, Now: clock.Now,
 		Network: vpcSvc, Images: imsSvc, Volumes: evsSvc,
 	})
 	if err != nil {

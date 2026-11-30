@@ -90,8 +90,12 @@ func (s *Service) GetJob(ctx context.Context, t Tenant, id string) (Job, error) 
 
 // Resume continues the jobs that were running when a persistent
 // emulator last stopped, so no server is stranded in BUILD or stuck
-// "deleting". Call it once at startup.
+// "deleting", and seals the clear-text user data older releases stored.
+// Call it once at startup.
 func (s *Service) Resume(ctx context.Context) error {
+	if err := s.sealLegacyUserData(ctx); err != nil {
+		return err
+	}
 	dump, err := s.store.Dump(ctx)
 	if err != nil {
 		return fmt.Errorf("ecs: resuming jobs: %w", err)

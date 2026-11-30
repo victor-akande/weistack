@@ -52,10 +52,16 @@ type Server struct {
 	// DeleteVolume records delete_volume from a delete request in flight.
 	DeleteVolume bool `json:"delete_volume,omitempty"`
 
-	KeyName  string            `json:"key_name"`
-	UserData string            `json:"user_data"`
-	Metadata map[string]string `json:"metadata"`
-	Tags     []string          `json:"tags"`
+	KeyName string `json:"key_name"`
+	// UserData is the clear-text user data that releases before v0.5.0
+	// stored. It is read but never written: Resume seals it into
+	// SealedUserData (see userdata.go).
+	UserData string `json:"user_data"`
+	// SealedUserData is the user data sealed by the vault, bound to the
+	// server's ID.
+	SealedUserData []byte            `json:"sealed_user_data,omitempty"`
+	Metadata       map[string]string `json:"metadata"`
+	Tags           []string          `json:"tags"`
 
 	EnterpriseProjectID string `json:"enterprise_project_id"`
 	TenantID            string `json:"tenant_id"`
