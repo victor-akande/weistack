@@ -360,3 +360,25 @@ func fmtEvent(e audit.Event) string {
 	}
 	return string(b)
 }
+
+// TestAuditRecordsUncheckedRequests: a request that no authorization
+// ran for (no route in the service, no service at all, an open admin
+// endpoint) is recorded as not_checked, never with an empty decision
+// (#139). Both IAM modes: under enforce the service's request is signed,
+// so it passes authentication and still meets no authorization.
+func TestAuditRecordsUncheckedRequests(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{config.IAMAccept, config.IAMEnforce} {
+		e := newAuditEnv(t, mode, nil)
+		for _, c := range []struct{ name, url, ak, sk string }{
+			{"no route in the service", "http://vpc.localhost/v1/" + testProject + "/not-emulated", userKey, userSecret},
+			{"no service", "http://localhost/v9/nothing-here", "", ""},
+			{"open admin endpoint", "http://localhost/_weistack/health", "", ""},
+		} {
+			_, ev := e.send(t, http.MethodGet, c.url, c.ak, c.sk)
+			if ev.Decision.Outcome != audit.OutcomeNotChecked {
+				t.Errorf("%s, %s: decision %+v, want %s", mode, c.name, ev.Decision, audit.OutcomeNotChecked)
+			}
+		}
+	}
+}
