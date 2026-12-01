@@ -75,6 +75,13 @@ func (s *Server) recordEvent(r *http.Request, sw *statusWriter, req *bodyCapture
 			ParentSpanID: info.ParentSpanID, JobID: d.JobID,
 		},
 	}
+	// Only authentication, authorization and the refusals set a
+	// decision. A request none of them ran for (no route, no service, an
+	// open admin endpoint) was not checked, which docs/audit.md promises
+	// to say rather than leave empty.
+	if e.Decision.Outcome == "" {
+		e.Decision.Outcome = audit.OutcomeNotChecked
+	}
 	if status >= http.StatusBadRequest {
 		e.Result.Code = d.Code
 	}

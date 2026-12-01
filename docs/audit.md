@@ -35,7 +35,10 @@ An event holds:
   checked, the resource, the method and path (never the query string);
 - `result`: the status, the error code, the bytes sent and the latency;
 - `decision`: `allowed`, `denied`, `refused` or `not_checked`, what
-  decided (a policy, the administrator, a quota ...) and why;
+  decided (a policy, the administrator, a quota ...) and why. A request
+  no authorization ran for (no route, an operation WeiStack does not
+  emulate, `/_weistack/health`) is `not_checked`; v0.5.0 recorded such
+  requests with an empty decision, which means the same;
 - `links`: the request ID (`X-Request-Id`) and the W3C trace and span
   IDs, which tie the event to WeiStack's own log and to your traces;
 - `request` and `response`: the JSON bodies with every secret field
