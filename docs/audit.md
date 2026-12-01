@@ -111,6 +111,23 @@ refused and has no trace name. One request gives one trace, even when
 it acts on several resources: the resource ID is then left out, and
 the request body lists them.
 
+A list, or a read of a whole collection (`ListVpcs`), names no resource,
+as in Huawei's CTS. A create that made nothing (denied, invalid or
+failed) has no resource ID, but `op.resource_name` is the name its body
+asked for (`vpc.name` for `CreateVpc`), so a reviewer sees what was
+attempted. Only the name is kept: to find it, WeiStack reads the rest of
+a body the service did not read, up to the 16 KiB limit below, and the
+event still keeps no such body.
+
+A request refused before its service's routes ran (a signature or
+token that fails, an injected fault) still names the operation and
+route it called, but no IAM actions, since none were checked. The
+routes whose body or query chooses the operation (above, and OBS) name
+none then.
+
+Events v0.5.0 wrote have neither: their refused creates name no
+resource, and their authentication failures no operation.
+
 ## Request and response bodies
 
 An API event keeps the request and response bodies, stripped of secrets

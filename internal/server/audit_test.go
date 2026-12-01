@@ -15,6 +15,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/victor-akande/weistack/internal/core/actions"
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/authz"
@@ -264,9 +265,31 @@ func TestAuditRecordsAuthenticationFailures(t *testing.T) {
 	if ev.Actor.Verified || ev.Actor.UserName != "alice" || ev.Result.Code != "APIGW.0301" {
 		t.Errorf("claimed actor, result = %+v %+v", ev.Actor, ev.Result)
 	}
-	// Refused before the service's routes: the host's service names it.
-	if ev.Op.Service != "VPC" || len(ev.Op.Actions) != 0 {
-		t.Errorf("op = %+v", ev.Op)
+	// Refused before the service's routes, it still names the operation
+	// its route runs (#142), but no action: none was checked.
+	if ev.Op.Service != "VPC" || len(ev.Op.Actions) != 0 || ev.Op.Operation != "ListThings" ||
+		ev.Op.Route != "/v1/{project_id}/things" || ev.ProjectID != testProject {
+		t.Errorf("op = %+v, project %q", ev.Op, ev.ProjectID)
+	}
+	// A path no route serves names none.
+	_, ev = e.send(t, http.MethodGet, "http://vpc.localhost/v1/"+testProject+"/nothing", userKey, strings.Repeat("x", 40))
+	if ev.Op.Operation != "" || ev.Op.Route != "" {
+		t.Errorf("unrouted op = %+v", ev.Op)
+	}
+}
+
+func TestRouteOpsNeverRunAHandler(t *testing.T) {
+	t.Parallel()
+	ran := false
+	r := chi.NewRouter()
+	r.With(reqctx.Op("CreateThing")).Post("/things", func(http.ResponseWriter, *http.Request) { ran = true })
+	r.Get("/unnamed", func(http.ResponseWriter, *http.Request) { ran = true })
+	ops := mapRouteOps(r)
+	if ran {
+		t.Error("mapping the routes ran a handler")
+	}
+	if len(ops) != 1 || ops["POST /things"].operation != "CreateThing" {
+		t.Errorf("ops = %+v", ops)
 	}
 }
 
@@ -329,6 +352,9 @@ func TestAuditRecordsRequestFaults(t *testing.T) {
 	if ev.Decision != (audit.Decision{Outcome: audit.OutcomeRefused, By: audit.ByFault, Detail: "1"}) || ev.Result.Code != "APIGW.0308" {
 		t.Errorf("fault = %+v %+v", ev.Decision, ev.Result)
 	}
+	if ev.Op.Operation != "ListThings" {
+		t.Errorf("faulted operation = %q", ev.Op.Operation)
+	}
 }
 
 func TestAuditSinkFailureStillAnswers(t *testing.T) {
@@ -384,5 +410,45 @@ func TestAuditRecordsUncheckedRequests(t *testing.T) {
 				t.Errorf("%s, %s: decision %+v, want %s", mode, c.name, ev.Decision, audit.OutcomeNotChecked)
 			}
 		}
+	}
+}
+
+func TestAuditNamesTheResourceADeniedCreateAskedFor(t *testing.T) {
+	t.Parallel()
+	e := newAuditEnv(t, config.IAMEnforce, nil)
+	e.srv.lookupTrace = func(service, op string) (actions.Trace, bool) {
+		if service != "vpc" || op != "CreateThing" {
+			return actions.Trace{}, false
+		}
+		return actions.Trace{Service: service, Operation: op, Name: "createThing", Resource: "thing", RequestName: "thing.name"}, true
+	}
+	body := `{"thing":{"name":"wanted","size":3}}`
+	withBody := func(r *http.Request) {
+		r.Body = io.NopCloser(strings.NewReader(body))
+		r.ContentLength = int64(len(body))
+		r.Header.Set("Content-Type", "application/json")
+	}
+
+	// Signed: verification reads the body first.
+	code, ev := e.send(t, http.MethodPost, auditThings, "", "", withBody, func(r *http.Request) {
+		sigcheck.SignSDKHMAC(r, userKey, userSecret, r.URL.Path, []byte(body), enforceNow)
+	})
+	if code != http.StatusForbidden || ev.Op.ResourceName != "wanted" || ev.Op.ResourceID != "" {
+		t.Errorf("signed denied create = %d, resource %q %q", code, ev.Op.ResourceID, ev.Op.ResourceName)
+	}
+
+	// A token: nothing read the body before the denial. The name is
+	// taken from it, but the event keeps no body the handler did not read.
+	code, ev = e.send(t, http.MethodPost, auditThings, "", "", withBody, func(r *http.Request) { r.Header.Set("X-Auth-Token", goodToken) })
+	if code != http.StatusForbidden || ev.Op.ResourceName != "wanted" || ev.Request != "" {
+		t.Errorf("token denied create = %d, resource %q, request body %q", code, ev.Op.ResourceName, ev.Request)
+	}
+
+	// A create that named its resource keeps the handler's name.
+	code, ev = e.send(t, http.MethodPost, auditThings, "", "", withBody, func(r *http.Request) {
+		sigcheck.SignSDKHMAC(r, enforceAdmin.AccessKey, enforceAdmin.SecretKey, r.URL.Path, []byte(body), enforceNow)
+	})
+	if code != http.StatusCreated || ev.Op.ResourceID != "thing-1" || ev.Op.ResourceName != "first" {
+		t.Errorf("allowed create = %d, resource %q %q", code, ev.Op.ResourceID, ev.Op.ResourceName)
 	}
 }
