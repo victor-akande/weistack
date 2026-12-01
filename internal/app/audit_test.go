@@ -407,3 +407,50 @@ func TestNewerAuditFormatFailsStartup(t *testing.T) {
 		t.Fatalf("start with a newer audit log: %+v", res)
 	}
 }
+
+// TestDeletedAuditLogFailsStartup: a log deleted while WeiStack was
+// stopped stops the next start with a data error naming the way on, and
+// -audit-accept-loss starts once, recording the loss (#145).
+func TestDeletedAuditLogFailsStartup(t *testing.T) {
+	t.Parallel()
+	data, tls := t.TempDir(), t.TempDir()
+	vars := persistVars(data)
+	vars["WEISTACK_TLS_DIR"] = tls
+	inst := startInstance(t, vars)
+	createVPC(t, inst, "before")
+	if err := inst.stop(t); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(data, auditDir)); err != nil {
+		t.Fatal(err)
+	}
+
+	vars["WEISTACK_PORT"] = "0"
+	res := runMain(t, vars, "-output", "json")
+	e := decodeOneJSON[jsonErrorEnvelope](t, res.stderr).Error
+	if res.code != exitData || !strings.Contains(e.Message, "the log is gone") || !strings.Contains(e.Hint, "-audit-accept-loss") {
+		t.Fatalf("start with the audit log deleted: %+v", res)
+	}
+	if _, err := os.Stat(filepath.Join(data, auditDir)); err == nil {
+		if seq, _ := audit.LastSeqIn(filepath.Join(data, auditDir)); seq != 0 {
+			t.Fatalf("the refused start wrote %d events", seq)
+		}
+	}
+
+	vars["WEISTACK_AUDIT_ACCEPT_LOSS"] = "1"
+	inst = startInstance(t, vars)
+	if err := inst.stop(t); err != nil {
+		t.Fatal(err)
+	}
+	lost := auditEvents(t, data, audit.Filter{Operation: "audit.lost"})
+	if len(lost) != 1 || !strings.Contains(lost[0].Decision.Detail, "reason=the log is gone") {
+		t.Fatalf("audit.lost = %+v", lost)
+	}
+
+	// Anchored again: the next start, without the flag, is clean.
+	delete(vars, "WEISTACK_AUDIT_ACCEPT_LOSS")
+	inst = startInstance(t, vars)
+	if err := inst.stop(t); err != nil {
+		t.Fatal(err)
+	}
+}

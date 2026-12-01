@@ -217,9 +217,15 @@ func TestAuditFlags(t *testing.T) {
 	t.Parallel()
 
 	week := MinAuditRetention.String()
-	got, err := Load(nil, env(map[string]string{"WEISTACK_AUDIT_SYNC": "true", "WEISTACK_AUDIT_RETENTION": week}), io.Discard)
+	got, err := Load(nil, env(map[string]string{"WEISTACK_AUDIT_SYNC": "true", "WEISTACK_AUDIT_RETENTION": week, "WEISTACK_AUDIT_ACCEPT_LOSS": "1"}), io.Discard)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !got.AuditAcceptLoss {
+		t.Error("from the environment: AuditAcceptLoss = false")
+	}
+	if got, _ := Load([]string{"-audit-accept-loss"}, env(nil), io.Discard); !got.AuditAcceptLoss {
+		t.Error("-audit-accept-loss: AuditAcceptLoss = false")
 	}
 	if !got.AuditSync || got.AuditRetention != MinAuditRetention {
 		t.Fatalf("from the environment: AuditSync = %v, AuditRetention = %s", got.AuditSync, got.AuditRetention)

@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // segReader reads a segment's records in order. It reads the files only,
@@ -65,7 +66,9 @@ func (s *segReader) close() { _ = s.f.Close() }
 //
 // The oldest remaining segment's header anchors the chain: after pruning,
 // its prev_hash is the hash of the last deleted event. A log starting at
-// sequence 1 must chain to 64 zeros.
+// sequence 1 must chain to 64 zeros; one starting later must be explained
+// by its newest audit.pruned event, which names the first event kept and
+// that hash. Segments deleted by hand have no such event.
 func Verify(dir string, key []byte) (Report, error) {
 	segs, err := listSegments(dir)
 	if err != nil {
@@ -80,7 +83,19 @@ func Verify(dir string, key []byte) (Report, error) {
 			break
 		}
 	}
-	return v.rep, nil
+	return v.rep, v.checkStart()
+}
+
+// checkStart checks that a log starting after event 1 was pruned.
+func (v *verifier) checkStart() error {
+	if v.rep.FirstSeq <= 1 {
+		return nil
+	}
+	want := fmt.Sprintf("first_seq=%d prev_hash=%s ", v.rep.FirstSeq, v.firstPrev)
+	if !strings.HasPrefix(v.pruned+" ", want) {
+		return v.tamper(v.rep.FirstSeq, "the log starts at event %d, but no audit.pruned event says the events before it were deleted by retention", v.rep.FirstSeq)
+	}
+	return nil
 }
 
 type verifier struct {
@@ -89,6 +104,9 @@ type verifier struct {
 	started bool
 	next    uint64 // the sequence the next event must have
 	prev    string // the hash it must chain to
+
+	firstPrev string // the oldest segment's prev_hash
+	pruned    string // the newest audit.pruned event's detail
 }
 
 func (v *verifier) segment(s segment, last bool) error {
@@ -140,7 +158,7 @@ func (v *verifier) header(s segment, h header) error {
 			return v.tamper(1, "the first event of the log does not chain to zero")
 		}
 		v.started, v.next, v.prev = true, h.FirstSeq, h.PrevHash
-		v.rep.FirstSeq = h.FirstSeq
+		v.rep.FirstSeq, v.firstPrev = h.FirstSeq, h.PrevHash
 		return nil
 	}
 	if h.FirstSeq != v.next {
@@ -162,6 +180,9 @@ func (v *verifier) line(line []byte) error {
 	e, err := checkEvent(line, v.prev, v.next)
 	if err != nil {
 		return err
+	}
+	if e.Kind == KindSystem && e.Op.Operation == "audit.pruned" {
+		v.pruned = e.Decision.Detail
 	}
 	v.prev = e.Hash
 	v.next++

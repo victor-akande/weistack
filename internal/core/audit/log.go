@@ -26,6 +26,13 @@ type Options struct {
 	// CheckpointKey signs checkpoints (HMAC-SHA-256). It is derived from
 	// the vault key: vault.Derive("weistack:audit:checkpoint").
 	CheckpointKey []byte
+	// Anchors keeps the log's anchor outside its directory (anchor.go);
+	// nil keeps none, for a log that does not outlive the process.
+	Anchors AnchorStore
+	// AcceptLoss opens a log that does not hold its anchored event,
+	// recording audit.lost, instead of failing with a *LossError
+	// (-audit-accept-loss).
+	AcceptLoss bool
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
 	// Logger reports writer failures.
@@ -34,6 +41,7 @@ type Options struct {
 	// For tests: zero means the constants in writer.go.
 	segmentLimit    int64
 	checkpointEvery uint64
+	checkpointAfter time.Duration
 	queueLen        int
 	beforeHandle    func() // runs in the writer before each request
 	onSync          func() // runs in the writer after each fsync
@@ -111,6 +119,9 @@ func newLog(opts Options) *Log {
 	if opts.checkpointEvery == 0 {
 		opts.checkpointEvery = checkpointEvery
 	}
+	if opts.checkpointAfter == 0 {
+		opts.checkpointAfter = checkpointAfter
+	}
 	if opts.queueLen == 0 {
 		opts.queueLen = queueLen
 	}
@@ -144,12 +155,20 @@ func (w *writer) open() error {
 		return err
 	}
 	var notes []string
-	if len(segs) > 0 {
+	existed := len(segs) > 0
+	if existed {
 		segs, notes, err = w.resume(segs)
 		if err != nil {
 			_ = w.closeFile()
 			return err
 		}
+	}
+	w.checkpointAt = w.l.now()
+	found := w.seq // the newest event this start found
+	lost, unanchored, err := w.anchorCheck(segs, existed)
+	if err != nil {
+		_ = w.closeFile()
+		return err
 	}
 	if len(segs) == 0 {
 		w.hash = zeroHash
@@ -161,7 +180,18 @@ func (w *writer) open() error {
 	for _, n := range notes {
 		w.system("audit.recovered", n)
 	}
+	if lost != nil {
+		w.system("audit.lost", fmt.Sprintf("anchor_seq=%d anchor_hash=%s last_seq=%d reason=%s",
+			lost.Anchor.Seq, lost.Anchor.Hash, lost.LastSeq, lost.Reason))
+	}
+	if unanchored {
+		w.system("audit.anchored", fmt.Sprintf("last_seq=%d", found))
+	}
 	w.prune()
+	if w.l.opts.Anchors != nil && !w.checkpoint {
+		// Anchor what this start found, and what it recorded.
+		w.appendCheckpoint()
+	}
 	w.sync()
 	if w.err != nil {
 		_ = w.closeFile()
@@ -175,6 +205,39 @@ func (w *writer) closeFile() error {
 		return nil
 	}
 	return w.f.Close()
+}
+
+// anchorCheck compares the resumed log with its anchor. It returns the
+// loss to record when Options.AcceptLoss lets the log open anyway, and
+// whether a log that existed had no anchor (one written before anchors,
+// or whose state was reset), which Open records as audit.anchored.
+func (w *writer) anchorCheck(segs []segment, existed bool) (*LossError, bool, error) {
+	if w.l.opts.Anchors == nil {
+		return nil, false, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), anchorSaveTimeout)
+	defer cancel()
+	a, ok, err := w.l.opts.Anchors.LoadAnchor(ctx)
+	if err != nil {
+		return nil, false, fmt.Errorf("audit: reading the log's anchor: %w", err)
+	}
+	if !ok {
+		return nil, existed && len(segs) > 0, nil
+	}
+	reason := w.checkAnchor(a, segs)
+	if reason == "" {
+		return nil, false, nil
+	}
+	lost := &LossError{Anchor: a, LastSeq: w.seq, Reason: reason}
+	if len(segs) == 0 {
+		lost.LastSeq = 0
+	}
+	if !w.l.opts.AcceptLoss {
+		return nil, false, lost
+	}
+	w.l.logger.Warn("audit: opening a log that does not hold its anchored event (-audit-accept-loss)",
+		"anchor_seq", a.Seq, "last_seq", lost.LastSeq, "reason", reason)
+	return lost, false, nil
 }
 
 // checkHeaders reads every segment's header. Only the newest may be
