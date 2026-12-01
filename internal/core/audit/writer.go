@@ -16,6 +16,10 @@ const (
 	syncEvery       = 200 * time.Millisecond
 	syncBatch       = 256
 	checkpointEvery = 1000
+	// checkpointAfter: a checkpoint is also written once the oldest event
+	// after the last one is this old, so that a quiet log's unsigned tail
+	// (and the anchor's lag) stays short.
+	checkpointAfter = time.Minute
 	segmentLimit    = 64 << 20
 	pruneEvery      = time.Hour
 )
@@ -52,6 +56,12 @@ type writer struct {
 	segDay     int   // the UTC date of the active segment's events, yyyymmdd
 	otherSize  int64 // bytes in every other segment
 	checkpoint bool  // the last record written is a checkpoint
+	// checkpointAt is when the last checkpoint was written (or the log
+	// opened), for checkpointAfter.
+	checkpointAt time.Time
+	// pendingAnchor is the anchor of the newest checkpoint, saved once
+	// that checkpoint is fsynced (anchor.go).
+	pendingAnchor *Anchor
 
 	buf        []byte       // records not yet written to the file
 	dirty      bool         // the file has writes not yet fsynced
@@ -74,6 +84,7 @@ func (w *writer) run() {
 			w.drain(syncBatch)
 			w.endBatch()
 		case <-syncTick.C:
+			w.checkpointIfDue()
 			if w.dirty || len(w.buf) > 0 {
 				w.sync()
 			}
@@ -200,7 +211,19 @@ func (w *writer) append(line []byte) {
 
 func (w *writer) appendCheckpoint() {
 	w.append(encodeCheckpoint(w.l.opts.CheckpointKey, w.seq, w.hash))
-	w.checkpoint = true
+	w.checkpoint, w.checkpointAt = true, w.l.now()
+	a := newAnchor(w.l.opts.CheckpointKey, w.seq, w.hash)
+	w.pendingAnchor = &a
+}
+
+// checkpointIfDue writes a checkpoint when events have waited for one
+// for checkpointAfter.
+func (w *writer) checkpointIfDue() {
+	if w.err != nil || w.checkpoint || w.seq == 0 || w.l.now().Sub(w.checkpointAt) < w.l.opts.checkpointAfter {
+		return
+	}
+	w.appendCheckpoint()
+	w.sync()
 }
 
 // endBatch hands the batch to the kernel, so Query sees it, and fsyncs if
@@ -234,6 +257,7 @@ func (w *writer) sync() {
 			w.fail(err)
 		} else {
 			w.dirty = false
+			w.saveAnchor()
 			if hook := w.l.opts.onSync; hook != nil {
 				hook()
 			}

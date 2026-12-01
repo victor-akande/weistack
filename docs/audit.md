@@ -18,6 +18,8 @@ well, of kind `system`:
 | `audit.recovered` | A start found the last record cut short by a crash, and cut it off; the detail says how many bytes |
 | `audit.pruned` | Retention deleted old segments; the detail names the first event kept and the hash it chains to |
 | `audit.restored` | The first start after `weistack restore`; the detail names the archive and its `audit_last_seq` |
+| `audit.anchored` | A start with `-persist` found a log with no anchor (written by v0.5.0, or after `POST /_weistack/reset` cleared the state) and anchored it; the detail names the last event found |
+| `audit.lost` | A start with `-audit-accept-loss` found the log deleted, cut or rewritten since WeiStack last wrote it; the detail names the anchor, the last event found and why |
 | `admin.reset` | `POST /_weistack/reset`; the detail names the reset's backup and the transitions it cancelled |
 
 An event holds:
@@ -76,6 +78,7 @@ next request on the same connection sees the previous one's event.
 | --- | --- | --- | --- |
 | `-audit-sync` | `WEISTACK_AUDIT_SYNC` | off | fsync each event before its request finishes |
 | `-audit-retention` | `WEISTACK_AUDIT_RETENTION` | `720h` (30 days) | How long whole segments are kept, as a Go duration: `720h`, not `30d`. At least `168h` (7 days) |
+| `-audit-accept-loss` | `WEISTACK_AUDIT_ACCEPT_LOSS` | off | Start even though the log was deleted, cut or rewritten since the last run, recording `audit.lost` (see [the anchor](#the-anchor)). For one start, not to keep on |
 
 Segments whose newest event is older than the retention are deleted at
 start and every hour, oldest first, never the one being written.
@@ -180,7 +183,9 @@ request log or a backup.
 
 Each event's `hash` is the SHA-256 of the previous event's hash followed
 by the event itself (its JSON with `hash` empty); the first event chains
-to 64 zeros. Every 1,000 events, at the end of each segment and when
+to 64 zeros. Every 1,000 events, within a minute of an event the last
+checkpoint does not cover, at the end of each segment, at start (with
+`-persist`) and when
 WeiStack stops, a checkpoint records the newest sequence and hash with an
 HMAC-SHA-256, keyed by a key derived from the vault key (the same key
 that seals stored secrets: `vault-key.json` in the data directory, or
@@ -188,6 +193,26 @@ that seals stored secrets: `vault-key.json` in the data directory, or
 
 Starting WeiStack never checks the whole chain, which would slow every
 start; `weistack audit verify` does.
+
+### The anchor
+
+With `-persist`, WeiStack also keeps the newest checkpoint outside the
+log, in its state database (`weistack.db`), signed with the same key:
+the anchor. It is saved once that checkpoint is on disk, so it is never
+ahead of the log. At start, the log must still hold the anchored event,
+with the anchored hash. If the log was deleted, cut before that event,
+or rewritten, WeiStack refuses to start (exit code 5, kind `data`) and
+says what it found. Either restore the data from a backup, or start once
+with `-audit-accept-loss`: the log then goes on from what is left (or
+starts again), the first event recorded is `audit.lost`, naming what was
+lost, and the log is anchored afresh.
+
+A log with no anchor, written by v0.5.0, starts normally: WeiStack
+records `audit.anchored` and anchors it. So does one whose state was
+reset (`POST /_weistack/reset` clears the database, the anchor
+included), if WeiStack stops before its next checkpoint saves the anchor
+again. A backup holds the database and the log together, so a restored
+data directory starts cleanly.
 
 ## Commands
 
@@ -204,7 +229,12 @@ works whether WeiStack is running on the directory or not; a running
 WeiStack's newest record may be half-written, which verify accepts, as it
 accepts a record cut short by a crash. It needs the vault key: give it
 `-vault-key-file` when WeiStack is started with one. A WeiStack without
-`-persist` has no log to verify once it stops.
+`-persist` has no log to verify once it stops. A log that starts after
+event 1 must have been pruned: its newest `audit.pruned` event must name
+its first event and the hash that event chains to, or verify reports it
+`tampered` at that first event. A verify that runs at the instant
+retention deletes segments can see their deletion before the event that
+records it; run it again.
 
 | Exit code | `kind` | When |
 | --- | --- | --- |
@@ -348,6 +378,17 @@ let use it. What it can show:
   breaks it between the segments around it.
 - **Forged checkpoints.** A checkpoint's MAC needs the vault key, so a
   rewritten chain before the last checkpoint fails at that checkpoint.
+- **A deleted or cut log** (with `-persist`). The next start finds the
+  anchored event missing, or different, and refuses to start until the
+  data is restored or the loss is accepted, which the log records.
+- **Deleted oldest segments.** `verify` fails unless an `audit.pruned`
+  event explains where the log starts.
+
+Only the account WeiStack runs as can touch the files themselves:
+the log's directory is `0700` and its segments `0600`. Run WeiStack as
+a dedicated user, so other users of the machine can neither read nor
+delete it, and keep the vault key out of the data directory
+(`-vault-key-file`), so that editing the log also needs the key.
 
 What it cannot show:
 
@@ -359,12 +400,14 @@ What it cannot show:
 - **Changes after the last checkpoint.** The hashes need no key, so
   whoever can write the data directory can delete the newest events, or
   append events of their own, after the last checkpoint, and the chain
-  still verifies (the next start then signs it). Compare `verify`'s last
-  sequence with an earlier backup's `audit_last_seq`, or with a copy kept
-  elsewhere, to notice a deletion.
-- **Deleting the oldest segments**, which looks like retention, except
-  that no `audit.pruned` event says so. Deleting the whole log looks
-  like a log that was never started, except to the same comparison.
+  still verifies. Checkpoints come at least once a minute while events
+  arrive, so this is at most the last minute or so of a running
+  WeiStack.
+- **Someone who changes the state database too**: deletes the log and
+  the anchor's record, consistently, or deletes the whole data
+  directory, which looks like a new install. Only a copy of the log kept
+  on another machine survives its owner; compare `verify`'s last
+  sequence with a backup's `audit_last_seq`, or with an exported copy.
 - **What the client claimed.** Under `-iam=accept`, the actor is only
   what the request said; `verified: false` marks it.
 - **Events lost to a crash** in its last moments, unless `-audit-sync`

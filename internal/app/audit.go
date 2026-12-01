@@ -13,6 +13,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/config"
+	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/core/vault"
 )
 
@@ -29,12 +30,16 @@ const (
 )
 
 // openAudit opens the audit log: in the data directory with -persist,
-// otherwise in a temporary directory removed at exit, as OBS bodies are.
-// The returned function removes that directory, once the log is closed.
-func openAudit(cfg config.Config, vlt *vault.Vault, log *slog.Logger) (*audit.Log, func(), error) {
+// anchored in st, otherwise in a temporary directory removed at exit, as
+// OBS bodies are. The returned function removes that directory, once the
+// log is closed.
+func openAudit(cfg config.Config, vlt *vault.Vault, st store.Store, log *slog.Logger) (*audit.Log, func(), error) {
 	dir := filepath.Join(cfg.DataDir, auditDir)
 	cleanup := func() {}
-	if !cfg.Persist {
+	var anchors audit.AnchorStore
+	if cfg.Persist {
+		anchors = storeAnchors{st}
+	} else {
 		tmp, err := os.MkdirTemp("", "weistack-audit-")
 		if err != nil {
 			return nil, nil, fmt.Errorf("creating a temporary directory for the audit log: %w", err)
@@ -46,17 +51,56 @@ func openAudit(cfg config.Config, vlt *vault.Vault, log *slog.Logger) (*audit.Lo
 		Sync:          cfg.AuditSync,
 		Retention:     cfg.AuditRetention,
 		CheckpointKey: vlt.Derive(checkpointLabel),
+		Anchors:       anchors,
+		AcceptLoss:    cfg.AuditAcceptLoss,
 		Logger:        log,
 	})
 	if err != nil {
 		cleanup()
 		e := &exitError{kind: "data", code: exitData, err: fmt.Errorf("opening the audit log in %s: %w", dir, err)}
-		if errors.Is(err, audit.ErrNewerFormat) {
+		var lost *audit.LossError
+		switch {
+		case errors.Is(err, audit.ErrNewerFormat):
 			e.hint = "the audit log was written by a newer WeiStack: run that release, or restore a backup made by this one"
+		case errors.As(err, &lost):
+			e.hint = "the audit log was deleted, cut or rewritten since WeiStack last wrote it: restore it from a backup, " +
+				"or start once with -audit-accept-loss to go on without it (the loss is recorded in the log)"
 		}
 		return nil, nil, e
 	}
 	return l, cleanup, nil
+}
+
+// anchorScope and anchorID address the audit log's anchor in the store.
+var anchorScope = store.Scope{Region: store.Global, ProjectID: store.Global, Kind: "audit.anchor"}
+
+const anchorID = "head"
+
+// storeAnchors keeps the audit log's anchor in the state database.
+type storeAnchors struct{ st store.Store }
+
+func (s storeAnchors) LoadAnchor(ctx context.Context) (audit.Anchor, bool, error) {
+	rec, err := s.st.Get(ctx, anchorScope, anchorID)
+	if errors.Is(err, store.ErrNotFound) {
+		return audit.Anchor{}, false, nil
+	}
+	if err != nil {
+		return audit.Anchor{}, false, err
+	}
+	var a audit.Anchor
+	if err := json.Unmarshal(rec.Data, &a); err != nil {
+		return audit.Anchor{}, false, fmt.Errorf("the audit log's anchor: %w", err)
+	}
+	return a, true, nil
+}
+
+func (s storeAnchors) SaveAnchor(ctx context.Context, a audit.Anchor) error {
+	b, err := json.Marshal(a)
+	if err != nil {
+		return err
+	}
+	_, err = s.st.Put(ctx, anchorScope, anchorID, b)
+	return err
 }
 
 // restoredMark is the contents of restoredFile.

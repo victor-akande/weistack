@@ -165,6 +165,9 @@ type Config struct {
 	AuditSync bool
 	// AuditRetention is how long whole audit segments are kept.
 	AuditRetention time.Duration
+	// AuditAcceptLoss starts WeiStack on an audit log that does not hold
+	// its anchored event, recording audit.lost, instead of refusing.
+	AuditAcceptLoss bool
 	// ShutdownTimeout bounds how long in-flight requests may drain.
 	ShutdownTimeout time.Duration
 }
@@ -245,6 +248,7 @@ func LoadArgs(args []string, getenv func(string) string, stderr io.Writer) (Conf
 	fs.Int64Var(&cfg.MaxDataBytes, "max-data-bytes", env.int64("MAX_DATA_BYTES", DefaultMaxDataBytes), "most bytes of records and object data WeiStack keeps (0: no limit)")
 	fs.BoolVar(&cfg.AuditSync, "audit-sync", env.bool("AUDIT_SYNC"), "write each audit event to disk (fsync) before its request finishes, in place of batches every 200 ms")
 	fs.DurationVar(&cfg.AuditRetention, "audit-retention", env.duration("AUDIT_RETENTION", DefaultAuditRetention), "how long the audit log keeps events, as a Go duration such as 720h (30d does not parse); at least 168h")
+	fs.BoolVar(&cfg.AuditAcceptLoss, "audit-accept-loss", env.bool("AUDIT_ACCEPT_LOSS"), "start even though the audit log was deleted or cut since the last run, recording the loss in the log (for one start, not to keep on)")
 	fs.DurationVar(&cfg.ShutdownTimeout, "shutdown-timeout", env.duration("SHUTDOWN_TIMEOUT", DefaultShutdownTimeout), "time allowed for in-flight requests to finish on shutdown")
 
 	rest, err := parseInterspersed(fs, args)

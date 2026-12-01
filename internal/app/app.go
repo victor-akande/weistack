@@ -195,7 +195,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 	// stopped: the HTTP servers (below, before serve returns) and the
 	// lifecycle engine (whose deferred stop runs first). Closing writes
 	// the last checkpoint.
-	auditLog, removeAuditDir, err := openAudit(cfg, vlt, log)
+	auditLog, removeAuditDir, err := openAudit(cfg, vlt, st, log)
 	if err != nil {
 		return err
 	}
