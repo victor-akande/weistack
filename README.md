@@ -244,6 +244,11 @@ and the admin API.
   everything but cannot read the token, and the administrator audits the
   account from the inventory, following one request through the log by
   its trace ID. Every tool is used, and CI runs the whole guide.
+- **[An AI agent's session, audited end to end](examples/agent-audit/README.md):**
+  an agent with a narrow policy and 15-minute credentials builds a
+  network and hits a denial. A reviewer reconstructs the session from
+  CTS, and the administrator follows a request through WeiStack's audit
+  log, verifies it, and catches an edit. CI runs the whole guide.
 - **[The Terraform scenario](test/terraform):** the stack CI applies,
   re-plans and destroys on every change, with the provider settings
   WeiStack needs.

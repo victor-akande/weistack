@@ -1,0 +1,5 @@
+# The Python tools of steps 5 and 6, at the versions the guide was run with.
+huaweicloudsdkcore==3.1.224
+huaweicloudsdkvpc==3.1.224
+huaweicloudsdkeip==3.1.224
+huaweicloudsdkcts==3.1.224

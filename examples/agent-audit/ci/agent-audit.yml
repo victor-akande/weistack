@@ -1,0 +1,63 @@
+# Test the agent's permissions, and what CTS records of it, on every
+# change. Copy this file to .github/workflows/ in the repository that holds
+# these files (adjust the paths if they live elsewhere).
+#
+# On each pull request WeiStack starts inside the job with -iam=enforce
+# -lan, and test.sh runs the guide: the administrator creates the agent and
+# the reviewer and sets up CTS (iam/), an agent session gets temporary
+# credentials and does its work, the reviewer reconstructs the session from
+# CTS and checks it, and the setup is destroyed. A policy that lets the
+# agent do more than its task, or a session CTS cannot account for, fails
+# the pull request.
+#
+# The actions are named by tag for readability; pin each to a commit SHA
+# in your own repository.
+name: agent-audit
+
+on:
+  pull_request:
+    paths: ["examples/agent-audit/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  session:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: examples/agent-audit
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # WeiStack for the rest of the job: credentials and permissions
+      # checked, other machines served over HTTPS on 8781, as in the guide.
+      - uses: victor-akande/weistack@v0.5.0
+        id: weistack
+        with:
+          iam: enforce
+          args: -lan
+          proxy: false
+
+      - name: Trust WeiStack's CA and install the tools
+        run: |
+          sudo cp "${{ steps.weistack.outputs.ca-file }}" /usr/local/share/ca-certificates/weistack.crt
+          sudo update-ca-certificates
+          python -m pip install -r requirements.txt
+
+      - name: Run the guide, steps 3 to 6 and 8
+        env:
+          WEISTACK: https://127.0.0.1:8781
+          ADMIN_AK: ${{ steps.weistack.outputs.access-key }}
+          ADMIN_SK: ${{ steps.weistack.outputs.secret-key }}
+        run: ./test.sh
+
+      - name: WeiStack's log
+        if: failure()
+        run: cat "${{ steps.weistack.outputs.log-file }}"
