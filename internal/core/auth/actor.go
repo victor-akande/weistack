@@ -67,8 +67,15 @@ func Actor(r *http.Request, id Identity, accounts Accounts) (string, audit.Actor
 		a.PrincipalID = p.AgencyID + ":" + p.SessionName
 		a.PrincipalURN = p.URN(account)
 	case p.Admin:
+		// The administrator's keys belong to the account's root user, so
+		// its events carry the root user's ID, the one IAM lists and STS
+		// returns for them.
 		a.Type = audit.ActorAdministrator
 		a.UserName = p.UserName
+		if account.ID != "" {
+			a.UserID = account.RootUserID()
+			a.PrincipalID = a.UserID
+		}
 		a.PrincipalURN = "weistack::" + account.ID + ":administrator"
 	case p.UserID != "" && p.UserID == account.RootUserID():
 		a.Type = audit.ActorRoot
