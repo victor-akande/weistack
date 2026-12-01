@@ -52,6 +52,9 @@ type Trace struct {
 	// ReadOnly marks query operations, which CTS shows only when its
 	// configuration asks for read traces.
 	ReadOnly bool
+	// RequestName is where a create's request body names the resource
+	// ("vpc.name"), for the event of one that made nothing (requested.go).
+	RequestName string
 }
 
 type traceKey struct{ service, operation string }
@@ -94,7 +97,11 @@ func checkSecretPath(p string) error {
 
 // LookupTrace returns the trace of service's operation.
 func LookupTrace(service, operation string) (Trace, bool) {
-	t, ok := traces[traceKey{service, operation}]
+	k := traceKey{service, operation}
+	t, ok := traces[k]
+	if ok {
+		t.RequestName = requestPaths[k]
+	}
 	return t, ok
 }
 
@@ -111,7 +118,8 @@ func MustTrace(service, operation string) Trace {
 // Traces returns every entry, sorted by service then operation.
 func Traces() []Trace {
 	out := make([]Trace, 0, len(traces))
-	for _, t := range traces {
+	for k, t := range traces {
+		t.RequestName = requestPaths[k]
 		out = append(out, t)
 	}
 	sort.Slice(out, func(i, j int) bool {

@@ -77,15 +77,19 @@ func hostRegion(hostport string) string {
 // prefix was stripped, for enforcement: signatures may cover either.
 func (s *Server) dispatch(m *mounted, w http.ResponseWriter, r *http.Request, received *url.URL) {
 	if s.injectFault(m, w, r) {
+		s.nameRoute(m, r)
 		return
 	}
 	if m.maxBody > 0 {
 		r.Body = http.MaxBytesReader(w, r.Body, m.maxBody)
 	}
 	if s.enforcing(r) {
-		if r = s.authenticate(m, w, r, received); r == nil {
+		authed := s.authenticate(m, w, r, received)
+		if authed == nil {
+			s.nameRoute(m, r)
 			return
 		}
+		r = authed
 		r = r.WithContext(authz.WithGate(r.Context(), s.gate(r)))
 	}
 	m.handler.ServeHTTP(w, r)

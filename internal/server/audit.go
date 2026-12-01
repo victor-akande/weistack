@@ -90,6 +90,11 @@ func (s *Server) recordEvent(r *http.Request, sw *statusWriter, req *bodyCapture
 	if traced {
 		e.Op.TraceName, e.Op.ResourceType = trace.Name, trace.Resource
 		e.Op.ReadOnly, e.Op.Derived = trace.ReadOnly, trace.Source == actions.Derived
+		// A create that made nothing (denied, invalid, failed) names
+		// what the request asked for, as CTS does.
+		if trace.RequestName != "" && e.Op.ResourceID == "" && e.Op.ResourceName == "" {
+			e.Op.ResourceName = requestedName(r, req, trace.RequestName)
+		}
 	}
 	if s.keepsBodies(info) {
 		e.Request = req.stripped(audit.SideRequest, trace.Secrets)
@@ -111,6 +116,27 @@ func (s *Server) recordEvent(r *http.Request, sw *statusWriter, req *bodyCapture
 	if err := s.audit.Record(ctx, e); err != nil {
 		s.log.ErrorContext(ctx, "recording the audit event", "error", err, "request_id", info.RequestID)
 	}
+}
+
+// requestedName returns the name at path in r's JSON body. A request
+// refused before its handler (by IAM, a quota) has not been read, so the
+// rest of the body is read here, at most audit.MaxBodyBytes in all,
+// straight from the client, past the capture: only the name is kept, and
+// the event keeps no body the handler did not read. c is the request
+// body's capture, nil when the body is not JSON or is too large.
+func requestedName(r *http.Request, c *bodyCapture, path string) string {
+	if c == nil || c.over {
+		return ""
+	}
+	body := c.buf[:len(c.buf):len(c.buf)]
+	if tb, ok := r.Body.(*teeBody); ok {
+		rest, err := io.ReadAll(io.LimitReader(tb.ReadCloser, int64(audit.MaxBodyBytes-len(body))+1))
+		if err != nil || len(body)+len(rest) > audit.MaxBodyBytes {
+			return ""
+		}
+		body = append(body, rest...)
+	}
+	return audit.RequestedName(body, path)
 }
 
 // An event keeps the request and response bodies of an API call, with

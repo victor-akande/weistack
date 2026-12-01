@@ -168,6 +168,8 @@ type mounted struct {
 	// streamed services (OBS) take bodies of any size; the audit log
 	// keeps none of them.
 	streamed bool
+	// ops maps the service's routes to their operations (routeops.go).
+	ops routeOps
 }
 
 var serviceNameRE = regexp.MustCompile(`^[a-z][a-z0-9]*$`)
@@ -262,7 +264,7 @@ func (s *Server) mount(svc Service) *mounted {
 	r.MethodNotAllowed(gap)
 	svc.Routes(r)
 
-	m := &mounted{svc: svc, handler: r, maxBody: s.cfg.MaxBodyBytes}
+	m := &mounted{svc: svc, handler: r, maxBody: s.cfg.MaxBodyBytes, ops: mapRouteOps(r)}
 	if bl, ok := svc.(BodyLimiter); ok {
 		m.maxBody = bl.MaxBodyBytes()
 		m.streamed = m.maxBody <= 0
