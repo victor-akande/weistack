@@ -1,7 +1,9 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"io"
@@ -16,6 +18,7 @@ import (
 	bolt "go.etcd.io/bbolt"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/sigcheck"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
@@ -59,6 +62,17 @@ type fixtureIDs struct {
 	Secret                string `json:"secret"`
 	SecretName            string `json:"secret_name"`
 	SecretValue           string `json:"secret_value"`
+
+	// From v0.5.0: a server with user data, which ECS keeps sealed, and a
+	// CTS data tracker, with a tag, and a key event notification. The
+	// release's audit log comes with them, in the data directory.
+	UserDataServer   string `json:"user_data_server"`
+	UserData         string `json:"user_data"`
+	Tracker          string `json:"tracker"`
+	TrackerName      string `json:"tracker_name"`
+	TrackerBucket    string `json:"tracker_bucket"`
+	Notification     string `json:"notification"`
+	NotificationName string `json:"notification_name"`
 }
 
 // upgradeRehearsal names a data directory generate.sh wrote with a local
@@ -140,8 +154,12 @@ func TestUpgradeFromReleasedData(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			// As a user upgrades: the same flags, a newer binary.
-			inst := startInstance(t, map[string]string{"WEISTACK_PERSIST": "1", "WEISTACK_DATA_DIR": data})
+			// As a user upgrades: the same flags, a newer binary. The
+			// retention is raised so that the release's audit segments,
+			// older than the default 30 days once the fixture is, stay
+			// for the checks; pruning has its own tests.
+			inst := startInstance(t, map[string]string{"WEISTACK_PERSIST": "1", "WEISTACK_DATA_DIR": data,
+				"WEISTACK_AUDIT_RETENTION": "876000h"})
 			if got := inst.projectID(t); got != ids.Project {
 				t.Fatalf("project ID %s, want %s from the release's project_id file", got, ids.Project)
 			}
@@ -197,6 +215,9 @@ func TestUpgradeFromReleasedData(t *testing.T) {
 			if ids.Keypair != "" {
 				checkV04Resources(t, inst, p, ids)
 			}
+			if ids.Tracker != "" {
+				checkV05Resources(t, inst, p, ids)
+			}
 
 			// Writing still works, and a new ID does not collide.
 			res, err := http.Post("http://"+inst.addr+"/vpc/v1/"+p+"/vpcs", "application/json",
@@ -223,6 +244,9 @@ func TestUpgradeFromReleasedData(t *testing.T) {
 				t.Fatal(err)
 			}
 			checkUpgradeAudit(t, data, dir)
+			if ids.Tracker != "" {
+				checkV05Audit(t, data, dir, ids)
+			}
 
 			if ids.AccessKey != "" {
 				// The user's secret key is sealed by the vault key: under
@@ -390,6 +414,82 @@ func checkV04Resources(t *testing.T, inst *instance, p string, ids fixtureIDs) {
 		if status != http.StatusOK || !strings.Contains(body, `"count":1`) {
 			t.Errorf("inventory of %s %s: %d %s", typ, id, status, body)
 		}
+	}
+}
+
+// checkV05Resources reads back what v0.5.0 added: the server's user
+// data, which the vault key seals, and the CTS tracker, its tag and the
+// notification.
+func checkV05Resources(t *testing.T, inst *instance, p string, ids fixtureIDs) {
+	t.Helper()
+	expect := func(path string, wants ...string) {
+		t.Helper()
+		status, body := inst.get(t, path)
+		if status != http.StatusOK {
+			t.Fatalf("GET %s: %d %s", path, status, body)
+		}
+		for _, want := range wants {
+			if !strings.Contains(body, want) {
+				t.Errorf("GET %s lacks %s: %s", path, want, body)
+			}
+		}
+	}
+	// The response holds the user data, so a failure names only the
+	// field, as for the other sealed values.
+	status, body := inst.get(t, "/ecs/v1/"+p+"/cloudservers/"+ids.UserDataServer)
+	if status != http.StatusOK || !strings.Contains(body, `"OS-EXT-SRV-ATTR:user_data":"`+ids.UserData+`"`) {
+		t.Errorf("the server's user data after the upgrade: %d, not the release's", status)
+	}
+	expect("/cts/v3/"+p+"/trackers?tracker_name="+ids.TrackerName,
+		`"id":"`+ids.Tracker+`"`, `"data_bucket_name":"`+ids.Bucket+`"`, `"bucket_name":"`+ids.TrackerBucket+`"`)
+	expect("/cts/v3/"+p+"/cts-tracker/"+ids.Tracker+"/tags", `"key":"fixture"`)
+	expect("/cts/v3/"+p+"/notifications/smn?notification_name="+ids.NotificationName,
+		`"notification_id":"`+ids.Notification+`"`, `"trace_names":["deleteVpc"]`)
+}
+
+// checkV05Audit checks the release's audit log after the upgrade: its
+// events are still there, the new code's events follow them in one chain
+// (checkUpgradeAudit verifies it), and no file of the release holds the
+// server's user data in the clear.
+func checkV05Audit(t *testing.T, data, fixture string, ids fixtureIDs) {
+	t.Helper()
+	created := auditEvents(t, data, audit.Filter{Operation: "CreateVpc", ResourceID: ids.VPC})
+	if len(created) != 1 {
+		t.Fatalf("the release's CreateVpc events for %s = %d, want 1", ids.VPC, len(created))
+	}
+	after := auditEvents(t, data, audit.Filter{Operation: "CreateVpc", Since: created[0].Recorded.Add(time.Nanosecond)})
+	if len(after) == 0 {
+		t.Fatal("no CreateVpc event after the upgrade")
+	}
+	for _, ev := range after {
+		if ev.Seq <= created[0].Seq {
+			t.Errorf("event %d after the upgrade does not follow the release's %d", ev.Seq, created[0].Seq)
+		}
+	}
+	// The object the release wrote while its data tracker was on.
+	if traced := auditEvents(t, data, audit.Filter{Operation: "PutObject", ResourceID: ids.Bucket + ":notes/traced.txt"}); len(traced) != 1 {
+		t.Errorf("the release's PutObject events of notes/traced.txt = %d, want 1", len(traced))
+	}
+
+	plain, err := base64.StdEncoding.DecodeString(ids.UserData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = filepath.WalkDir(fixture, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if bytes.Contains(raw, plain) || (filepath.Base(path) != "ids.json" && bytes.Contains(raw, []byte(ids.UserData))) {
+			t.Errorf("%s holds the server's user data in the clear", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
