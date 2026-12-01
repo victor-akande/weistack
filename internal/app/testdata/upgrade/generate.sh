@@ -206,6 +206,39 @@ if at_least 0.4.0; then
  \"secret\": \"$secret\", \"secret_name\": \"fixture-secret\", \"secret_value\": \"$secret_value\""
 fi
 
+if at_least 0.5.0; then
+	# Added in v0.5: user data that ECS keeps sealed by the vault key, and
+	# CTS trackers and a key event notification. The audit log the release
+	# writes for all of this lands in the data directory's audit/, so the
+	# upgrade test reads the release's events and checks that the new
+	# code's events continue its chain.
+	user_data="#!/bin/sh
+echo configured by WeiStack v${version}"
+	encoded_user_data=$(printf '%s' "$user_data" | base64 -w0)
+	user_data_server=$(call POST "/ecs/v1.1/$project/cloudservers" "{\"server\": {\"name\": \"fixture-user-data\",
+		\"imageRef\": \"455b5860-f96d-5d89-baaa-ec6adb758c5b\", \"flavorRef\": \"s6.large.2\", \"vpcid\": \"$vpc\",
+		\"nics\": [{\"subnet_id\": \"$subnet\"}], \"root_volume\": {\"volumetype\": \"GPSSD\"},
+		\"user_data\": \"$encoded_user_data\", \"security_groups\": [{\"id\": \"$group\"}]}}" | field "['serverIds'][0]")
+	wait_for "/ecs/v1/$project/cloudservers/$user_data_server" "['server']['status']" ACTIVE
+
+	call PUT /obs/fixture-cts-traces "" "${owner[@]}" >/dev/null
+	tracker=$(call POST "/cts/v3/$project/tracker" "{\"tracker_type\": \"data\", \"tracker_name\": \"fixture-tracker\",
+		\"agency_name\": \"cts_admin_trust\", \"data_bucket\": {\"data_bucket_name\": \"fixture-bucket\", \"data_event\": [\"WRITE\"]},
+		\"obs_info\": {\"is_obs_created\": false, \"bucket_name\": \"fixture-cts-traces\", \"file_prefix_name\": \"cts\", \"bucket_lifecycle\": 30}}" |
+		field "['id']")
+	# Written after the tracker exists, so the data tracker records it.
+	call PUT /obs/fixture-bucket/notes/traced.txt "traced by WeiStack v${version}" "${owner[@]}" -H "Content-Type: text/plain" >/dev/null
+	call POST "/cts/v3/$project/cts-tracker/$tracker/tags" '{"tag": {"key": "fixture", "value": "v0.5"}}' >/dev/null
+	notification=$(call POST "/cts/v3/$project/notifications" '{"notification_name": "fixture_key_events", "operation_type": "customized",
+		"operations": [{"service_type": "VPC", "resource_type": "vpc", "trace_names": ["deleteVpc"]}],
+		"notify_user_list": [{"user_group": "admin", "user_list": ["fixture-user"]}], "topic_id": ""}' | field "['notification_id']")
+
+	extra="$extra,
+ \"user_data_server\": \"$user_data_server\", \"user_data\": \"$encoded_user_data\",
+ \"tracker\": \"$tracker\", \"tracker_name\": \"fixture-tracker\", \"tracker_bucket\": \"fixture-cts-traces\",
+ \"notification\": \"$notification\", \"notification_name\": \"fixture_key_events\""
+fi
+
 kill -INT "$pid"
 wait "$pid" || true
 pid=""

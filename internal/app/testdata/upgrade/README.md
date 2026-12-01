@@ -34,6 +34,22 @@ From v0.4.0 it also creates:
   the private keys
 - a CSMS secret, which the test reads back
 
+From v0.5.0 it also creates:
+
+- a second server with user data, which ECS keeps sealed by the vault
+  key. The test reads the user data back and checks that no file in the
+  fixture holds it in the clear
+- a CTS data tracker on the fixture bucket, with a tag, and a key event
+  notification. An object is written after the tracker exists, so the
+  release's audit log holds a traced data event
+
+From v0.5.0 the data directory also holds `audit/`, the release's audit
+log. The test finds the release's events in it, checks that the events
+written after the upgrade follow them in the same chain, and runs
+`weistack audit verify`. It raises the audit retention, so that the
+release's segments, older than 30 days once the fixture is, are not
+pruned before the checks run.
+
 `ids.json` records their IDs for the test. The CA goes to a scratch
 directory and is not committed: v0.1.0 kept it in the data directory, and
 its private key does not belong in the repository. The RDS password is
