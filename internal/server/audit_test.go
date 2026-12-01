@@ -235,6 +235,10 @@ func TestAuditEnforceRecordsTheDecision(t *testing.T) {
 	if ev.Actor.Type != audit.ActorAdministrator || ev.Actor.PrincipalURN != "weistack::"+enforceAccount.ID+":administrator" || !ev.Actor.Verified {
 		t.Errorf("administrator = %+v", ev.Actor)
 	}
+	// Its keys are the root user's, so it carries that user's ID (#141).
+	if root := enforceAccount.RootUserID(); ev.Actor.UserID != root || ev.Actor.PrincipalID != root {
+		t.Errorf("administrator's IDs = %q, %q, want the root user's %q", ev.Actor.UserID, ev.Actor.PrincipalID, root)
+	}
 	if ev.Decision != (audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.ByAdministrator}) {
 		t.Errorf("administrator's decision = %+v", ev.Decision)
 	}

@@ -27,8 +27,11 @@ An event holds:
 - `kind`: `api`, `admin` or `system`;
 - `region`, `project_id`, `account_id`;
 - `actor`: who, as WeiStack knows them: the user, agency session or
-  administrator, the principal URN, the access key ID, the source address
-  and user agent. `verified` is `true` only when WeiStack checked the
+  administrator, its ID (`user_id`, `principal_id`), the principal URN,
+  the access key ID, the source address and user agent. The
+  administrator's keys belong to the account's root user, so its ID is
+  the root user's, as IAM lists it (events v0.5.0 wrote have none: its
+  URN, `weistack::<account-id>:administrator`, names the account). `verified` is `true` only when WeiStack checked the
   signature or token: under `-iam=accept` (the default) the identity is
   only what the client claimed;
 - `op`: the service, the operation (`CreateVpc`), the IAM actions

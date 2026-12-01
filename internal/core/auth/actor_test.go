@@ -37,8 +37,8 @@ func TestActor(t *testing.T) {
 			audit.Actor{Type: audit.ActorRoot, UserID: acct.RootUserID(), UserName: "acme", AccountName: "acme", PrincipalID: acct.RootUserID(),
 				PrincipalURN: "iam::" + acct.ID + ":user:acme", AccessKeyID: "AK"}},
 		{"administrator", Identity{AccessKey: "AK", Known: true, Principal: identity.Principal{AccountID: acct.ID, UserName: "admin", Admin: true}},
-			audit.Actor{Type: audit.ActorAdministrator, UserName: "admin", AccountName: "acme",
-				PrincipalURN: "weistack::" + acct.ID + ":administrator", AccessKeyID: "AK"}},
+			audit.Actor{Type: audit.ActorAdministrator, UserID: acct.RootUserID(), UserName: "admin", AccountName: "acme",
+				PrincipalID: acct.RootUserID(), PrincipalURN: "weistack::" + acct.ID + ":administrator", AccessKeyID: "AK"}},
 		{"assumed agency", Identity{AccessKey: "TMP", Known: true, Temporary: true, Principal: identity.Principal{
 			AccountID: acct.ID, Temporary: true, AgencyID: "ag1", AgencyName: "ops", SessionName: "s1"}},
 			audit.Actor{Type: audit.ActorAssumedAgency, AccountName: "acme", AgencyName: "ops", SessionName: "s1", PrincipalID: "ag1:s1",
