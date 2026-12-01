@@ -1,0 +1,13 @@
+{"project": "47b7e2f5541c6ecbe2e6608b157a5b6a", "vpc": "3bab26d6-5210-4c4c-bede-6db7297fbe79", "subnet": "6604a916-0bb8-4f38-899e-4dbaa6a3db7d", "security_group": "3aee1623-3d6f-46c6-849b-89a1bfe7568b", "server": "120e1148-bd07-45eb-b807-356d6cd908d3",
+ "image_job": "fc0ade8baef45a4ee150d9aa64d97e95", "bucket": "fixture-bucket", "object": "notes/hello.txt", "bucket_owner": "AKFIXTURE", "rds": "2d4d8e836ee5a4d3273f1ea5210149fain01",
+ "user": "04a315ea00b83f4bc82f10210a16f4fe", "access_key": "1SYKSJNL0PLZC6V9YNMX", "secret_key": "EmnWTOuWBfreOQLpeEolswf1oT84FEfB4Fek4MmE",
+ "kms_key": "df65dd03-9a36-4199-8971-4f5f307645b6", "cipher_text": "ASNpSekHCZHAGZmIXvVrlCnfZd0DmjZBmYlxT18wdkW2AACe4tq1eSymO4cmhfMEZA8DWUH3MRi/aPS74ygBiUOA6oCPlVmmUr+tM7uHbwwtDw+T2NMLowxYN7tymxdodnMtQjVqoUISI7wzXqcfeNAEa9vF0Tglj+TTox5ewbifQWU3g1BWHe/VdxmKGqod95tVBQ==", "plain_text": "sealed by WeiStack v0.5.0",
+ "public_ip": "bba150fc-8b14-4c2b-950f-9dfa064c110a", "nat_gateway": "764f3b5f-b7b4-4536-a87d-93d077ded548", "snat_rule": "070c164d-b78c-4011-8d7b-e3464499d203",
+ "load_balancer": "ac328634-3667-489d-ab46-f1a55ec069ad", "listener": "2633670e-590d-427b-8e89-c603f4c1b8ab", "pool": "f97909dc-7cf4-4466-8270-6358b890925b", "member": "52f714a7-4d3c-457c-8cad-4227aa9c90fb",
+ "volume": "28dbe6f2-c82d-443d-933b-67c3bb7eafe5", "snapshot": "24f8fa5c-4954-4cef-9f07-2a8a7a0bd691",
+ "keypair": "fixture-keypair", "keypair_fingerprint": "8c:d7:07:0e:f4:a9:4c:19:48:82:c7:f4:b0:a9:e2:5b",
+ "kms_keypair": "fixture-keypair-kms", "kms_keypair_fingerprint": "af:6c:5a:0f:91:ec:74:bc:91:2d:74:6c:8e:b9:68:a4",
+ "secret": "4886d64e-90f3-4e20-b0ce-47110fd95429", "secret_name": "fixture-secret", "secret_value": "kept by WeiStack v0.5.0",
+ "user_data_server": "5a63d227-77d2-419c-ac5f-24c63748951c", "user_data": "IyEvYmluL3NoCmVjaG8gY29uZmlndXJlZCBieSBXZWlTdGFjayB2MC41LjA=",
+ "tracker": "ff22bdf7-8557-493f-aca9-3ccc6f0fd4fb", "tracker_name": "fixture-tracker", "tracker_bucket": "fixture-cts-traces",
+ "notification": "138157b6-d030-4e53-ab05-c08915b4e45b", "notification_name": "fixture_key_events"}
