@@ -1,0 +1,9 @@
+{
+  "source": "docs",
+  "status": 200,
+  "body": {
+    "request_id": "<hex32>",
+    "message_template_count": 0,
+    "message_templates": []
+  }
+}

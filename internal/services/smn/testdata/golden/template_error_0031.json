@@ -1,0 +1,9 @@
+{
+  "source": "docs",
+  "status": 400,
+  "body": {
+    "request_id": "<hex32>",
+    "code": "SMN.0031",
+    "message": "Parameter: template_id is invalid."
+  }
+}
