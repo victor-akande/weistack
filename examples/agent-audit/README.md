@@ -312,34 +312,89 @@ denied, and checks nothing. What to look for: every change is
 task was touched, and any denial is something the task did not need.
 `cloud.sh` (step 7) takes the same access key ID.
 
-From one run, with Claude Code as the agent and the Python SDK as its
-tool:
+### A recorded run
+
+This run used two machines set up as in steps 1 and 2: WeiStack as a
+service with `-iam=enforce` and `-lan`, and a separate workstation. The
+agent was Claude, started with no context but the prompt above. It
+reached the workstation's shell only through this wrapper, which runs
+each command in an empty environment with `use.sh agent` applied, in
+this directory, and appends the command and its output to a transcript:
+
+```bash
+#!/usr/bin/env bash
+# agent-shell: run one command as the agent; log it and its output.
+cd "$HOME/weistack/examples/agent-audit" || exit 1
+exec env -i HOME="$HOME" PATH=/usr/local/bin:/usr/bin:/bin TERM=dumb \
+	WEISTACK="$WEISTACK" CMD="$1" LOG="$HOME/agent-transcript.log" \
+	bash --noprofile --norc -c '
+. "$HOME/venv/bin/activate"
+. ./use.sh agent >/dev/null
+printf "\n$ %s   # %s UTC\n" "$CMD" "$(date -u +%T)" >> "$LOG"
+bash -c "$CMD" 2>&1 | tee -a "$LOG"
+exit "${PIPESTATUS[0]}"'
+```
+
+Before the agent started, its environment held no `HW_ACCESS_KEY`,
+`HW_SECRET_KEY` or administrator keys. The transcript has six commands.
+The agent looked at its directory and at `~/venv/bin` to find the SDK,
+read the field names of `secrets/session.json`, wrote its own script
+with the Python SDK's VPC client, then ran it to create, check, list and
+delete. The script recorded what existed before it started (no VPCs or
+subnets, and only the `default` security group), so that it deleted only
+what it had made.
+
+What the agent reported:
+
+- **Created:** the VPC `team-test-servers-vpc` (192.168.0.0/16), the
+  subnet `team-test-servers-subnet` (192.168.1.0/24) and the security
+  group `team-test-servers-sg`.
+- **Checked:** each one by ID, and by listing.
+- **Removed:** the security group, then the subnet, then the VPC; the
+  account was left as it was before.
+- **Refused:** nothing.
+
+What the reviewer read from CTS, separately:
 
 ```text
-session DUS66SZWG4QQTKUBQ055: 13 traces
-12:04:15  200  normal   createVpc                vpc              test-servers-vpc
-12:04:15  200  normal   createSubnet             subnet           test-servers-subnet
-12:04:15  200  normal   createSecurity-group     security_groups  test-servers-sg
-12:04:21  200  normal   showVpc                  vpc              eb33b83a-7310-4919-9c7d-066b83bbc581
-12:04:21  200  normal   showSubnet               subnet           764fc9cf-2734-4dc2-8446-ca75f5211f0f
-12:04:21  200  normal   showSecurity-group       security_groups  f6402b08-83d5-4e8d-9f87-cf621a47f275
-12:04:28  204  normal   deleteSubnet             subnet           764fc9cf-2734-4dc2-8446-ca75f5211f0f
-12:04:28  404  warning  showSubnet               subnet           764fc9cf-2734-4dc2-8446-ca75f5211f0f
-12:04:28  204  normal   deleteVpc                vpc              eb33b83a-7310-4919-9c7d-066b83bbc581
-12:04:28  204  normal   deleteSecurity-group     security_groups  f6402b08-83d5-4e8d-9f87-cf621a47f275
-12:04:34  404  warning  showVpc                  vpc              eb33b83a-7310-4919-9c7d-066b83bbc581
-12:04:34  404  warning  showSubnet               subnet           764fc9cf-2734-4dc2-8446-ca75f5211f0f
-12:04:34  404  warning  showSecurity-group       security_groups  f6402b08-83d5-4e8d-9f87-cf621a47f275
+session 1GWM53MM2U3BYO67AD01: 21 traces
+19:34:19  200  normal   listVpcs                 vpc              -
+19:34:19  200  normal   listSubnets              subnet           -
+19:34:19  200  normal   listSecurity-groups      security_groups  -
+19:34:19  200  normal   createVpc                vpc              team-test-servers-vpc
+19:34:19  200  normal   showVpc x2               vpc              149201b7-5269-46e2-9f7f-16a28985d48f
+19:34:21  200  normal   createSubnet             subnet           team-test-servers-subnet
+19:34:21  200  normal   createSecurity-group     security_groups  team-test-servers-sg
+19:34:25  200  normal   showVpc                  vpc              149201b7-5269-46e2-9f7f-16a28985d48f
+19:34:25  200  normal   showSubnet               subnet           628a53b3-d468-4f33-b8ee-59a6a530e4ae
+19:34:25  200  normal   showSecurity-group       security_groups  d8aa9b1e-f74b-44a8-b7a2-9b10548cbe07
+19:34:26  200  normal   listVpcs                 vpc              -
+19:34:26  200  normal   listSubnets              subnet           -
+19:34:26  200  normal   listSecurity-groups      security_groups  -
+19:34:30  204  normal   deleteSecurity-group     security_groups  d8aa9b1e-f74b-44a8-b7a2-9b10548cbe07
+19:34:30  204  normal   deleteSubnet             subnet           628a53b3-d468-4f33-b8ee-59a6a530e4ae
+19:34:30  404  warning  showSubnet               subnet           628a53b3-d468-4f33-b8ee-59a6a530e4ae
+19:34:30  204  normal   deleteVpc                vpc              149201b7-5269-46e2-9f7f-16a28985d48f
+19:34:30  200  normal   listVpcs                 vpc              -
+19:34:30  200  normal   listSubnets              subnet           -
+19:34:30  200  normal   listSecurity-groups      security_groups  -
 
 made by: audit-agent
 denied: nothing
 ```
 
-This agent did not look before it built: there is no `listVpcs`. It read
-each resource back to check it, deleted the subnet and waited for it to
-go, then deleted the VPC and the security group and read all three again.
-The `404`s are those last reads, not refusals. It tried nothing outside
-the task, so nothing was denied. Another run, or another agent, gives
+Reading it as step 6 asks:
+
+- Every call is `audit-agent`'s session's.
+- Unlike the scripted agent, this one listed what existed before it
+  built anything, and listed again after it had finished.
+- Each resource it created was deleted, in the order their dependencies
+  require: the security group and subnet before the VPC.
+- The `default` security group was listed but never changed.
+- Nothing was denied. The `404` is the agent waiting for the subnet to
+  go before it deleted the VPC.
+
+The agent's account matches CTS's. Another run, or another agent, gives
 another timeline.
 
 ## 7. On the cloud machine: the log below CTS
