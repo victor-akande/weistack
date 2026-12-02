@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -150,59 +152,217 @@ func TestConfiguredAdminKeysActForTheAccount(t *testing.T) {
 
 func TestCredentialsCommand(t *testing.T) {
 	t.Parallel()
-	tls := t.TempDir()
-	run := func(env map[string]string, args ...string) (string, string, error) {
-		var out, errOut bytes.Buffer
-		err := Run(context.Background(), Env{
-			Args: append([]string{"credentials"}, args...), Getenv: func(k string) string { return env[k] },
-			Stdout: &out, Stderr: &errOut,
-		})
-		return out.String(), errOut.String(), err
+
+	// Missing keys without -create: refuses in both text and JSON modes
+	// without writing a file or printing anything to stdout.
+	empty := t.TempDir()
+	for _, extra := range [][]string{nil, {"-create=false"}, {"--create=false"}} {
+		textRes := runMain(t, map[string]string{"WEISTACK_TLS_DIR": empty}, append([]string{"credentials"}, extra...)...)
+		if textRes.code != exitData || textRes.stdout != "" ||
+			!strings.Contains(textRes.stderr, empty) ||
+			!strings.Contains(textRes.stderr, "-tls-dir") ||
+			!strings.Contains(textRes.stderr, "-create") {
+			t.Fatalf("credentials %v without keys (text) = %+v, want exit %d naming %s and hinting -tls-dir/-create",
+				extra, textRes, exitData, empty)
+		}
+		if _, err := os.Stat(filepath.Join(empty, adminCredentialsFile)); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("credentials %v created file on refusal: %v", extra, err)
+		}
+
+		jsonRes := runMain(t, map[string]string{"WEISTACK_TLS_DIR": empty}, append([]string{"credentials", "-output", "json"}, extra...)...)
+		if jsonRes.code != exitData || jsonRes.stdout != "" {
+			t.Fatalf("credentials %v without keys (json) = %+v, want exit %d", extra, jsonRes, exitData)
+		}
+		errEnv := decodeOneJSON[expectedErrorEnvelope](t, jsonRes.stderr)
+		if errEnv.Error.Kind != "data" || errEnv.Error.ExitCode != exitData ||
+			!strings.Contains(errEnv.Error.Message, empty) ||
+			!strings.Contains(errEnv.Error.Hint, "-tls-dir") ||
+			!strings.Contains(errEnv.Error.Hint, "-create") {
+			t.Fatalf("credentials %v JSON refusal = %+v", extra, errEnv)
+		}
+		if _, err := os.Stat(filepath.Join(empty, adminCredentialsFile)); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("credentials %v -output json created file on refusal: %v", extra, err)
+		}
 	}
 
-	out, note, err := run(map[string]string{"WEISTACK_TLS_DIR": tls})
-	if err != nil {
-		t.Fatal(err)
+	// Missing keys with -create: creates the file and warns in text mode.
+	tls := t.TempDir()
+	res := runMain(t, map[string]string{"WEISTACK_TLS_DIR": tls}, "credentials", "-create")
+	if res.code != exitOK {
+		t.Fatalf("credentials -create = %+v", res)
 	}
 	creds := readAdminFile(t, tls)
 	want := "export HUAWEICLOUD_SDK_AK=" + creds.AccessKey + " HUAWEICLOUD_SDK_SK=" + creds.SecretKey + "\n" +
 		"export HW_ACCESS_KEY=" + creds.AccessKey + " HW_SECRET_KEY=" + creds.SecretKey + "\n"
-	if out != want || !strings.Contains(note, filepath.Join(tls, adminCredentialsFile)) {
-		t.Fatalf("credentials = %q (note %q)", out, note)
+	if res.stdout != want || !strings.Contains(res.stderr, filepath.Join(tls, adminCredentialsFile)) {
+		t.Fatalf("credentials -create = %q (note %q)", res.stdout, res.stderr)
 	}
-	// There were no keys, so these are new, and it says so.
-	if !strings.Contains(note, "warning: there were no administrator keys") {
-		t.Fatalf("new keys without a warning: %q", note)
+	if !strings.Contains(res.stderr, "warning: there were no administrator keys") {
+		t.Fatalf("new keys without a warning: %q", res.stderr)
 	}
-	// It prints what a running emulator uses: the same keys every time.
-	again, note, _ := run(map[string]string{"WEISTACK_TLS_DIR": tls})
-	if again != out {
-		t.Fatal("credentials changed between runs")
-	}
-	if strings.Contains(note, "warning") {
-		t.Fatalf("existing keys with a warning: %q", note)
-	}
-	for _, c := range []struct {
-		dir     string
-		created bool
-	}{{t.TempDir(), true}, {tls, false}} {
-		out, _, err := run(map[string]string{"WEISTACK_TLS_DIR": c.dir}, "-output", "json")
-		var got credentialsOutput
-		if err != nil || json.Unmarshal([]byte(out), &got) != nil || got.Created != c.created || got.AccessKey == "" {
-			t.Fatalf("credentials -output json in %s = %q, %v; want created %v", c.dir, out, err, c.created)
+
+	// Missing keys with -create variants in JSON mode report created=true
+	// with empty stderr.
+	for _, flag := range []string{"-create", "--create", "-create=true", "--create=true"} {
+		dir := t.TempDir()
+		jres := runMain(t, map[string]string{"WEISTACK_TLS_DIR": dir}, "credentials", flag, "-output", "json")
+		if jres.code != exitOK || jres.stderr != "" {
+			t.Fatalf("credentials %s -output json = %+v", flag, jres)
+		}
+		got := decodeOneJSON[credentialsOutput](t, jres.stdout)
+		fileCreds := readAdminFile(t, dir)
+		if !got.Created || got.AccessKey != fileCreds.AccessKey || got.SecretKey != fileCreds.SecretKey ||
+			got.Source != filepath.Join(dir, adminCredentialsFile) {
+			t.Fatalf("credentials %s -output json = %+v, file %+v", flag, got, fileCreds)
 		}
 	}
 
-	out, note, err = run(map[string]string{"WEISTACK_ADMIN_ACCESS_KEY": testAdmin.AccessKey, "WEISTACK_ADMIN_SECRET_KEY": testAdmin.SecretKey})
-	if err != nil || !strings.Contains(out, "HW_ACCESS_KEY="+testAdmin.AccessKey) || !strings.Contains(note, "configuration") {
-		t.Fatalf("configured credentials = %q, %q, %v", out, note, err)
+	// Existing keys: identical output with and without -create, no warning,
+	// and created=false in JSON mode.
+	for _, extra := range [][]string{nil, {"-create"}} {
+		again := runMain(t, map[string]string{"WEISTACK_TLS_DIR": tls}, append([]string{"credentials"}, extra...)...)
+		if again.code != exitOK || again.stdout != want {
+			t.Fatalf("credentials %v with existing keys = %+v", extra, again)
+		}
+		if strings.Contains(again.stderr, "warning") {
+			t.Fatalf("credentials %v with existing keys printed warning: %q", extra, again.stderr)
+		}
+
+		jagain := runMain(t, map[string]string{"WEISTACK_TLS_DIR": tls}, append([]string{"credentials", "-output", "json"}, extra...)...)
+		if jagain.code != exitOK || jagain.stderr != "" {
+			t.Fatalf("credentials %v -output json with existing keys = %+v", extra, jagain)
+		}
+		got := decodeOneJSON[credentialsOutput](t, jagain.stdout)
+		if got.Created || got.AccessKey != creds.AccessKey || got.SecretKey != creds.SecretKey {
+			t.Fatalf("credentials %v -output json with existing keys = %+v", extra, got)
+		}
 	}
 
-	if _, _, err := run(map[string]string{"WEISTACK_ADMIN_ACCESS_KEY": testAdmin.AccessKey}); err == nil || !strings.Contains(err.Error(), "both") {
-		t.Fatalf("only an access key: %v", err)
+	// Configured keys: unchanged with and without -create, no file created,
+	// no warning, created=false.
+	cfgEmpty := t.TempDir()
+	cfgEnv := map[string]string{
+		"WEISTACK_TLS_DIR":          cfgEmpty,
+		"WEISTACK_ADMIN_ACCESS_KEY": testAdmin.AccessKey,
+		"WEISTACK_ADMIN_SECRET_KEY": testAdmin.SecretKey,
 	}
-	if _, _, err := run(nil, "-h"); err != nil {
-		t.Fatalf("credentials -h: %v", err)
+	for _, extra := range [][]string{nil, {"-create"}} {
+		cres := runMain(t, cfgEnv, append([]string{"credentials"}, extra...)...)
+		if cres.code != exitOK || !strings.Contains(cres.stdout, "HW_ACCESS_KEY="+testAdmin.AccessKey) ||
+			!strings.Contains(cres.stderr, "configuration") || strings.Contains(cres.stderr, "warning") {
+			t.Fatalf("configured credentials %v = %+v", extra, cres)
+		}
+		jcres := runMain(t, cfgEnv, append([]string{"credentials", "-output", "json"}, extra...)...)
+		if jcres.code != exitOK || jcres.stderr != "" {
+			t.Fatalf("configured credentials %v -output json = %+v", extra, jcres)
+		}
+		got := decodeOneJSON[credentialsOutput](t, jcres.stdout)
+		if got.Created || got.AccessKey != testAdmin.AccessKey || got.SecretKey != testAdmin.SecretKey || got.Source != "the configuration" {
+			t.Fatalf("configured credentials %v JSON = %+v", extra, got)
+		}
+		if _, err := os.Stat(filepath.Join(cfgEmpty, adminCredentialsFile)); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("configured credentials %v wrote file: %v", extra, err)
+		}
+	}
+
+	// Partial configured credentials still fail with usage error.
+	if bad := runMain(t, map[string]string{"WEISTACK_ADMIN_ACCESS_KEY": testAdmin.AccessKey}, "credentials"); bad.code != exitUsage || !strings.Contains(bad.stderr, "both") {
+		t.Fatalf("only an access key = %+v", bad)
+	}
+
+	// Invalid -create values and positional args after -- fail with exit 2.
+	for _, badArgs := range [][]string{
+		{"credentials", "-create=bogus"},
+		{"credentials", "--create=bogus"},
+		{"credentials", "--", "-create"},
+	} {
+		bres := runMain(t, map[string]string{"WEISTACK_TLS_DIR": empty}, badArgs...)
+		if bres.code != exitUsage || bres.stdout != "" {
+			t.Fatalf("%v (text) = %+v, want exit %d", badArgs, bres, exitUsage)
+		}
+		jbres := runMain(t, map[string]string{"WEISTACK_TLS_DIR": empty}, append([]string{"credentials", "-output", "json"}, badArgs[1:]...)...)
+		if jbres.code != exitUsage || jbres.stdout != "" {
+			t.Fatalf("%v (json) = %+v, want exit %d", badArgs, jbres, exitUsage)
+		}
+		errEnv := decodeOneJSON[expectedErrorEnvelope](t, jbres.stderr)
+		if errEnv.Error.Kind != "usage" || errEnv.Error.ExitCode != exitUsage {
+			t.Fatalf("%v JSON error = %+v", badArgs, errEnv)
+		}
+	}
+
+	// Help output mentions -create and writes nothing to stdout or disk.
+	for _, flag := range []string{"-h", "--help"} {
+		hres := runMain(t, map[string]string{"WEISTACK_TLS_DIR": empty}, "credentials", flag)
+		if hres.code != exitOK || hres.stdout != "" || !strings.Contains(hres.stderr, "-create") {
+			t.Fatalf("credentials %s = %+v, want exit 0 and -create in stderr", flag, hres)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(empty, adminCredentialsFile)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("credentials -h created file: %v", err)
+	}
+
+	// Corrupt credentials file fails with exit 5 with and without -create.
+	corruptTLS := t.TempDir()
+	if err := os.WriteFile(filepath.Join(corruptTLS, adminCredentialsFile), []byte(`{"access_key":"x"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, extra := range [][]string{nil, {"-create"}} {
+		cres := runMain(t, map[string]string{"WEISTACK_TLS_DIR": corruptTLS}, append([]string{"credentials"}, extra...)...)
+		if cres.code != exitData || cres.stdout != "" || !strings.Contains(cres.stderr, "valid credentials") {
+			t.Fatalf("corrupt credentials %v = %+v, want exit %d", extra, cres, exitData)
+		}
+	}
+
+	// Non-NotExist stat error (TLS dir path is a regular file) fails with
+	// exit 5 without creating or overwriting anything.
+	notDir := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(notDir, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, extra := range [][]string{nil, {"-create"}} {
+		nres := runMain(t, map[string]string{"WEISTACK_TLS_DIR": notDir}, append([]string{"credentials"}, extra...)...)
+		if nres.code != exitData || nres.stdout != "" {
+			t.Fatalf("credentials %v with non-dir -tls-dir = %+v, want exit %d", extra, nres, exitData)
+		}
+	}
+}
+
+func TestCredentialsCommandNoDefaultTLSDir(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("HOME", "")
+
+	var out, errOut bytes.Buffer
+	code := Main(context.Background(), Env{
+		Args:   []string{"credentials", "-output", "json"},
+		Getenv: func(string) string { return "" },
+		Stdout: &out,
+		Stderr: &errOut,
+	})
+	if code != exitData || out.String() != "" {
+		t.Fatalf("credentials without default TLS dir = code %d stdout=%q stderr=%q", code, out.String(), errOut.String())
+	}
+	errEnv := decodeOneJSON[expectedErrorEnvelope](t, errOut.String())
+	if errEnv.Error.Kind != "data" || errEnv.Error.ExitCode != exitData ||
+		!strings.Contains(errEnv.Error.Message, "no default TLS directory") ||
+		!strings.Contains(errEnv.Error.Hint, "-tls-dir") ||
+		!strings.Contains(errEnv.Error.Hint, "-create") {
+		t.Fatalf("credentials without default TLS dir JSON error = %+v", errEnv)
+	}
+
+	out.Reset()
+	errOut.Reset()
+	code = Main(context.Background(), Env{
+		Args:   []string{"credentials", "-create", "-output", "json"},
+		Getenv: func(string) string { return "" },
+		Stdout: &out,
+		Stderr: &errOut,
+	})
+	if code != exitOK || errOut.String() != "" {
+		t.Fatalf("credentials -create without default TLS dir = code %d stdout=%q stderr=%q", code, out.String(), errOut.String())
+	}
+	got := decodeOneJSON[credentialsOutput](t, out.String())
+	if !got.Created || !strings.Contains(got.Source, "memory") || got.AccessKey == "" {
+		t.Fatalf("credentials -create without default TLS dir JSON = %+v", got)
 	}
 }
 

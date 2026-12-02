@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 
 	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/core/identity"
@@ -146,17 +148,6 @@ func loadAdmin(cfg config.Config, log *slog.Logger) (identity.Credentials, strin
 	return creds, "memory (new on every start)", err
 }
 
-// adminFileExists reports whether cfg's TLS directory already holds the
-// administrator's keys.
-func adminFileExists(cfg config.Config) bool {
-	dir := tlsDir(cfg)
-	if dir == "" {
-		return false
-	}
-	_, err := os.Stat(filepath.Join(dir, adminCredentialsFile))
-	return err == nil
-}
-
 func adminFromDir(dir string) (identity.Credentials, error) {
 	path := filepath.Join(dir, adminCredentialsFile)
 	creds, err := loadOrCreate(path, identity.NewCredentials, identity.Credentials.Valid)
@@ -261,19 +252,82 @@ type credentialsOutput struct {
 	Env       credentialsEnvOutput `json:"env"`
 }
 
+// credentialsFlags takes credentials's own flag, -create, out of args,
+// leaving the configuration flags.
+func credentialsFlags(args []string) (create bool, rest []string, err error) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			rest = append(rest, args[i:]...)
+			break
+		}
+		var trimmed string
+		switch {
+		case strings.HasPrefix(a, "--"):
+			trimmed = a[2:]
+		case strings.HasPrefix(a, "-"):
+			trimmed = a[1:]
+		default:
+			rest = append(rest, a)
+			continue
+		}
+		name, value, hasValue := strings.Cut(trimmed, "=")
+		if name == "create" {
+			create = true
+			if hasValue {
+				if create, err = strconv.ParseBool(value); err != nil {
+					return false, nil, fmt.Errorf("invalid value %q for -create", value)
+				}
+			}
+			continue
+		}
+		rest = append(rest, a)
+	}
+	return create, rest, nil
+}
+
 // printCredentials writes the administrator's credentials as shell
 // exports, for the SDKs and Terraform:
 //
 //	eval "$(weistack credentials)"
 func printCredentials(env Env) error {
-	cfg, help, err := loadConfig(env.Args[1:], env)
+	create, rest, err := credentialsFlags(env.Args[1:])
+	if err != nil {
+		return usageError(err)
+	}
+	cfg, help, err := loadConfig(rest, env)
 	if help {
+		if env.Stderr != nil {
+			fmt.Fprintln(env.Stderr, "  -create\n    \tcreate administrator keys if none exist yet")
+		}
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	created := cfg.AdminAccessKey == "" && !adminFileExists(cfg)
+	var created bool
+	if cfg.AdminAccessKey == "" {
+		dir := tlsDir(cfg)
+		var statErr error
+		if dir != "" {
+			_, statErr = os.Stat(filepath.Join(dir, adminCredentialsFile))
+		}
+		if dir == "" || errors.Is(statErr, fs.ErrNotExist) {
+			if !create {
+				err := errors.New("no administrator keys found (no default TLS directory)")
+				if dir != "" {
+					err = fmt.Errorf("no administrator keys in %s", dir)
+				}
+				return &exitError{
+					kind: "data",
+					code: exitData,
+					err:  err,
+					hint: "give -tls-dir the directory WeiStack was started with, or -create to make keys for a WeiStack not started yet",
+				}
+			}
+			created = true
+		}
+	}
 	creds, from, err := loadAdmin(cfg, slog.New(slog.NewTextHandler(env.Stderr, nil)))
 	if err != nil {
 		return err

@@ -6,7 +6,8 @@
 //	weistack version [flags]      print the version
 //	weistack healthcheck [flags]  exit 0 if a running emulator is healthy
 //	weistack ca [flags]           print the local CA certificate
-//	weistack credentials [flags]  print the administrator's keys as shell exports
+//	weistack credentials [-create] [flags]
+//	                              print the administrator's keys as shell exports
 //	weistack admin METHOD PATH [BODY] [flags]
 //	                              call the admin API, signed as the administrator
 //	weistack backup [FILE] [flags]
