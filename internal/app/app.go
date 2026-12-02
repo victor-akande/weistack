@@ -148,6 +148,8 @@ func Run(ctx context.Context, env Env) error {
 			return restoreCommand(env)
 		case "audit":
 			return auditCommand(ctx, env)
+		case "agent":
+			return agentCommand(ctx, env)
 		}
 	}
 
@@ -285,6 +287,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		Tokens:          tokenChecker(services),
 		Permissions:     permissions(services),
 		Accounts:        accounts(services),
+		Agents:          agentsOf(services),
 		Temporary:       temporary(services),
 		Faults:          injected,
 		Backups:         backups,
@@ -374,6 +377,13 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		env.OnReady(ln.Addr())
 	}
 
+	// Revoked agents are retired once their sessions have expired; the
+	// sweep stops before the audit log closes.
+	agentsCtx, stopAgents := context.WithCancel(ctx)
+	agentsDone := make(chan struct{})
+	go func() { defer close(agentsDone); srv.RetireAgents(agentsCtx) }()
+	defer func() { stopAgents(); <-agentsDone }()
+
 	serveErr := make(chan error, 8)
 	for i, group := range bound {
 		for _, l := range group {
@@ -431,6 +441,15 @@ func temporary(services []server.Service) auth.TemporaryResolver {
 func accounts(services []server.Service) server.Accounts {
 	for _, svc := range services {
 		if a, ok := svc.(server.Accounts); ok {
+			return a
+		}
+	}
+	return nil
+}
+
+func agentsOf(services []server.Service) server.Agents {
+	for _, svc := range services {
+		if a, ok := svc.(server.Agents); ok {
 			return a
 		}
 	}
@@ -582,6 +601,7 @@ func buildServices(
 		Quotas: cfg.Quotas,
 		IDs:    gen, Vault: vlt,
 		Store: st, Logger: log, Directory: directory, DefaultRegion: cfg.Region, DefaultProjectID: projectID,
+		AgentTrip: cfg.AgentTrip, AgentTripWindow: cfg.AgentTripWindow,
 	})
 	if err != nil {
 		return nil, nil, err

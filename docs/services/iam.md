@@ -72,6 +72,17 @@ Descriptions have at most 255 characters and none of `@#%&<>\$^*`. An
 account has at most 50 IAM users besides the root user by default; see
 [Quotas](#quotas).
 
+**Reserved names.** Names starting with `weistack-agent-`, in any case,
+are reserved for `weistack agent create`: only the WeiStack administrator
+may create, or rename to, a user or an agency so named, with
+`-iam=accept` as with `-iam=enforce`, so that no one with IAM rights can
+make a look-alike agent. Anyone else is refused with the API's code for
+an invalid name: `1101` for classic and Keystone users, `PAP5.0257`
+through IAM 5.0 (which documents no user name code), `IAM.0073` for
+classic agencies and `PAP5.0029` for IAM 5.0 agencies. The rule is
+WeiStack's own. A name that merely contains the prefix later, such as
+`my-weistack-agent-x`, is anyone's.
+
 **Passwords** are stored only as a salted hash. A password may not be the
 username, or the username reversed. WeiStack also applies what it assumes
 is the default password policy, not checked against Huawei's
@@ -269,7 +280,9 @@ own. Another account assumes an agency for
   number of days, and is answered in hours (`"24"`, `"480"`) with the
   `expire_time` it gives. Names have 1 to 64 letters, digits and
   `_+=,.@-`, are unique in the account ignoring case, and the URN is
-  `iam::<account ID>:agency:<name>`.
+  `iam::<account ID>:agency:<name>`. Names starting with
+  `weistack-agent-` are [reserved](#users-and-groups) to the
+  administrator, in both generations.
 - **Trust agencies** hold a trust policy: an IAM 5.0 document whose every
   statement names a `Principal` or a `NotPrincipal`, of `IAM` (account
   IDs, or user URNs), `Service` (`service.<name>`) or

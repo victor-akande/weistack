@@ -15,6 +15,10 @@
 //	weistack audit verify [flags] check the audit log's records, chain and checkpoints
 //	weistack audit tail [-n 50] [-follow] [flags]
 //	                              print the newest audit events
+//	weistack agent create NAME -policy readonly|operator [-ttl 1h] [flags]
+//	                              give an AI agent its own limited identity
+//	weistack agent list|suspend|resume|revoke [NAME] [flags]
+//	                              list agents, stop or restart one, or remove it
 //	weistack -h                   list flags
 //
 // Every subcommand accepts -output json (or WEISTACK_OUTPUT=json) for

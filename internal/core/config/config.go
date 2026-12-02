@@ -43,7 +43,11 @@ const (
 	DefaultShutdownTimeout = 10 * time.Second
 	// DefaultAuditRetention is how long the audit log keeps events: 30
 	// days. MinAuditRetention, 7 days, covers CTS's query window.
-	DefaultAuditRetention   = 720 * time.Hour
+	DefaultAuditRetention = 720 * time.Hour
+	// DefaultAgentTrip suspends an AI agent after this many denials of its
+	// sessions within DefaultAgentTripWindow (#156).
+	DefaultAgentTrip        = 20
+	DefaultAgentTripWindow  = 5 * time.Minute
 	MinAuditRetention       = 168 * time.Hour
 	DefaultECSMaxServers    = 20
 	DefaultECSMaxVCPUs      = 80
@@ -168,6 +172,10 @@ type Config struct {
 	// AuditAcceptLoss starts WeiStack on an audit log that does not hold
 	// its anchored event, recording audit.lost, instead of refusing.
 	AuditAcceptLoss bool
+	// AgentTrip suspends an AI agent after AgentTrip denials of its
+	// sessions within AgentTripWindow; 0 never does.
+	AgentTrip       int
+	AgentTripWindow time.Duration
 	// ShutdownTimeout bounds how long in-flight requests may drain.
 	ShutdownTimeout time.Duration
 }
@@ -201,6 +209,7 @@ func LoadArgs(args []string, getenv func(string) string, stderr io.Writer) (Conf
 		logLevel     string
 		services     string
 		servicePorts string
+		agentTrip    string
 		proxyDomains string
 		proxyBypass  string
 		quotas       string
@@ -249,6 +258,7 @@ func LoadArgs(args []string, getenv func(string) string, stderr io.Writer) (Conf
 	fs.BoolVar(&cfg.AuditSync, "audit-sync", env.bool("AUDIT_SYNC"), "write each audit event to disk (fsync) before its request finishes, in place of batches every 200 ms")
 	fs.DurationVar(&cfg.AuditRetention, "audit-retention", env.duration("AUDIT_RETENTION", DefaultAuditRetention), "how long the audit log keeps events, as a Go duration such as 720h (30d does not parse); at least 168h")
 	fs.BoolVar(&cfg.AuditAcceptLoss, "audit-accept-loss", env.bool("AUDIT_ACCEPT_LOSS"), "start even though the audit log was deleted or cut since the last run, recording the loss in the log (for one start, not to keep on)")
+	fs.StringVar(&agentTrip, "agent-trip", env.str("AGENT_TRIP", fmt.Sprintf("%d/%s", DefaultAgentTrip, DefaultAgentTripWindow)), "suspend an AI agent after this many denials within this time, as COUNT/DURATION such as 20/5m (0: never)")
 	fs.DurationVar(&cfg.ShutdownTimeout, "shutdown-timeout", env.duration("SHUTDOWN_TIMEOUT", DefaultShutdownTimeout), "time allowed for in-flight requests to finish on shutdown")
 
 	rest, err := parseInterspersed(fs, args)
@@ -276,6 +286,9 @@ func LoadArgs(args []string, getenv func(string) string, stderr io.Writer) (Conf
 		return Config{}, nil, err
 	}
 	if cfg.ServicePorts, err = parseServicePorts(servicePorts); err != nil {
+		return Config{}, nil, err
+	}
+	if cfg.AgentTrip, cfg.AgentTripWindow, err = parseAgentTrip(agentTrip); err != nil {
 		return Config{}, nil, err
 	}
 
@@ -667,4 +680,22 @@ func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
 		}
 		rest, args = append(rest, left[0]), left[1:]
 	}
+}
+
+// parseAgentTrip parses -agent-trip: COUNT/DURATION, or 0 for never.
+func parseAgentTrip(v string) (int, time.Duration, error) {
+	v = strings.TrimSpace(v)
+	if v == "0" {
+		return 0, 0, nil
+	}
+	count, window, ok := strings.Cut(v, "/")
+	n, err := strconv.Atoi(count)
+	if !ok || err != nil || n < 1 {
+		return 0, 0, fmt.Errorf("invalid -agent-trip %q: want COUNT/DURATION such as 20/5m, or 0", v)
+	}
+	d, err := time.ParseDuration(window)
+	if err != nil || d <= 0 {
+		return 0, 0, fmt.Errorf("invalid -agent-trip %q: want COUNT/DURATION such as 20/5m, or 0", v)
+	}
+	return n, d, nil
 }

@@ -116,6 +116,7 @@ func (s *Server) recordEvent(r *http.Request, sw *statusWriter, req *bodyCapture
 	if err := s.audit.Record(ctx, e); err != nil {
 		s.log.ErrorContext(ctx, "recording the audit event", "error", err, "request_id", info.RequestID)
 	}
+	s.agentDenied(r, e)
 }
 
 // requestedName returns the name at path in r's JSON body. A request

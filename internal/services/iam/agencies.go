@@ -278,6 +278,8 @@ func (s *Service) handleCreateAgency(w http.ResponseWriter, r *http.Request) err
 		return errRequired("name")
 	case !validAgencyName(*c.Name):
 		return errInvalidField("name", *c.Name)
+	case reservedName(r, *c.Name):
+		return errReservedAgency(*c.Name)
 	case c.DomainID == nil || *c.DomainID == "":
 		return errRequired("domain_id")
 	case *c.DomainID != s.account(ctx).ID:
@@ -547,6 +549,8 @@ func (s *Service) handleCreateAgencyV5(w http.ResponseWriter, r *http.Request) e
 	switch {
 	case !validAgencyName(b.Name):
 		return errV5AgencyName
+	case reservedName(r, b.Name):
+		return errV5ReservedAgency
 	case !validPolicyPath(b.Path):
 		return errV5Path
 	case b.TrustPolicy == "":

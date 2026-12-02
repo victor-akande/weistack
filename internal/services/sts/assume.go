@@ -142,6 +142,9 @@ func (s *Service) assumeAgency(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return s.refuse(r, "the agency does not exist", res)
 	}
+	if s.agencies.AgentSuspended(ctx, accountID, pathName) {
+		return s.refuse(r, "the agent is suspended", res)
+	}
 	if authz.Enforced(r) && !s.agencies.Trusts(ctx, accountID, agencyID, caller) {
 		return s.refuse(r, "the agency's trust policy does not allow the caller", res)
 	}

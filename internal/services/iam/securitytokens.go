@@ -230,6 +230,9 @@ func (s *Service) assumeClassic(r *http.Request, name string, domain nameID, su 
 		}
 		return identity.Principal{}, errForbidden()
 	}
+	if s.AgentSuspended(ctx, acct.ID, a.Name) {
+		return identity.Principal{}, authz.Refuse(r, "iam:tokens:assume", "the agent is suspended", res)
+	}
 	if authz.Enforced(r) && !s.Trusts(ctx, acct.ID, a.ID, caller) {
 		return identity.Principal{}, authz.Refuse(r, "iam:tokens:assume", "the agency does not trust the caller's account", res)
 	}
