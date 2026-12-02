@@ -290,7 +290,9 @@ func TestColdStart(t *testing.T) {
 
 func TestIdleMemory(t *testing.T) {
 	p, _ := start(t)
-	// Let start-up garbage be collected, as an idle emulator would.
+	// WeiStack returns its start-up garbage once it is ready (#165), so
+	// this measures what it keeps. The wait lets anything left from the
+	// health checks settle.
 	time.Sleep(2 * time.Second)
 	rss := p.rssMB(t)
 	record("idle_rss_mb", rss)

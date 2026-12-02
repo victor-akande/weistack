@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -375,6 +376,11 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 	if env.OnLAN != nil && lanAddr != "" {
 		env.OnLAN(bound[len(bound)-1][0].Addr())
 	}
+	// Start-up leaves garbage (parsed catalogues, migrations, compiled
+	// patterns) that Go does not collect while the server idles, so an
+	// idle emulator would hold it for minutes. Return it now: idle memory
+	// is then what WeiStack keeps, and it is the same from run to run.
+	debug.FreeOSMemory()
 	if env.OnReady != nil {
 		env.OnReady(ln.Addr())
 	}
