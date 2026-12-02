@@ -157,7 +157,9 @@ func TestMCPActsAsTheAgent(t *testing.T) {
 	if len(e.agentEvents(t, "CreateVpc")) != 0 {
 		t.Error("a write without a reason reached WeiStack")
 	}
-	const secret = "Q2FuYXJ5U2VjcmV0S2V5VGhhdE11c3ROb3RCZUxvZ2dlZA"
+	// A key-like run, built here so that no secret-like string is in the
+	// source for secret scanners to flag (#168).
+	secret := strings.Repeat("Canary0", 7)
 	create["reason"] = "the team needs a network; password=hunter2 and key " + secret
 	out = mcp.CallOut{}
 	if res := callTool(t, cs, "call_operation", create, &out); !res.IsError || out.Status != 403 {
