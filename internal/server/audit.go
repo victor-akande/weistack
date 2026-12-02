@@ -74,6 +74,7 @@ func (s *Server) recordEvent(r *http.Request, sw *statusWriter, req *bodyCapture
 			RequestID: info.RequestID, TraceID: info.TraceID, SpanID: info.SpanID,
 			ParentSpanID: info.ParentSpanID, JobID: d.JobID,
 		},
+		Agent: audit.AgentFrom(r),
 	}
 	// Only authentication, authorization and the refusals set a
 	// decision. A request none of them ran for (no route, no service, an

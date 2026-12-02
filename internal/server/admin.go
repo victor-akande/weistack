@@ -27,6 +27,7 @@ func (s *Server) newAdmin() http.Handler {
 	r.Route(adminPrefix, func(r chi.Router) {
 		// Open to every client, as they need these before credentials.
 		r.With(reqctx.Op("Health")).Get("/health", s.adminOp(s.handleHealth))
+		r.With(reqctx.Op("ListOperations")).Get("/operations", s.adminOp(s.handleOperations))
 		if s.ca != nil {
 			r.With(reqctx.Op("GetCACertificate")).Get("/ca", s.adminOp(s.handleCA))
 		}

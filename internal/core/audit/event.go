@@ -78,6 +78,10 @@ type Event struct {
 	Result   Result   `json:"result"`
 	Decision Decision `json:"decision"`
 	Links    Links    `json:"links"`
+	// Agent is what an AI agent's MCP client says about the call (#159),
+	// absent for every other request. Added in v0.6: optional, so older
+	// events encode, hash and verify as they were written.
+	Agent *AgentContext `json:"agent,omitempty"`
 
 	// Request and Response are the JSON bodies with every secret replaced
 	// by HiddenValue, or "" when not kept. Never a raw body, query or
@@ -158,6 +162,18 @@ type Links struct {
 	JobID        string `json:"job_id,omitempty"`
 	// Origin is the request ID a system event follows from.
 	Origin string `json:"origin,omitempty"`
+}
+
+// AgentContext is what `weistack mcp` sends with each call: claims by
+// the client, like the user agent. The identity is the verified Actor.
+type AgentContext struct {
+	// MCPCall is the JSON-RPC ID of the tool call that made the request.
+	MCPCall string `json:"mcp_call,omitempty"`
+	// Reason is why the agent says it made the call, with anything that
+	// looks like a secret hidden (HideSecrets).
+	Reason string `json:"reason,omitempty"`
+	// Client is the MCP client's name and version, "name/version".
+	Client string `json:"client,omitempty"`
 }
 
 // Sink takes events. Record may block while the log's buffer is full,

@@ -1,0 +1,283 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/victor-akande/weistack/internal/core/audit"
+	"github.com/victor-akande/weistack/internal/mcp"
+)
+
+// mcpClient connects the SDK's own client to `weistack mcp` for agent
+// name, in memory, speaking protocol version (the latest when "").
+func (e agentEnv) mcpClient(t *testing.T, name, version string) *sdk.ClientSession {
+	t.Helper()
+	f := e.readAgentFile(t, name)
+	caller, err := mcp.NewCaller(f, f.Endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := mcp.New(t.Context(), f, caller, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ct, st := sdk.NewInMemoryTransports()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go func() { _ = srv.MCP().Run(ctx, st) }()
+	client := sdk.NewClient(&sdk.Implementation{Name: "test-client", Version: "1.2"}, nil)
+	cs, err := client.Connect(ctx, ct, &sdk.ClientSessionOptions{ProtocolVersion: version})
+	if err != nil {
+		t.Fatalf("connecting at %q: %v", version, err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	return cs
+}
+
+// callTool calls a tool and decodes its structured result into out.
+func callTool(t *testing.T, cs *sdk.ClientSession, name string, args map[string]any, out any) *sdk.CallToolResult {
+	t.Helper()
+	res, err := cs.CallTool(t.Context(), &sdk.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	if out == nil {
+		return res
+	}
+	var raw []byte
+	switch {
+	case res.StructuredContent != nil:
+		raw, err = json.Marshal(res.StructuredContent)
+		if err != nil {
+			t.Fatal(err)
+		}
+	case len(res.Content) == 1:
+		// An error result carries its JSON as text.
+		if text, ok := res.Content[0].(*sdk.TextContent); ok {
+			raw = []byte(text.Text)
+		}
+	}
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, out) // a tool's own error is text, not JSON
+	}
+	return res
+}
+
+// agentEvents returns the audit events of operation op that carry agent
+// context.
+func (e agentEnv) agentEvents(t *testing.T, op string) []audit.Event {
+	t.Helper()
+	status, body := e.do(t, e.admin, "", "GET", "/_weistack/audit?limit="+strconv.Itoa(audit.MaxQueryLimit), "")
+	if status != 200 {
+		t.Fatalf("audit = %d %s", status, body)
+	}
+	var page struct {
+		Events []audit.Event `json:"events"`
+	}
+	if err := json.Unmarshal([]byte(body), &page); err != nil {
+		t.Fatal(err)
+	}
+	var out []audit.Event
+	for _, ev := range page.Events {
+		if ev.Op.Operation == op && ev.Agent != nil {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+func newMCPEnv(t *testing.T) agentEnv {
+	t.Helper()
+	e := newAgentEnv(t)
+	e.vars["WEISTACK_AUDIT_SYNC"] = "true"
+	return e
+}
+
+func TestMCPActsAsTheAgent(t *testing.T) {
+	t.Parallel()
+	e := newMCPEnv(t)
+	e.mustRun(t, "create", "bot", "-policy", "readonly")
+
+	for _, version := range []string{"", "2025-11-25"} {
+		t.Run("protocol "+version, func(t *testing.T) {
+			cs := e.mcpClient(t, "bot", version)
+			tools, err := cs.ListTools(t.Context(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var names []string
+			for _, tool := range tools.Tools {
+				names = append(names, tool.Name)
+				readOnly := tool.Annotations != nil && tool.Annotations.ReadOnlyHint
+				if readOnly != (tool.Name != "call_operation") {
+					t.Errorf("%s: readOnlyHint = %v", tool.Name, readOnly)
+				}
+			}
+			slices.Sort(names)
+			if want := []string{"call_operation", "describe_operation", "search_operations", "whoami"}; !slices.Equal(names, want) {
+				t.Fatalf("tools = %v", names)
+			}
+
+			var who mcp.WhoamiOut
+			callTool(t, cs, "whoami", nil, &who)
+			if who.Agent != "bot" || who.Policy != "readonly" || who.SessionExpires == "" {
+				t.Errorf("whoami = %+v", who)
+			}
+
+			var found mcp.OperationsOut
+			callTool(t, cs, "search_operations", map[string]any{"query": "list vpcs", "service": "vpc"}, &found)
+			if len(found.Operations) == 0 || found.Operations[0].Operation != "ListVpcs" {
+				t.Errorf("search list vpcs = %+v", found.Operations)
+			}
+		})
+	}
+
+	cs := e.mcpClient(t, "bot", "")
+	var out mcp.CallOut
+	if res := callTool(t, cs, "call_operation", map[string]any{"service": "vpc", "operation": "ListVpcs"}, &out); res.IsError || out.Status != 200 {
+		t.Fatalf("ListVpcs = %+v %+v", res, out)
+	}
+
+	// A write needs a reason; this agent may not write; the reason is
+	// recorded with any secret in it hidden.
+	create := map[string]any{"service": "vpc", "operation": "CreateVpc", "body": map[string]any{"vpc": map[string]any{"name": "net", "cidr": "10.0.0.0/16"}}}
+	if res := callTool(t, cs, "call_operation", create, nil); !res.IsError {
+		t.Error("a write without a reason was sent")
+	}
+	if len(e.agentEvents(t, "CreateVpc")) != 0 {
+		t.Error("a write without a reason reached WeiStack")
+	}
+	const secret = "Q2FuYXJ5U2VjcmV0S2V5VGhhdE11c3ROb3RCZUxvZ2dlZA"
+	create["reason"] = "the team needs a network; password=hunter2 and key " + secret
+	out = mcp.CallOut{}
+	if res := callTool(t, cs, "call_operation", create, &out); !res.IsError || out.Status != 403 {
+		t.Fatalf("CreateVpc as readonly = %+v %+v", res, out)
+	}
+
+	evs := e.agentEvents(t, "CreateVpc")
+	if len(evs) != 1 {
+		t.Fatalf("CreateVpc events with agent context = %d", len(evs))
+	}
+	a := evs[0].Agent
+	if a.MCPCall == "" || a.Client != "test-client/1.2" ||
+		!strings.HasPrefix(a.Reason, "the team needs a network") ||
+		strings.Contains(a.Reason, "hunter2") || strings.Contains(a.Reason, secret) {
+		t.Errorf("agent context = %+v", a)
+	}
+	if evs[0].Actor.AgencyName != "weistack-agent-bot" || evs[0].Decision.Outcome != audit.OutcomeDenied {
+		t.Errorf("event = %+v %+v", evs[0].Actor, evs[0].Decision)
+	}
+	if list := e.agentEvents(t, "ListVpcs"); len(list) == 0 || list[0].Agent.Reason != "" {
+		t.Errorf("ListVpcs events = %+v", list)
+	}
+}
+
+func TestMCPCallPaths(t *testing.T) {
+	t.Parallel()
+	e := newMCPEnv(t)
+	e.mustRun(t, "create", "ops", "-policy", "operator")
+	cs := e.mcpClient(t, "ops", "")
+
+	var out mcp.CallOut
+	create := map[string]any{"service": "vpc", "operation": "CreateVpc", "reason": "a network for tests",
+		"body": map[string]any{"vpc": map[string]any{"name": "net", "cidr": "10.0.0.0/16"}}}
+	if res := callTool(t, cs, "call_operation", create, &out); res.IsError || out.Status != 200 {
+		t.Fatalf("CreateVpc = %+v", out)
+	}
+	id, _ := out.Body.(map[string]any)["vpc"].(map[string]any)["id"].(string)
+	if id == "" {
+		t.Fatalf("CreateVpc body = %+v", out.Body)
+	}
+	show := map[string]any{"service": "vpc", "operation": "ShowVpc", "path_params": map[string]any{"vpc_id": id}}
+	out = mcp.CallOut{}
+	if res := callTool(t, cs, "call_operation", show, &out); res.IsError || out.Status != 200 {
+		t.Fatalf("ShowVpc = %+v", out)
+	}
+	// A parameter cannot leave its segment.
+	show["path_params"] = map[string]any{"vpc_id": "../../v1/" + id}
+	out = mcp.CallOut{}
+	callTool(t, cs, "call_operation", show, &out)
+	if out.Status == 200 {
+		t.Error("a path parameter with ../ reached another path")
+	}
+	// An operator agent cannot touch IAM.
+	out = mcp.CallOut{}
+	callTool(t, cs, "call_operation", map[string]any{"service": "iam", "operation": "ListUsersV5"}, &out)
+	if out.Status != 403 {
+		t.Errorf("an operator agent listing users = %d", out.Status)
+	}
+}
+
+func TestMCPCommandRefusals(t *testing.T) {
+	t.Parallel()
+
+	// Under -iam=accept, any key works: refuse to start.
+	accept := startInstance(t, nil)
+	dir := t.TempDir()
+	write := func(name string, f agentFile) string {
+		raw, err := json.Marshal(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(dir, name+".json")
+		if err := os.WriteFile(p, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	fake := agentFile{Name: "bot", Endpoint: "http://" + accept.addr, AgencyURN: "iam::0:agency:weistack-agent-bot",
+		AgencyName: "weistack-agent-bot", TTLSeconds: 3600, AccessKey: "AK", SecretKey: "SK"}
+	run := func(env map[string]string, args ...string) error {
+		return Run(context.Background(), Env{Args: append([]string{"mcp"}, args...),
+			Getenv: func(k string) string { return env[k] }, Stdout: io.Discard, Stderr: io.Discard})
+	}
+	err := run(nil, "bot", "-agent-file", write("bot", fake))
+	if !errors.Is(err, mcp.ErrAcceptMode) {
+		t.Errorf("against accept = %v", err)
+	}
+
+	// A suspended agent cannot start a session.
+	e := newMCPEnv(t)
+	e.mustRun(t, "create", "bot", "-policy", "readonly")
+	e.mustRun(t, "suspend", "bot")
+	err = run(nil, "bot", "-agents-dir", e.agents)
+	var refused *mcp.SessionError
+	if !errors.As(err, &refused) {
+		t.Errorf("a suspended agent = %v", err)
+	}
+	e.mustRun(t, "resume", "bot")
+
+	// It never opens the data directory or the TLS directory: both are
+	// unreadable here, and it starts.
+	locked := t.TempDir()
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) }) //nolint:gosec // restoring the test's own directory
+	started := false
+	old := mcpRun
+	mcpRun = func(context.Context, *mcp.Server) error { started = true; return nil }
+	defer func() { mcpRun = old }()
+	env := map[string]string{"WEISTACK_DATA_DIR": filepath.Join(locked, "data"), "WEISTACK_TLS_DIR": filepath.Join(locked, "tls"), "WEISTACK_PERSIST": "1"}
+	if err := run(env, "bot", "-agent-file", filepath.Join(e.agents, "bot.json")); err != nil || !started {
+		t.Errorf("with the data directory unreadable = %v (started %v)", err, started)
+	}
+
+	// Usage.
+	if err := run(nil); err == nil {
+		t.Error("no name accepted")
+	}
+	if err := run(nil, "ghost", "-agents-dir", dir); err == nil || !strings.Contains(err.Error(), "no agent file") {
+		t.Errorf("no file = %v", err)
+	}
+}

@@ -85,20 +85,7 @@ var agentRoles = map[string][]string{
 }
 
 // agentFile is what an agent starts its sessions from.
-type agentFile struct {
-	Name        string `json:"name"`
-	Endpoint    string `json:"endpoint"`
-	LANEndpoint string `json:"lan_endpoint,omitempty"`
-	Region      string `json:"region"`
-	ProjectID   string `json:"project_id"`
-	AccountID   string `json:"account_id"`
-	AgencyURN   string `json:"agency_urn"`
-	AgencyName  string `json:"agency_name"`
-	TTLSeconds  int    `json:"ttl_seconds"`
-	AccessKey   string `json:"access_key"`
-	SecretKey   string `json:"secret_key"`
-	CA          string `json:"ca,omitempty"`
-}
+type agentFile = agents.File
 
 // agentCommand is weistack agent create|list|suspend|resume|revoke.
 func agentCommand(ctx context.Context, env Env) error {
@@ -542,7 +529,7 @@ func (a *agentMaker) steps(ctx context.Context, cfg config.Config) (agents.Recor
 	file := agentFile{
 		Name: a.name, Endpoint: a.c.base, Region: services.Region, ProjectID: services.ProjectID,
 		AccountID: services.AccountID, AgencyURN: agency.Agency.URN, AgencyName: identityName,
-		TTLSeconds: ttlSeconds, AccessKey: key.AccessKey.ID, SecretKey: key.AccessKey.Secret,
+		TTLSeconds: ttlSeconds, Policy: a.policy, AccessKey: key.AccessKey.ID, SecretKey: key.AccessKey.Secret,
 	}
 	if cfg.LAN {
 		if urls := lanURLs(cfg.LANPort); len(urls) > 0 {

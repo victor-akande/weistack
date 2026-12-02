@@ -150,6 +150,8 @@ func Run(ctx context.Context, env Env) error {
 			return auditCommand(ctx, env)
 		case "agent":
 			return agentCommand(ctx, env)
+		case "mcp":
+			return mcpCommand(ctx, env)
 		}
 	}
 

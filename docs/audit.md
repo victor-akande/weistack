@@ -51,6 +51,15 @@ An event holds:
   in `by` (see [Decision sources](#decision-sources));
 - `links`: the request ID (`X-Request-Id`) and the W3C trace and span
   IDs, which tie the event to WeiStack's own log and to your traces;
+- `agent`, only for a call made through [`weistack mcp`](agents.md#connect-an-mcp-client):
+  `mcp_call` (the tool call's JSON-RPC ID), `reason` (why the agent says
+  it made the call) and `client` (the MCP client's name and version).
+  These are what the client says, like the user agent; who made the call
+  is `actor`, from the signature. Anything in `reason` that looks like a
+  secret (a value after `password=` or `token:`, a long run of key-like
+  characters) is replaced by `HIDDEN_DUE_TO_SECURITY_REASONS`. CTS does
+  not show them: Huawei's traces have no such fields. Events written
+  before v0.6 have none;
 - `request` and `response`: the JSON bodies with every secret field
   replaced by `HIDDEN_DUE_TO_SECURITY_REASONS`, when they are kept;
 - `prev_hash` and `hash`: the chain.
