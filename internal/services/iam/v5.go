@@ -105,6 +105,8 @@ func fromClassic(err error) error {
 	switch {
 	case errors.Is(err, errUsernameTaken):
 		return errV5UserExists
+	case errors.Is(err, errReservedUser):
+		return errV5ReservedUser
 	case errors.Is(err, errTooManyUsers):
 		return err // IAM 5.0 documents no code for its user quota
 	case errors.As(err, &e) && e.Status == http.StatusBadRequest:

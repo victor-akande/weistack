@@ -102,6 +102,10 @@ func (s *Service) Temporary(ctx context.Context, accessKey, securityToken string
 		if _, ok := s.liveAgency(ctx, c.AgencyID); !ok {
 			return identity.Principal{}, "", false
 		}
+		// A suspended agent's sessions end at once (agents.go).
+		if s.AgentSuspended(ctx, c.AccountID, c.AgencyName) {
+			return identity.Principal{}, "", false
+		}
 	case c.Admin:
 	default:
 		u, err := s.users(ctx).Get(ctx, c.UserID)

@@ -37,6 +37,9 @@ type Agencies interface {
 	SessionPolicies(ctx context.Context, accountID string, ids []string) bool
 	// IssueTemporary returns credentials that act as p for d.
 	IssueTemporary(ctx context.Context, p identity.Principal, d time.Duration) (identity.TemporaryCredentials, error)
+	// AgentSuspended reports whether the agency is a suspended agent's,
+	// which no session may assume.
+	AgentSuspended(ctx context.Context, accountID, agencyName string) bool
 }
 
 // Service is the STS emulator.

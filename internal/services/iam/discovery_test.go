@@ -32,6 +32,12 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	return newEnvIAM(t, config.IAMAccept)
+}
+
+// newEnvIAM is newEnv with the -iam mode given.
+func newEnvIAM(t *testing.T, mode string) *env {
+	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	st := store.NewMemory()
 	t.Cleanup(func() { _ = st.Close() })
@@ -55,9 +61,11 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cfg.IAM = mode
 	srv, err := server.New(server.Options{
 		Config: cfg, ProjectID: testProject, Logger: log, Store: st, Engine: lifecycle.New(lifecycle.Options{}),
 		IDs: ids.New(), Services: []server.Service{svc}, Directory: dir, Accounts: svc, Temporary: svc,
+		Permissions: svc, Sealer: vlt,
 	})
 	if err != nil {
 		t.Fatal(err)

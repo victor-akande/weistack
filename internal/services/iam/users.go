@@ -169,6 +169,9 @@ func (s *Service) createUser(r *http.Request, c userChange, mandatory error) (us
 	if c.Name == nil || *c.Name == "" {
 		return user{}, mandatory
 	}
+	if reservedName(r, *c.Name) {
+		return user{}, errReservedUser
+	}
 	now := s.now().UTC()
 	u := user{ID: s.ids.Hex32(), Enabled: true, AccessMode: "default", CreatedAt: now}
 	if err := s.apply(ctx, c, &u, now); err != nil {
@@ -211,7 +214,12 @@ func (s *Service) updateUser(r *http.Request, c userChange) (user, error) {
 		}
 	}
 	now := s.now().UTC()
-	u, err := s.users(ctx).Update(ctx, id, func(u *user) error { return s.apply(ctx, c, u, now) })
+	u, err := s.users(ctx).Update(ctx, id, func(u *user) error {
+		if c.Name != nil && *c.Name != u.Name && reservedName(r, *c.Name) {
+			return errReservedUser
+		}
+		return s.apply(ctx, c, u, now)
+	})
 	if errors.Is(err, store.ErrNotFound) {
 		return user{}, errNotFound("user", id)
 	}

@@ -20,6 +20,10 @@ well, of kind `system`:
 | `audit.restored` | The first start after `weistack restore`; the detail names the archive and its `audit_last_seq` |
 | `audit.anchored` | A start with `-persist` found a log with no anchor (written by v0.5.0, or after `POST /_weistack/reset` cleared the state) and anchored it; the detail names the last event found |
 | `audit.lost` | A start with `-audit-accept-loss` found the log deleted, cut or rewritten since WeiStack last wrote it; the detail names the anchor, the last event found and why |
+| `agent.suspended` | An [agent](agents.md) was suspended: by the administrator (`weistack agent suspend`) or by the breaker after too many denials (`-agent-trip`); the detail says which and why. Its sessions are refused until it resumes |
+| `agent.resumed` | A suspended agent was resumed |
+| `agent.revoked` | An agent was revoked: its user and key are gone, and its sessions run until `retire_at` |
+| `agent.retired` | A revoked agent's agency, and the policies made for it, were deleted, once its last session expired (or at once with `--now`) |
 | `admin.reset` | `POST /_weistack/reset`; the detail names the reset's backup and the transitions it cancelled |
 
 An event holds:

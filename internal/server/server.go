@@ -89,6 +89,9 @@ type Options struct {
 	// Accounts manages the accounts besides the primary one (IAM). Nil
 	// leaves the admin API without /_weistack/accounts.
 	Accounts Accounts
+	// Agents keeps AI agents' identities (IAM). Nil leaves the admin API
+	// without /_weistack/agents.
+	Agents Agents
 	// Temporary resolves temporary credentials (IAM). Nil treats them
 	// as unknown keys.
 	Temporary auth.TemporaryResolver
@@ -147,6 +150,7 @@ type Server struct {
 	perms     authz.Provider
 	sealer    authz.Sealer
 	accounts  Accounts
+	agents    Agents
 	temporary auth.TemporaryResolver
 	faults    *faults.Registry
 	backups   Backups
@@ -223,6 +227,7 @@ func New(opts Options) (*Server, error) {
 	s.tokens = opts.Tokens
 	s.perms, s.sealer = opts.Permissions, opts.Sealer
 	s.accounts = opts.Accounts
+	s.agents = opts.Agents
 	s.temporary = opts.Temporary
 	s.backups = opts.Backups
 	s.faults = opts.Faults

@@ -46,6 +46,9 @@ func (s *Server) newAdmin() http.Handler {
 			admin("ListAccounts").Get("/accounts", s.adminOp(s.handleListAccounts))
 			admin("NewAccount").Post("/accounts", s.adminOp(s.handleNewAccount))
 		}
+		if s.agents != nil {
+			s.adminAgents(admin)
+		}
 		if s.faults != nil {
 			admin("ListFaults").Get("/faults", s.adminOp(s.handleListFaults))
 			admin("AddFault").Post("/faults", s.adminOp(s.handleAddFault))

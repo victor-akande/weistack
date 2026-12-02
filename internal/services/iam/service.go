@@ -51,6 +51,10 @@ type Deps struct {
 	DefaultProjectID string
 	// Now defaults to time.Now.
 	Now func() time.Time
+	// AgentTrip suspends an agent after AgentTrip denials within
+	// AgentTripWindow; 0 never does.
+	AgentTrip       int
+	AgentTripWindow time.Duration
 }
 
 // Service is the IAM emulator.
@@ -69,6 +73,8 @@ type Service struct {
 	tokens tokens
 	// perms caches what principals may do (grants.go).
 	perms permissions
+	// breaker counts agents' denials (agents.go).
+	breaker breaker
 }
 
 // New returns the IAM service.
@@ -82,6 +88,7 @@ func New(d Deps) (*Service, error) {
 	return &Service{
 		quotas: d.Quotas, store: d.Store, log: d.Logger, dir: d.Directory, ids: d.IDs, vault: d.Vault,
 		defaultRegion: d.DefaultRegion, defaultProj: d.DefaultProjectID, now: d.Now,
+		breaker: breaker{limit: d.AgentTrip, window: d.AgentTripWindow},
 	}, nil
 }
 
@@ -211,6 +218,7 @@ func (s *Service) Resume(ctx context.Context) error {
 func (s *Service) Reset(ctx context.Context) error {
 	defer s.perms.changed()
 	s.tokens.clear()
+	s.breaker.clear()
 	s.dir.Clear()
 	return s.Resume(ctx)
 }

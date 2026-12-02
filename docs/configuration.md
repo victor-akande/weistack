@@ -58,6 +58,7 @@ WEISTACK_PERSIST=1 WEISTACK_IAM=enforce weistack   # the same, from the environm
 | `-audit-sync` | `WEISTACK_AUDIT_SYNC` | off | Write each [audit](audit.md) event to disk (fsync) before its request finishes, in place of batches every 200 ms |
 | `-audit-retention` | `WEISTACK_AUDIT_RETENTION` | `720h` (30 days) | How long the [audit log](audit.md) keeps events, as a Go duration such as `720h` (`30d` does not parse). At least `168h` |
 | `-audit-accept-loss` | `WEISTACK_AUDIT_ACCEPT_LOSS` | off | Start even though the [audit log](audit.md#the-anchor) was deleted, cut or rewritten since the last run, recording the loss in the log. For one start, not to keep on |
+| `-agent-trip` | `WEISTACK_AGENT_TRIP` | `20/5m0s` | Suspend an [AI agent](agents.md) after this many denials of its sessions within this time, as `COUNT/DURATION`; `0` never does |
 
 ### Proxy and TLS
 
@@ -91,6 +92,10 @@ WEISTACK_PERSIST=1 WEISTACK_IAM=enforce weistack   # the same, from the environm
 | `weistack restore FILE` | Unpack an archive into an empty data directory |
 | `weistack audit verify` | Check the [audit log](audit.md)'s every record, chain and checkpoint; exit `5` with the first bad sequence when it was tampered with |
 | `weistack audit tail [-n 50] [-follow]` | Print the newest audit events, and with `-follow` the ones after |
+| `weistack agent create NAME -policy readonly\|operator [-ttl 1h]` | Give an AI agent an identity of its own, with only the rights it needs, and write its agent file (see [AI agents](agents.md)); `-policy-file FILE` gives it an IAM 5.0 policy instead |
+| `weistack agent list` | List the agents: policy, state and when each was made |
+| `weistack agent suspend NAME [-reason TEXT]`, `weistack agent resume NAME` | Refuse every session of an agent at once, and start no new one, until it is resumed |
+| `weistack agent revoke NAME [-now]` | Delete an agent's user and bootstrap key, and its agent file; its sessions run until they expire, or with `-now` end at once |
 
 Commands that talk to a running emulator or its data take the same flags
 it was started with, such as `-data-dir` or `-port`. The flags may come

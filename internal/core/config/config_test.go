@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/netip"
@@ -49,6 +50,8 @@ func TestLoadDefaults(t *testing.T) {
 		MaxBodyBytes:     10 << 20,
 		MaxDataBytes:     20 << 30,
 		AuditRetention:   DefaultAuditRetention,
+		AgentTrip:        DefaultAgentTrip,
+		AgentTripWindow:  DefaultAgentTripWindow,
 		ShutdownTimeout:  10 * time.Second,
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -210,6 +213,25 @@ func TestLoadHelp(t *testing.T) {
 	}
 	if !strings.Contains(usage.String(), "-lifecycle-delay") {
 		t.Fatalf("usage does not list flags:\n%s", usage.String())
+	}
+}
+
+func TestAgentTripFlag(t *testing.T) {
+	t.Parallel()
+	count, window := DefaultAgentTrip+1, 2*DefaultAgentTripWindow
+	value := fmt.Sprintf("%d/%s", count, window)
+	got, err := Load([]string{"-agent-trip", value}, env(nil), io.Discard)
+	if err != nil || got.AgentTrip != count || got.AgentTripWindow != window {
+		t.Fatalf("-agent-trip %s: %d/%s, %v", value, got.AgentTrip, got.AgentTripWindow, err)
+	}
+	got, err = Load(nil, env(map[string]string{"WEISTACK_AGENT_TRIP": "0"}), io.Discard)
+	if err != nil || got.AgentTrip != 0 {
+		t.Fatalf("WEISTACK_AGENT_TRIP=0: %d, %v", got.AgentTrip, err)
+	}
+	for _, bad := range []string{"20", "x/5m", "0/5m", "20/x", "20/-1m", "20/0s"} {
+		if _, err := Load([]string{"-agent-trip", bad}, env(nil), io.Discard); err == nil {
+			t.Errorf("-agent-trip %s: no error", bad)
+		}
 	}
 }
 

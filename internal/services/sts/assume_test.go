@@ -23,6 +23,12 @@ type fakeAgencies struct {
 	trusted string
 	issued  identity.Principal
 	dur     time.Duration
+	// suspended names an agent agency that is suspended.
+	suspended string
+}
+
+func (f *fakeAgencies) AgentSuspended(_ context.Context, _, name string) bool {
+	return f.suspended != "" && name == f.suspended
 }
 
 func (f *fakeAgencies) FindAgency(_ context.Context, _, name string) (string, time.Duration, bool) {
