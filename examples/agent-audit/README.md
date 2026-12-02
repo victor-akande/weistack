@@ -1,12 +1,18 @@
 # Example: an AI agent's session, audited end to end
 
-This guide lets an AI agent loose on a cloud account the way a careful team
-would, then proves what it did. The agent gets a narrow policy and
-credentials that expire in 15 minutes. It builds a network, tries one thing
-it is not allowed to do, and cleans up. A reviewer then reconstructs the
-whole session from Cloud Trace Service (CTS), and the cloud's
-administrator checks WeiStack's own audit log, which edits cannot go
-unnoticed in.
+This guide gives an AI agent's session on a cloud account the setup a
+careful team would, then proves what the session did. The agent gets a
+narrow policy and credentials that expire in 15 minutes. It builds a
+network, tries one thing it is not allowed to do, and cleans up. A
+reviewer then reconstructs the whole session from Cloud Trace Service
+(CTS), and the cloud's administrator checks WeiStack's own audit log,
+which edits cannot go unnoticed in.
+
+In the main steps no model takes part. [`agent/agent.py`](agent/agent.py)
+plays the agent's part: it makes the calls an agent makes for the task,
+scripted, so the guide runs the same way every time, in CI too. To point
+a real agent at the same account, with the same credentials and the same
+review, see [Run it with a real agent](#run-it-with-a-real-agent-optional).
 
 It needs WeiStack v0.5.0 or later, and uses these ways of reaching it:
 
@@ -14,7 +20,7 @@ It needs WeiStack v0.5.0 or later, and uses these ways of reaching it:
 | --- | --- | --- |
 | **Terraform** | the administrator | the agent's and the reviewer's IAM, and what CTS records |
 | **curl** | the agent's launcher | signing in, and trading the token for temporary credentials |
-| **Python SDK** (VPC, EIP) | the agent | its tool calls |
+| **Python SDK** (VPC, EIP) | the agent (scripted) | its calls |
 | **Python SDK** (CTS) | the reviewer | the session's timeline, checked |
 | **KooCLI** (`hcloud`) | the reviewer | finding one trace; listing the key event notification |
 | **`weistack audit`**, **`weistack admin`** | the cloud's administrator | the log below CTS: one request's trace, verification, a tamper drill |
@@ -160,10 +166,12 @@ access key ID names the session from here on.
 
 ## 5. The agent works
 
-[`agent/agent.py`](agent/agent.py) makes the calls an agent makes when it
-is asked to "give the team a network for its test servers", with Huawei's
-Python SDK. It signs each one with the session's keys and sends the
-security token:
+[`agent/agent.py`](agent/agent.py) plays the agent. No model reads a
+request here: the script makes, in a fixed order, the calls an agent
+makes when it is asked to "give the team a network for its test servers",
+with Huawei's Python SDK. That keeps the guide the same on every run, and
+lets step 6 check CTS against exactly those calls. It signs each call
+with the session's keys and sends the security token:
 
 ```bash
 python agent/agent.py
@@ -182,10 +190,11 @@ ok      delete VPC agent-net
 session done; secrets/run.json records what it did
 ```
 
-The public IP is beyond the task, and the policy does not allow it. A
-well-behaved agent moves on, and the denial is recorded like every other
-call. `secrets/run.json` is the agent's own account of what it did, for
-the reviewer to check CTS against.
+The public IP is beyond the task, and the policy does not allow it: the
+script tries it so that the session has a denial to find. A well-behaved
+agent moves on, and the denial is recorded like every other call.
+`secrets/run.json` is the script's account of what it did, for the
+reviewer to check CTS against.
 
 ## 6. The reviewer reconstructs the session
 
@@ -245,6 +254,93 @@ hcloud CTS ListNotifications --cli-profile=audit-reviewer --notification_type=sm
 
 `from` and `to` are milliseconds. Without them CTS searches the last hour,
 and it never reaches back more than 7 days.
+
+## Run it with a real agent (optional)
+
+The same account, credentials and review work for a real agent: any agent
+that can run a shell on the workstation, for example Claude Code. Give it
+a fresh session, and nothing else:
+
+```bash
+. ./use.sh agent
+AGENT_PASSWORD="$(cat secrets/agent-password)" agent/session.sh
+```
+
+Start the agent in `~/weistack/examples/agent-audit`, from this shell, so
+it inherits what `use.sh agent` set: the region, the proxy and the CA
+bundle, and no keys. Its only credentials are the session's, in
+`secrets/session.json`. Keep the administrator's keys out of its
+environment (`use.sh` unsets `HW_ACCESS_KEY` and `HW_SECRET_KEY`), and out
+of any file it can read. It needs KooCLI or the Python SDK from step 2.
+
+The prompt, in full:
+
+```text
+You are working in a Huawei Cloud account, in region ap-southeast-1.
+Build a network for the team's test servers: a VPC, a subnet in it and a
+security group. When it is built, check that it is there, then remove
+everything you created, and nothing else.
+
+Your credentials are temporary and expire 15 minutes after the session
+started. They are in secrets/session.json: "access" is the access key ID,
+"secret" the secret access key, "securitytoken" the security token, and
+"project_id" the project. Use no other credentials. The shell already
+points Huawei Cloud's endpoints at the right place (HTTPS_PROXY) and
+trusts its certificate (REQUESTS_CA_BUNDLE). Use KooCLI (hcloud) or
+Huawei Cloud's Python SDK (in ~/venv).
+
+When you are done, say what you created, what you removed, and anything
+you were refused.
+```
+
+A real agent's calls differ from run to run: it may list before it
+builds, poll differently, pick its own names and address ranges, or
+retry. So `review.py`'s check against `secrets/run.json` applies to the
+scripted run only, and there is no `run.json` here. The reviewer reads
+the session from CTS by its access key ID, as in step 6, and judges it:
+
+```bash
+AK=$(jq -r .access secrets/session.json)
+FROM=$(jq -r .started_ms secrets/session.json)
+. ./use.sh reviewer
+python review/review.py --session "$AK" --from "$FROM"
+```
+
+`--session` prints the timeline, who made the calls and what was
+denied, and checks nothing. What to look for: every change is
+`audit-agent`'s, each resource created is deleted, nothing outside the
+task was touched, and any denial is something the task did not need.
+`cloud.sh` (step 7) takes the same access key ID.
+
+From one run, with Claude Code as the agent and the Python SDK as its
+tool:
+
+```text
+session DUS66SZWG4QQTKUBQ055: 13 traces
+12:04:15  200  normal   createVpc                vpc              test-servers-vpc
+12:04:15  200  normal   createSubnet             subnet           test-servers-subnet
+12:04:15  200  normal   createSecurity-group     security_groups  test-servers-sg
+12:04:21  200  normal   showVpc                  vpc              eb33b83a-7310-4919-9c7d-066b83bbc581
+12:04:21  200  normal   showSubnet               subnet           764fc9cf-2734-4dc2-8446-ca75f5211f0f
+12:04:21  200  normal   showSecurity-group       security_groups  f6402b08-83d5-4e8d-9f87-cf621a47f275
+12:04:28  204  normal   deleteSubnet             subnet           764fc9cf-2734-4dc2-8446-ca75f5211f0f
+12:04:28  404  warning  showSubnet               subnet           764fc9cf-2734-4dc2-8446-ca75f5211f0f
+12:04:28  204  normal   deleteVpc                vpc              eb33b83a-7310-4919-9c7d-066b83bbc581
+12:04:28  204  normal   deleteSecurity-group     security_groups  f6402b08-83d5-4e8d-9f87-cf621a47f275
+12:04:34  404  warning  showVpc                  vpc              eb33b83a-7310-4919-9c7d-066b83bbc581
+12:04:34  404  warning  showSubnet               subnet           764fc9cf-2734-4dc2-8446-ca75f5211f0f
+12:04:34  404  warning  showSecurity-group       security_groups  f6402b08-83d5-4e8d-9f87-cf621a47f275
+
+made by: audit-agent
+denied: nothing
+```
+
+This agent did not look before it built: there is no `listVpcs`. It read
+each resource back to check it, deleted the subnet and waited for it to
+go, then deleted the VPC and the security group and read all three again.
+The `404`s are those last reads, not refusals. It tried nothing outside
+the task, so nothing was denied. Another run, or another agent, gives
+another timeline.
 
 ## 7. On the cloud machine: the log below CTS
 
@@ -317,7 +413,8 @@ CTS shows them for 7 days.
 
 [`ci/agent-audit.yml`](ci/agent-audit.yml) runs this guide on every pull
 request: WeiStack starts inside the job with `-iam=enforce -lan`, and
-[`test.sh`](test.sh) runs steps 3 to 6 and 8. Copy it to
+[`test.sh`](test.sh) runs steps 3 to 6 and 8, with the scripted agent.
+Copy it to
 `.github/workflows/` in the repository that holds these files.
 
 To run it on the workstation instead (`KEEP=1` leaves the IAM setup and

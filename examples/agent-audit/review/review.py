@@ -3,7 +3,8 @@
 Huawei's Python SDK and the reviewer's read-only keys.
 
     . ./use.sh reviewer
-    python review/review.py
+    python review/review.py                           # the scripted agent's run
+    python review/review.py --session AK [--from MS]  # any session, unchecked
 
 CTS's ListTraces finds every request the session made by its temporary
 access key ID, the one secrets/run.json records. The script prints them as
@@ -11,7 +12,15 @@ a timeline, oldest first, then checks the session against what the agent
 says it did: each change in order, on the resources it built, made as
 audit-agent, and the public IP denied. Repeated reads (the agent polling
 a status) are folded into one line.
+
+With --session the script reads a session it has no run.json for, such as
+a real agent's (README, "Run it with a real agent"). It prints the
+timeline, who made the calls and what was denied, and checks nothing: a
+real agent's calls differ from run to run. --from is the session's start
+in milliseconds (started_ms in secrets/session.json); without it, the last
+hour.
 """
+import argparse
 import json
 import os
 import pathlib
@@ -77,14 +86,39 @@ def timeline(traces):
               f"{t.resource_type or '-':<16} {t.resource_name or t.resource_id or '-'}")
 
 
+def describe(traces):
+    """For a session with no run.json: who made the calls, and what was
+    denied. The reviewer reads them; nothing is checked."""
+    users = sorted({t.user.name for t in traces if t.user})
+    print(f"\nmade by: {', '.join(users) or '-'}")
+    denied = [t for t in traces if t.code in ("401", "403")]
+    for t in denied:
+        print(f"denied: {t.trace_name}, {t.code}, rating {t.trace_rating}")
+    if not denied:
+        print("denied: nothing")
+
+
 def main():
-    run = json.loads((HERE / "secrets" / "run.json").read_text())
+    parser = argparse.ArgumentParser(description="Reconstruct an agent's session from CTS.")
+    parser.add_argument("--session", metavar="AK",
+                        help="the session's access key ID: print its timeline and denials, check nothing")
+    parser.add_argument("--from", dest="from_ms", type=int, metavar="MS",
+                        help="with --session, the session's start in milliseconds (default: an hour ago)")
+    args = parser.parse_args()
+    if args.session:
+        run = {"access_key": args.session,
+               "started_ms": args.from_ms or int(time.time() * 1000) - 3600 * 1000}
+    else:
+        run = json.loads((HERE / "secrets" / "run.json").read_text())
     project = os.environ.get("PROJECT") or subprocess.run(
         ["terraform", f"-chdir={HERE / 'iam'}", "output", "-raw", "project_id"],
         check=True, capture_output=True, text=True).stdout
     traces = session_traces(cts_client(project), run)
     print(f"session {run['access_key']}: {len(traces)} traces")
     timeline(traces)
+    if args.session:
+        describe(traces)
+        return
 
     problems = []
     changes = [t for t in traces if not t.read_only]
