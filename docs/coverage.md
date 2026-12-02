@@ -590,7 +590,7 @@ Endpoint: `rds.{region}.myhuaweicloud.com`. Details: [RDS](services/rds.md).
 
 ## SMN
 
-Endpoint: `smn.{region}.myhuaweicloud.com`.
+Endpoint: `smn.{region}.myhuaweicloud.com`. Details: [SMN](services/smn.md).
 
 | Method | Path | IAM action |
 | --- | --- | --- |

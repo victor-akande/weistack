@@ -83,6 +83,7 @@ queries. OBS is the exception: objects are stored and served.
 | | [KPS](docs/services/kps.md) | SSH key pairs, private key protection (vault or KMS), ECS association tasks |
 | Management | [EPS](docs/services/eps.md) | The default enterprise project |
 | | [CTS](docs/services/cts.md) | The audit log as traces: filters, paging, read traces and global services as configured; trackers (data trackers for OBS object events), key event notifications (stored), tags |
+| Application | [SMN](docs/services/smn.md) | Topics, attributes, tags, and message templates |
 
 [Coverage](docs/coverage.md) lists every operation served, by service and
 API version, with the IAM action that authorizes it. Each service's page
