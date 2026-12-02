@@ -162,6 +162,12 @@ want = {"server_status": "ACTIVE", "rds_status": "ACTIVE",
                  "binary_kms_match": True, "stage_name": "deployed",
                  "stage_version_id": "v1", "secrets_count": 2,
                  "read_version": "v1", "version_text_match": True},
+        "smn": {"main_name": "tf-smn-main", "main_display_name": "TF Main Topic",
+                "main_introduction": "Initial topic introduction",
+                "main_tags": {"env": "dev", "team": "platform"},
+                "minimal_name": "tf-smn-minimal", "template_protocol": "default",
+                "template_tag_names": ["service", "message"],
+                "topics_count": 1, "topics_match": True},
         "quotas": {"vpc_quota": 150, "vpc_used": 2,
                    "elb_lb_quota": 50, "elb_listener_quota": 100,
                    "evs_volumes_limit": -1, "evs_volumes_used": 5,
@@ -288,6 +294,31 @@ if [[ $plan -ne 0 ]]; then
 fi
 echo "No changes."
 
+step "Updating SMN topic (smn_introduction, smn_env_tag)"
+TF_VAR_smn_introduction="Updated topic introduction"
+TF_VAR_smn_env_tag="prod"
+export TF_VAR_smn_introduction TF_VAR_smn_env_tag
+terraform apply -auto-approve -no-color -var evs_size=30
+terraform output -json smn | python3 -c '
+import json, sys
+smn = json.load(sys.stdin)
+if (smn.get("main_introduction") != "Updated topic introduction"
+        or smn.get("main_tags") != {"env": "prod", "team": "platform"}):
+    sys.exit(f"unexpected SMN outputs after topic update: {smn}")
+print("SMN topic introduction and tags updated.")'
+
+step "terraform plan after SMN update (must show no changes)"
+set +e
+terraform plan -detailed-exitcode -no-color -var evs_size=30 >"$work/plan_smn.txt" 2>&1
+plan=$?
+set -e
+if [[ $plan -ne 0 ]]; then
+	cat "$work/plan_smn.txt"
+	echo "plan exited $plan: the post-SMN-update plan must find no changes" >&2
+	exit 1
+fi
+echo "No changes."
+
 step "terraform destroy"
 terraform destroy -auto-approve -no-color -var evs_size=30
 
@@ -371,7 +402,7 @@ if any(name != "default" for name in groups.values()):
 orphans = [r["id"] for r in records("vpc.secgroup-rule") if r.get("security_group_id") not in groups]
 if orphans:
     left["rules of deleted groups"] = orphans
-for kind in ("kps.keypair", "kps.task", "kps.failed_task", "csms.secret", "csms.version"):
+for kind in ("kps.keypair", "kps.task", "kps.failed_task", "csms.secret", "csms.version", "smn.topic", "smn.template"):
     if records(kind):
         left[kind] = len(records(kind))
 if left:
