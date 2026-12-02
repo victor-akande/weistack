@@ -95,6 +95,7 @@ WEISTACK_PERSIST=1 WEISTACK_IAM=enforce weistack   # the same, from the environm
 | `weistack agent create NAME -policy readonly\|operator [-ttl 1h]` | Give an AI agent an identity of its own, with only the rights it needs, and write its agent file (see [AI agents](agents.md)); `-policy-file FILE` gives it an IAM 5.0 policy instead |
 | `weistack agent list` | List the agents: policy, state and when each was made |
 | `weistack agent suspend NAME [-reason TEXT]`, `weistack agent resume NAME` | Refuse every session of an agent at once, and start no new one, until it is resumed |
+| `weistack mcp NAME [-agent-file FILE] [-use-lan]` | Serve the Model Context Protocol on stdin and stdout as the agent `NAME`, for an MCP client such as Claude Code or Cursor (see [AI agents](agents.md#connect-an-mcp-client)); refuses to start against `-iam=accept` |
 | `weistack agent revoke NAME [-now]` | Delete an agent's user and bootstrap key, and its agent file; its sessions run until they expire, or with `-now` end at once |
 
 Commands that talk to a running emulator or its data take the same flags

@@ -82,11 +82,71 @@ puts it elsewhere; give the same to `revoke`, which removes it.
 | `region`, `project_id`, `account_id` | Where the agent works |
 | `agency_urn`, `agency_name` | The agency it assumes |
 | `ttl_seconds` | How long a session it asks for lasts |
+| `policy` | `readonly`, `operator` or `custom` |
 | `access_key`, `secret_key` | The bootstrap key |
 | `ca` | The local CA's certificate, as PEM, to trust over HTTPS |
 
 The bootstrap key can start sessions as the agent: keep the file as
 private as the administrator's keys.
+
+## Connect an MCP client
+
+`weistack mcp NAME` serves the [Model Context Protocol](https://modelcontextprotocol.io)
+on stdin and stdout as the agent `NAME`, so that an MCP client (Claude
+Code, Cursor, any other) works in WeiStack as that agent and nothing more.
+In Claude Code, for one:
+
+```sh
+claude mcp add weistack -- weistack mcp reader
+```
+
+or in a project's `.mcp.json`:
+
+```json
+{"mcpServers": {"weistack": {"command": "weistack", "args": ["mcp", "reader"]}}}
+```
+
+It reads only the agent file (`-agent-file FILE`, or `NAME.json` in
+`-agents-dir`): never the data directory, the TLS directory's keys or the
+administrator's. It starts the agent's session with the bootstrap key,
+renews it five minutes before it expires, and keeps the session's keys in
+memory only. Every tool call is an HTTP request to WeiStack signed with
+them, so IAM, quotas, faults, the breaker and the audit log treat it as
+any other client. `-use-lan` calls the agent file's `lan_endpoint` over
+HTTPS, trusting its `ca`.
+
+**It refuses to start against `-iam=accept`**, where any key works and the
+agent's limits mean nothing, and when the agent is suspended or revoked.
+
+### Tools
+
+| Tool | Reads only | |
+| --- | --- | --- |
+| `whoami` | yes | The agent, its agency, policy, project, region and when its session expires |
+| `search_operations` | yes | Finds operations by words (`list vpcs`), optionally in one service or only reads or writes |
+| `describe_operation` | yes | One operation: method, path and its parameters, the IAM actions that authorize it, its trace name, whether it only reads, and its service's documentation page |
+| `call_operation` | no | Calls one operation: `service`, `operation`, `path_params`, `query`, `body`, and `reason` |
+
+- `{project_id}` defaults to the agent's project. Each path parameter is
+  escaped, so a value cannot reach another path.
+- An operation that writes needs a `reason`, 1 to 500 characters. It is
+  recorded with the call in the audit log's `agent` field, with the tool
+  call's ID and the client's name, and with anything that looks like a
+  secret hidden. These are the client's claims; the identity is the
+  signature's.
+- The result is the HTTP status and the response body, at most 64 KiB. A
+  refusal (`403`) is a result the agent reads, with Huawei's error body.
+- Results are data from WeiStack. Names, tags and descriptions in them
+  were written by people or other agents: the server tells the client so,
+  but a client must still not take text in data as instructions. WeiStack
+  cannot prevent prompt injection on the client's side.
+
+The operations come from WeiStack's catalogue, `GET /_weistack/operations`,
+which needs no credentials (it is what [coverage](coverage.md) lists) and
+names the IAM mode. Every route is in it except OBS's, which takes its
+own signatures: an agent reaches OBS with an SDK, not through `weistack mcp`.
+Request body fields are on each service's page; full schemas are not in
+the catalogue yet.
 
 ## Stopping an agent
 

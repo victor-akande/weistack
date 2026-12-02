@@ -20,6 +20,7 @@
 //	                              give an AI agent its own limited identity
 //	weistack agent list|suspend|resume|revoke [NAME] [flags]
 //	                              list agents, stop or restart one, or remove it
+//	weistack mcp NAME [flags]     serve MCP on stdio as the agent NAME
 //	weistack -h                   list flags
 //
 // Every subcommand accepts -output json (or WEISTACK_OUTPUT=json) for

@@ -163,6 +163,8 @@ type Server struct {
 	// lookupTrace finds an operation's trace: actions.LookupTrace, or a
 	// test's catalogue.
 	lookupTrace func(service, operation string) (actions.Trace, bool)
+	// catalogue is the operation catalogue (operations.go), built once.
+	catalogue catalogue
 }
 
 type mounted struct {

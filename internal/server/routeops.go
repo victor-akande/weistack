@@ -25,7 +25,8 @@ import (
 // routeOp is what a route records before its handler runs.
 type routeOp struct {
 	operation string
-	service   string // the authz.ServiceOptions.Name, for the trace catalogue
+	service   string   // the authz.ServiceOptions.Name, for the trace catalogue
+	actions   []string // the IAM actions its authz.Action middleware names
 }
 
 // routeOps maps "METHOD pattern" to the route's operation.
@@ -50,7 +51,8 @@ func mapRouteOps(router http.Handler) routeOps {
 		}
 		chain(stop, mws...).ServeHTTP(discard{}, r)
 		if op := info.Operation(); op != "" {
-			ops[method+" "+pattern] = routeOp{operation: op, service: info.Draft().AuthzService}
+			d := info.Draft()
+			ops[method+" "+pattern] = routeOp{operation: op, service: d.AuthzService, actions: d.Actions}
 		}
 		return nil
 	})
