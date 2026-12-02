@@ -1,0 +1,9 @@
+{
+  "source": "docs",
+  "status": 400,
+  "body": {
+    "request_id": "<hex32>",
+    "code": "SMN.0048",
+    "message": "Parameter: Access policy is invalid."
+  }
+}
