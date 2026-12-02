@@ -47,7 +47,8 @@ An event holds:
   decided (a policy, the administrator, a quota ...) and why. A request
   no authorization ran for (no route, an operation WeiStack does not
   emulate, `/_weistack/health`) is `not_checked`; v0.5.0 recorded such
-  requests with an empty decision, which means the same;
+  requests with an empty decision, which means the same. What decided is
+  in `by` (see [Decision sources](#decision-sources));
 - `links`: the request ID (`X-Request-Id`) and the W3C trace and span
   IDs, which tie the event to WeiStack's own log and to your traces;
 - `request` and `response`: the JSON bodies with every secret field
@@ -57,6 +58,26 @@ An event holds:
 **Secrets are never recorded.** No raw body, query string or header is
 stored: not passwords, secret keys, tokens, security tokens, private
 keys, secret values or object data.
+
+### Decision sources
+
+| `by` | Decided by |
+| --- | --- |
+| `administrator` | The administrator's keys, which may do anything |
+| `all_permissions` | A caller that holds every permission: the root user, or a member of the admin group |
+| `policy` | An identity policy or permission; `policy` and `statement` name it |
+| `session_policy` | The session policy of temporary credentials |
+| `grant` | A resource-based permission (a KMS grant) |
+| `self` | A user reading itself (its details, groups or projects) |
+| `public` | A route that needs no permission |
+| `foreign_project` | The project belongs to another account |
+| `refused` | A rule of the operation itself, such as an agency's trust |
+| `authentication` | The signature or token was missing or wrong |
+| `host_guard` | The Host-header guard (an unknown host name, a cross-site request to the admin API), or an admin operation from another machine (`-lan`) |
+| `endpoint_guard` | An outbound endpoint WeiStack will not send to, such as an SMN subscription to a refused address |
+| `quota` | A quota; the detail names it |
+| `data_budget` | The data limit |
+| `fault` | An injected fault; the detail names the rule |
 
 ## Where it is kept
 

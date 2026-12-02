@@ -32,7 +32,7 @@ const (
 const (
 	OutcomeAllowed    = "allowed"
 	OutcomeDenied     = "denied"      // an IAM or authentication decision said no
-	OutcomeRefused    = "refused"     // something other than IAM said no: quota, data budget, fault, host guard
+	OutcomeRefused    = "refused"     // something other than IAM said no: quota, data budget, fault, host or endpoint guard
 	OutcomeNotChecked = "not_checked" // no gate: -iam=accept, or a public route
 )
 
@@ -48,7 +48,8 @@ const (
 	ByForeignProject = "foreign_project"
 	ByRefusal        = "refused" // authz.Refuse: a trust policy or similar
 	ByAuthentication = "authentication"
-	ByHostGuard      = "host_guard"
+	ByHostGuard      = "host_guard"     // the Host-header guard, and admin operations over -lan
+	ByEndpointGuard  = "endpoint_guard" // an outbound endpoint WeiStack will not send to (SMN)
 	ByQuota          = "quota"
 	ByDataBudget     = "data_budget"
 	ByFault          = "fault"

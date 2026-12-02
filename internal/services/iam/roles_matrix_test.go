@@ -12,6 +12,19 @@ import (
 // action, with its catalogued aliases.
 func systemAllows(t *testing.T, display, action string) bool {
 	t.Helper()
+	a := actions.MustLookup(action)
+	return systemAllowsRequest(t, display, policydoc.Request{Action: a.Name, Aliases: a.Aliases})
+}
+
+// systemAllowsName is systemAllows for an action by its name alone, with
+// no aliases: for actions the catalogue does not have.
+func systemAllowsName(t *testing.T, display, action string) bool {
+	t.Helper()
+	return systemAllowsRequest(t, display, policydoc.Request{Action: action})
+}
+
+func systemAllowsRequest(t *testing.T, display string, req policydoc.Request) bool {
+	t.Helper()
 	var doc []byte
 	for _, ro := range catalogue {
 		if ro.DisplayName == display {
@@ -25,8 +38,7 @@ func systemAllows(t *testing.T, display, action string) bool {
 	if err != nil {
 		t.Fatalf("%s: %v", display, err)
 	}
-	a := actions.MustLookup(action)
-	return policydoc.Evaluate(policydoc.Request{Action: a.Name, Aliases: a.Aliases}, []policydoc.Source{{Name: display, Policy: p}}).Allowed
+	return policydoc.Evaluate(req, []policydoc.Source{{Name: display, Policy: p}}).Allowed
 }
 
 // checkMatrix checks permissions against a documented "supported
@@ -134,6 +146,35 @@ func TestSystemRolesCTSMatrix(t *testing.T) {
 	}
 }
 
+// SMN Administrator (productdesc-smn, Table 2) is all of SMN and, as it
+// depends on Tenant Guest, the reads of every service but IAM.
+func TestSystemRolesSMNAdministrator(t *testing.T) {
+	t.Parallel()
+	for _, a := range actions.All() {
+		read := a.Level == actions.List || a.Level == actions.Read
+		iam := strings.HasPrefix(a.Name, "iam:") || strings.HasPrefix(a.Name, "sts:")
+		if got, want := systemAllows(t, "SMN Administrator", a.Name), ofService(a, "smn") || (read && !iam); got != want {
+			t.Errorf("SMN Administrator allows %s (%s) = %v, want %v", a.Name, a.Level, got, want)
+		}
+	}
+	// SMN's actions by name, whether or not the catalogue has them yet.
+	for action, want := range map[string][3]bool{ // Administrator, FullAccess, ReadOnlyAccess
+		"smn:topic:create":            {true, true, false},
+		"smn:topic:listTopic":         {true, true, true},
+		"smn:topic:get":               {true, true, true},
+		"smn:topic:publish":           {true, true, false},
+		"smn:topic:listSubscriptions": {true, true, true},
+		"smn:template:listTemplates":  {true, true, true},
+		"smn:template:delete":         {true, true, false},
+	} {
+		for i, perm := range []string{"SMN Administrator", "SMN FullAccess", "SMN ReadOnlyAccess"} {
+			if got := systemAllowsName(t, perm, action); got != want[i] {
+				t.Errorf("%s allows %s = %v, want %v", perm, action, got, want[i])
+			}
+		}
+	}
+}
+
 // The VPC table (productdesc-vpc overview_permission): VPC Administrator
 // has everything but security groups and their rules.
 func TestSystemRolesVPCMatrix(t *testing.T) {
@@ -206,6 +247,7 @@ func TestSystemRolesByAccessLevel(t *testing.T) {
 		"ims": {"IMS ReadOnlyAccess", "IMS FullAccess"},
 		"vpc": {"VPC ReadOnlyAccess", "VPC FullAccess"},
 		"rds": {"RDS ReadOnlyAccess", "RDS FullAccess"},
+		"smn": {"SMN ReadOnlyAccess", "SMN FullAccess"},
 	} {
 		for _, a := range actions.All() {
 			inService := ofService(a, svc)

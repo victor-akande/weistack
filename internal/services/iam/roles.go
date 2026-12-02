@@ -98,7 +98,7 @@ func readOnly(services ...string) []systemStatement {
 
 // tenantServices are the services of the account-wide roles Tenant
 // Administrator and Tenant Guest, which cover every service but IAM.
-var tenantServices = []string{"ecs", "evs", "ims", "vpc", "obs", "rds", "eps", "nat", "elb", "kms", "kps", "csms", "cts"}
+var tenantServices = []string{"ecs", "evs", "ims", "vpc", "obs", "rds", "eps", "nat", "elb", "kms", "kps", "csms", "cts", "smn"}
 
 // tenantGuest is Tenant Guest's statements: the reads of every service
 // but IAM. Their get and list actions cover most; the rest are OBS's
@@ -194,6 +194,16 @@ var systemRoles = []systemRole{
 	{"cts_readonly", "CTS ReadOnlyAccess", "Read-only permissions for CTS.", "CTS", typeProject, true, allow(
 		"cts:trace:list", "cts:quota:get", "cts:tracker:list", "cts:notification:list")},
 	{"system_all_10", "EPS FullAccess", "All operations on the Enterprise Project Management service", "EPS", typeGlobal, true, allow("eps:*:*")},
+	// SMN (productdesc-smn, Permissions Management, Tables 2 and 3): the
+	// administrator role depends on Tenant Guest and, like CTS's, carries
+	// its reads; full access is every SMN action; read-only is SMN's get
+	// and list actions (querying topics, subscriptions and templates).
+	// These statements are not confirmed against Huawei's, which are not
+	// published; nor are the policies' internal names (the role's,
+	// smn_adm, is).
+	{"smn_adm", "SMN Administrator", "SMN Administrator", "SMN", typeProject, false, append(allow("smn:*:*"), tenantGuest...)},
+	{"smn_full", "SMN FullAccess", "Administrator permissions for SMN. Users with these permissions can perform all operations on SMN.", "SMN", typeProject, true, allow("smn:*:*")},
+	{"smn_readonly", "SMN ReadOnlyAccess", "Read-only permissions for SMN. Users granted these permissions can only view SMN data.", "SMN", typeProject, true, readOnly("smn")},
 }
 
 // document is a system permission's policy: Version 1.1 for a
