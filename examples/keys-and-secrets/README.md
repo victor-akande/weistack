@@ -91,9 +91,11 @@ sudo systemctl start weistack
 A backup holds the vault key, so keep it where only the `weistack` user
 can read it, as here.
 
-The administrator's keys are in the service's TLS directory. Name it:
-without it, `weistack credentials` makes new keys in your own, which the
-service does not know, and warns that it did.
+The administrator's keys are in the service's TLS directory. Name it with
+`-tls-dir`: without it, `weistack credentials` refuses with exit `5` if
+your default directory holds no keys, or prints the keys of whatever
+WeiStack already uses your default directory. Either way, `-tls-dir` is
+needed to read the service's keys.
 
 ```bash
 sudo -u weistack weistack credentials -tls-dir /var/lib/weistack/tls

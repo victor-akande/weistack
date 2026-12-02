@@ -85,7 +85,7 @@ WEISTACK_PERSIST=1 WEISTACK_IAM=enforce weistack   # the same, from the environm
 | `weistack` | Start the emulator |
 | `weistack version` | Print the version |
 | `weistack healthcheck` | Exit 0 if a running emulator is healthy, for container health checks |
-| `weistack credentials` | Print the administrator's keys as `export` lines for the SDKs and Terraform: `eval "$(weistack credentials)"` |
+| `weistack credentials [-create]` | Print the administrator's keys as `export` lines for the SDKs and Terraform: `eval "$(weistack credentials)"`. Refuses with exit `5` when no keys exist; `-create` makes keys before first start |
 | `weistack ca` | Print the local CA's certificate, and where it is kept |
 | `weistack admin METHOD PATH [BODY]` | Call the admin API, signed with the administrator's keys, for example `weistack admin GET services` |
 | `weistack backup [FILE]` | Archive the data directory, whether WeiStack is running on it or not; `-` writes to stdout |
@@ -141,7 +141,7 @@ for a data directory problem, and `1` for anything else.
 | `version` | `{"version": "0.5.0", "commit": "...", "built": "..."}` |
 | `healthcheck` | The body `/_weistack/health` returned, unchanged |
 | `ca` | `{"path": "<dir>/ca.pem", "certificate_pem": "-----BEGIN..."}` |
-| `credentials` | `{"source": "<from>", "created": false, "access_key": "...", "secret_key": "...", "env": {"HUAWEICLOUD_SDK_AK": "...", "HUAWEICLOUD_SDK_SK": "...", "HW_ACCESS_KEY": "...", "HW_SECRET_KEY": "..."}}` (`env` has those four keys) |
+| `credentials` | `{"source": "<from>", "created": false, "access_key": "...", "secret_key": "...", "env": {"HUAWEICLOUD_SDK_AK": "...", "HUAWEICLOUD_SDK_SK": "...", "HW_ACCESS_KEY": "...", "HW_SECRET_KEY": "..."}}` (`"created": true` when `-create` created new keys, `"created": false` otherwise; `env` has those four keys) |
 | `admin` | The response body, unchanged, on 2xx. Every admin endpoint answers JSON except `metrics`, `ca` and `backup`, whose bytes pass through unchanged in both modes |
 | `backup` | `{"file": "<path>", "data_dir": "<dir>", "from": "server"}` when a running WeiStack made it, or `"from": "directory"` when read from the directory |
 | `restore` | `{"data_dir": "<dir>", "made_by": "<version>", "made_at": "<RFC 3339 UTC>", "vault_key": true, "audit_last_seq": 42}` (`vault_key` is `false` when the archive holds no vault key; `audit_last_seq` is the newest audit event the archive holds, `0` for archives made before v0.5) |
@@ -240,13 +240,18 @@ administrator. More accounts can be added through the admin API, to try
 what one account may do in another (see
 [IAM: accounts](services/iam.md#accounts)).
 
-The administrator's keys are generated on first start and kept beside the
-CA (`admin-credentials.json` in `-tls-dir`, readable only by you), so they
-stay the same across restarts. The banner shows them, and
-`weistack credentials` prints them. Give it the `-tls-dir` the emulator
-was started with: if that directory holds no keys yet, it makes new ones,
-which an emulator already running with another directory does not know.
-It warns when it does, and its JSON output says `"created": true`.
+The administrator's keys are generated when WeiStack starts for the first
+time and kept beside the CA (`admin-credentials.json` in `-tls-dir`,
+readable only by you), so they stay the same across restarts. The banner
+shows them, and `weistack credentials` prints them. Give it the `-tls-dir`
+the emulator was started with: if that directory holds no keys yet (and
+`-admin-access-key` is not set), `weistack credentials` refuses, writes
+nothing to stdout, exits `5`, and reports the directory it looked in with
+a hint to pass `-tls-dir` or `-create`. Pass `-create` to make keys for a
+WeiStack not started yet: it writes `admin-credentials.json`, warns on
+stderr in text mode, and reports `"created": true` in `-output json` mode.
+When keys already exist, `-create` leaves them untouched (`"created": false`,
+no warning).
 
 `/_weistack/services` reports the account's ID and name. Keys WeiStack
 knows, the administrator's and IAM users' (see

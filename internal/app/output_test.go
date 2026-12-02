@@ -159,6 +159,7 @@ func TestJSONOutputCommands(t *testing.T) {
 		} `json:"env"`
 	}](t, res.stdout)
 	if credsOut.Source != filepath.Join(tls, adminCredentialsFile) ||
+		credsOut.Created ||
 		credsOut.AccessKey != credsFile.AccessKey ||
 		credsOut.SecretKey != credsFile.SecretKey ||
 		credsOut.Env.HuaweiCloudSDKAK != credsFile.AccessKey ||
@@ -394,6 +395,7 @@ func TestExitCodesAndJSONErrors(t *testing.T) {
 	for _, args := range [][]string{
 		{"-h"},
 		{"healthcheck", "-h"},
+		{"credentials", "-h"},
 		{"admin", "-h"},
 		{"version", "-h"},
 	} {
@@ -432,6 +434,7 @@ func TestExitCodesAndJSONErrors(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"-no-such-flag"},
+		{"credentials", "-create=bogus"},
 		{"admin", "GET"},
 		{"restore"},
 	} {
@@ -539,6 +542,7 @@ func TestExitCodesAndJSONErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	emptyTLS := t.TempDir()
 	for _, tc := range []struct {
 		name string
 		args []string
@@ -546,6 +550,7 @@ func TestExitCodesAndJSONErrors(t *testing.T) {
 		{"backup empty data dir", []string{"backup", filepath.Join(t.TempDir(), "out.tar.gz"), "-data-dir", emptyDir}},
 		{"restore non-empty data dir", []string{"restore", archive, "-data-dir", nonEmptyDir}},
 		{"server corrupt project_id", []string{"-persist", "-data-dir", corruptData, "-port", "0"}},
+		{"credentials missing keys", []string{"credentials", "-tls-dir", emptyTLS}},
 	} {
 		if r := runMain(t, baseVars, tc.args...); r.code != 5 || r.stdout != "" {
 			t.Fatalf("%s (text) = %+v, want exit 5", tc.name, r)
