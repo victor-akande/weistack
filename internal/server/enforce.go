@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
+	"strings"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/auth"
@@ -55,10 +57,52 @@ func errUnknownKey(ak string) *apierr.Error {
 		WithHint("WeiStack knows no such access key: create one through IAM, or use the administrator's keys (weistack credentials)")
 }
 
-// noCredentialsNeeded are the requests a client makes before it has
-// credentials: signing in with a password.
+// noCredentialsNeeded are the requests a client makes without
+// credentials: signing in with a password, and SMN's public links. The
+// rule is the same for other machines (-lan), whose requests come
+// through here too.
 func noCredentialsNeeded(service string, r *http.Request) bool {
-	return service == "iam" && r.Method == http.MethodPost && r.URL.Path == "/v3/auth/tokens"
+	switch service {
+	case "iam":
+		return r.Method == http.MethodPost && r.URL.Path == "/v3/auth/tokens"
+	case "smn":
+		return r.Method == http.MethodGet && smnPublic(r.URL)
+	}
+	return false
+}
+
+// SMN's routes that Huawei documents as needing no permission: the
+// subscription links a receiver opens, and the certificate that signs
+// HTTP(S) deliveries. None is under a project.
+const (
+	smnConfirmPath     = "/rest/v2/notifications/subscription/confirm"
+	smnUnsubscribePath = "/rest/v2/notifications/subscription/unsubscribe"
+	smnCertPrefix      = "/smn/"                                      // DownloadHttpCert, /smn/{certificate_id}
+	smnSignCertPrefix  = "/v2/notifications/certifications/download/" // DownloadHttpSignCert
+)
+
+// smnPublic reports whether u, the path as the service sees it (without
+// a /smn path prefix), is one of SMN's public routes. The match is
+// strict, so that it cannot let an unsigned request reach another route:
+// the path must be clean (no "..", "." or empty segment, no trailing
+// slash) and in its canonical escaping (no RawPath, so no encoded slash:
+// the router matches RawPath when there is one), and a certificate route
+// has exactly one segment after its prefix.
+func smnPublic(u *url.URL) bool {
+	p := u.Path
+	if u.RawPath != "" || path.Clean(p) != p {
+		return false
+	}
+	switch p {
+	case smnConfirmPath, smnUnsubscribePath:
+		return true
+	}
+	for _, prefix := range []string{smnCertPrefix, smnSignCertPrefix} {
+		if id, ok := strings.CutPrefix(p, prefix); ok {
+			return id != "" && !strings.Contains(id, "/")
+		}
+	}
+	return false
 }
 
 // authenticate checks r's credentials in enforce mode. received is the

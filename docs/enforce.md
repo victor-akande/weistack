@@ -48,6 +48,17 @@ calling and **what they may do**: see [Permissions](#permissions).
   or expired security token makes the key unknown. Temporary keys are not
   locked out after failed signatures.
 
+Besides signing in, only SMN's public routes need no credentials, as
+Huawei documents them: `GET` on
+`/rest/v2/notifications/subscription/confirm` and
+`/rest/v2/notifications/subscription/unsubscribe` (the links a
+subscriber opens), and `/smn/{certificate_id}` and
+`/v2/notifications/certifications/download/{certificate_id}` (the
+certificate that signs deliveries), after the `/smn` prefix when SMN is
+addressed by path. The path must match exactly: no `.`, `..` or empty
+segment, and no percent-encoding it does not need. The same holds over
+`-lan`.
+
 The CI suites drive permissions with the SDK too: a user in a group with
 `VPC ReadOnlyAccess` lists VPCs but cannot create one, an attached IAM 5.0
 `Deny` overrides the group's `Allow`, and IAM, STS and OBS refuse with

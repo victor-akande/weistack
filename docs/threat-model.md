@@ -52,7 +52,10 @@ cloud.
 
 - Under `-iam=enforce`, every request needs a valid signature or token
   and the permissions for its operation, and the admin API answers only
-  the administrator.
+  the administrator. The exceptions are those Huawei documents as needing
+  no credentials: signing in with a password, and SMN's subscription
+  links and certificate downloads (`GET` on exactly those paths), on the
+  `-lan` port too.
 - Quotas limit what each project holds.
 - `-max-data-bytes` caps the data on disk or in memory, and
   `-max-body-bytes` caps JSON request bodies.
