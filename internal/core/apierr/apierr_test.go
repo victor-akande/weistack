@@ -77,6 +77,14 @@ func TestWriteStyles(t *testing.T) {
 			wantBody:   `{"request_id":"` + reqID + `","error_code":"VPC.9904","error_msg":"security group not found"}`,
 		},
 		{
+			name:       "request id with code and message",
+			style:      StyleRequestIDCodeMessage,
+			err:        New(http.StatusNotFound, "SMN.0006", "Topic not found."),
+			wantStatus: http.StatusNotFound,
+			wantType:   "application/json",
+			wantBody:   `{"request_id":"` + reqID + `","code":"SMN.0006","message":"Topic not found."}`,
+		},
+		{
 			name:       "wrapped api error keeps its code",
 			style:      StyleFlat,
 			err:        fmt.Errorf("creating subnet: %w", New(http.StatusConflict, "VPC.0208", "cidr overlaps")),
@@ -192,11 +200,12 @@ func TestAuthorizationMessage(t *testing.T) {
 		t.Fatal("WithAuthorizationMessage changed the original")
 	}
 	for style, want := range map[Style]string{
-		StyleFlat:          `{"error_code":"PAP5.0001","error_msg":"access denied: x","encoded_authorization_message":"ENC"}`,
-		StyleCodeMessage:   `{"code":"PAP5.0001","message":"access denied: x","encoded_authorization_message":"ENC"}`,
-		StyleFlatRequestID: `{"request_id":"","error_code":"PAP5.0001","error_msg":"access denied: x","encoded_authorization_message":"ENC"}`,
-		StyleNested:        `{"error":{"code":"PAP5.0001","message":"access denied: x"},"encoded_authorization_message":"ENC"}`,
-		StyleNestedFlat:    `{"error":{"error_code":"PAP5.0001","error_msg":"access denied: x"},"encoded_authorization_message":"ENC"}`,
+		StyleFlat:                 `{"error_code":"PAP5.0001","error_msg":"access denied: x","encoded_authorization_message":"ENC"}`,
+		StyleCodeMessage:          `{"code":"PAP5.0001","message":"access denied: x","encoded_authorization_message":"ENC"}`,
+		StyleFlatRequestID:        `{"request_id":"","error_code":"PAP5.0001","error_msg":"access denied: x","encoded_authorization_message":"ENC"}`,
+		StyleRequestIDCodeMessage: `{"request_id":"","code":"PAP5.0001","message":"access denied: x","encoded_authorization_message":"ENC"}`,
+		StyleNested:               `{"error":{"code":"PAP5.0001","message":"access denied: x"},"encoded_authorization_message":"ENC"}`,
+		StyleNestedFlat:           `{"error":{"error_code":"PAP5.0001","error_msg":"access denied: x"},"encoded_authorization_message":"ENC"}`,
 	} {
 		rec := httptest.NewRecorder()
 		Write(rec, httptest.NewRequest(http.MethodGet, "/", nil), style, e)
@@ -220,7 +229,7 @@ func TestAuthorizationMessage(t *testing.T) {
 func TestHintGoesInTheHeaderOnly(t *testing.T) {
 	t.Parallel()
 
-	for _, style := range []Style{StyleFlat, StyleNested, StyleXML, StyleCodeMessage, StyleFlatRequestID, StyleNestedFlat} {
+	for _, style := range []Style{StyleFlat, StyleNested, StyleXML, StyleCodeMessage, StyleFlatRequestID, StyleNestedFlat, StyleRequestIDCodeMessage} {
 		e := New(http.StatusConflict, "VPC.0101", "plain message").WithHint("raise -quotas vpc.vpc")
 		r := httptest.NewRequest(http.MethodGet, "/v1/x", nil)
 		w := httptest.NewRecorder()

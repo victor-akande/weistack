@@ -75,6 +75,10 @@ func init() {
 		"CreateTracker":      "tracker_name",
 		"CreateNotification": "notification_name",
 	})
+	requestNames("smn", map[string]string{
+		"CreateTopic":           "name",
+		"CreateMessageTemplate": "message_template_name",
+	})
 }
 
 // requestPaths holds the RequestName of each operation that has one.

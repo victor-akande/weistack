@@ -131,6 +131,7 @@ policies, jobs, tasks and access keys are not.
 | `obs.buckets` | OBS | Documented |
 | `rds.backups` | RDS | WeiStack's |
 | `rds.instances` | RDS | Documented |
+| `smn.topics` | SMN | WeiStack's |
 | `vpc.bandwidths` | EIP (shared bandwidths) | Documented |
 | `vpc.networks` | VPC (subnets) | Documented |
 | `vpc.publicips` | EIP | Documented |
