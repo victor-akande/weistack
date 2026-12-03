@@ -1,0 +1,8 @@
+{
+  "source": "docs",
+  "status": 201,
+  "body": {
+    "request_id": "<hex32>",
+    "subscription_urn": "<string>"
+  }
+}

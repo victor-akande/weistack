@@ -270,6 +270,9 @@ func (s *Service) handleDeleteTopic(w http.ResponseWriter, r *http.Request, t Te
 		if err != nil {
 			return err
 		}
+		if err := s.deleteSubscriptionsOf(ctx, t, tp.Name); err != nil {
+			return err
+		}
 		return s.topics(t).Delete(ctx, tp.Name)
 	}()
 	if err != nil {
