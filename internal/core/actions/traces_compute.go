@@ -103,6 +103,10 @@ func init() {
 		computeWrite("rds", "DeleteManualBackup", "deleteManualSnapshot", "backup"),
 		computeRead("rds", "ListJobInfo", "queryTaskListV3", "instance"),
 		computeRead("rds", "ShowQuotas", "getRdsQuotas", "instance"),
+		computeDerived("rds", "BatchTagAddAction", "batchTagAddAction", "instance"),
+		computeDerived("rds", "BatchTagDelAction", "batchTagDelAction", "instance"),
+		computeDerivedRead("rds", "ListInstanceTags", "listInstanceTags", "instance"),
+		computeDerivedRead("rds", "ListProjectTags", "listProjectTags", "instance"),
 	)
 }
 

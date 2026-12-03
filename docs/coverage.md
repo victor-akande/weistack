@@ -20,7 +20,7 @@ A request for anything else answers `501 WeiStack.0501`. The pages under
 | [KMS](#kms) | v1.0 (keys, encryption, data keys, rotation, tags) | 79 |
 | [NAT](#nat) | v2 (public), v3 (private, tags) | 73 |
 | [OBS](#obs) | S3-compatible | 31 |
-| [RDS](#rds) | v3 | 12 |
+| [RDS](#rds) | v3 | 15 |
 | [SMN](#smn) | v2 | 27 |
 | [STS](#sts) | v5 (caller identity, authorization messages, assuming agencies) | 3 |
 | [VPC](#vpc) | v1, v3 | 66 |
@@ -582,11 +582,14 @@ Endpoint: `rds.{region}.myhuaweicloud.com`. Details: [RDS](services/rds.md).
 | `GET` | `/v3/{project_id}/flavors/{database_name}` | `rds:instance:listFlavors` |
 | `POST` | `/v3/{project_id}/instances/{instance_id}/action` | Depends on the body (the action) |
 | `GET` | `/v3/{project_id}/instances/{instance_id}/storage-used-space` | `rds:instance:listAll` |
+| `POST` | `/v3/{project_id}/instances/{instance_id}/tags/action` | `rds:instance:createTag` |
+| `GET` | `/v3/{project_id}/instances/{instance_id}/tags` | `rds:instance:get` |
 | `DELETE` | `/v3/{project_id}/instances/{instance_id}` | `rds:instance:deleteInstance` |
 | `GET` | `/v3/{project_id}/instances` | `rds:instance:listAll` |
 | `POST` | `/v3/{project_id}/instances` | `rds:instance:create` |
 | `GET` | `/v3/{project_id}/jobs` | `rds:task:listAll` |
 | `GET` | `/v3/{project_id}/quotas` | `rds:instance:listQuotas` |
+| `GET` | `/v3/{project_id}/tags` | `rds:tag:list` |
 
 ## SMN
 
