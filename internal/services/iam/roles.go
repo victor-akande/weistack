@@ -66,8 +66,8 @@ type role struct {
 // only what each one allows ("supported operations" tables on each
 // service's permissions page, and the descriptions). The statements
 // here are written to match those: FullAccess grants every action of
-// the service, ReadOnlyAccess its get and list actions (which, through
-// the classic aliases, cover every read), and the others what their
+// the service, ReadOnlyAccess its get, show and list actions (every
+// read, by its 5.0 name as well as its classic alias), and the others what their
 // tables and descriptions say. roles_matrix_test.go checks each against
 // the documented tables.
 type systemRole struct {
@@ -87,18 +87,21 @@ func allow(actions ...string) []systemStatement {
 	return []systemStatement{{Actions: actions}}
 }
 
-// readOnly is the get and list actions of the given services.
+// readOnly is the get, show and list actions of the given services.
+// Some services name their reads show (elb:loadbalancers:show), and an
+// IAM 5.0 statement matches an action's own name only, not the classic
+// alias that a classic statement would also match (#176).
 func readOnly(services ...string) []systemStatement {
 	var actions []string
 	for _, svc := range services {
-		actions = append(actions, svc+":*:get*", svc+":*:list*")
+		actions = append(actions, svc+":*:get*", svc+":*:show*", svc+":*:list*")
 	}
 	return allow(actions...)
 }
 
 // tenantServices are the services of the account-wide roles Tenant
 // Administrator and Tenant Guest, which cover every service but IAM.
-var tenantServices = []string{"ecs", "evs", "ims", "vpc", "obs", "rds", "eps", "nat", "elb", "kms", "kps", "csms", "cts", "smn"}
+var tenantServices = []string{"ecs", "evs", "ims", "vpc", "eip", "obs", "rds", "eps", "nat", "elb", "kms", "kps", "csms", "cts", "smn"}
 
 // tenantGuest is Tenant Guest's statements: the reads of every service
 // but IAM. Their get and list actions cover most; the rest are OBS's

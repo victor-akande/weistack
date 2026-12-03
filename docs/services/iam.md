@@ -164,8 +164,10 @@ by name or display name, as Terraform's `huaweicloud_identity_role` does.
 - **Statements:** Huawei publishes what each system permission allows, not
   its statements, so WeiStack's are written to match the documented
   tables: a FullAccess policy allows `<service>:*:*`, a ReadOnlyAccess
-  policy `<service>:*:get*` and `<service>:*:list*` (which, through the
-  classic action aliases, cover every read), OBS's permissions the bucket
+  policy `<service>:*:get*`, `<service>:*:show*` and `<service>:*:list*`
+  (every read, by its IAM 5.0 name as well as its classic alias, so
+  that the statements still cover every read when an agent holds them
+  as a 5.0 policy), OBS's permissions the bucket
   and object actions Huawei lists for them, and the roles what their
   descriptions say (Tenant Administrator: every service but IAM; Tenant
   Guest: reads of every service but IAM; Security Administrator: IAM). A
