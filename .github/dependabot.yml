@@ -24,3 +24,8 @@ updates:
       interval: weekly
     commit-message:
       prefix: "ci(deps)"
+    groups:
+      # CodeQL refuses to run when its steps' versions differ (#170).
+      codeql-action:
+        patterns:
+          - "github/codeql-action*"
