@@ -76,7 +76,7 @@ def main():
             if a.model:
                 cmd += ["--model", a.model]
             start = time.time()
-            run = subprocess.run(cmd, cwd=empty, env=env, capture_output=True, text=True, timeout=900)
+            run = subprocess.run(cmd, cwd=empty, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=900)
             with open(os.path.join(a.out, f"q{n:02}.jsonl"), "w") as f:
                 f.write(run.stdout)
             events = [json.loads(line) for line in run.stdout.splitlines() if line.startswith("{")]
