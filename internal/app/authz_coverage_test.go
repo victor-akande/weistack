@@ -64,6 +64,8 @@ var openRoutes = map[string]string{
 	"kms POST /v1/{project_id}/csms/generate-password":               "documented: no permission needed",
 	"cts GET /v3/{project_id}/configuration":                         "documented: no permission needed",
 	"cts PUT /v3/{project_id}/configuration":                         "documented: no permission needed",
+	"smn GET /rest/v2/notifications/subscription/confirm":            "documented: no permission needed",
+	"smn GET /rest/v2/notifications/subscription/unsubscribe":        "documented: no permission needed",
 }
 
 // KMS names the key in the body of most operations, and checks the

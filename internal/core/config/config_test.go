@@ -348,6 +348,28 @@ func TestDefaultDataDir(t *testing.T) {
 	}
 }
 
+func TestSMNAllow(t *testing.T) {
+	t.Parallel()
+	got, err := Load(nil, env(nil), io.Discard)
+	if err != nil || len(got.SMNAllow) != 0 {
+		t.Fatalf("default SMNAllow = %v, %v", got.SMNAllow, err)
+	}
+	got, err = Load([]string{"-smn-allow", "hooks.example.com, *.hooks.example.com, hooks.example.com"}, env(nil), io.Discard)
+	if err != nil {
+		t.Fatalf("flag: %v", err)
+	}
+	if !reflect.DeepEqual(got.SMNAllow, []string{"hooks.example.com", "*.hooks.example.com"}) {
+		t.Fatalf("SMNAllow = %v", got.SMNAllow)
+	}
+	got, err = Load(nil, env(map[string]string{"WEISTACK_SMN_ALLOW": "{region}.hooks.example.com"}), io.Discard)
+	if err != nil || !reflect.DeepEqual(got.SMNAllow, []string{"{region}.hooks.example.com"}) {
+		t.Fatalf("env SMNAllow = %v, %v", got.SMNAllow, err)
+	}
+	if _, err := Load([]string{"-smn-allow", "bad..host"}, env(nil), io.Discard); err == nil || !strings.Contains(err.Error(), "smn allow") {
+		t.Fatalf("bad pattern = %v, want smn allow error", err)
+	}
+}
+
 func TestLogFormats(t *testing.T) {
 	t.Parallel()
 	for _, f := range []string{"json", "text", "auto", "TEXT"} {

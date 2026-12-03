@@ -138,6 +138,9 @@ type Config struct {
 	// ProxyDomains, that a loopback-bound WeiStack answers. Other Host
 	// headers are refused, which stops DNS rebinding.
 	AllowedHosts []string
+	// SMNAllow are host patterns, besides loopback and private addresses,
+	// that SMN HTTP/HTTPS subscriptions may deliver to.
+	SMNAllow []string
 	// TLSDir holds the local CA, and the bootstrap administrator's
 	// credentials beside it. Empty means the default location.
 	TLSDir string
@@ -214,6 +217,7 @@ func LoadArgs(args []string, getenv func(string) string, stderr io.Writer) (Conf
 		proxyBypass  string
 		quotas       string
 		allowedHosts string
+		smnAllow     string
 		lanClients   string
 	)
 
@@ -245,6 +249,8 @@ func LoadArgs(args []string, getenv func(string) string, stderr io.Writer) (Conf
 	fs.StringVar(&cfg.ProxyPassthrough, "proxy-passthrough", env.str("PROXY_PASSTHROUGH", "loopback"), "who may tunnel to other hosts through the proxy: loopback, all or none")
 	fs.StringVar(&allowedHosts, "allowed-hosts", env.str("ALLOWED_HOSTS", ""),
 		"extra host names a loopback-bound WeiStack answers (localhost, IP addresses and the proxy domains always work): * is one label")
+	fs.StringVar(&smnAllow, "smn-allow", env.str("SMN_ALLOW", ""),
+		"comma-separated host patterns SMN HTTP/HTTPS subscriptions may deliver to besides loopback and private addresses: * is one label")
 	fs.StringVar(&cfg.AdminAccessKey, "admin-access-key", env.str("ADMIN_ACCESS_KEY", ""), "the administrator's access key, instead of the generated one")
 	fs.StringVar(&cfg.AdminSecretKey, "admin-secret-key", env.str("ADMIN_SECRET_KEY", ""), "the administrator's secret key (prefer WEISTACK_ADMIN_SECRET_KEY: flags show in process lists)")
 	fs.StringVar(&cfg.IAM, "iam", env.str("IAM", IAMAccept), "credentials: accept (any, as before) or enforce (a valid signature or IAM token on every request)")
@@ -281,6 +287,7 @@ func LoadArgs(args []string, getenv func(string) string, stderr io.Writer) (Conf
 		return Config{}, nil, err
 	}
 	cfg.AllowedHosts = splitList(allowedHosts)
+	cfg.SMNAllow = splitList(smnAllow)
 	cfg.InContainer = env.bool("IN_CONTAINER")
 	if cfg.LANClients, err = parseLANClients(lanClients); err != nil {
 		return Config{}, nil, err
@@ -348,6 +355,11 @@ func (c Config) Validate() error {
 	for _, p := range c.AllowedHosts {
 		if _, err := hostpattern.Compile(p); err != nil {
 			errs = append(errs, fmt.Errorf("allowed hosts: %w", err))
+		}
+	}
+	for _, p := range c.SMNAllow {
+		if _, err := hostpattern.Compile(p); err != nil {
+			errs = append(errs, fmt.Errorf("smn allow: %w", err))
 		}
 	}
 	if c.RDSMaxInstances < 1 {

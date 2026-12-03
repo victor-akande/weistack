@@ -73,7 +73,7 @@ func (s *Service) handleCreateTopic(w http.ResponseWriter, r *http.Request, t Te
 	if err := decodeJSON(r, &b); err != nil {
 		return err
 	}
-	if !topicNameRE.MatchString(b.Name) {
+	if !validTopicName(b.Name) {
 		return errTopicNameInvalid
 	}
 	if !validDisplayName(b.DisplayName) {

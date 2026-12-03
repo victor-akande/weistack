@@ -9,6 +9,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 
@@ -53,10 +54,14 @@ type Service struct {
 	vault  *vault.Vault
 	quotas quota.Limits
 	dir    *identity.Directory
-	allow  []*hostpattern.Pattern
+	guard  *guard
 	clock  lifecycle.Clock
 
-	// mu serialises topic/template creation and tag/attribute mutations.
+	// onConfirmToken is a test-only hook notified when a confirmation token
+	// is issued (used until delivery exists in PR 3).
+	onConfirmToken func(subURN, token string)
+
+	// mu serialises topic/template/subscription creation and mutations.
 	mu sync.Mutex
 }
 
@@ -75,9 +80,17 @@ func New(d Deps) (*Service, error) {
 		vault:  d.Vault,
 		quotas: d.Quotas,
 		dir:    d.Directory,
-		allow:  d.Allow,
+		guard:  newGuard(d.Allow, nil, nil),
 		clock:  d.Clock,
 	}, nil
+}
+
+// setOwnAddrs configures the listener addresses and local interface addresses
+// that the endpoint guard refuses.
+func (s *Service) setOwnAddrs(own []netip.AddrPort, ifaceAddrs []netip.Addr) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.guard.setOwn(own, ifaceAddrs)
 }
 
 // Name implements server.Service.
@@ -92,13 +105,21 @@ func (s *Service) Routes(r chi.Router) {
 	anyTopic := authz.Fixed("topic", "*")
 	anyTemplate := authz.Fixed("template", "*")
 	tmplRes := authz.Param("template", "message_template_id")
+	svcOpt := authz.Service(authz.ServiceOptions{
+		Name:  "smn",
+		Style: apierr.StyleRequestIDCodeMessage,
+		Deny:  denied,
+	})
+
+	// Public subscription link routes (not under a project).
+	r.Group(func(r chi.Router) {
+		r.Use(svcOpt)
+		r.With(reqctx.Op("ConfirmSubscription"), authz.Public()).Get("/rest/v2/notifications/subscription/confirm", s.handleLink(s.handleConfirmSubscription))
+		r.With(reqctx.Op("UnsubscribeSubscription"), authz.Public()).Get("/rest/v2/notifications/subscription/unsubscribe", s.handleLink(s.handleUnsubscribeSubscription))
+	})
 
 	r.Route("/v2/{project_id}", func(r chi.Router) {
-		r.Use(authz.Service(authz.ServiceOptions{
-			Name:  "smn",
-			Style: apierr.StyleRequestIDCodeMessage,
-			Deny:  denied,
-		}))
+		r.Use(svcOpt)
 
 		// Topics.
 		r.With(reqctx.Op("CreateTopic"), act("smn:topic:create", anyTopic)).Post("/notifications/topics", s.handle(s.handleCreateTopic))
@@ -112,6 +133,14 @@ func (s *Service) Routes(r chi.Router) {
 		r.With(reqctx.Op("UpdateTopicAttribute"), s.reportTopic, act("smn:topic:updateAttribute", s.topicResource)).Put("/notifications/topics/{topic_urn}/attributes/{name}", s.handle(s.handleUpdateTopicAttribute))
 		r.With(reqctx.Op("DeleteTopicAttributeByName"), s.reportTopic, act("smn:topic:deleteAttribute", s.topicResource)).Delete("/notifications/topics/{topic_urn}/attributes/{name}", s.handle(s.handleDeleteTopicAttributeByName))
 		r.With(reqctx.Op("DeleteTopicAttributes"), s.reportTopic, act("smn:topic:deleteAttribute", s.topicResource)).Delete("/notifications/topics/{topic_urn}/attributes", s.handle(s.handleDeleteTopicAttributes))
+
+		// Subscriptions.
+		r.With(reqctx.Op("AddSubscription"), s.reportTopic, act("smn:topic:subscribe", s.topicResource)).Post("/notifications/topics/{topic_urn}/subscriptions", s.handle(s.handleAddSubscription))
+		r.With(reqctx.Op("ListSubscriptions"), act("smn:topic:listSubscriptions", anyTopic)).Get("/notifications/subscriptions", s.handle(s.handleListSubscriptions))
+		r.With(reqctx.Op("ListSubscriptionsByTopic"), s.reportTopic, act("smn:topic:listSubscriptionsByTopic", s.topicResource)).Get("/notifications/topics/{topic_urn}/subscriptions", s.handle(s.handleListSubscriptionsByTopic))
+		r.With(reqctx.Op("UpdateSubscription"), s.reportTopic, act("smn:topic:updateSubscription", s.topicResource)).Put("/notifications/topics/{topic_urn}/subscriptions/{subscription_urn}", s.handle(s.handleUpdateSubscription))
+		r.With(reqctx.Op("CancelSubscription"), s.reportSubscription, act("smn:topic:deleteSubscription", s.subscriptionTopicResource)).Delete("/notifications/subscriptions/{subscription_urn}", s.handle(s.handleCancelSubscription))
+		r.With(reqctx.Op("DeleteSubscriptionsByTopic"), s.reportTopic, act("smn:topic:deleteSubscription", s.topicResource)).Delete("/notifications/topics/{topic_urn}/subscriptions/{subscription_urn}", s.handle(s.handleDeleteSubscriptionsByTopic))
 
 		// Message templates.
 		r.With(reqctx.Op("CreateMessageTemplate"), act("smn:template:create", anyTemplate)).Post("/notifications/message_template", s.handle(s.handleCreateMessageTemplate))
@@ -155,6 +184,29 @@ func (s *Service) handle(fn handler) http.HandlerFunc {
 	}
 }
 
+type linkHandler func(w http.ResponseWriter, r *http.Request) error
+
+func (s *Service) handleLink(fn linkHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		info := reqctx.From(ctx)
+		err := fn(w, r)
+		if err == nil {
+			return
+		}
+		var apiErr *apierr.Error
+		if !errors.As(err, &apiErr) {
+			if errors.Is(err, apierr.ErrDataFull) {
+				apiErr = apierr.ErrDataFull
+			} else {
+				s.log.ErrorContext(ctx, "smn operation failed", "operation", info.Operation())
+				apiErr = errInternal
+			}
+		}
+		writeLinkError(w, r, apiErr.Status, apiErr.Code, apiErr.Message)
+	}
+}
+
 func decodeJSON(r *http.Request, dst any) error {
 	if err := httpx.DecodeJSON(r, dst); err != nil {
 		if errors.Is(err, httpx.ErrBodyTooLarge) {
@@ -171,6 +223,10 @@ func (s *Service) topics(t Tenant) store.Collection[Topic] {
 
 func (s *Service) templates(t Tenant) store.Collection[Template] {
 	return store.Of[Template](s.store, store.Scope{Region: t.Region, ProjectID: t.ProjectID, Kind: kindTemplate})
+}
+
+func (s *Service) subscriptions(t Tenant) store.Collection[Subscription] {
+	return store.Of[Subscription](s.store, store.Scope{Region: t.Region, ProjectID: t.ProjectID, Kind: kindSubscription})
 }
 
 func (s *Service) nowMillis() int64 {
@@ -245,6 +301,21 @@ func (s *Service) topicResource(r *http.Request) (authz.Resource, bool) {
 	return authz.Resource{Type: "topic", Path: tp.ID}, true
 }
 
+// subscriptionTopicResource builds the IAM 5.0 topic resource from
+// {subscription_urn} for CancelSubscription.
+func (s *Service) subscriptionTopicResource(r *http.Request) (authz.Resource, bool) {
+	t := Tenant{Region: reqctx.From(r.Context()).Region, ProjectID: chi.URLParam(r, "project_id")}
+	region, projectID, topicName, _, ok := parseSubscriptionURN(chi.URLParam(r, "subscription_urn"))
+	if !ok || region != t.Region || projectID != t.ProjectID {
+		return authz.Resource{}, false
+	}
+	tp, err := s.topics(t).Get(r.Context(), topicName)
+	if err != nil {
+		return authz.Resource{}, false
+	}
+	return authz.Resource{Type: "topic", Path: tp.ID}, true
+}
+
 // tagTopicResource builds the IAM 5.0 topic resource from a tag route's
 // {resource_type}/{resource_id}.
 func (s *Service) tagTopicResource(r *http.Request) (authz.Resource, bool) {
@@ -270,6 +341,31 @@ func (s *Service) reportTopic(next http.Handler) http.Handler {
 				reqctx.From(r.Context()).SetResource(urn, name)
 			} else {
 				reqctx.From(r.Context()).SetResource(urn, "")
+			}
+		}
+		if subURN := chi.URLParam(r, "subscription_urn"); subURN != "" {
+			_, _, topicName, _, ok := parseSubscriptionURN(subURN)
+			if ok {
+				reqctx.From(r.Context()).SetResource(subURN, topicName)
+			} else {
+				reqctx.From(r.Context()).SetResource(subURN, "")
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// reportSubscription records the subscription URN and topic name on
+// subscription-path routes before authorization.
+func (s *Service) reportSubscription(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		subURN := chi.URLParam(r, "subscription_urn")
+		if subURN != "" {
+			_, _, topicName, _, ok := parseSubscriptionURN(subURN)
+			if ok {
+				reqctx.From(r.Context()).SetResource(subURN, topicName)
+			} else {
+				reqctx.From(r.Context()).SetResource(subURN, "")
 			}
 		}
 		next.ServeHTTP(w, r)
