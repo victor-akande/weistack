@@ -139,6 +139,9 @@ var (
 	// RDS: rds.instances is documented.
 	RDSInstances = Type{"rds", "instances"}
 	RDSBackups   = Type{"rds", "backups"}
+
+	// SMN.
+	SMNTopics = Type{"smn", "topics"}
 )
 
 var catalogue = func() map[Type]TypeInfo {
@@ -163,7 +166,7 @@ var catalogue = func() map[Type]TypeInfo {
 		NATTransitSubnets, NATTransitIPs,
 		ELBPools, ELBHealthMonitors, ELBL7Policies, ELBCertificates,
 		ELBIPGroups, ELBSecurityPolicies,
-		KPSKeypairs, RDSBackups, CTSTrackers, CTSNotifications)
+		KPSKeypairs, RDSBackups, CTSTrackers, CTSNotifications, SMNTopics)
 	add(InRegion, true, OBSBuckets)
 	add(Global, true, IAMUsers, IAMGroups, IAMRoles, IAMPolicies, IAMAgencies)
 	return m

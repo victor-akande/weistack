@@ -1,0 +1,8 @@
+{
+  "source": "docs",
+  "status": 201,
+  "body": {
+    "request_id": "<hex32>",
+    "topic_urn": "urn:smn:ap-southeast-1:0123456789abcdef0123456789abcdef:demo-topic"
+  }
+}

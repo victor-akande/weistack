@@ -1,0 +1,20 @@
+{
+  "source": "docs",
+  "status": 200,
+  "body": {
+    "tags": [
+      {
+        "key": "empty",
+        "value": ""
+      },
+      {
+        "key": "env",
+        "value": "prod"
+      },
+      {
+        "key": "team",
+        "value": "platform"
+      }
+    ]
+  }
+}

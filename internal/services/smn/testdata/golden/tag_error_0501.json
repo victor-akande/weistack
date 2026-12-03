@@ -1,0 +1,9 @@
+{
+  "source": "docs",
+  "status": 501,
+  "body": {
+    "request_id": "<hex32>",
+    "code": "WeiStack.0501",
+    "message": "<string>"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "source": "docs",
+  "status": 404,
+  "body": {
+    "request_id": "<hex32>",
+    "code": "SMN.0027",
+    "message": "Template not found."
+  }
+}

@@ -36,6 +36,9 @@ const (
 	// StyleNestedFlat is {"error": {"error_code": "KMS.0207",
 	// "error_msg": "..."}}. Used by KMS.
 	StyleNestedFlat
+	// StyleRequestIDCodeMessage is {"request_id", "code", "message"}.
+	// Used by SMN.
+	StyleRequestIDCodeMessage
 )
 
 // Codes for conditions that originate in the emulator rather than in an
@@ -179,6 +182,13 @@ type flatRequestIDBody struct {
 	Authorization string `json:"encoded_authorization_message,omitempty"`
 }
 
+type requestIDCodeMessageBody struct {
+	RequestID     string `json:"request_id"`
+	Code          string `json:"code"`
+	Message       string `json:"message"`
+	Authorization string `json:"encoded_authorization_message,omitempty"`
+}
+
 type nestedBody struct {
 	Error         nestedDetail `json:"error"`
 	Authorization string       `json:"encoded_authorization_message,omitempty"`
@@ -244,6 +254,12 @@ func Write(w http.ResponseWriter, r *http.Request, style Style, err error) {
 	case StyleFlatRequestID:
 		contentType = "application/json"
 		body, encErr = json.Marshal(flatRequestIDBody{
+			RequestID: reqctx.From(r.Context()).RequestID, Code: e.Code, Message: e.Message,
+			Authorization: e.AuthorizationMessage,
+		})
+	case StyleRequestIDCodeMessage:
+		contentType = "application/json"
+		body, encErr = json.Marshal(requestIDCodeMessageBody{
 			RequestID: reqctx.From(r.Context()).RequestID, Code: e.Code, Message: e.Message,
 			Authorization: e.AuthorizationMessage,
 		})

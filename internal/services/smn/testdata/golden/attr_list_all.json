@@ -1,0 +1,13 @@
+{
+  "source": "docs",
+  "status": 200,
+  "body": {
+    "request_id": "<hex32>",
+    "attributes": {
+      "access_policy": "{\"Version\":\"2016-09-07\",\"Id\":\"__default_policy_ID\"}",
+      "introduction": "alerts topic",
+      "create_time": "<time-z>",
+      "update_time": "<time-z>"
+    }
+  }
+}

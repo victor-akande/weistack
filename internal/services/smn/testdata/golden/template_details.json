@@ -1,0 +1,17 @@
+{
+  "source": "docs",
+  "status": 200,
+  "body": {
+    "request_id": "<hex32>",
+    "message_template_id": "<hex32>",
+    "message_template_name": "confirm_message",
+    "protocol": "https",
+    "tag_names": [
+      "topic_id",
+      "user_name"
+    ],
+    "create_time": "2026-12-02T12:00:00Z",
+    "update_time": "2026-12-02T12:00:00Z",
+    "content": "Hello {topic_id} and {user_name} ({topic_id})"
+  }
+}

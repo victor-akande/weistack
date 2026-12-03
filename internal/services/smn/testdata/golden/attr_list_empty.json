@@ -1,0 +1,13 @@
+{
+  "source": "docs",
+  "status": 200,
+  "body": {
+    "request_id": "<hex32>",
+    "attributes": {
+      "access_policy": "",
+      "introduction": "",
+      "create_time": "<time-z>",
+      "update_time": "<time-z>"
+    }
+  }
+}

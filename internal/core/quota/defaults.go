@@ -39,6 +39,10 @@ const (
 
 	CTSDataTracker Key = "cts.data_tracker"
 
+	SMNTopic           Key = "smn.topic"
+	SMNSubscription    Key = "smn.subscription"
+	SMNMessageTemplate Key = "smn.message_template"
+
 	IAMUser   Key = "iam.user"
 	IAMGroup  Key = "iam.group"
 	IAMAgency Key = "iam.agency"
@@ -90,6 +94,10 @@ var defaults = map[Key]def{
 	CSMSSecret: {5000, "CSMS user guide: Creating a Secret"},
 
 	CTSDataTracker: {100, "CTS constraints"},
+
+	SMNTopic:           {3000, "SMN API: CreateTopic"},
+	SMNSubscription:    {10000, "SMN API: AddSubscription"},
+	SMNMessageTemplate: {100, "SMN API: CreateMessageTemplate"},
 
 	IAMUser:   {50, "IAM: the default quota of users"},
 	IAMGroup:  {20, "IAM account quota API example"},

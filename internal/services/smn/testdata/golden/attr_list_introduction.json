@@ -1,0 +1,12 @@
+{
+  "source": "docs",
+  "status": 200,
+  "body": {
+    "request_id": "<hex32>",
+    "attributes": {
+      "introduction": "alerts topic",
+      "create_time": "<time-z>",
+      "update_time": "<time-z>"
+    }
+  }
+}

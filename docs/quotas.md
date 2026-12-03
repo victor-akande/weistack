@@ -55,6 +55,9 @@ no default, the default is the value in Huawei's own quota API example.
 | `kms.CMK` | 100 | KMS constraints |
 | `csms.secret` | 5000 | CSMS user guide: Creating a Secret |
 | `cts.data_tracker` | 100 | CTS constraints |
+| `smn.topic` | 3000 | SMN API: CreateTopic |
+| `smn.subscription` | 10000 | SMN API: AddSubscription |
+| `smn.message_template` | 100 | SMN API: CreateMessageTemplate |
 | `iam.user` | 50 | IAM: the default quota of users |
 | `iam.group` | 20 | IAM account quota API example |
 | `iam.agency` | 50 | IAM account quota API example |

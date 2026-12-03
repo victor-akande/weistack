@@ -1,0 +1,9 @@
+{
+  "source": "docs",
+  "status": 404,
+  "body": {
+    "request_id": "<hex32>",
+    "code": "WeiStack.0404",
+    "message": "tag key not found"
+  }
+}
