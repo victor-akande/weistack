@@ -64,9 +64,12 @@ python evaluation.py -t stdio -c weistack -a mcp eval -m claude-sonnet-5-5 \
 
 ## Results
 
-From one run, with Claude Code and `claude-opus-5-5`, across two
-machines (WeiStack on one, the agent and `weistack mcp -use-lan` on the
-other): 9 of 10 right. The tenth, the bandwidth of a server's public IP,
-was refused: the read-only agent's Tenant Guest role granted no EIP
-reads, a bug (#176). The agent made 26 calls to WeiStack, all reads, and
-the audit log has each one under the agent's session.
+From runs with Claude Code and `claude-opus-5-5`, across two machines
+(WeiStack on one, the agent and `weistack mcp -use-lan` on the other):
+
+- The first run scored 9 of 10. The tenth, the bandwidth of a server's
+  public IP, was refused: Tenant Guest, as the IAM 5.0 policy a read-only
+  agent holds, granted no EIP reads (#176).
+- With that fixed, 10 of 10. The agent made 22 calls to WeiStack, all
+  reads and all allowed, and the audit log has each one under the
+  agent's session.
