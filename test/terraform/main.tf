@@ -37,6 +37,12 @@ variable "db_password" {
   description = "The RDS root password. run.sh generates one per run."
 }
 
+variable "vpc_env_tag" {
+  type        = string
+  default     = "tf"
+  description = "Value of the env tag on the VPC, subnet and security group; updated in run.sh."
+}
+
 provider "huaweicloud" {
   region     = "ap-southeast-1"
   access_key = var.access_key
@@ -61,6 +67,11 @@ data "huaweicloud_images_image" "ubuntu" {
 resource "huaweicloud_vpc" "main" {
   name = "tf-vpc"
   cidr = "192.168.0.0/16"
+
+  tags = {
+    env   = var.vpc_env_tag
+    owner = "weistack"
+  }
 }
 
 resource "huaweicloud_vpc_subnet" "main" {
@@ -68,11 +79,21 @@ resource "huaweicloud_vpc_subnet" "main" {
   cidr       = "192.168.1.0/24"
   gateway_ip = "192.168.1.1"
   vpc_id     = huaweicloud_vpc.main.id
+
+  tags = {
+    env   = var.vpc_env_tag
+    owner = "weistack"
+  }
 }
 
 resource "huaweicloud_networking_secgroup" "web" {
   name                 = "tf-web"
   delete_default_rules = true
+
+  tags = {
+    env   = var.vpc_env_tag
+    owner = "weistack"
+  }
 }
 
 resource "huaweicloud_networking_secgroup_rule" "ssh" {
@@ -152,4 +173,12 @@ output "rds_status" {
 
 output "bucket_domain" {
   value = huaweicloud_obs_bucket.assets.bucket_domain_name
+}
+
+output "vpc_tags" {
+  value = {
+    vpc      = huaweicloud_vpc.main.tags
+    subnet   = huaweicloud_vpc_subnet.main.tags
+    secgroup = huaweicloud_networking_secgroup.web.tags
+  }
 }
