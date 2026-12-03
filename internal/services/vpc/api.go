@@ -25,9 +25,29 @@ func (s *Service) Routes(r chi.Router) {
 	r.Route("/v2.0/{project_id}", func(r chi.Router) {
 		r.Use(authz.Service(authz.ServiceOptions{Name: "vpc", Style: apierr.StyleCodeMessage}))
 		r.Use(PathResource)
-		r.With(reqctx.Op("ShowVpcTags"), act("vpc:vpcs:listTags", authz.Param("vpc", "id"))).Get("/vpcs/{id}/tags", s.v1(s.handleShowVPCTags))
-		r.With(reqctx.Op("ShowSubnetTags"), act("vpc:subnets:listTags", authz.Param("subnet", "id"))).Get("/subnets/{id}/tags", s.v1(s.handleShowSubnetTags))
-		r.With(reqctx.Op("ShowSecurityGroupTags"), act("vpc:securityGroups:listTags", authz.Param("securityGroup", "id"))).Get("/security-groups/{id}/tags", s.v1(s.handleShowSecurityGroupTags))
+		vpcID, subnetID, groupID := authz.Param("vpc", "id"), authz.Param("subnet", "id"), authz.Param("securityGroup", "id")
+
+		r.With(reqctx.Op("CreateVpcResourceTag"), act("vpc:vpcs:createTags", vpcID)).Post("/vpcs/{id}/tags", s.v1(s.handleCreateVPCTag))
+		r.With(reqctx.Op("ShowVpcTags"), act("vpc:vpcs:listTags", vpcID)).Get("/vpcs/{id}/tags", s.v1(s.handleShowVPCTags))
+		r.With(reqctx.Op("DeleteVpcTag"), act("vpc:vpcs:deleteTags", vpcID)).Delete("/vpcs/{id}/tags/{key}", s.v1(s.handleDeleteVPCTag))
+		r.With(reqctx.Op("BatchCreateVpcTags"), authz.Defer()).Post("/vpcs/{id}/tags/action", s.v1(s.handleBatchVPCTags))
+		r.With(reqctx.Op("ListVpcsByTags"), act("vpc:vpcs:listTags")).Post("/vpcs/resource_instances/action", s.v1(s.handleListVPCsByTags))
+		r.With(reqctx.Op("ListVpcTags"), act("vpc:vpcs:listTags")).Get("/vpcs/tags", s.v1(s.handleListVPCTags))
+
+		r.With(reqctx.Op("CreateSubnetTag"), act("vpc:subnets:createTags", subnetID)).Post("/subnets/{id}/tags", s.v1(s.handleCreateSubnetTag))
+		r.With(reqctx.Op("ShowSubnetTags"), act("vpc:subnets:listTags", subnetID)).Get("/subnets/{id}/tags", s.v1(s.handleShowSubnetTags))
+		r.With(reqctx.Op("DeleteSubnetTag"), act("vpc:subnets:deleteTags", subnetID)).Delete("/subnets/{id}/tags/{key}", s.v1(s.handleDeleteSubnetTag))
+		r.With(reqctx.Op("BatchCreateSubnetTags"), authz.Defer()).Post("/subnets/{id}/tags/action", s.v1(s.handleBatchSubnetTags))
+		r.With(reqctx.Op("ListSubnetsByTags"), act("vpc:subnets:listTags")).Post("/subnets/resource_instances/action", s.v1(s.handleListSubnetsByTags))
+		r.With(reqctx.Op("ListSubnetTags"), act("vpc:subnets:listTags")).Get("/subnets/tags", s.v1(s.handleListSubnetTags))
+
+		r.With(reqctx.Op("CreateSecurityGroupTag"), act("vpc:securityGroups:createTags", groupID)).Post("/security-groups/{id}/tags", s.v1(s.handleCreateSecurityGroupTag))
+		r.With(reqctx.Op("ShowSecurityGroupTags"), act("vpc:securityGroups:listTags", groupID)).Get("/security-groups/{id}/tags", s.v1(s.handleShowSecurityGroupTags))
+		r.With(reqctx.Op("DeleteSecurityGroupTag"), act("vpc:securityGroups:deleteTags", groupID)).Delete("/security-groups/{id}/tags/{key}", s.v1(s.handleDeleteSecurityGroupTag))
+		r.With(reqctx.Op("BatchCreateSecurityGroupTags"), authz.Defer()).Post("/security-groups/{id}/tags/action", s.v1(s.handleBatchSecurityGroupTags))
+		r.With(reqctx.Op("ListSecurityGroupsByTags"), act("vpc:securityGroups:listTags")).Post("/security-groups/resource_instances/action", s.v1(s.handleListSecurityGroupsByTags))
+		r.With(reqctx.Op("ListSecurityGroupTags"), act("vpc:securityGroups:listTags")).Get("/security-groups/tags", s.v1(s.handleListSecurityGroupTags))
+
 		for _, ext := range s.exts {
 			ext.RoutesV20(r)
 		}
@@ -136,6 +156,12 @@ func decode(r *http.Request, dst any, invalid func(string, ...any) *apierr.Error
 	return nil
 }
 
+// v1VPC returns a copy of v without Tags: the v1 VPC wire model has no tags field.
+func v1VPC(v VPC) VPC {
+	v.Tags = nil
+	return v
+}
+
 func (s *Service) handleCreateVPC(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req createVPCRequest
 	if err := decode(r, &req, errInvalidVPC); err != nil {
@@ -149,7 +175,7 @@ func (s *Service) handleCreateVPC(w http.ResponseWriter, r *http.Request, t Tena
 		return err
 	}
 	reqctx.From(r.Context()).SetResource(v.ID, v.Name)
-	return httpx.WriteJSON(w, http.StatusOK, vpcResponse{VPC: v})
+	return httpx.WriteJSON(w, http.StatusOK, vpcResponse{VPC: v1VPC(v)})
 }
 
 func (s *Service) handleShowVPC(w http.ResponseWriter, r *http.Request, t Tenant) error {
@@ -157,7 +183,7 @@ func (s *Service) handleShowVPC(w http.ResponseWriter, r *http.Request, t Tenant
 	if err != nil {
 		return err
 	}
-	return httpx.WriteJSON(w, http.StatusOK, vpcResponse{VPC: v})
+	return httpx.WriteJSON(w, http.StatusOK, vpcResponse{VPC: v1VPC(v)})
 }
 
 func (s *Service) handleListVPCs(w http.ResponseWriter, r *http.Request, t Tenant) error {
@@ -177,6 +203,9 @@ func (s *Service) handleListVPCs(w http.ResponseWriter, r *http.Request, t Tenan
 	if err != nil {
 		return errInvalidVPC("%s", err)
 	}
+	for i := range out {
+		out[i].Tags = nil
+	}
 	return httpx.WriteJSON(w, http.StatusOK, listVPCsResponse{VPCs: out})
 }
 
@@ -192,7 +221,7 @@ func (s *Service) handleUpdateVPC(w http.ResponseWriter, r *http.Request, t Tena
 	if err != nil {
 		return err
 	}
-	return httpx.WriteJSON(w, http.StatusOK, vpcResponse{VPC: v})
+	return httpx.WriteJSON(w, http.StatusOK, vpcResponse{VPC: v1VPC(v)})
 }
 
 func (s *Service) handleDeleteVPC(w http.ResponseWriter, r *http.Request, t Tenant) error {

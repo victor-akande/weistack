@@ -18,6 +18,7 @@ func (s *Service) ReportResources(ctx context.Context, emit func(inventory.Resou
 			RegionID: sc.Region, ProjectID: sc.ProjectID, EnterpriseProjectID: v.EnterpriseProjectID,
 			Created: time.Time(v.CreatedAt), Updated: time.Time(v.UpdatedAt),
 			State: vpcState(v.Status),
+			Tags:  tagMap(v.Tags),
 		})
 	})
 	if err != nil {
@@ -29,6 +30,7 @@ func (s *Service) ReportResources(ctx context.Context, emit func(inventory.Resou
 			RegionID: sc.Region, ProjectID: sc.ProjectID,
 			Created: time.Time(r.CreatedAt), Updated: time.Time(r.UpdatedAt),
 			State: subnetState(r.Status),
+			Tags:  tagMap(r.Tags),
 		})
 	})
 	if err != nil {

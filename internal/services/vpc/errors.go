@@ -153,3 +153,8 @@ func errSecGroupRuleQuotaExceeded() *apierr.Error {
 func errInvalidQuotaType() *apierr.Error {
 	return apierr.New(http.StatusBadRequest, "VPC.1207", "Invalid resource type.")
 }
+
+// errInvalidTag is VPC.1801 with 400: a resource tag request parameter is invalid.
+func errInvalidTag(format string, args ...any) *apierr.Error {
+	return apierr.New(http.StatusBadRequest, "VPC.1801", format, args...)
+}
