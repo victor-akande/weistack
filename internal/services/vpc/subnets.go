@@ -84,6 +84,14 @@ func (s *Service) CreateSubnet(ctx context.Context, t Tenant, opt CreateSubnetOp
 	if !isUUID(opt.VPCID) {
 		return Subnet{}, errInvalidSubnet("vpc_id %q is invalid", opt.VPCID)
 	}
+	var tags []Tag
+	if opt.Tags != nil {
+		var err error
+		tags, err = parseCreateTags(*opt.Tags, maxTagsPerSubnet)
+		if err != nil {
+			return Subnet{}, err
+		}
+	}
 
 	// In the v1 API a subnet's ID is the ID of its Neutron network.
 	sn.ID = s.ids.UUID()
@@ -122,7 +130,7 @@ func (s *Service) CreateSubnet(ctx context.Context, t Tenant, opt CreateSubnetOp
 
 	sn.CreatedAt = s.timestamp()
 	sn.UpdatedAt = sn.CreatedAt
-	rec := subnetRecord{Subnet: sn}
+	rec := subnetRecord{Subnet: sn, Tags: tags}
 	if err := s.subnets(t).Create(ctx, sn.ID, rec); err != nil {
 		return Subnet{}, err
 	}

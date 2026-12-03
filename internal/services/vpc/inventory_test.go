@@ -15,6 +15,12 @@ func TestReportResources(t *testing.T) {
 
 	vpc := e.mustCreateVPC(t, "web", "10.0.0.0/16")
 	subnet := e.mustCreateSubnet(t, vpc.ID, "app", "10.0.1.0/24", "10.0.1.1")
+	if status, out := e.callV20(t, http.MethodPost, "/vpcs/"+vpc.ID+"/tags", `{"tag": {"key": "env", "value": "prod"}}`); status != http.StatusNoContent {
+		t.Fatalf("tagging VPC: %d %s", status, out)
+	}
+	if status, out := e.callV20(t, http.MethodPost, "/subnets/"+subnet.ID+"/tags", `{"tag": {"key": "tier", "value": "app"}}`); status != http.StatusNoContent {
+		t.Fatalf("tagging subnet: %d %s", status, out)
+	}
 	status, out := e.call3(t, http.MethodPost, "/security-groups",
 		`{"security_group": {"name": "sg", "enterprise_project_id": "0", "tags": [{"key": "env", "value": "dev"}]}}`)
 	if status != http.StatusCreated {
@@ -56,13 +62,15 @@ func TestReportResources(t *testing.T) {
 
 	v := at(inventory.VPCs, testProject, vpc.ID)
 	if v.Name != "web" || v.RegionID != testRegion || v.State != inventory.Succeeded ||
-		v.EnterpriseProjectID != "0" || v.Created.IsZero() || !v.Created.Equal(time.Time(vpc.CreatedAt)) || len(v.Relations) != 0 {
+		v.EnterpriseProjectID != "0" || v.Created.IsZero() || !v.Created.Equal(time.Time(vpc.CreatedAt)) || len(v.Relations) != 0 ||
+		v.Tags["env"] != "prod" || len(v.Tags) != 1 {
 		t.Errorf("VPC = %+v", v)
 	}
 	if p := at(inventory.VPCs, other, pending.ID); p.State != inventory.Processing || p.Name != "pending" {
 		t.Errorf("the VPC being created = %+v, want Processing", p)
 	}
-	if s := at(inventory.VPCSubnets, testProject, subnet.ID); s.Name != "app" || s.State != inventory.Succeeded || s.Created.IsZero() {
+	if s := at(inventory.VPCSubnets, testProject, subnet.ID); s.Name != "app" || s.State != inventory.Succeeded || s.Created.IsZero() ||
+		s.Tags["tier"] != "app" || len(s.Tags) != 1 {
 		t.Errorf("subnet = %+v", s)
 	}
 	if g := at(inventory.VPCSecurityGroups, testProject, sg.ID); g.Name != "sg" || g.Tags["env"] != "dev" || len(g.Tags) != 1 || g.Created.IsZero() {
