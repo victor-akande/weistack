@@ -22,6 +22,7 @@ WEISTACK_PERSIST=1 WEISTACK_IAM=enforce weistack   # the same, from the environm
 | `-lan-clients` | `WEISTACK_LAN_CLIENTS` | private and loopback ranges | Address ranges `-lan` admits, for example `192.168.1.0/24` |
 | `-service-ports` | `WEISTACK_SERVICE_PORTS` | none | Extra listeners that each serve one service, for example `obs=9000` |
 | `-allowed-hosts` | `WEISTACK_ALLOWED_HOSTS` | none | Extra host names a loopback-bound WeiStack answers; `localhost`, IP addresses and the proxy domains always work, others are refused against DNS rebinding. `*` is one label |
+| `-smn-allow` | `WEISTACK_SMN_ALLOW` | none | Comma-separated host patterns (`*` matches one label, `{region}` supported) that [SMN](services/smn.md#allowed-endpoints) HTTP/HTTPS subscriptions may deliver to in addition to loopback and private addresses; link-local and cloud metadata addresses and WeiStack's own listen ports are always refused |
 | `-max-body-bytes` | `WEISTACK_MAX_BODY_BYTES` | `10485760` | Body limit for JSON APIs |
 | `-shutdown-timeout` | `WEISTACK_SHUTDOWN_TIMEOUT` | `10s` | Drain time on SIGTERM |
 
