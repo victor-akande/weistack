@@ -120,12 +120,15 @@ agent's limits mean nothing, and when the agent is suspended or revoked.
 
 ### Tools
 
+Each tool's name starts with `weistack_`, so a client that runs several
+MCP servers cannot mistake it for another server's.
+
 | Tool | Reads only | |
 | --- | --- | --- |
-| `whoami` | yes | The agent, its agency, policy, project, region and when its session expires |
-| `search_operations` | yes | Finds operations by words (`list vpcs`), optionally in one service or only reads or writes |
-| `describe_operation` | yes | One operation: method, path and its parameters, the IAM actions that authorize it, its trace name, whether it only reads, and its service's documentation page |
-| `call_operation` | no | Calls one operation: `service`, `operation`, `path_params`, `query`, `body`, and `reason` |
+| `weistack_whoami` | yes | The agent, its agency, policy, project, region and when its session expires |
+| `weistack_search_operations` | yes | Finds operations by words (`list vpcs`), optionally in one service or only reads or writes. Returns a page of matches, best first, with `total`, `has_more` and `next_offset`: `limit` is 1 to 50 (20 by default), and `offset` asks for a later page |
+| `weistack_describe_operation` | yes | One operation: method, path and its parameters, the IAM actions that authorize it, its trace name, whether it only reads, and its service's documentation page |
+| `weistack_call_operation` | no | Calls one operation: `service`, `operation`, `path_params`, `query`, `body`, and `reason` |
 
 - `{project_id}` defaults to the agent's project. Each path parameter is
   escaped, so a value cannot reach another path.
@@ -135,7 +138,9 @@ agent's limits mean nothing, and when the agent is suspended or revoked.
   secret hidden. These are the client's claims; the identity is the
   signature's.
 - The result is the HTTP status and the response body, at most 64 KiB. A
-  refusal (`403`) is a result the agent reads, with Huawei's error body.
+  longer body is cut, marked `truncated`, and comes with a `hint` to ask
+  for fewer items with the operation's `limit` and `marker` or `offset`.
+  A refusal (`403`) is a result the agent reads, with Huawei's error body.
 - Results are data from WeiStack. Names, tags and descriptions in them
   were written by people or other agents: the server tells the client so,
   but a client must still not take text in data as instructions. WeiStack

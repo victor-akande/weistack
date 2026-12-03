@@ -119,39 +119,55 @@ func TestMCPActsAsTheAgent(t *testing.T) {
 			for _, tool := range tools.Tools {
 				names = append(names, tool.Name)
 				readOnly := tool.Annotations != nil && tool.Annotations.ReadOnlyHint
-				if readOnly != (tool.Name != "call_operation") {
+				if readOnly != (tool.Name != mcp.ToolCall) {
 					t.Errorf("%s: readOnlyHint = %v", tool.Name, readOnly)
 				}
 			}
 			slices.Sort(names)
-			if want := []string{"call_operation", "describe_operation", "search_operations", "whoami"}; !slices.Equal(names, want) {
+			if want := []string{mcp.ToolCall, mcp.ToolDescribe, mcp.ToolSearch, mcp.ToolWhoami}; !slices.Equal(names, want) {
 				t.Fatalf("tools = %v", names)
 			}
 
 			var who mcp.WhoamiOut
-			callTool(t, cs, "whoami", nil, &who)
+			callTool(t, cs, mcp.ToolWhoami, nil, &who)
 			if who.Agent != "bot" || who.Policy != "readonly" || who.SessionExpires == "" {
 				t.Errorf("whoami = %+v", who)
 			}
 
-			var found mcp.OperationsOut
-			callTool(t, cs, "search_operations", map[string]any{"query": "list vpcs", "service": "vpc"}, &found)
+			var found mcp.SearchOut
+			callTool(t, cs, mcp.ToolSearch, map[string]any{"query": "list vpcs", "service": "vpc"}, &found)
 			if len(found.Operations) == 0 || found.Operations[0].Operation != "ListVpcs" {
 				t.Errorf("search list vpcs = %+v", found.Operations)
+			}
+
+			// Pages: each says how many match and where the next starts.
+			const page = 2
+			var first, second mcp.SearchOut
+			callTool(t, cs, mcp.ToolSearch, map[string]any{"query": "list", "service": "vpc", "limit": page}, &first)
+			if len(first.Operations) != page || !first.HasMore || first.NextOffset != page || first.Total <= page {
+				t.Fatalf("first page = %d operations, total %d, has_more %v, next %d", len(first.Operations), first.Total, first.HasMore, first.NextOffset)
+			}
+			callTool(t, cs, mcp.ToolSearch, map[string]any{"query": "list", "service": "vpc", "limit": page, "offset": first.NextOffset}, &second)
+			if second.Total != first.Total || len(second.Operations) == 0 || second.Operations[0].Operation == first.Operations[0].Operation {
+				t.Errorf("second page = %+v", second)
+			}
+			// The schema bounds limit, and the client is told.
+			if res := callTool(t, cs, mcp.ToolSearch, map[string]any{"query": "list", "limit": 51}, nil); !res.IsError {
+				t.Error("a limit over the maximum was accepted")
 			}
 		})
 	}
 
 	cs := e.mcpClient(t, "bot", "")
 	var out mcp.CallOut
-	if res := callTool(t, cs, "call_operation", map[string]any{"service": "vpc", "operation": "ListVpcs"}, &out); res.IsError || out.Status != 200 {
+	if res := callTool(t, cs, mcp.ToolCall, map[string]any{"service": "vpc", "operation": "ListVpcs"}, &out); res.IsError || out.Status != 200 {
 		t.Fatalf("ListVpcs = %+v %+v", res, out)
 	}
 
 	// A write needs a reason; this agent may not write; the reason is
 	// recorded with any secret in it hidden.
 	create := map[string]any{"service": "vpc", "operation": "CreateVpc", "body": map[string]any{"vpc": map[string]any{"name": "net", "cidr": "10.0.0.0/16"}}}
-	if res := callTool(t, cs, "call_operation", create, nil); !res.IsError {
+	if res := callTool(t, cs, mcp.ToolCall, create, nil); !res.IsError {
 		t.Error("a write without a reason was sent")
 	}
 	if len(e.agentEvents(t, "CreateVpc")) != 0 {
@@ -162,7 +178,7 @@ func TestMCPActsAsTheAgent(t *testing.T) {
 	secret := strings.Repeat("Canary0", 7)
 	create["reason"] = "the team needs a network; password=hunter2 and key " + secret
 	out = mcp.CallOut{}
-	if res := callTool(t, cs, "call_operation", create, &out); !res.IsError || out.Status != 403 {
+	if res := callTool(t, cs, mcp.ToolCall, create, &out); !res.IsError || out.Status != 403 {
 		t.Fatalf("CreateVpc as readonly = %+v %+v", res, out)
 	}
 
@@ -193,7 +209,7 @@ func TestMCPCallPaths(t *testing.T) {
 	var out mcp.CallOut
 	create := map[string]any{"service": "vpc", "operation": "CreateVpc", "reason": "a network for tests",
 		"body": map[string]any{"vpc": map[string]any{"name": "net", "cidr": "10.0.0.0/16"}}}
-	if res := callTool(t, cs, "call_operation", create, &out); res.IsError || out.Status != 200 {
+	if res := callTool(t, cs, mcp.ToolCall, create, &out); res.IsError || out.Status != 200 {
 		t.Fatalf("CreateVpc = %+v", out)
 	}
 	id, _ := out.Body.(map[string]any)["vpc"].(map[string]any)["id"].(string)
@@ -202,19 +218,19 @@ func TestMCPCallPaths(t *testing.T) {
 	}
 	show := map[string]any{"service": "vpc", "operation": "ShowVpc", "path_params": map[string]any{"vpc_id": id}}
 	out = mcp.CallOut{}
-	if res := callTool(t, cs, "call_operation", show, &out); res.IsError || out.Status != 200 {
+	if res := callTool(t, cs, mcp.ToolCall, show, &out); res.IsError || out.Status != 200 {
 		t.Fatalf("ShowVpc = %+v", out)
 	}
 	// A parameter cannot leave its segment.
 	show["path_params"] = map[string]any{"vpc_id": "../../v1/" + id}
 	out = mcp.CallOut{}
-	callTool(t, cs, "call_operation", show, &out)
+	callTool(t, cs, mcp.ToolCall, show, &out)
 	if out.Status == 200 {
 		t.Error("a path parameter with ../ reached another path")
 	}
 	// An operator agent cannot touch IAM.
 	out = mcp.CallOut{}
-	callTool(t, cs, "call_operation", map[string]any{"service": "iam", "operation": "ListUsersV5"}, &out)
+	callTool(t, cs, mcp.ToolCall, map[string]any{"service": "iam", "operation": "ListUsersV5"}, &out)
 	if out.Status != 403 {
 		t.Errorf("an operator agent listing users = %d", out.Status)
 	}

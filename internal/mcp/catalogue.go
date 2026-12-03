@@ -54,7 +54,7 @@ func (o Operation) words() []string {
 // search returns the operations that match every word of query, best
 // first: a word that names the operation counts more than one in its
 // path or actions.
-func (c Catalogue) search(query, service string, readOnly *bool, limit int) []Operation {
+func (c Catalogue) search(query, service string, readOnly *bool) []Operation {
 	terms := strings.Fields(strings.ToLower(query))
 	type hit struct {
 		op    Operation
@@ -88,8 +88,8 @@ func (c Catalogue) search(query, service string, readOnly *bool, limit int) []Op
 		}
 	}
 	slices.SortStableFunc(hits, func(a, b hit) int { return b.score - a.score })
-	out := make([]Operation, 0, min(limit, len(hits)))
-	for _, h := range hits[:min(limit, len(hits))] {
+	out := make([]Operation, 0, len(hits))
+	for _, h := range hits {
 		out = append(out, h.op)
 	}
 	return out
