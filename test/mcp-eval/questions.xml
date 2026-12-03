@@ -1,0 +1,49 @@
+<!--
+  Ten questions for an AI agent that has only weistack mcp's tools, about
+  the account seed/main.tf builds, in the format of Anthropic's
+  mcp-builder evaluations. Each needs only reads, several calls, and has
+  one answer that does not change between runs. verify.sh checks every
+  answer against WeiStack.
+-->
+<evaluation>
+  <qa_pair>
+    <question>Of all the subnets in the account, which one has the most IP addresses? Give its name.</question>
+    <answer>analytics-scratch</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>The payments database's security group lets PostgreSQL in from exactly one address range. Which subnet has that range? Give the subnet's name.</question>
+    <answer>payments-app</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>How many subnets are there, in total, in the production VPCs?</question>
+    <answer>5</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>What is the size, in Mbit/s, of the bandwidth of the public IP bound to the server payments-api-1?</question>
+    <answer>20</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>One security group allows SSH (port 22) from a single address range. Which subnet has that range? Give the subnet's name.</question>
+    <answer>staging-all</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Which team owns the VPC that the server etl-worker-1 is in? Answer with the team's name as the VPC's description gives it.</question>
+    <answer>data</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Across all security groups, how many ingress rules allow traffic from any IPv4 address (0.0.0.0/0)?</question>
+    <answer>2</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>What is the gateway IP address of the subnet that the server etl-worker-1 is attached to?</question>
+    <answer>10.20.1.1</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>The payments team has an SMN topic for its alerts. What is that topic's display name?</question>
+    <answer>Payments on-call</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Which TCP port does the security group of the server etl-worker-1 open to that server's own subnet?</question>
+    <answer>5439</answer>
+  </qa_pair>
+</evaluation>
