@@ -177,7 +177,7 @@ func TestEveryRouteIsAuthorized(t *testing.T) {
 		}
 		_, open := openRoutes[name]
 		switch {
-		case p.res.Code == http.StatusForbidden && open:
+		case p.info.Draft().Decision.Outcome == audit.OutcomeDenied && open:
 			t.Errorf("%s: listed as open but refused", name)
 		case p.res.Code != http.StatusForbidden && !open:
 			t.Errorf("%s: a principal without permissions got %d %s", name, p.res.Code, p.res.Body)
