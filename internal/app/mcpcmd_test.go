@@ -124,7 +124,9 @@ func TestMCPActsAsTheAgent(t *testing.T) {
 				}
 			}
 			slices.Sort(names)
-			if want := []string{mcp.ToolCall, mcp.ToolDescribe, mcp.ToolSearch, mcp.ToolWhoami}; !slices.Equal(names, want) {
+			want := []string{mcp.ToolCall, mcp.ToolDescribe, mcp.ToolActivity, mcp.ToolQuotas, mcp.ToolSearch, mcp.ToolWaitFor, mcp.ToolWhoami}
+			slices.Sort(want)
+			if !slices.Equal(names, want) {
 				t.Fatalf("tools = %v", names)
 			}
 
@@ -151,6 +153,17 @@ func TestMCPActsAsTheAgent(t *testing.T) {
 			if second.Total != first.Total || len(second.Operations) == 0 || second.Operations[0].Operation == first.Operations[0].Operation {
 				t.Errorf("second page = %+v", second)
 			}
+			// No operation matches every word: those that match some,
+			// with a hint that says so.
+			var partial mcp.SearchOut
+			callTool(t, cs, mcp.ToolSearch, map[string]any{"query": "list nosuchthing", "service": "vpc"}, &partial)
+			if len(partial.Operations) == 0 || partial.Hint == "" {
+				t.Errorf("a partial match = %+v", partial)
+			}
+			if found.Hint != "" {
+				t.Errorf("a full match has a hint: %q", found.Hint)
+			}
+
 			// The schema bounds limit, and the client is told.
 			if res := callTool(t, cs, mcp.ToolSearch, map[string]any{"query": "list", "limit": 51}, nil); !res.IsError {
 				t.Error("a limit over the maximum was accepted")
@@ -159,6 +172,12 @@ func TestMCPActsAsTheAgent(t *testing.T) {
 	}
 
 	cs := e.mcpClient(t, "bot", "")
+	// A readonly agent reads its activity and its quotas.
+	for _, tool := range []string{mcp.ToolActivity, mcp.ToolQuotas} {
+		if res := callTool(t, cs, tool, nil, nil); res.IsError {
+			t.Errorf("%s as readonly = %+v", tool, res.Content)
+		}
+	}
 	var out mcp.CallOut
 	if res := callTool(t, cs, mcp.ToolCall, map[string]any{"service": "vpc", "operation": "ListVpcs"}, &out); res.IsError || out.Status != 200 {
 		t.Fatalf("ListVpcs = %+v %+v", res, out)
@@ -233,6 +252,109 @@ func TestMCPCallPaths(t *testing.T) {
 	callTool(t, cs, mcp.ToolCall, map[string]any{"service": "iam", "operation": "ListUsersV5"}, &out)
 	if out.Status != 403 {
 		t.Errorf("an operator agent listing users = %d", out.Status)
+	}
+}
+
+func TestMCPMoreTools(t *testing.T) {
+	t.Parallel()
+	e := newMCPEnv(t)
+	e.mustRun(t, "create", "ops", "-policy", "operator")
+	cs := e.mcpClient(t, "ops", "")
+
+	var ids []string
+	for _, name := range []string{"one", "two"} {
+		var out mcp.CallOut
+		create := map[string]any{"service": "vpc", "operation": "CreateVpc", "reason": "a network for tests",
+			"body": map[string]any{"vpc": map[string]any{"name": name, "cidr": "10.0.0.0/16"}}}
+		if res := callTool(t, cs, mcp.ToolCall, create, &out); res.IsError || out.Status != 200 {
+			t.Fatalf("CreateVpc = %+v", out)
+		}
+		id, _ := out.Body.(map[string]any)["vpc"].(map[string]any)["id"].(string)
+		ids = append(ids, id)
+	}
+
+	// A query takes numbers, not only strings.
+	var list mcp.CallOut
+	if res := callTool(t, cs, mcp.ToolCall, map[string]any{"service": "vpc", "operation": "ListVpcs", "query": map[string]any{"limit": 1}}, &list); res.IsError {
+		t.Fatalf("ListVpcs limit 1 = %+v", list)
+	}
+	if vpcs, _ := list.Body.(map[string]any)["vpcs"].([]any); len(vpcs) != 1 {
+		t.Errorf("ListVpcs limit 1 = %d VPCs", len(vpcs))
+	}
+	if res := callTool(t, cs, mcp.ToolCall, map[string]any{"service": "vpc", "operation": "ListVpcs", "query": map[string]any{"limit": map[string]any{}}}, nil); !res.IsError {
+		t.Error("an object in query was accepted")
+	}
+
+	// wait_for: a field that has a value; one that never gets there; a
+	// resource that is gone; and never an operation that writes.
+	show := func(id string) map[string]any {
+		return map[string]any{"service": "vpc", "operation": "ShowVpc", "path_params": map[string]any{"vpc_id": id}, "interval_seconds": 1}
+	}
+	var waited mcp.WaitOut
+	args := show(ids[0])
+	args["field"] = "vpc.id"
+	if res := callTool(t, cs, mcp.ToolWaitFor, args, &waited); res.IsError || !waited.Done || waited.Value != ids[0] || waited.Calls != 1 {
+		t.Errorf("wait for vpc.id = %+v", waited)
+	}
+	args["field"], args["values"], args["timeout_seconds"] = "vpc.name", []string{"never"}, 1
+	waited = mcp.WaitOut{}
+	if callTool(t, cs, mcp.ToolWaitFor, args, &waited); waited.Done || !waited.TimedOut || waited.Value != "one" {
+		t.Errorf("wait for a name it never gets = %+v", waited)
+	}
+	args["fail_values"] = []string{"one"}
+	waited = mcp.WaitOut{}
+	if callTool(t, cs, mcp.ToolWaitFor, args, &waited); !waited.Failed || waited.Done {
+		t.Errorf("wait with a fail value = %+v", waited)
+	}
+	var deleted mcp.CallOut
+	del := map[string]any{"service": "vpc", "operation": "DeleteVpc", "path_params": map[string]any{"vpc_id": ids[1]}, "reason": "done with it"}
+	if res := callTool(t, cs, mcp.ToolCall, del, &deleted); res.IsError {
+		t.Fatalf("DeleteVpc = %+v", deleted)
+	}
+	gone := show(ids[1])
+	gone["gone"] = true
+	waited = mcp.WaitOut{}
+	if res := callTool(t, cs, mcp.ToolWaitFor, gone, &waited); res.IsError || !waited.Done || waited.Last.Status != 404 {
+		t.Errorf("wait for gone = %+v", waited)
+	}
+	if res := callTool(t, cs, mcp.ToolWaitFor, map[string]any{"service": "vpc", "operation": "DeleteVpc", "gone": true,
+		"path_params": map[string]any{"vpc_id": ids[0]}}, nil); !res.IsError {
+		t.Error("wait_for called an operation that writes")
+	}
+
+	// my_activity: the agent's own calls, as CTS recorded them.
+	var act mcp.ActivityOut
+	if res := callTool(t, cs, mcp.ToolActivity, map[string]any{"limit": 50}, &act); res.IsError {
+		t.Fatalf("my_activity = %s", res.Content[0].(*sdk.TextContent).Text)
+	}
+	var creates int
+	for _, c := range act.Calls {
+		if c.TraceName == "createVpc" && c.Service == "VPC" && !c.ReadOnly {
+			creates++
+		}
+	}
+	if creates != 2 {
+		t.Errorf("my_activity createVpc calls = %d in %+v", creates, act.Calls)
+	}
+	act = mcp.ActivityOut{}
+	callTool(t, cs, mcp.ToolActivity, map[string]any{"trace_name": "deleteVpc"}, &act)
+	if len(act.Calls) != 1 || act.Calls[0].ResourceID != ids[1] {
+		t.Errorf("my_activity deleteVpc = %+v", act.Calls)
+	}
+
+	// quota_status: each service's quotas, VPC's among them.
+	var quotas mcp.QuotasOut
+	if res := callTool(t, cs, mcp.ToolQuotas, nil, &quotas); res.IsError {
+		t.Fatalf("quota_status = %+v", res)
+	}
+	var vpc bool
+	for _, q := range quotas.Quotas {
+		if q.Service == "vpc" && q.Status == 200 {
+			vpc = true
+		}
+	}
+	if !vpc || len(quotas.Quotas) < 5 {
+		t.Errorf("quota_status = %d services, vpc %v", len(quotas.Quotas), vpc)
 	}
 }
 

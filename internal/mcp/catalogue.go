@@ -52,10 +52,24 @@ func (o Operation) words() []string {
 }
 
 // search returns the operations that match every word of query, best
-// first: a word that names the operation counts more than one in its
-// path or actions.
-func (c Catalogue) search(query, service string, readOnly *bool) []Operation {
+// first: the operation whose name is the query's words run together
+// ("list vpcs" is ListVpcs) comes first, and a word that names the
+// operation counts more than one in its path or actions. When no
+// operation matches every word, it returns those that match any, and
+// partial is true.
+func (c Catalogue) search(query, service string, readOnly *bool) (ops []Operation, partial bool) {
 	terms := strings.Fields(strings.ToLower(query))
+	ops = c.rank(terms, service, readOnly, true)
+	if len(ops) == 0 && len(terms) > 1 {
+		return c.rank(terms, service, readOnly, false), true
+	}
+	return ops, false
+}
+
+// rank scores the operations against terms. With every, an operation
+// must match each term; without, one is enough.
+func (c Catalogue) rank(terms []string, service string, readOnly *bool, every bool) []Operation {
+	joined := strings.Join(terms, "")
 	type hit struct {
 		op    Operation
 		score int
@@ -70,7 +84,10 @@ func (c Catalogue) search(query, service string, readOnly *bool) []Operation {
 		}
 		name := strings.ToLower(op.Operation)
 		words := op.words()
-		score, all := 0, true
+		score, matched := 0, 0
+		if len(terms) > 1 && name == joined {
+			score += 20
+		}
 		for _, t := range terms {
 			switch {
 			case name == t:
@@ -80,10 +97,12 @@ func (c Catalogue) search(query, service string, readOnly *bool) []Operation {
 			case slices.ContainsFunc(words, func(w string) bool { return strings.HasPrefix(w, t) || strings.HasPrefix(t, w) && len(w) > 2 }):
 				score++
 			default:
-				all = false
+				continue
 			}
+			matched++
 		}
-		if all {
+		// No terms: every operation (of the service) matches.
+		if len(terms) == 0 || matched > 0 && (!every || matched == len(terms)) {
 			hits = append(hits, hit{op, score})
 		}
 	}

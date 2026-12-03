@@ -1,0 +1,54 @@
+package mcp
+
+import "testing"
+
+func TestSearchRanksTheNamedOperationFirst(t *testing.T) {
+	t.Parallel()
+	cat := Catalogue{Operations: []Operation{
+		{Service: "vpc", Operation: "ListVpcsByTags", Path: "/v2.0/{project_id}/vpcs/resource_instances/action"},
+		{Service: "vpc", Operation: "ListVpcTags", Path: "/v2.0/{project_id}/vpcs/tags"},
+		{Service: "vpc", Operation: "ListVpcs", Path: "/v1/{project_id}/vpcs", ReadOnly: true},
+		{Service: "ecs", Operation: "ListServersDetails", Path: "/v1/{project_id}/cloudservers/detail", ReadOnly: true},
+	}}
+	ops, partial := cat.search("list vpcs", "", nil)
+	if partial || len(ops) == 0 || ops[0].Operation != "ListVpcs" {
+		t.Errorf("list vpcs = %v (partial %v)", ops, partial)
+	}
+	ops, partial = cat.search("list servers firewall", "", nil)
+	if !partial || len(ops) == 0 || ops[0].Operation != "ListServersDetails" {
+		t.Errorf("a partial match = %v (partial %v)", ops, partial)
+	}
+	if ops, partial = cat.search("nothing", "", nil); len(ops) != 0 || partial {
+		t.Errorf("one word that matches nothing = %v (partial %v)", ops, partial)
+	}
+	if ops, _ = cat.search("", "vpc", nil); len(ops) != 3 {
+		t.Errorf("no words, service vpc = %d operations", len(ops))
+	}
+}
+
+func TestQueryValues(t *testing.T) {
+	t.Parallel()
+	q, err := queryValues(map[string]any{"limit": float64(10), "ok": true, "name": "a", "id": []any{"x", float64(2)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := q.Encode(); got != "id=x&id=2&limit=10&name=a&ok=true" {
+		t.Errorf("query = %s", got)
+	}
+	if _, err := queryValues(map[string]any{"bad": map[string]any{}}); err == nil {
+		t.Error("an object was accepted")
+	}
+}
+
+func TestLookup(t *testing.T) {
+	t.Parallel()
+	body := map[string]any{"servers": []any{map[string]any{"status": "ACTIVE"}}}
+	if v, ok := lookup(body, "servers.0.status"); !ok || v != "ACTIVE" {
+		t.Errorf("servers.0.status = %v %v", v, ok)
+	}
+	for _, path := range []string{"servers.1.status", "servers.x", "server.status", "servers.0.status.more"} {
+		if _, ok := lookup(body, path); ok {
+			t.Errorf("%s found", path)
+		}
+	}
+}

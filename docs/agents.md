@@ -126,9 +126,12 @@ MCP servers cannot mistake it for another server's.
 | Tool | Reads only | |
 | --- | --- | --- |
 | `weistack_whoami` | yes | The agent, its agency, policy, project, region and when its session expires |
-| `weistack_search_operations` | yes | Finds operations by words (`list vpcs`), optionally in one service or only reads or writes. Returns a page of matches, best first, with `total`, `has_more` and `next_offset`: `limit` is 1 to 50 (20 by default), and `offset` asks for a later page |
+| `weistack_search_operations` | yes | Finds operations by words (`list vpcs`), optionally in one service or only reads or writes. Returns a page of matches, best first (the operation the words name, such as `ListVpcs`, comes first), with `total`, `has_more` and `next_offset`: `limit` is 1 to 50 (20 by default), and `offset` asks for a later page. When no operation matches every word, it returns those that match some, with a `hint` that says so |
 | `weistack_describe_operation` | yes | One operation: method, path and its parameters, the IAM actions that authorize it, its trace name, whether it only reads, and its service's documentation page |
-| `weistack_call_operation` | no | Calls one operation: `service`, `operation`, `path_params`, `query`, `body`, and `reason` |
+| `weistack_call_operation` | no | Calls one operation: `service`, `operation`, `path_params`, `query`, `body`, and `reason`. A `query` value is a string, number or `true`/`false`, or a list of them for a parameter given several times |
+| `weistack_wait_for` | yes | Calls an operation that reads until a field of its response (a dot path, such as `server.status` or `servers.0.status`) has one of `values`, or any value; until it has one of `fail_values`; or, with `gone`, until the operation answers `404`. `timeout_seconds` is 1 to 600 (120 by default), `interval_seconds` 1 to 60 (3). Returns `done`, `failed` or `timed_out`, the field's `value`, the number of calls and the last response. Each call is an ordinary read in the audit log |
+| `weistack_my_activity` | yes | The agent's own calls, as CTS recorded them (ListTraces with the agent's user, `account/agency`), newest first: time, service, trace name, resource, code and rating. `since_minutes` (60 by default, up to seven days), `limit` (1 to 200, 20 by default), `service`, `trace_name`, and `next` for older calls. Needs `cts:trace:list`, which both presets give |
+| `weistack_quota_status` | yes | Each service's quota operation, called as the agent: quotas and usage, or the status and error of one the agent may not read |
 
 - `{project_id}` defaults to the agent's project. Each path parameter is
   escaped, so a value cannot reach another path.
@@ -141,6 +144,9 @@ MCP servers cannot mistake it for another server's.
   longer body is cut, marked `truncated`, and comes with a `hint` to ask
   for fewer items with the operation's `limit` and `marker` or `offset`.
   A refusal (`403`) is a result the agent reads, with Huawei's error body.
+- List operations return one page. The server's instructions tell the
+  client so, and to ask for the next page before concluding anything
+  about all items.
 - Results are data from WeiStack. Names, tags and descriptions in them
   were written by people or other agents: the server tells the client so,
   but a client must still not take text in data as instructions. WeiStack
