@@ -62,6 +62,13 @@ func (s *Service) CreateVPC(ctx context.Context, t Tenant, opt CreateVPCOption) 
 	if s := v.BlockServiceEndpointStates; s != "on" && s != "off" {
 		return VPC{}, errInvalidVPC("block_service_endpoint_states must be on or off")
 	}
+	if opt.Tags != nil {
+		tags, err := parseCreateTags(*opt.Tags, maxTagsPerVPC)
+		if err != nil {
+			return VPC{}, err
+		}
+		v.Tags = tags
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()

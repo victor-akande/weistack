@@ -23,7 +23,7 @@ A request for anything else answers `501 WeiStack.0501`. The pages under
 | [RDS](#rds) | v3 | 12 |
 | [SMN](#smn) | v2 | 27 |
 | [STS](#sts) | v5 (caller identity, authorization messages, assuming agencies) | 3 |
-| [VPC](#vpc) | v1, v3 | 66 |
+| [VPC](#vpc) | v1, v3 | 81 |
 
 ## CTS
 
@@ -684,9 +684,24 @@ Endpoint: `vpc.{region}.myhuaweicloud.com`. Details: [VPC](services/vpc.md).
 | `DELETE` | `/v2.0/{project_id}/publicips/{publicip_id}/tags/{key}` | `eip:publicIps:deleteTags` |
 | `GET` | `/v2.0/{project_id}/publicips/{publicip_id}/tags` | `eip:publicIps:listTags` |
 | `POST` | `/v2.0/{project_id}/publicips/{publicip_id}/tags` | `eip:publicIps:createTags` |
+| `POST` | `/v2.0/{project_id}/security-groups/resource_instances/action` | `vpc:securityGroups:listTags` |
+| `GET` | `/v2.0/{project_id}/security-groups/tags` | `vpc:securityGroups:listTags` |
+| `POST` | `/v2.0/{project_id}/security-groups/{id}/tags/action` | `vpc:securityGroups:createTags` |
+| `DELETE` | `/v2.0/{project_id}/security-groups/{id}/tags/{key}` | `vpc:securityGroups:deleteTags` |
 | `GET` | `/v2.0/{project_id}/security-groups/{id}/tags` | `vpc:securityGroups:listTags` |
+| `POST` | `/v2.0/{project_id}/security-groups/{id}/tags` | `vpc:securityGroups:createTags` |
+| `POST` | `/v2.0/{project_id}/subnets/resource_instances/action` | `vpc:subnets:listTags` |
+| `GET` | `/v2.0/{project_id}/subnets/tags` | `vpc:subnets:listTags` |
+| `POST` | `/v2.0/{project_id}/subnets/{id}/tags/action` | `vpc:subnets:createTags` |
+| `DELETE` | `/v2.0/{project_id}/subnets/{id}/tags/{key}` | `vpc:subnets:deleteTags` |
 | `GET` | `/v2.0/{project_id}/subnets/{id}/tags` | `vpc:subnets:listTags` |
+| `POST` | `/v2.0/{project_id}/subnets/{id}/tags` | `vpc:subnets:createTags` |
+| `POST` | `/v2.0/{project_id}/vpcs/resource_instances/action` | `vpc:vpcs:listTags` |
+| `GET` | `/v2.0/{project_id}/vpcs/tags` | `vpc:vpcs:listTags` |
+| `POST` | `/v2.0/{project_id}/vpcs/{id}/tags/action` | `vpc:vpcs:createTags` |
+| `DELETE` | `/v2.0/{project_id}/vpcs/{id}/tags/{key}` | `vpc:vpcs:deleteTags` |
 | `GET` | `/v2.0/{project_id}/vpcs/{id}/tags` | `vpc:vpcs:listTags` |
+| `POST` | `/v2.0/{project_id}/vpcs/{id}/tags` | `vpc:vpcs:createTags` |
 | `POST` | `/v3/{project_id}/eip/publicips/{publicip_id}/associate-instance` | `eip:publicIps:associateInstance` |
 | `POST` | `/v3/{project_id}/eip/publicips/{publicip_id}/disassociate-instance` | `eip:publicIps:disassociateInstance` |
 | `GET` | `/v3/{project_id}/eip/publicips/{publicip_id}` | `eip:publicIps:get` |

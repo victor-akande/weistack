@@ -10,13 +10,13 @@ Legend: **Yes** implemented, **Partial** implemented with the listed gaps,
 
 | Operation | Method and path | Status | Notes |
 | --- | --- | --- | --- |
-| CreateVpc | `POST /v1/{project_id}/vpcs` | Yes | `tags` accepted and ignored |
-| ShowVpc | `GET /v1/{project_id}/vpcs/{vpc_id}` | Yes | |
-| ListVpcs | `GET /v1/{project_id}/vpcs` | Yes | Filters `id`, `enterprise_project_id`; `marker`/`limit` |
+| CreateVpc | `POST /v1/{project_id}/vpcs` | Yes | Create-time `tags` (`key*value` strings, up to 10 tags) are parsed, validated and stored; v1 VPC responses carry no `tags` field |
+| ShowVpc | `GET /v1/{project_id}/vpcs/{vpc_id}` | Yes | v1 VPC responses carry no `tags` field |
+| ListVpcs | `GET /v1/{project_id}/vpcs` | Yes | Filters `id`, `enterprise_project_id`; `marker`/`limit`; v1 VPC responses carry no `tags` field |
 | UpdateVpc | `PUT /v1/{project_id}/vpcs/{vpc_id}` | Yes | |
 | DeleteVpc | `DELETE /v1/{project_id}/vpcs/{vpc_id}` | Yes | |
-| ListVpcs (v3) | `GET /v3/{project_id}/vpc/vpcs` | Yes | Filters `id`, `name`, `description`, `cidr`, each repeatable; `marker`/`limit` (at most 2000) with `page_info`. KooCLI's default |
-| ShowVpc (v3) | `GET /v3/{project_id}/vpc/vpcs/{vpc_id}` | Yes | `extend_cidrs` is always empty; status `PENDING`/`ACTIVE`; `cloud_resources` counts the default route table and the subnets |
+| ListVpcs (v3) | `GET /v3/{project_id}/vpc/vpcs` | Yes | Filters `id`, `name`, `description`, `cidr`, each repeatable; `marker`/`limit` (at most 2000) with `page_info`; returns stored `tags`. KooCLI's default |
+| ShowVpc (v3) | `GET /v3/{project_id}/vpc/vpcs/{vpc_id}` | Yes | `extend_cidrs` is always empty; status `PENDING`/`ACTIVE`; `cloud_resources` counts the default route table and the subnets; returns stored `tags` |
 | Other VPC v3 operations | `/v3/{project_id}/vpc/vpcs...` | No | Create, update and delete are not in the public API reference; use v1 |
 
 Behaviour:
@@ -33,7 +33,7 @@ Behaviour:
 
 | Operation | Method and path | Status | Notes |
 | --- | --- | --- | --- |
-| CreateSubnet | `POST /v1/{project_id}/subnets` | Yes | `tags` accepted and ignored |
+| CreateSubnet | `POST /v1/{project_id}/subnets` | Yes | Create-time `tags` (`key*value` strings, up to 10 tags) are parsed, validated and stored; v1 subnet responses carry no `tags` field |
 | ShowSubnet | `GET /v1/{project_id}/subnets/{subnet_id}` | Yes | |
 | ListSubnets | `GET /v1/{project_id}/subnets` | Yes | Filter `vpc_id`; `marker`/`limit` |
 | UpdateSubnet | `PUT /v1/{project_id}/vpcs/{vpc_id}/subnets/{subnet_id}` | Yes | Returns `id` and `status` only, as the real API does |
@@ -85,8 +85,6 @@ source/destination checking enabled. `network_id` is the subnet's ID and
 | DeleteSecurityGroup | `DELETE /v3/{project_id}/vpc/security-groups/{id}` | Partial | No "in use by a port" check: a group used by a server can be deleted |
 | Security groups v1 | `/v1/{project_id}/security-groups[/{id}]` | Yes | Create, show, list, delete. A view of the same groups as v3; `vpc_id` is echoed on create only |
 | Security group rules v1 | `/v1/{project_id}/security-group-rules[/{id}]` | Yes | Create, show, list, delete. `port_range_min`/`max` map to v3 `multiport`; a v3 port list shows an open range in v1 |
-| ShowVpcTags, ShowSubnetTags, ShowSecurityGroupTags | `GET /v2.0/{project_id}/{vpcs,subnets,security-groups}/{id}/tags` | Yes | VPCs and subnets keep no tags, so theirs are empty; a group reports the tags it was created with |
-| Changing tags; the rest of the Neutron v2.0 API | `/v2.0/...` | No | |
 
 ## Security group rules (v3)
 
@@ -125,6 +123,43 @@ with v3 and reads and deletes them with v1. Every version WeiStack serves is a
 view of the same stored resources, so a group or rule created through one is
 visible, and can be deleted, through the other.
 
+## Resource tags (v2.0)
+
+| Operation | Method and path | Status | Notes |
+| --- | --- | --- | --- |
+| CreateVpcResourceTag, CreateSubnetTag, CreateSecurityGroupTag | `POST /v2.0/{project_id}/{vpcs,subnets,security-groups}/{id}/tags` | Yes | Returns `204 No Content`; upserts by key |
+| ShowVpcTags, ShowSubnetTags, ShowSecurityGroupTags | `GET /v2.0/{project_id}/{vpcs,subnets,security-groups}/{id}/tags` | Yes | Returns `200 OK` with `{"tags":[...]}` (`[]` when none) |
+| DeleteVpcTag, DeleteSubnetTag, DeleteSecurityGroupTag | `DELETE /v2.0/{project_id}/{vpcs,subnets,security-groups}/{id}/tags/{key}` | Yes | Returns `204 No Content`; idempotent (missing key is a no-op) |
+| BatchCreateVpcTags / BatchDeleteVpcTags, BatchCreateSubnetTags / BatchDeleteSubnetTags, BatchCreateSecurityGroupTags / BatchDeleteSecurityGroupTags | `POST /v2.0/{project_id}/{vpcs,subnets,security-groups}/{id}/tags/action` | Yes | Returns `204 No Content`; `action` `create` or `delete`, up to 20 tags per request |
+| ListVpcsByTags, ListSubnetsByTags, ListSecurityGroupsByTags | `POST /v2.0/{project_id}/{vpcs,subnets,security-groups}/resource_instances/action` | Yes | `action` `filter` (`limit` 1–1000 default 1000, `offset` ≥ 0 default 0, `matches` on `resource_name`) or `count` |
+| ListVpcTags, ListSubnetTags, ListSecurityGroupTags | `GET /v2.0/{project_id}/{vpcs,subnets,security-groups}/tags` | Yes | Returns `200 OK`; project tags sorted by key with distinct values |
+| Rest of the Neutron v2.0 API; VPC v3 port and firewall tag routes | `/v2.0/...`, `/v3/{project_id}/vpc/.../tags...` | No | Returns `501 WeiStack.0501` |
+
+Behaviour:
+
+- **Validation and limits.** Tag keys are 1 to 128 characters and values 0 to
+  255 characters; the character set is not restricted. A VPC or subnet may hold
+  at most 10 tags, and a security group at most 20 tags. Batch requests accept
+  at most 20 tags per request. Validation failures return `400 VPC.1801`.
+- **Upsert and delete.** Creating a tag whose key already exists overwrites its
+  value. Duplicate keys within a single batch request are rejected with
+  `400 VPC.1801`. Single and batch deletes are idempotent: deleting a key the
+  resource does not have still returns `204 No Content`, and batch deletes do
+  not check values.
+- **Filter and count.** `resource_instances/action` accepts `action` `filter`
+  or `count`. `tags` takes at most 10 unique keys with at most 10 unique values
+  per key; resources must match every key (AND) and any value within a key (OR),
+  with an empty `values` list matching any value for that key. `matches`
+  supports exact `resource_name` matching (value at most 255 characters).
+  `filter` returns `resources` (with `resource_detail: null`) and `total_count`
+  before paging; `count` returns `{"total_count": n}` only and ignores `limit`
+  and `offset`.
+- **Project tag list.** `GET .../tags` returns every key used by the project's
+  resources of that family, sorted by key, with its distinct values.
+- **Not emulated.** The rest of the Neutron v2.0 API, along with VPC v3 port,
+  sub-network interface and firewall tag routes, are not emulated and return
+  `501 WeiStack.0501`.
+
 ## Quotas
 
 | Operation | Method and path | Status | Notes |
@@ -144,8 +179,8 @@ Limits are per project and configurable with `-quotas` (see
 
 ## Error codes
 
-Errors of the v1 API (VPCs, subnets, ports, v1 security groups) are
-`{"code": "...", "message": "..."}`.
+Errors of the v1 and v2.0 APIs (VPCs, subnets, ports, v1 security groups,
+resource tags) are `{"code": "...", "message": "..."}`.
 Errors of the v3 API (security groups) are
 `{"request_id": "...", "error_code": "...", "error_msg": "..."}`.
 
@@ -168,6 +203,7 @@ Errors of the v3 API (security groups) are
 | `VPC.0205` | 500 | Subnet is still being created |
 | `VPC.0208` | 500 | Deleting a subnet with private IPs in use |
 | `VPC.1207` | 400 | Unknown `type` query parameter on `ShowQuota` |
+| `VPC.1801` | 400 | Invalid resource tag parameter, duplicate key, tag limit exceeded, or invalid filter, match or action |
 | `VPC.2500` | 400 | Invalid port `limit` or `marker` |
 | `VPC.2502` | 404 | Port does not exist |
 | `VPC.0601` | 400 | Invalid v1 security group or rule request |
@@ -190,9 +226,19 @@ The v1 and v3 security group routes share their names, as on Huawei's
 page. Huawei lists the VPC, subnet, port and security group reads (in
 some regions), and they are recorded as read traces.
 
-The tag and quota reads are not listed; their names are derived and
-marked so: `showVpcTags`, `showSubnetTags`, `showSecurityGroupTags`,
-`showQuota` and `showQuotaV3` (resource type `quota`).
+The tag and quota operations are not listed; their names are derived from the
+SDK operation in lower camel case and marked so: for VPCs (resource type
+`vpc`), `createVpcResourceTag`, `showVpcTags`, `deleteVpcTag`,
+`batchCreateVpcTags`, `batchDeleteVpcTags`, `listVpcsByTags` and
+`listVpcTags`; for subnets (`subnet`), `createSubnetTag`, `showSubnetTags`,
+`deleteSubnetTag`, `batchCreateSubnetTags`, `batchDeleteSubnetTags`,
+`listSubnetsByTags` and `listSubnetTags`; for security groups
+(`security_groups`), `createSecurityGroupTag`, `showSecurityGroupTags`,
+`deleteSecurityGroupTag`, `batchCreateSecurityGroupTags`,
+`batchDeleteSecurityGroupTags`, `listSecurityGroupsByTags` and
+`listSecurityGroupTags` (each batch tag action route records the create or
+delete trace according to its request body's `action`); and for quotas
+(`quota`), `showQuota` and `showQuotaV3`.
 
 A create records the ID it made, and every other route the ID its path
 names, also when it is denied. No VPC request or response carries a

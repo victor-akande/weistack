@@ -108,15 +108,8 @@ func buildSecGroup(opt CreateSecurityGroupOption) (SecurityGroup, error) {
 		return SecurityGroup{}, errInvalidSecGroup("enterprise_project_id %q is invalid", g.EnterpriseProjectID)
 	}
 	if opt.Tags != nil {
-		if len(*opt.Tags) > maxTags {
-			return SecurityGroup{}, errInvalidSecGroup("a security group can have at most %d tags", maxTags)
-		}
-		seen := map[string]bool{}
-		for _, tag := range *opt.Tags {
-			if tag.Key == "" || seen[tag.Key] {
-				return SecurityGroup{}, errInvalidSecGroup("tag keys must be non-empty and unique")
-			}
-			seen[tag.Key] = true
+		if err := validateCreateTagList(*opt.Tags, maxTags, errInvalidSecGroup); err != nil {
+			return SecurityGroup{}, err
 		}
 		g.Tags = append([]Tag{}, *opt.Tags...)
 	}

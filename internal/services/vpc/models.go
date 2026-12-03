@@ -48,6 +48,7 @@ type VPC struct {
 	TenantID                         string  `json:"tenant_id"`
 	CreatedAt                        Time    `json:"created_at"`
 	UpdatedAt                        Time    `json:"updated_at"`
+	Tags                             []Tag   `json:"tags,omitempty"`
 }
 
 // Route mirrors the SDK model vpc/v2 Route.
@@ -187,6 +188,7 @@ type subnetRecord struct {
 	// Allocations maps an allocated private IP to its owner, for
 	// example "ecs:<server id>".
 	Allocations map[string]string `json:"allocations,omitempty"`
+	Tags        []Tag             `json:"tags,omitempty"`
 }
 
 type createSubnetRequest struct {

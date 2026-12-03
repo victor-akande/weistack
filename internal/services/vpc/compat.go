@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -82,6 +83,10 @@ func (s *Service) handleShowVPCv3(w http.ResponseWriter, r *http.Request, t Tena
 // v3View renders a VPC in the v3 API's form. Every VPC has its default
 // route table, so the route table count is always 1.
 func v3View(v VPC, subnets int) v3VPC {
+	tags := []Tag{}
+	if len(v.Tags) > 0 {
+		tags = slices.Clone(v.Tags)
+	}
 	return v3VPC{
 		ID: v.ID, Name: v.Name, Description: v.Description, CIDR: v.CIDR, ExtendCIDRs: []string{},
 		Status: v3Status(v.Status), ProjectID: v.TenantID, EnterpriseProjectID: v.EnterpriseProjectID,
@@ -90,7 +95,7 @@ func v3View(v VPC, subnets int) v3VPC {
 			{ResourceType: "routetable", ResourceCount: 1},
 			{ResourceType: "virsubnet", ResourceCount: subnets},
 		},
-		Tags:                             []Tag{},
+		Tags:                             tags,
 		BlockServiceEndpointStates:       v.BlockServiceEndpointStates,
 		EnableNetworkAddressUsageMetrics: v.EnableNetworkAddressUsageMetrics,
 	}

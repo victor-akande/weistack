@@ -132,6 +132,9 @@ import json, sys
 out = {k: v["value"] for k, v in json.loads(sys.argv[1]).items()}
 want = {"server_status": "ACTIVE", "rds_status": "ACTIVE",
         "bucket_domain": "tf-assets-bucket.obs.ap-southeast-1.myhuaweicloud.com",
+        "vpc_tags": {"vpc": {"env": "tf", "owner": "weistack"},
+                     "subnet": {"env": "tf", "owner": "weistack"},
+                     "secgroup": {"env": "tf", "owner": "weistack"}},
         "kms": {"key_state": "2", "rotation": True, "data_key_chars": 128, "grant_creator": True},
         "eip": {"attached_port_match": True, "eips_count": 2,
                 "shared_bw_type": "WHOLE", "shared_bw_size": 5, "shared_bw_eips": 1,
@@ -324,6 +327,30 @@ set -e
 if [[ $plan -ne 0 ]]; then
 	cat "$work/plan_smn.txt"
 	echo "plan exited $plan: the post-SMN-update plan must find no changes" >&2
+	exit 1
+fi
+echo "No changes."
+
+step "Updating VPC, subnet and security group tags (vpc_env_tag)"
+TF_VAR_vpc_env_tag="staging"
+export TF_VAR_vpc_env_tag
+terraform apply -auto-approve -no-color -var evs_size=30
+terraform output -json vpc_tags | python3 -c '
+import json, sys
+tags = json.load(sys.stdin)
+want = {"env": "staging", "owner": "weistack"}
+if tags != {"vpc": want, "subnet": want, "secgroup": want}:
+    sys.exit(f"unexpected VPC tags after update: {tags}")
+print("VPC, subnet and security group tags updated.")'
+
+step "terraform plan after VPC tag update (must show no changes)"
+set +e
+terraform plan -detailed-exitcode -no-color -var evs_size=30 >"$work/plan_vpc_tags.txt" 2>&1
+plan=$?
+set -e
+if [[ $plan -ne 0 ]]; then
+	cat "$work/plan_vpc_tags.txt"
+	echo "plan exited $plan: the post-VPC-tag-update plan must find no changes" >&2
 	exit 1
 fi
 echo "No changes."
