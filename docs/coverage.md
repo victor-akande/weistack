@@ -16,7 +16,7 @@ A request for anything else answers `501 WeiStack.0501`. The pages under
 | [EPS](#eps) | v1.0 (the default enterprise project) | 1 |
 | [EVS](#evs) | v2, v2.1 | 19 |
 | [IAM](#iam) | v3, v3.0, v5 (users, groups, tokens, access keys, roles, custom policies, role assignments, identity policies) | 133 |
-| [IMS](#ims) | v1, v2 | 7 |
+| [IMS](#ims) | v1, v2 | 13 |
 | [KMS](#kms) | v1.0 (keys, encryption, data keys, rotation, tags) | 79 |
 | [NAT](#nat) | v2 (public), v3 (private, tags) | 73 |
 | [OBS](#obs) | S3-compatible | 31 |
@@ -363,6 +363,12 @@ Endpoint: `ims.{region}.myhuaweicloud.com`. Details: [IMS](services/ims.md).
 | `GET` | `/v2/cloudimages` | `ims:images:list` |
 | `DELETE` | `/v2/images/{image_id}` | `ims:images:deleteImage` |
 | `GET` | `/v2/images/{image_id}` | `ims:images:get` |
+| `POST` | `/v2/{project_id}/images/resource_instances/action` | `ims:images:listImagesByTag` |
+| `GET` | `/v2/{project_id}/images/tags` | `ims:images:listImageTags` |
+| `POST` | `/v2/{project_id}/images/{image_id}/tags/action` | `ims:images:setOrDeleteTags` |
+| `DELETE` | `/v2/{project_id}/images/{image_id}/tags/{key}` | `ims:images:deleteTags` |
+| `GET` | `/v2/{project_id}/images/{image_id}/tags` | `ims:images:showImageTags` |
+| `POST` | `/v2/{project_id}/images/{image_id}/tags` | `ims:images:setTags` |
 
 ## KMS
 

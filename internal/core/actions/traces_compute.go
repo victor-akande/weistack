@@ -59,6 +59,12 @@ func init() {
 		computeWrite("ims", "GlanceDeleteImage", "deleteImage", "image"),
 		computeDerivedRead("ims", "ShowJob", "showJob", "ims"),
 		computeRead("ims", "ShowImageQuota", "queryImageQuota", "ims"),
+		computeDerived("ims", "AddImageTag", "addImageTag", "ims"),
+		computeDerived("ims", "BatchAddOrDeleteTags", "batchAddOrDeleteTags", "ims"),
+		computeDerived("ims", "DeleteImageTag", "deleteImageTag", "ims"),
+		computeDerivedRead("ims", "ListImageTags", "listImageTags", "ims"),
+		computeDerivedRead("ims", "ListImagesTags", "listImagesTags", "ims"),
+		computeDerivedRead("ims", "ListImageByTags", "listImageByTags", "ims"),
 
 		// EVS volumes.
 		computeWrite("evs", "CreateVolume", "createVolume", "evs"),
