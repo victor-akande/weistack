@@ -96,6 +96,28 @@ func (e agentEnv) agentEvents(t *testing.T, op string) []audit.Event {
 	return out
 }
 
+// findString returns the first string value of key anywhere in v.
+func findString(v any, key string) string {
+	switch v := v.(type) {
+	case map[string]any:
+		if s, ok := v[key].(string); ok {
+			return s
+		}
+		for _, x := range v {
+			if s := findString(x, key); s != "" {
+				return s
+			}
+		}
+	case []any:
+		for _, x := range v {
+			if s := findString(x, key); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
 func newMCPEnv(t *testing.T) agentEnv {
 	t.Helper()
 	e := newAgentEnv(t)
@@ -124,7 +146,7 @@ func TestMCPActsAsTheAgent(t *testing.T) {
 				}
 			}
 			slices.Sort(names)
-			want := []string{mcp.ToolCall, mcp.ToolDescribe, mcp.ToolActivity, mcp.ToolQuotas, mcp.ToolSearch, mcp.ToolWaitFor, mcp.ToolWhoami}
+			want := []string{mcp.ToolCall, mcp.ToolDescribe, mcp.ToolExplain, mcp.ToolActivity, mcp.ToolQuotas, mcp.ToolSearch, mcp.ToolWaitFor, mcp.ToolWhoami}
 			slices.Sort(want)
 			if !slices.Equal(names, want) {
 				t.Fatalf("tools = %v", names)
@@ -199,6 +221,31 @@ func TestMCPActsAsTheAgent(t *testing.T) {
 	out = mcp.CallOut{}
 	if res := callTool(t, cs, mcp.ToolCall, create, &out); !res.IsError || out.Status != 403 {
 		t.Fatalf("CreateVpc as readonly = %+v %+v", res, out)
+	}
+
+	// The refusal's encoded message explains it.
+	encoded := findString(out.Body, "encoded_authorization_message")
+	var why mcp.ExplainOut
+	if res := callTool(t, cs, mcp.ToolExplain, map[string]any{"encoded_message": encoded}, &why); res.IsError || encoded == "" {
+		t.Errorf("explain_denial of %q = %+v", encoded, res.Content)
+	} else if text, _ := json.Marshal(why.Explanation); !strings.Contains(string(text), "vpc:vpcs:create") || !strings.Contains(string(text), "implicit deny") {
+		t.Errorf("explanation = %s", text)
+	}
+
+	// Each operation found says whether the agent may call it.
+	var found mcp.SearchOut
+	callTool(t, cs, mcp.ToolSearch, map[string]any{"query": "vpcs", "service": "vpc", "limit": 50}, &found)
+	allowed := map[string]string{}
+	for _, op := range found.Operations {
+		allowed[op.Operation] = op.Allowed
+	}
+	if allowed["ListVpcs"] != "allowed" || allowed["CreateVpc"] != "denied" {
+		t.Errorf("allowed = %v", allowed)
+	}
+	var described mcp.OperationsOut
+	callTool(t, cs, mcp.ToolDescribe, map[string]any{"operation": "DeleteVpc", "service": "vpc"}, &described)
+	if len(described.Operations) == 0 || described.Operations[0].Allowed != "denied" {
+		t.Errorf("describe DeleteVpc = %+v", described.Operations)
 	}
 
 	evs := e.agentEvents(t, "CreateVpc")

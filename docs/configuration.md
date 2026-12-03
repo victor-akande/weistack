@@ -222,14 +222,18 @@ Every header can be read by pages in a browser (CORS).
 | `POST /_weistack/reset` | Wipe all state, pending transitions and injected faults; with `-persist`, after keeping a backup in `backups/` in the data directory |
 | `GET /_weistack/backup` | A backup of the persisted data, as `.tar.gz` (only with `-persist`; `weistack backup` fetches it, and `weistack restore` restores it) |
 | `GET /_weistack/ca` | The proxy's CA certificate, as PEM |
+| `GET /_weistack/operations` | The catalogue of operations: service, name, method, path, IAM actions, trace name, read-only |
+| `POST /_weistack/permissions` | What the caller's own policies say of some IAM actions, `{"actions": ["vpc:vpcs:create"], "project_id": "..."}`: `allowed`, `denied`, `depends` (on the resource or the request's conditions) or `unknown`. WeiStack's own; Huawei has no such API |
 | `GET /_weistack/accounts` | Every account: the primary one and those added |
 | `POST /_weistack/accounts` | Add an account, `{"name": "partner"}`; returns its root user's keys |
 | `GET /_weistack/audit` | The [audit log](audit.md)'s events, newest first, filtered by `since`, `until`, `request_id`, `trace_id`, `principal`, `resource_id`, `operation`, `outcome` and `kind`, paged with `limit` and `marker` |
 | `GET /_weistack/metrics` | Prometheus metrics (only with `-metrics`) |
 | `GET`, `POST`, `DELETE /_weistack/faults` | List, add and clear injected faults; `DELETE /_weistack/faults/{id}` removes one (see [Injecting faults](faults.md)) |
 
-Under `-iam=enforce`, and always over `-lan`, every endpoint but `health`
-and `ca` needs the administrator's credentials. `weistack admin` signs the
+Under `-iam=enforce`, and always over `-lan`, every endpoint but `health`,
+`ca`, `operations` and `permissions` needs the administrator's
+credentials. `permissions` needs any valid signature, and answers about
+the signer only. `weistack admin` signs the
 call with them, for example `weistack admin POST reset` (see
 [Checking credentials](enforce.md)). With `-iam=accept` the admin API is
 open to anyone who can reach the port: keep it to yourself.

@@ -84,6 +84,32 @@ var agentRoles = map[string][]string{
 	agentPolicyOperator: {"te_admin"},
 }
 
+// agentExtra are actions a policy gives the agent beyond its roles' own.
+// A readonly agent may decode the authorization message a denial gives
+// it, to learn why it was refused. Tenant Guest does not allow it; an
+// agent only receives the messages of its own requests' denials.
+var agentExtra = map[string][]string{
+	agentPolicyReadonly: {"sts::decodeAuthorizationMessage"},
+}
+
+// withActions adds a statement that allows actions to the 5.0 policy
+// doc, or returns doc when there are none.
+func withActions(doc string, actions []string) (string, error) {
+	if len(actions) == 0 {
+		return doc, nil
+	}
+	var p struct {
+		Version   string           `json:"Version"`
+		Statement []map[string]any `json:"Statement"`
+	}
+	if err := json.Unmarshal([]byte(doc), &p); err != nil {
+		return "", err
+	}
+	p.Statement = append(p.Statement, map[string]any{"Effect": "Allow", "Action": actions})
+	b, err := json.Marshal(p)
+	return string(b), err
+}
+
 // agentFile is what an agent starts its sessions from.
 type agentFile = agents.File
 
@@ -471,6 +497,9 @@ func (a *agentMaker) steps(ctx context.Context, cfg config.Config) (agents.Recor
 	if a.policy != agentPolicyCustom {
 		doc, err := iamsvc.RoleDocument(agentRoles[a.policy]...)
 		if err != nil {
+			return agents.Record{}, agentFile{}, err
+		}
+		if doc, err = withActions(doc, agentExtra[a.policy]); err != nil {
 			return agents.Record{}, agentFile{}, err
 		}
 		document, policyName = doc, identityName+"-"+a.policy

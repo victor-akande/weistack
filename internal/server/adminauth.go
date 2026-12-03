@@ -27,7 +27,23 @@ var errNotAdmin = apierr.New(http.StatusForbidden, "WeiStack.0403",
 // adminAuth admits only requests signed with the administrator's keys,
 // or carrying a token of theirs, when credentials are enforced.
 func (s *Server) adminAuth(next http.Handler) http.Handler {
+	return s.signedAuth(true, next)
+}
+
+// callerAuth admits any request signed with valid credentials, or
+// carrying a valid token, when credentials are enforced.
+func (s *Server) callerAuth(next http.Handler) http.Handler {
+	return s.signedAuth(false, next)
+}
+
+// signedAuth checks an admin API request's credentials when they are
+// enforced, and, with admin, that they are the administrator's.
+func (s *Server) signedAuth(admin bool, next http.Handler) http.Handler {
 	m := &mounted{maxBody: maxAdminBody}
+	allowed := audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.BySelf}
+	if admin {
+		allowed.By = audit.ByAdministrator
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.enforcing(r) {
 			reqctx.From(r.Context()).SetDecision(audit.Decision{Outcome: audit.OutcomeNotChecked})
@@ -37,7 +53,7 @@ func (s *Server) adminAuth(next http.Handler) http.Handler {
 		id, err := s.verify(m, r, []string{r.URL.Path})
 		if err == nil {
 			s.recordActor(r, id)
-			if !s.isAdministrator(id.Principal) {
+			if admin && !s.isAdministrator(id.Principal) {
 				err = errNotAdmin
 			}
 		}
@@ -48,12 +64,12 @@ func (s *Server) adminAuth(next http.Handler) http.Handler {
 				apiErr = apierr.Internal(err)
 			}
 			s.authenticationFailed(r, err)
-			s.log.WarnContext(r.Context(), "refused an admin request without the administrator's credentials",
+			s.log.WarnContext(r.Context(), "refused an admin request without the credentials it needs",
 				"path", r.URL.Path, "code", apiErr.Code, "remote", r.RemoteAddr)
 			apierr.Write(w, r, apierr.StyleFlat, apiErr)
 			return
 		}
-		reqctx.From(r.Context()).SetDecision(audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.ByAdministrator})
+		reqctx.From(r.Context()).SetDecision(allowed)
 		next.ServeHTTP(w, r.WithContext(auth.WithIdentity(r.Context(), id)))
 	})
 }

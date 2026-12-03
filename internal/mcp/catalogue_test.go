@@ -52,3 +52,21 @@ func TestLookup(t *testing.T) {
 		}
 	}
 }
+
+func TestCombine(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		in   []string
+		want string
+	}{
+		{nil, ""},
+		{[]string{"allowed"}, "allowed"},
+		{[]string{"denied", "denied"}, "denied"},
+		{[]string{"allowed", "denied"}, "depends"},
+		{[]string{"depends"}, "depends"},
+	} {
+		if got := combine(c.in); got != c.want {
+			t.Errorf("combine(%v) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}

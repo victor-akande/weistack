@@ -225,3 +225,33 @@ func (c *Caller) Operations(ctx context.Context) (Catalogue, error) {
 	}
 	return cat, nil
 }
+
+// Permissions asks WeiStack what the agent's policies say of actions
+// (POST /_weistack/permissions): allowed, denied, depends or unknown.
+func (c *Caller) Permissions(ctx context.Context, actions []string) (map[string]string, error) {
+	body, err := json.Marshal(map[string]any{"actions": actions, "project_id": c.file.ProjectID})
+	if err != nil {
+		return nil, err
+	}
+	status, _, got, err := c.Do(ctx, http.MethodPost, "/_weistack/permissions", "", body, nil)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("WeiStack answered %d to the permissions query: %s", status, bytes.TrimSpace(got))
+	}
+	var res struct {
+		Permissions []struct {
+			Action     string `json:"action"`
+			Permission string `json:"permission"`
+		} `json:"permissions"`
+	}
+	if err := json.Unmarshal(got, &res); err != nil {
+		return nil, fmt.Errorf("reading permissions: %w", err)
+	}
+	out := make(map[string]string, len(res.Permissions))
+	for _, p := range res.Permissions {
+		out[p.Action] = p.Permission
+	}
+	return out, nil
+}
