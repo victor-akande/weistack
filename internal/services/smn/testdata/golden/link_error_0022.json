@@ -1,0 +1,7 @@
+{
+  "source": "docs",
+  "status": 403,
+  "body": {
+    "message": "Parameter: token is invalid."
+  }
+}

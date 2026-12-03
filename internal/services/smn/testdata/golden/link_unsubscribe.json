@@ -1,0 +1,7 @@
+{
+  "source": "docs",
+  "status": 200,
+  "body": {
+    "message": "You have successfully canceled your subscription."
+  }
+}

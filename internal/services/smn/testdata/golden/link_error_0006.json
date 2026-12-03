@@ -1,0 +1,7 @@
+{
+  "source": "docs",
+  "status": 404,
+  "body": {
+    "message": "Topic not found."
+  }
+}
