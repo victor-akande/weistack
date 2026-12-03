@@ -25,6 +25,9 @@ Legend: **Yes** implemented, **Partial** implemented with the listed gaps,
 | CreateManualBackup | `POST /v3/{project_id}/backups` | Partial | Metadata only; `backup_database_individually` ignored |
 | ListBackups | `GET /v3/{project_id}/backups` | Yes | `instance_id` (required), `backup_id`, `backup_type`, `status`, `offset`, `limit` |
 | DeleteManualBackup | `DELETE /v3/{project_id}/backups/{backup_id}` | Yes | |
+| BatchTagAddAction / BatchTagDelAction | `POST /v3/{project_id}/instances/{instance_id}/tags/action` | Yes | `action` `create` or `delete` (case-sensitive); returns `200` with `{}` |
+| ListInstanceTags | `GET /v3/{project_id}/instances/{instance_id}/tags` | Yes | Returns `key` and `value` only (no `tag_type`, matching the Go SDK model) |
+| ListProjectTags | `GET /v3/{project_id}/tags` | Yes | Distinct values per key, sorted by key |
 | Stop/start, storage shrinking, automated backups, restore | | No | |
 | SQL Server, MariaDB | | No | |
 | Read replicas, restore, parameter templates, accounts, databases, logs, SSL, EIPs | | No | |
@@ -144,6 +147,23 @@ are named `CreateMysqlInstance`, as in the API reference's example; the others
 `DeleteInstance`, `RestartInstance`, `ResizeFlavor`, `EnlargeVolume` and
 `CreateManualBackup`.
 
+## Tags
+
+Tags can be set on create or managed through `BatchTagAddAction` /
+`BatchTagDelAction`, `ListInstanceTags` and `ListProjectTags`.
+
+- **Keys and values:** keys are 1 to 128 characters, cannot start or end
+  with a space, and cannot start with `_sys_`; values are 0 to 255
+  characters; keys must be unique within a request (`DBS.200001`).
+- **Limit:** at most 20 tags per instance (`DBS.200001`).
+- **Actions:** `action` must be `create` or `delete` (case-sensitive;
+  other values return `DBS.200001`). `create` overwrites an existing key;
+  deleting an absent key succeeds.
+- **Status:** tags can be changed in any non-deleted instance status.
+- **Listing:** `ListInstanceTags` returns `key` and `value` only (omitting
+  `tag_type` to match the Go SDK model). `ListProjectTags` returns every
+  key used in the project, sorted by key, with its distinct values.
+
 ## Quotas
 
 `ShowQuotas` (`GET /v3/{project_id}/quotas`, action
@@ -158,15 +178,21 @@ are named `CreateMysqlInstance`, as in the API reference's example; the others
 ## Audit
 
 Every request is in the audit log ([docs/audit.md](../audit.md)) under
-the name CTS gives it, from Huawei's list of RDS for MySQL traces, none
-derived: `createInstance`, `deleteInstance`, `instanceRestart`,
-`instanceAction` (changing the flavor and enlarging the storage, one
-name for both), `createManualSnapshot` and `deleteManualSnapshot`
-(resource type `backup`), and the queries `getDataStoreVersion`,
-`getFlavor`, `queryInstanceList`, `queryStorageUsedSpace`,
-`queryBackupsByCondition`, `queryTaskListV3` and `getRdsQuotas`. A
-create names the new instance or backup, and asynchronous requests their
-job. The administrator `password` of a create is hidden.
+the name CTS gives it, from Huawei's list of RDS for MySQL traces:
+`createInstance`, `deleteInstance`, `instanceRestart`, `instanceAction`
+(changing the flavor and enlarging the storage, one name for both),
+`createManualSnapshot` and `deleteManualSnapshot` (resource type
+`backup`), and the queries `getDataStoreVersion`, `getFlavor`,
+`queryInstanceList`, `queryStorageUsedSpace`, `queryBackupsByCondition`,
+`queryTaskListV3` and `getRdsQuotas`.
+
+The tag operations are not on Huawei's list; their names are derived
+from the SDK operations and marked so: `batchTagAddAction` and
+`batchTagDelAction` (recorded by the request's `action`),
+`listInstanceTags` and `listProjectTags` (resource type `instance`).
+
+A create names the new instance or backup, and asynchronous requests
+their job. The administrator `password` of a create is hidden.
 
 ## Error codes
 
