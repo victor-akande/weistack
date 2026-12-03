@@ -189,12 +189,8 @@ func (s *Service) validate(ctx context.Context, t Tenant, opt CreateInstanceOpti
 	if len(opt.Tags) > maxTags {
 		return p, errInvalid("an instance can have at most %d tags", maxTags)
 	}
-	seen := map[string]bool{}
-	for _, tag := range opt.Tags {
-		if tag.Key == "" || strings.HasPrefix(tag.Key, "_sys_") || len(tag.Key) > 128 || len(tag.Value) > 255 || seen[tag.Key] {
-			return p, errInvalid("tag keys must be unique, 1 to 128 characters and not start with _sys_; values at most 255 characters")
-		}
-		seen[tag.Key] = true
+	if err := validateTags(opt.Tags); err != nil {
+		return p, err
 	}
 
 	// Network references, checked against the VPC service.
