@@ -3,15 +3,12 @@ package server
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"strings"
 
 	"github.com/victor-akande/weistack/internal/core/actions"
 	"github.com/victor-akande/weistack/internal/core/apierr"
-	"github.com/victor-akande/weistack/internal/core/audit"
-	"github.com/victor-akande/weistack/internal/core/auth"
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
@@ -52,33 +49,6 @@ type permissionsResponse struct {
 	// allowed.
 	IAM         string             `json:"iam"`
 	Permissions []ActionPermission `json:"permissions"`
-}
-
-// callerAuth admits any request signed with valid credentials, or
-// carrying a valid token, when credentials are enforced.
-func (s *Server) callerAuth(next http.Handler) http.Handler {
-	m := &mounted{maxBody: maxAdminBody}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !s.enforcing(r) {
-			reqctx.From(r.Context()).SetDecision(audit.Decision{Outcome: audit.OutcomeNotChecked})
-			next.ServeHTTP(w, r)
-			return
-		}
-		id, err := s.verify(m, r, []string{r.URL.Path})
-		if err != nil {
-			var apiErr *apierr.Error
-			if !errors.As(err, &apiErr) {
-				s.log.ErrorContext(r.Context(), "checking credentials", "error", err)
-				apiErr = apierr.Internal(err)
-			}
-			s.authenticationFailed(r, err)
-			apierr.Write(w, r, apierr.StyleFlat, apiErr)
-			return
-		}
-		s.recordActor(r, id)
-		reqctx.From(r.Context()).SetDecision(audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.BySelf})
-		next.ServeHTTP(w, r.WithContext(auth.WithIdentity(r.Context(), id)))
-	})
 }
 
 func (s *Server) handlePermissions(w http.ResponseWriter, r *http.Request) error {
