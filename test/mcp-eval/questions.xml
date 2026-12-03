@@ -27,7 +27,7 @@
     <answer>staging-all</answer>
   </qa_pair>
   <qa_pair>
-    <question>Which team owns the VPC that the server etl-worker-1 is in? Answer with the team's name as the VPC's description gives it.</question>
+    <question>Which team owns the VPC that the server etl-worker-1 is in? Answer with the team's name alone, as the VPC's description gives it, without the word "team".</question>
     <answer>data</answer>
   </qa_pair>
   <qa_pair>
