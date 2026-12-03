@@ -9,7 +9,9 @@ import (
 
 func TestHideSecrets(t *testing.T) {
 	t.Parallel()
-	const sk = "wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY12"
+	// A secret key's length (40), built here so that no secret-like
+	// string is in the source for secret scanners to flag (#168).
+	sk := strings.Repeat("Canary0Key", 4)
 	for _, tc := range []struct{ in, keep, gone string }{
 		{"listing VPCs for the team", "listing VPCs for the team", ""},
 		{"password=hunter2 for the db", "password=" + HiddenValue + " for the db", "hunter2"},
