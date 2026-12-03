@@ -1,8 +1,11 @@
 package smn
 
 import (
+	"errors"
 	"net/netip"
 	"net/url"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/victor-akande/weistack/internal/core/hostpattern"
@@ -75,12 +78,99 @@ func (g *guard) matchesAllow(host string) bool {
 
 // checkAddr says whether a delivery may connect to ip:port for a host
 // that did (allowed) or did not match -smn-allow.
-func (g *guard) checkAddr(_ netip.Addr, _ uint16, _ bool) error {
-	return nil
+func (g *guard) checkAddr(ip netip.Addr, port uint16, allowed bool) error {
+	if !ip.IsValid() {
+		return errors.New("invalid address")
+	}
+	ip = ip.WithZone("").Unmap()
+
+	// Step 1: Always refused, even when allowed by -smn-allow.
+	// IPv6 loopback (::1) falls inside the deprecated IPv4-compatible
+	// prefix ::/96, so skip ::/96 for loopback while still refusing ::
+	// (via ::/128) and all other ::/96 addresses (e.g. ::169.254.169.254).
+	for _, p := range alwaysRefused {
+		if p.prefix.Contains(ip) {
+			if ip.IsLoopback() {
+				continue
+			}
+			return errors.New(p.rule)
+		}
+	}
+	if ip.IsMulticast() || ip.IsLinkLocalMulticast() {
+		return errors.New("multicast address")
+	}
+	if ip.IsUnspecified() {
+		return errors.New("unspecified address")
+	}
+	if ip.IsLinkLocalUnicast() {
+		return errors.New("link-local address")
+	}
+
+	// Step 2: WeiStack's own listen ports.
+	if g.isOwnPort(ip, port) {
+		return errors.New("WeiStack listen port")
+	}
+
+	// Step 3: Default allowed (loopback and private ranges).
+	if ip.IsLoopback() || ip.IsPrivate() {
+		return nil
+	}
+
+	// Step 4: Allowed by -smn-allow pattern.
+	if allowed {
+		return nil
+	}
+
+	// Step 5: Otherwise refused.
+	return errors.New("public address not in -smn-allow")
+}
+
+func (g *guard) isOwnPort(ip netip.Addr, port uint16) bool {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+
+	for _, own := range g.own {
+		if !own.IsValid() || port != own.Port() {
+			continue
+		}
+		ownIP := own.Addr().WithZone("").Unmap()
+		if ip.IsLoopback() || ip == ownIP {
+			return true
+		}
+		if ownIP.IsUnspecified() {
+			for _, ia := range g.ifaceAddrs {
+				if ia.IsValid() && ip == ia.WithZone("").Unmap() {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // checkEndpointStatic runs checkAddr for an HTTP(S) URL whose host is an IP
 // literal. Host names pass here and are checked at delivery time.
-func (g *guard) checkEndpointStatic(_ *url.URL) error {
+func (g *guard) checkEndpointStatic(u *url.URL) error {
+	if u == nil {
+		return errors.New("invalid address")
+	}
+	host := u.Hostname()
+	ip, err := netip.ParseAddr(host)
+	if err == nil {
+		var port uint16
+		if rawPort := u.Port(); rawPort != "" {
+			p, parseErr := strconv.ParseUint(rawPort, 10, 16)
+			if parseErr != nil {
+				return errors.New("invalid port")
+			}
+			port = uint16(p)
+		} else if strings.EqualFold(u.Scheme, "https") {
+			port = 443
+		} else {
+			port = 80
+		}
+		return g.checkAddr(ip, port, g.matchesAllow(host))
+	}
+	// Domain name (not an IP literal); checked at delivery time.
 	return nil
 }
