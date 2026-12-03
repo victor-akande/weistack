@@ -167,7 +167,14 @@ want = {"server_status": "ACTIVE", "rds_status": "ACTIVE",
                 "main_tags": {"env": "dev", "team": "platform"},
                 "minimal_name": "tf-smn-minimal", "template_protocol": "default",
                 "template_tag_names": ["service", "message"],
-                "topics_count": 1, "topics_match": True},
+                "topics_count": 1, "topics_match": True,
+                "http_sub_protocol": "http",
+                "http_sub_endpoint": "http://127.0.0.1:9/hook",
+                "http_sub_remark": "Initial http sub",
+                "http_sub_status": 0,
+                "email_sub_protocol": "email",
+                "email_sub_endpoint": "alerts@example.com",
+                "email_sub_status": 0},
         "quotas": {"vpc_quota": 150, "vpc_used": 2,
                    "elb_lb_quota": 50, "elb_listener_quota": 100,
                    "evs_volumes_limit": -1, "evs_volumes_used": 5,
@@ -294,18 +301,20 @@ if [[ $plan -ne 0 ]]; then
 fi
 echo "No changes."
 
-step "Updating SMN topic (smn_introduction, smn_env_tag)"
+step "Updating SMN topic and subscription (smn_introduction, smn_env_tag, smn_sub_remark)"
 TF_VAR_smn_introduction="Updated topic introduction"
 TF_VAR_smn_env_tag="prod"
-export TF_VAR_smn_introduction TF_VAR_smn_env_tag
+TF_VAR_smn_sub_remark="Updated http sub"
+export TF_VAR_smn_introduction TF_VAR_smn_env_tag TF_VAR_smn_sub_remark
 terraform apply -auto-approve -no-color -var evs_size=30
 terraform output -json smn | python3 -c '
 import json, sys
 smn = json.load(sys.stdin)
 if (smn.get("main_introduction") != "Updated topic introduction"
-        or smn.get("main_tags") != {"env": "prod", "team": "platform"}):
-    sys.exit(f"unexpected SMN outputs after topic update: {smn}")
-print("SMN topic introduction and tags updated.")'
+        or smn.get("main_tags") != {"env": "prod", "team": "platform"}
+        or smn.get("http_sub_remark") != "Updated http sub"):
+    sys.exit(f"unexpected SMN outputs after update: {smn}")
+print("SMN topic introduction, tags, and subscription remark updated.")'
 
 step "terraform plan after SMN update (must show no changes)"
 set +e
@@ -402,7 +411,7 @@ if any(name != "default" for name in groups.values()):
 orphans = [r["id"] for r in records("vpc.secgroup-rule") if r.get("security_group_id") not in groups]
 if orphans:
     left["rules of deleted groups"] = orphans
-for kind in ("kps.keypair", "kps.task", "kps.failed_task", "csms.secret", "csms.version", "smn.topic", "smn.template"):
+for kind in ("kps.keypair", "kps.task", "kps.failed_task", "csms.secret", "csms.version", "smn.topic", "smn.template", "smn.subscription"):
     if records(kind):
         left[kind] = len(records(kind))
 if left:

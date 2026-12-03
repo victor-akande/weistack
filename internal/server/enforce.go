@@ -57,11 +57,11 @@ func errUnknownKey(ak string) *apierr.Error {
 		WithHint("WeiStack knows no such access key: create one through IAM, or use the administrator's keys (weistack credentials)")
 }
 
-// noCredentialsNeeded are the requests a client makes without
+// NoCredentialsNeeded reports the routes enforce mode serves without
 // credentials: signing in with a password, and SMN's public links. The
 // rule is the same for other machines (-lan), whose requests come
 // through here too.
-func noCredentialsNeeded(service string, r *http.Request) bool {
+func NoCredentialsNeeded(service string, r *http.Request) bool {
 	switch service {
 	case "iam":
 		return r.Method == http.MethodPost && r.URL.Path == "/v3/auth/tokens"
@@ -113,7 +113,7 @@ func (s *Server) authenticate(m *mounted, w http.ResponseWriter, r *http.Request
 	if name == "obs" {
 		return s.authenticateOBS(w, r, received)
 	}
-	if noCredentialsNeeded(name, r) {
+	if NoCredentialsNeeded(name, r) {
 		return r
 	}
 	id, err := s.verify(m, r, signedPaths(received.Path, r.URL.Path))

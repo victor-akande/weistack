@@ -64,6 +64,8 @@ var openRoutes = map[string]string{
 	"kms POST /v1/{project_id}/csms/generate-password":               "documented: no permission needed",
 	"cts GET /v3/{project_id}/configuration":                         "documented: no permission needed",
 	"cts PUT /v3/{project_id}/configuration":                         "documented: no permission needed",
+	"smn GET /rest/v2/notifications/subscription/confirm":            "documented: no permission needed",
+	"smn GET /rest/v2/notifications/subscription/unsubscribe":        "documented: no permission needed",
 }
 
 // KMS names the key in the body of most operations, and checks the
@@ -175,7 +177,7 @@ func TestEveryRouteIsAuthorized(t *testing.T) {
 		}
 		_, open := openRoutes[name]
 		switch {
-		case p.res.Code == http.StatusForbidden && open:
+		case p.info.Draft().Decision.Outcome == audit.OutcomeDenied && open:
 			t.Errorf("%s: listed as open but refused", name)
 		case p.res.Code != http.StatusForbidden && !open:
 			t.Errorf("%s: a principal without permissions got %d %s", name, p.res.Code, p.res.Body)

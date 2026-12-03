@@ -14,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/config"
+	"github.com/victor-akande/weistack/internal/core/hostpattern"
 	"github.com/victor-akande/weistack/internal/core/identity"
 	"github.com/victor-akande/weistack/internal/core/ids"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
@@ -72,6 +74,8 @@ type envOptions struct {
 	store  store.Store
 	quotas quota.Limits
 	iam    string
+	allow  []*hostpattern.Pattern
+	audit  audit.Sink
 }
 
 func newEnv(t *testing.T) *env {
@@ -128,7 +132,7 @@ func newEnvWith(t *testing.T, opts envOptions) *env {
 
 	svc, err := New(Deps{
 		Store: st, IDs: gen, Logger: log, Vault: vlt,
-		Quotas: opts.quotas, Directory: dir, Clock: clock,
+		Quotas: opts.quotas, Directory: dir, Allow: opts.allow, Clock: clock,
 	})
 	if err != nil {
 		t.Fatalf("smn.New: %v", err)
@@ -162,6 +166,7 @@ func newEnvWith(t *testing.T, opts envOptions) *env {
 		Config: cfg, ProjectID: testProject, Logger: log, Store: st, Engine: engine, IDs: gen,
 		Directory: dir, Tokens: iamSvc, Permissions: iamSvc, Accounts: iamSvc, Temporary: iamSvc,
 		Sealer:   vlt,
+		Audit:    opts.audit,
 		Services: []server.Service{svc, iamSvc, stsSvc},
 	})
 	if err != nil {
@@ -241,6 +246,14 @@ func TestRoutingPrecedence(t *testing.T) {
 		{http.MethodPut, "/v2/{project}/notifications/topics/urn:smn:ap-southeast-1:" + testProject + ":t1/attributes/introduction"},
 		{http.MethodDelete, "/v2/{project}/notifications/topics/urn:smn:ap-southeast-1:" + testProject + ":t1/attributes/introduction"},
 		{http.MethodDelete, "/v2/{project}/notifications/topics/urn:smn:ap-southeast-1:" + testProject + ":t1/attributes"},
+		{http.MethodPost, "/v2/{project}/notifications/topics/urn:smn:ap-southeast-1:" + testProject + ":t1/subscriptions"},
+		{http.MethodGet, "/v2/{project}/notifications/subscriptions"},
+		{http.MethodGet, "/v2/{project}/notifications/topics/urn:smn:ap-southeast-1:" + testProject + ":t1/subscriptions"},
+		{http.MethodPut, "/v2/{project}/notifications/topics/urn:smn:ap-southeast-1:" + testProject + ":t1/subscriptions/urn:smn:ap-southeast-1:" + testProject + ":t1:0123456789abcdef0123456789abcdef"},
+		{http.MethodDelete, "/v2/{project}/notifications/subscriptions/urn:smn:ap-southeast-1:" + testProject + ":t1:0123456789abcdef0123456789abcdef"},
+		{http.MethodDelete, "/v2/{project}/notifications/topics/urn:smn:ap-southeast-1:" + testProject + ":t1/subscriptions/urn:smn:ap-southeast-1:" + testProject + ":t1:0123456789abcdef0123456789abcdef"},
+		{http.MethodGet, "/rest/v2/notifications/subscription/confirm"},
+		{http.MethodGet, "/rest/v2/notifications/subscription/unsubscribe"},
 		{http.MethodPost, "/v2/{project}/notifications/message_template"},
 		{http.MethodGet, "/v2/{project}/notifications/message_template"},
 		{http.MethodGet, "/v2/{project}/notifications/message_template/0123456789abcdef0123456789abcdef"},

@@ -634,8 +634,16 @@ func buildServices(
 	if err != nil {
 		return nil, nil, err
 	}
+	var smnAllow []*hostpattern.Pattern
+	for _, raw := range cfg.SMNAllow {
+		p, err := hostpattern.Compile(raw)
+		if err != nil {
+			return nil, nil, fmt.Errorf("smn allow: %w", err)
+		}
+		smnAllow = append(smnAllow, p)
+	}
 	smnSvc, err := smn.New(smn.Deps{
-		Store: st, IDs: gen, Logger: log, Vault: vlt, Quotas: cfg.Quotas, Directory: directory,
+		Store: st, IDs: gen, Logger: log, Vault: vlt, Quotas: cfg.Quotas, Directory: directory, Allow: smnAllow,
 	})
 	if err != nil {
 		return nil, nil, err

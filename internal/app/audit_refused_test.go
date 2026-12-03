@@ -3,12 +3,14 @@ package app
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/victor-akande/weistack/internal/core/actions"
 	"github.com/victor-akande/weistack/internal/core/audit"
+	"github.com/victor-akande/weistack/internal/server"
 )
 
 // TestAuditNamesTheOperationOfRefusedRequests calls every route with a
@@ -37,14 +39,20 @@ func TestAuditNamesTheOperationOfRefusedRequests(t *testing.T) {
 		if _, selected := routeOperations[name]; selected || p.service == "obs" {
 			return
 		}
+		path := paramRE.ReplaceAllString(strings.ReplaceAll(p.route, "{project_id}", c.project), "p1")
+		if server.NoCredentialsNeeded(p.service, httptest.NewRequest(p.method, path, nil)) {
+			if _, open := openRoutes[name]; !open {
+				t.Errorf("%s: skipped by NoCredentialsNeeded but not in openRoutes", name)
+			}
+			return
+		}
 		want[name] = p.info.Operation()
 		body := "{}"
 		if tr, ok := actions.LookupTrace(p.info.Draft().AuthzService, p.info.Operation()); ok && tr.RequestName != "" {
 			named[name] = "zqname-" + p.info.Operation()
 			body = nest(tr.RequestName, named[name])
 		}
-		path := strings.ReplaceAll(p.route, "{project_id}", c.project)
-		calls = append(calls, call{p.method, "/" + p.service + paramRE.ReplaceAllString(path, "p1"), body})
+		calls = append(calls, call{p.method, "/" + p.service + path, body})
 	})
 	for _, cl := range calls {
 		status, _ := c.do(t, cl.method, cl.path, cl.body, true, http.Header{"X-Auth-Token": {"not-a-token"}})

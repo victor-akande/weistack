@@ -1,5 +1,5 @@
 # SMN topics (full with attributes/tags and minimal without display_name),
-# topic attributes resource, message template, and topics data source.
+# topic attributes resource, message template, subscriptions, and topics data source.
 
 variable "smn_introduction" {
   type        = string
@@ -11,6 +11,12 @@ variable "smn_env_tag" {
   type        = string
   default     = "dev"
   description = "Value of the env tag on the main SMN topic; updated in run.sh."
+}
+
+variable "smn_sub_remark" {
+  type        = string
+  default     = "Initial http sub"
+  description = "Remark on the HTTP SMN subscription; updated in run.sh."
 }
 
 resource "huaweicloud_smn_topic" "main" {
@@ -58,6 +64,20 @@ resource "huaweicloud_smn_message_template" "alert" {
   content  = "Alert for {service}: {message}"
 }
 
+resource "huaweicloud_smn_subscription" "http" {
+  topic_urn = huaweicloud_smn_topic.main.topic_urn
+  protocol  = "http"
+  endpoint  = "http://127.0.0.1:9/hook"
+  remark    = var.smn_sub_remark
+}
+
+resource "huaweicloud_smn_subscription" "email" {
+  topic_urn = huaweicloud_smn_topic.main.topic_urn
+  protocol  = "email"
+  endpoint  = "alerts@example.com"
+  remark    = "Email alerts"
+}
+
 data "huaweicloud_smn_topics" "main" {
   name = huaweicloud_smn_topic.main.name
 
@@ -75,5 +95,12 @@ output "smn" {
     template_tag_names = huaweicloud_smn_message_template.alert.tag_names
     topics_count       = length(data.huaweicloud_smn_topics.main.topics)
     topics_match       = try(data.huaweicloud_smn_topics.main.topics[0].topic_urn == huaweicloud_smn_topic.main.topic_urn, false)
+    http_sub_protocol  = huaweicloud_smn_subscription.http.protocol
+    http_sub_endpoint  = huaweicloud_smn_subscription.http.endpoint
+    http_sub_remark    = huaweicloud_smn_subscription.http.remark
+    http_sub_status    = huaweicloud_smn_subscription.http.status
+    email_sub_protocol = huaweicloud_smn_subscription.email.protocol
+    email_sub_endpoint = huaweicloud_smn_subscription.email.endpoint
+    email_sub_status   = huaweicloud_smn_subscription.email.status
   }
 }

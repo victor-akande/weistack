@@ -73,7 +73,7 @@ func (s *Service) handleCreateTopic(w http.ResponseWriter, r *http.Request, t Te
 	if err := decodeJSON(r, &b); err != nil {
 		return err
 	}
-	if !topicNameRE.MatchString(b.Name) {
+	if !validTopicName(b.Name) {
 		return errTopicNameInvalid
 	}
 	if !validDisplayName(b.DisplayName) {
@@ -268,6 +268,9 @@ func (s *Service) handleDeleteTopic(w http.ResponseWriter, r *http.Request, t Te
 
 		tp, err := s.resolveTopicByURN(ctx, t, chi.URLParam(r, "topic_urn"))
 		if err != nil {
+			return err
+		}
+		if err := s.deleteSubscriptionsOf(ctx, t, tp.Name); err != nil {
 			return err
 		}
 		return s.topics(t).Delete(ctx, tp.Name)

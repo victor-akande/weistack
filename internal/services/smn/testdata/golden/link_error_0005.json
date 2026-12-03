@@ -1,0 +1,7 @@
+{
+  "source": "docs",
+  "status": 400,
+  "body": {
+    "message": "Parameter: TopicUrn is invalid."
+  }
+}

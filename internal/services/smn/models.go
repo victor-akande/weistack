@@ -4,26 +4,40 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 )
 
 const (
-	kindTopic    = "smn.topic"
-	kindTemplate = "smn.template"
+	kindTopic        = "smn.topic"
+	kindTemplate     = "smn.template"
+	kindSubscription = "smn.subscription"
+
+	vaultLabelExtension = "weistack:smn:extension"
+
+	subStatusUnconfirmed = 0
+	subStatusConfirmed   = 1
+	subStatusCancelled   = 3
 
 	// Limits from Huawei Cloud SMN API reference (research R§1.1–R§1.4) and
 	// WeiStack decisions (W7).
-	maxTopicNameLen         = 255        // R§1.1: 1-255 chars
-	maxDisplayNameBytes     = 192        // R§1.1: up to 192 bytes
-	maxAccessPolicyBytes    = 30 * 1024  // R§1.1: up to 30 KB
-	maxIntroductionBytes    = 120        // R§1.1: up to 120 bytes
-	maxTagsPerTopic         = 10         // R§1.1, W7: 10 tags per topic
-	maxTagKeyLen            = 128        // R§1.1, W7: 1-128 chars
-	maxTagValueLen          = 256        // R§1.1, W7: 0-256 chars
-	maxPageLimit            = 100        // R§1.1: 1-100
-	defaultPageLimit        = 100        // R§1.1: default 100
-	maxTemplateNameLen      = 64         // R§1.4: 1-64 chars
-	maxTemplateContentBytes = 256 * 1024 // R§1.4: up to 256 KB
+	maxTopicNameLen         = 255            // R§1.1: 1-255 chars
+	maxDisplayNameBytes     = 192            // R§1.1: up to 192 bytes
+	maxAccessPolicyBytes    = 30 * 1024      // R§1.1: up to 30 KB
+	maxIntroductionBytes    = 120            // R§1.1: up to 120 bytes
+	maxTagsPerTopic         = 10             // R§1.1, W7: 10 tags per topic
+	maxTagKeyLen            = 128            // R§1.1, W7: 1-128 chars
+	maxTagValueLen          = 256            // R§1.1, W7: 0-256 chars
+	maxPageLimit            = 100            // R§1.1: 1-100
+	defaultPageLimit        = 100            // R§1.1: default 100
+	maxRemarkBytes          = 128            // R§1.2: up to 128 bytes
+	maxHeaderPairs          = 10             // R§1.2: up to 10 pairs
+	maxHeaderTotal          = 1024           // R§1.2: up to 1,024 chars total
+	maxEndpointLen          = 2048           // WeiStack decision: bounds stored/sent URLs
+	confirmTokenTTL         = 48 * time.Hour // R§1.2: 48 h
+	confirmTokenBytes       = 64             // R§0: 64 random bytes -> 128 hex chars
+	maxTemplateNameLen      = 64             // R§1.4: 1-64 chars
+	maxTemplateContentBytes = 256 * 1024     // R§1.4: up to 256 KB
 
 	timeFormat = "2006-01-02T15:04:05Z"
 
@@ -31,11 +45,12 @@ const (
 )
 
 var (
-	topicNameRE    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,254}$`)
+	topicNameRE    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 	templateNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
-	templateIDRE   = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	hex32RE        = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	templateIDRE   = hex32RE
 	epIDRE         = regexp.MustCompile(`^(0|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$`)
-	topicURNRE     = regexp.MustCompile(`^urn:smn:([a-z0-9-]+):([0-9a-f]{32}):([A-Za-z0-9][A-Za-z0-9_-]{0,254})$`)
+	topicURNRE     = regexp.MustCompile(`^urn:smn:([a-z0-9-]+):([0-9a-f]{32}):([A-Za-z0-9][A-Za-z0-9_-]*)$`)
 )
 
 // Topic is a persisted SMN topic record, keyed by Name in kind "smn.topic".
@@ -71,16 +86,59 @@ type Template struct {
 	UpdatedAt int64    `json:"updated_at"`
 }
 
+// Subscription is a persisted SMN subscription record, keyed by ID in kind
+// "smn.subscription".
+type Subscription struct {
+	ID              string            `json:"id"` // Hex32, the URN's suffix
+	TopicName       string            `json:"topic_name"`
+	Protocol        string            `json:"protocol"`
+	Endpoint        string            `json:"endpoint"`
+	Remark          string            `json:"remark"`
+	Status          int               `json:"status"`                     // 0 unconfirmed, 1 confirmed, 3 cancelled
+	Header          map[string]string `json:"header,omitempty"`           // extension.header, keys lower-cased
+	SealedExtension []byte            `json:"sealed_extension,omitempty"` // the rest of extension, vault-sealed
+	TokenHash       string            `json:"token_hash,omitempty"`       // hex SHA-256 of the live token
+	TokenExpiresAt  int64             `json:"token_expires_at,omitempty"` // ms
+	CreatedAt       int64             `json:"created_at"`
+	UpdatedAt       int64             `json:"updated_at"`
+}
+
+func validTopicName(name string) bool {
+	return len(name) >= 1 && len(name) <= maxTopicNameLen && topicNameRE.MatchString(name)
+}
+
 func topicURN(t Tenant, name string) string {
 	return "urn:smn:" + t.Region + ":" + t.ProjectID + ":" + name
 }
 
 func parseTopicURN(raw string) (region, projectID, name string, ok bool) {
 	m := topicURNRE.FindStringSubmatch(raw)
-	if len(m) != 4 {
+	if len(m) != 4 || len(m[3]) > maxTopicNameLen {
 		return "", "", "", false
 	}
 	return m[1], m[2], m[3], true
+}
+
+func subscriptionURN(t Tenant, topicName, subID string) string {
+	return topicURN(t, topicName) + ":" + subID
+}
+
+// parseSubscriptionURN splits raw on its last ":" and validates the leading
+// topic URN and trailing 32-hex subscription ID.
+func parseSubscriptionURN(raw string) (region, projectID, topicName, subID string, ok bool) {
+	idx := strings.LastIndexByte(raw, ':')
+	if idx < 0 {
+		return "", "", "", "", false
+	}
+	subID = raw[idx+1:]
+	if !hex32RE.MatchString(subID) {
+		return "", "", "", "", false
+	}
+	region, projectID, topicName, ok = parseTopicURN(raw[:idx])
+	if !ok {
+		return "", "", "", "", false
+	}
+	return region, projectID, topicName, subID, true
 }
 
 func formatTime(ms int64) string {

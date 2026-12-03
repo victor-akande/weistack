@@ -21,7 +21,7 @@ A request for anything else answers `501 WeiStack.0501`. The pages under
 | [NAT](#nat) | v2 (public), v3 (private, tags) | 73 |
 | [OBS](#obs) | S3-compatible | 31 |
 | [RDS](#rds) | v3 | 12 |
-| [SMN](#smn) | v2 | 19 |
+| [SMN](#smn) | v2 | 27 |
 | [STS](#sts) | v5 (caller identity, authorization messages, assuming agencies) | 3 |
 | [VPC](#vpc) | v1, v3 | 66 |
 
@@ -594,15 +594,23 @@ Endpoint: `smn.{region}.myhuaweicloud.com`. Details: [SMN](services/smn.md).
 
 | Method | Path | IAM action |
 | --- | --- | --- |
+| `GET` | `/rest/v2/notifications/subscription/confirm` | None needed |
+| `GET` | `/rest/v2/notifications/subscription/unsubscribe` | None needed |
 | `DELETE` | `/v2/{project_id}/notifications/message_template/{message_template_id}` | `smn:template:delete` |
 | `GET` | `/v2/{project_id}/notifications/message_template/{message_template_id}` | `smn:template:get` |
 | `PUT` | `/v2/{project_id}/notifications/message_template/{message_template_id}` | `smn:template:update` |
 | `GET` | `/v2/{project_id}/notifications/message_template` | `smn:template:listTemplates` |
 | `POST` | `/v2/{project_id}/notifications/message_template` | `smn:template:create` |
+| `DELETE` | `/v2/{project_id}/notifications/subscriptions/{subscription_urn}` | `smn:topic:deleteSubscription` |
+| `GET` | `/v2/{project_id}/notifications/subscriptions` | `smn:topic:listSubscriptions` |
 | `DELETE` | `/v2/{project_id}/notifications/topics/{topic_urn}/attributes/{name}` | `smn:topic:deleteAttribute` |
 | `PUT` | `/v2/{project_id}/notifications/topics/{topic_urn}/attributes/{name}` | `smn:topic:updateAttribute` |
 | `DELETE` | `/v2/{project_id}/notifications/topics/{topic_urn}/attributes` | `smn:topic:deleteAttribute` |
 | `GET` | `/v2/{project_id}/notifications/topics/{topic_urn}/attributes` | `smn:topic:listAttributes` |
+| `DELETE` | `/v2/{project_id}/notifications/topics/{topic_urn}/subscriptions/{subscription_urn}` | `smn:topic:deleteSubscription` |
+| `PUT` | `/v2/{project_id}/notifications/topics/{topic_urn}/subscriptions/{subscription_urn}` | `smn:topic:updateSubscription` |
+| `GET` | `/v2/{project_id}/notifications/topics/{topic_urn}/subscriptions` | `smn:topic:listSubscriptionsByTopic` |
+| `POST` | `/v2/{project_id}/notifications/topics/{topic_urn}/subscriptions` | `smn:topic:subscribe` |
 | `DELETE` | `/v2/{project_id}/notifications/topics/{topic_urn}` | `smn:topic:delete` |
 | `GET` | `/v2/{project_id}/notifications/topics/{topic_urn}` | `smn:topic:get` |
 | `PUT` | `/v2/{project_id}/notifications/topics/{topic_urn}` | `smn:topic:updateTopic` |

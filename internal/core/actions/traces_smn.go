@@ -31,5 +31,23 @@ func init() {
 		Trace{Service: "smn", Operation: "ListMessageTemplateDetails", Name: "listMessageTemplateDetails", Resource: "message_template", ReadOnly: true},
 		Trace{Service: "smn", Operation: "UpdateMessageTemplate", Name: "updateMessageTemplate", Resource: "message_template"},
 		Trace{Service: "smn", Operation: "DeleteMessageTemplate", Name: "deleteMessageTemplate", Resource: "message_template"},
+
+		// Subscriptions.
+		Trace{
+			Service: "smn", Operation: "AddSubscription", Name: "subscribe", Resource: "subscription",
+			Secrets: []string{
+				"request.extension.client_secret",
+				"request.extension.sign_secret",
+				"request.extension.app_secret",
+				"request.extension.header",
+			},
+		},
+		Trace{Service: "smn", Operation: "ListSubscriptions", Name: "listSubscriptions", Resource: "subscription", ReadOnly: true},
+		Trace{Service: "smn", Operation: "ListSubscriptionsByTopic", Name: "listSubscriptionsByTopic", Resource: "subscription", ReadOnly: true},
+		Trace{Service: "smn", Operation: "UpdateSubscription", Name: "updateSubscriberRemark", Resource: "subscription"},
+		Trace{Service: "smn", Operation: "CancelSubscription", Name: "delsubscribe", Resource: "subscription"},
+		Trace{Service: "smn", Operation: "DeleteSubscriptionsByTopic", Name: "delsubscribe", Resource: "subscription"},
+		Trace{Service: "smn", Operation: "ConfirmSubscription", Name: "confirmSubscription", Resource: "subscription", Source: Derived},
+		Trace{Service: "smn", Operation: "UnsubscribeSubscription", Name: "unsubscribeSubscription", Resource: "subscription", Source: Derived},
 	)
 }

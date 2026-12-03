@@ -2,7 +2,10 @@ package sdk
 
 import (
 	"crypto/rand"
+	"encoding/json"
+	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -697,6 +700,319 @@ func TestSMNMessageTemplates(t *testing.T) {
 	wantError(t, err, http.StatusNotFound, "SMN.0027")
 }
 
+// TestSMNSubscriptions exercises AddSubscription (including idempotent re-add
+// and public-endpoint refusal), ListSubscriptions (filters and paging),
+// ListSubscriptionsByTopic (without leaking extension secrets/headers),
+// UpdateSubscription, unsigned ConfirmSubscription/UnsubscribeSubscription
+// links (including under WEISTACK_SDK_IAM=enforce), CancelSubscription, and
+// DeleteSubscriptionsByTopic in an isolated account.
+func TestSMNSubscriptions(t *testing.T) {
+	t.Parallel()
+	suffix := strings.ToLower(rand.Text()[:6])
+	acct := addAccount(t, "sdk-smn-subs-"+suffix)
+	c := smnIn(t, acct.AK, acct.SK, acct.ProjectID)
+
+	// Create a fixture topic.
+	createdTopic, err := c.CreateTopic(&smn.CreateTopicRequest{
+		Body: &smn.CreateTopicRequestBody{
+			Name:        "sdk-smn-sub-topic-" + suffix,
+			DisplayName: "Subscription Test Topic",
+		},
+	})
+	if err != nil || createdTopic.TopicUrn == nil || *createdTopic.TopicUrn == "" {
+		t.Fatalf("CreateTopic: %+v, %v", createdTopic, err)
+	}
+	topicURN := *createdTopic.TopicUrn
+	t.Cleanup(func() {
+		_, _ = c.DeleteTopic(&smn.DeleteTopicRequest{TopicUrn: topicURN})
+	})
+
+	// 1. Add an HTTP subscription with remark, custom header, and client_secret.
+	const (
+		httpEndpoint     = "http://127.0.0.1:9/hook"
+		httpRemark       = "SDK HTTP webhook"
+		httpClientSecret = "sdk-sub-client-secret-value"
+		httpHeaderKey    = "X-SDK-Webhook-Auth"
+		httpHeaderVal    = "Bearer sdk-sub-header-secret-value"
+		emailEndpoint    = "alerts@example.com"
+		emailRemark      = "SDK email alerts"
+	)
+	addHTTP, err := c.AddSubscription(&smn.AddSubscriptionRequest{
+		TopicUrn: topicURN,
+		Body: &smn.AddSubscriptionRequestBody{
+			Protocol: "http",
+			Endpoint: httpEndpoint,
+			Remark:   ptr(httpRemark),
+			Extension: &smn.SubscriptionExtension{
+				ClientSecret: ptr(httpClientSecret),
+				Header:       map[string]string{httpHeaderKey: httpHeaderVal},
+			},
+		},
+	})
+	if err != nil || addHTTP.SubscriptionUrn == nil || *addHTTP.SubscriptionUrn == "" || derefStr(addHTTP.RequestId) == "" {
+		t.Fatalf("AddSubscription(http): %+v, %v", addHTTP, err)
+	}
+	if addHTTP.HttpStatusCode != http.StatusCreated {
+		t.Errorf("AddSubscription(http) status = %d, want 201", addHTTP.HttpStatusCode)
+	}
+	httpSubURN := *addHTTP.SubscriptionUrn
+
+	// Idempotent re-add returns 200 and the same subscription_urn.
+	addHTTPDup, err := c.AddSubscription(&smn.AddSubscriptionRequest{
+		TopicUrn: topicURN,
+		Body: &smn.AddSubscriptionRequestBody{
+			Protocol: "http",
+			Endpoint: httpEndpoint,
+			Remark:   ptr("ignored duplicate remark"),
+		},
+	})
+	if err != nil || addHTTPDup.SubscriptionUrn == nil || *addHTTPDup.SubscriptionUrn != httpSubURN {
+		t.Fatalf("AddSubscription(http idempotent): %+v, %v", addHTTPDup, err)
+	}
+	if addHTTPDup.HttpStatusCode != http.StatusOK {
+		t.Errorf("AddSubscription(http idempotent) status = %d, want 200", addHTTPDup.HttpStatusCode)
+	}
+
+	// Small sleep so oldest-first ordering is deterministic.
+	time.Sleep(5 * time.Millisecond)
+
+	// 2. Add an email subscription.
+	addEmail, err := c.AddSubscription(&smn.AddSubscriptionRequest{
+		TopicUrn: topicURN,
+		Body: &smn.AddSubscriptionRequestBody{
+			Protocol: "email",
+			Endpoint: emailEndpoint,
+			Remark:   ptr(emailRemark),
+		},
+	})
+	if err != nil || addEmail.SubscriptionUrn == nil || *addEmail.SubscriptionUrn == "" {
+		t.Fatalf("AddSubscription(email): %+v, %v", addEmail, err)
+	}
+	if addEmail.HttpStatusCode != http.StatusCreated {
+		t.Errorf("AddSubscription(email) status = %d, want 201", addEmail.HttpStatusCode)
+	}
+	emailSubURN := *addEmail.SubscriptionUrn
+
+	// 3. ListSubscriptions: oldest-first order, filters, and paging.
+	allSubs, err := c.ListSubscriptions(&smn.ListSubscriptionsRequest{})
+	if err != nil || allSubs.SubscriptionCount == nil || *allSubs.SubscriptionCount != 2 ||
+		allSubs.Subscriptions == nil || len(*allSubs.Subscriptions) != 2 {
+		t.Fatalf("ListSubscriptions(all) = %+v, %v", allSubs, err)
+	}
+	gotURNs := []string{(*allSubs.Subscriptions)[0].SubscriptionUrn, (*allSubs.Subscriptions)[1].SubscriptionUrn}
+	if !slices.Equal(gotURNs, []string{httpSubURN, emailSubURN}) {
+		t.Errorf("ListSubscriptions order = %v, want oldest-first [%s %s]", gotURNs, httpSubURN, emailSubURN)
+	}
+	if (*allSubs.Subscriptions)[0].Owner != acct.ProjectID ||
+		(*allSubs.Subscriptions)[0].TopicUrn != topicURN ||
+		(*allSubs.Subscriptions)[0].Remark != httpRemark ||
+		(*allSubs.Subscriptions)[0].Status != 0 {
+		t.Errorf("ListSubscriptions[0] = %+v", (*allSubs.Subscriptions)[0])
+	}
+
+	byProto, err := c.ListSubscriptions(&smn.ListSubscriptionsRequest{Protocol: ptr("http")})
+	if err != nil || byProto.SubscriptionCount == nil || *byProto.SubscriptionCount != 1 ||
+		byProto.Subscriptions == nil || len(*byProto.Subscriptions) != 1 ||
+		(*byProto.Subscriptions)[0].SubscriptionUrn != httpSubURN {
+		t.Fatalf("ListSubscriptions(protocol=http) = %+v, %v", byProto, err)
+	}
+	byStatus0, err := c.ListSubscriptions(&smn.ListSubscriptionsRequest{Status: ptr(int32(0))})
+	if err != nil || byStatus0.SubscriptionCount == nil || *byStatus0.SubscriptionCount != 2 {
+		t.Fatalf("ListSubscriptions(status=0) = %+v, %v", byStatus0, err)
+	}
+	byStatus1, err := c.ListSubscriptions(&smn.ListSubscriptionsRequest{Status: ptr(int32(1))})
+	if err != nil || byStatus1.SubscriptionCount == nil || *byStatus1.SubscriptionCount != 0 ||
+		byStatus1.Subscriptions == nil || len(*byStatus1.Subscriptions) != 0 {
+		t.Fatalf("ListSubscriptions(status=1) = %+v, %v", byStatus1, err)
+	}
+	byEndpoint, err := c.ListSubscriptions(&smn.ListSubscriptionsRequest{Endpoint: ptr(emailEndpoint)})
+	if err != nil || byEndpoint.SubscriptionCount == nil || *byEndpoint.SubscriptionCount != 1 ||
+		byEndpoint.Subscriptions == nil || len(*byEndpoint.Subscriptions) != 1 ||
+		(*byEndpoint.Subscriptions)[0].SubscriptionUrn != emailSubURN {
+		t.Fatalf("ListSubscriptions(endpoint) = %+v, %v", byEndpoint, err)
+	}
+	byFuzzy, err := c.ListSubscriptions(&smn.ListSubscriptionsRequest{FuzzyRemark: ptr("webhook")})
+	if err != nil || byFuzzy.SubscriptionCount == nil || *byFuzzy.SubscriptionCount != 1 ||
+		byFuzzy.Subscriptions == nil || len(*byFuzzy.Subscriptions) != 1 ||
+		(*byFuzzy.Subscriptions)[0].SubscriptionUrn != httpSubURN {
+		t.Fatalf("ListSubscriptions(fuzzy_remark) = %+v, %v", byFuzzy, err)
+	}
+
+	subPage1, err := c.ListSubscriptions(&smn.ListSubscriptionsRequest{Offset: ptr(int32(0)), Limit: ptr(int32(1))})
+	if err != nil || subPage1.SubscriptionCount == nil || *subPage1.SubscriptionCount != 2 ||
+		subPage1.Subscriptions == nil || len(*subPage1.Subscriptions) != 1 ||
+		(*subPage1.Subscriptions)[0].SubscriptionUrn != httpSubURN {
+		t.Fatalf("ListSubscriptions(page1) = %+v, %v", subPage1, err)
+	}
+	subPage2, err := c.ListSubscriptions(&smn.ListSubscriptionsRequest{Offset: ptr(int32(1)), Limit: ptr(int32(1))})
+	if err != nil || subPage2.SubscriptionCount == nil || *subPage2.SubscriptionCount != 2 ||
+		subPage2.Subscriptions == nil || len(*subPage2.Subscriptions) != 1 ||
+		(*subPage2.Subscriptions)[0].SubscriptionUrn != emailSubURN {
+		t.Fatalf("ListSubscriptions(page2) = %+v, %v", subPage2, err)
+	}
+	subPastEnd, err := c.ListSubscriptions(&smn.ListSubscriptionsRequest{Offset: ptr(int32(10)), Limit: ptr(int32(1))})
+	if err != nil || subPastEnd.SubscriptionCount == nil || *subPastEnd.SubscriptionCount != 2 ||
+		subPastEnd.Subscriptions == nil || len(*subPastEnd.Subscriptions) != 0 {
+		t.Fatalf("ListSubscriptions(pastEnd) = %+v, %v", subPastEnd, err)
+	}
+
+	// 4. ListSubscriptionsByTopic: verify extension does not leak secrets/headers.
+	byTopic, err := c.ListSubscriptionsByTopic(&smn.ListSubscriptionsByTopicRequest{TopicUrn: topicURN})
+	if err != nil || byTopic.SubscriptionCount == nil || *byTopic.SubscriptionCount != 2 ||
+		byTopic.Subscriptions == nil || len(*byTopic.Subscriptions) != 2 {
+		t.Fatalf("ListSubscriptionsByTopic = %+v, %v", byTopic, err)
+	}
+	byTopicStr := byTopic.String()
+	for _, secret := range []string{httpClientSecret, httpHeaderKey, strings.ToLower(httpHeaderKey), httpHeaderVal} {
+		if strings.Contains(byTopicStr, secret) {
+			t.Errorf("ListSubscriptionsByTopic leaked %q: %s", secret, byTopicStr)
+		}
+	}
+	for _, item := range *byTopic.Subscriptions {
+		if item.Extension == nil || item.Extension.VerificationCodeEnabled == nil || *item.Extension.VerificationCodeEnabled {
+			t.Errorf("ListSubscriptionsByTopic item extension = %+v, want verification_code_enabled=false", item.Extension)
+		}
+	}
+
+	byTopicFuzzy, err := c.ListSubscriptionsByTopic(&smn.ListSubscriptionsByTopicRequest{
+		TopicUrn:    topicURN,
+		FuzzyRemark: ptr("email"),
+	})
+	if err != nil || byTopicFuzzy.SubscriptionCount == nil || *byTopicFuzzy.SubscriptionCount != 1 ||
+		byTopicFuzzy.Subscriptions == nil || len(*byTopicFuzzy.Subscriptions) != 1 ||
+		(*byTopicFuzzy.Subscriptions)[0].SubscriptionUrn != emailSubURN {
+		t.Fatalf("ListSubscriptionsByTopic(fuzzy_remark) = %+v, %v", byTopicFuzzy, err)
+	}
+
+	// 5. UpdateSubscription updates remark and returns 200 with subscription_urn.
+	const updatedRemark = "SDK HTTP webhook updated"
+	updSub, err := c.UpdateSubscription(&smn.UpdateSubscriptionRequest{
+		TopicUrn:        topicURN,
+		SubscriptionUrn: httpSubURN,
+		Body:            &smn.UpdateSubscriptionRequestBody{Remark: ptr(updatedRemark)},
+	})
+	if err != nil || updSub.HttpStatusCode != http.StatusOK ||
+		derefStr(updSub.SubscriptionUrn) != httpSubURN || derefStr(updSub.RequestId) == "" {
+		t.Fatalf("UpdateSubscription = %+v, %v", updSub, err)
+	}
+	afterUpd, err := c.ListSubscriptions(&smn.ListSubscriptionsRequest{Endpoint: ptr(httpEndpoint)})
+	if err != nil || afterUpd.Subscriptions == nil || len(*afterUpd.Subscriptions) != 1 ||
+		(*afterUpd.Subscriptions)[0].Remark != updatedRemark {
+		t.Fatalf("ListSubscriptions(after update) = %+v, %v", afterUpd, err)
+	}
+
+	// 6. Subscribing to a public IP literal is refused with 403 SMN.0069.
+	_, err = c.AddSubscription(&smn.AddSubscriptionRequest{
+		TopicUrn: topicURN,
+		Body: &smn.AddSubscriptionRequestBody{
+			Protocol: "http",
+			Endpoint: "http://203.0.113.10/hook",
+		},
+	})
+	wantError(t, err, http.StatusForbidden, "SMN.0069")
+
+	// 7. Unsigned HTTP GET to /smn/rest/v2/notifications/subscription/unsubscribe
+	// works with NO credentials even under WEISTACK_SDK_IAM=enforce, returning
+	// 200 {"message":"You have successfully canceled your subscription."} and
+	// setting the subscription status to 3.
+	unsubURL := "http://" + emulatorAddr + "/smn/rest/v2/notifications/subscription/unsubscribe?subscription_urn=" + url.QueryEscape(httpSubURN)
+	unsubReq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, unsubURL, nil)
+	if err != nil {
+		t.Fatalf("new unsubscribe request: %v", err)
+	}
+	unsubRes, err := http.DefaultClient.Do(unsubReq)
+	if err != nil {
+		t.Fatalf("unsigned GET unsubscribe: %v", err)
+	}
+	unsubBody, err := io.ReadAll(unsubRes.Body)
+	_ = unsubRes.Body.Close()
+	if err != nil {
+		t.Fatalf("read unsubscribe body: %v", err)
+	}
+	if unsubRes.StatusCode != http.StatusOK {
+		t.Fatalf("unsigned GET unsubscribe status = %d, want 200: %s", unsubRes.StatusCode, unsubBody)
+	}
+	var unsubMsg struct {
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(unsubBody, &unsubMsg); err != nil {
+		t.Fatalf("decode unsubscribe body %q: %v", unsubBody, err)
+	}
+	if unsubMsg.Message != "You have successfully canceled your subscription." {
+		t.Errorf("unsubscribe message = %q, want %q", unsubMsg.Message, "You have successfully canceled your subscription.")
+	}
+
+	cancelledList, err := c.ListSubscriptions(&smn.ListSubscriptionsRequest{Status: ptr(int32(3))})
+	if err != nil || cancelledList.SubscriptionCount == nil || *cancelledList.SubscriptionCount != 1 ||
+		cancelledList.Subscriptions == nil || len(*cancelledList.Subscriptions) != 1 ||
+		(*cancelledList.Subscriptions)[0].SubscriptionUrn != httpSubURN ||
+		(*cancelledList.Subscriptions)[0].Status != 3 {
+		t.Fatalf("ListSubscriptions(status=3 after unsubscribe) = %+v, %v", cancelledList, err)
+	}
+
+	// 8. Unsigned HTTP GET to /smn/rest/v2/notifications/subscription/confirm
+	// with a bad token returns 403 {"message":"Parameter: token is invalid."}
+	// even under WEISTACK_SDK_IAM=enforce.
+	confirmURL := "http://" + emulatorAddr + "/smn/rest/v2/notifications/subscription/confirm?topic_urn=" + url.QueryEscape(topicURN) + "&token=badtoken"
+	confirmReq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, confirmURL, nil)
+	if err != nil {
+		t.Fatalf("new confirm request: %v", err)
+	}
+	confirmRes, err := http.DefaultClient.Do(confirmReq)
+	if err != nil {
+		t.Fatalf("unsigned GET confirm: %v", err)
+	}
+	confirmBody, err := io.ReadAll(confirmRes.Body)
+	_ = confirmRes.Body.Close()
+	if err != nil {
+		t.Fatalf("read confirm body: %v", err)
+	}
+	if confirmRes.StatusCode != http.StatusForbidden {
+		t.Fatalf("unsigned GET confirm(badtoken) status = %d, want 403: %s", confirmRes.StatusCode, confirmBody)
+	}
+	var confirmErrMsg struct {
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(confirmBody, &confirmErrMsg); err != nil {
+		t.Fatalf("decode confirm error body %q: %v", confirmBody, err)
+	}
+	if confirmErrMsg.Message != "Parameter: token is invalid." {
+		t.Errorf("confirm error message = %q, want %q", confirmErrMsg.Message, "Parameter: token is invalid.")
+	}
+
+	// 9. CancelSubscription (200) on one subscription and DeleteSubscriptionsByTopic (200)
+	// on the other; verify both disappear.
+	cancelResp, err := c.CancelSubscription(&smn.CancelSubscriptionRequest{SubscriptionUrn: httpSubURN})
+	if err != nil {
+		t.Fatalf("CancelSubscription: %v", err)
+	}
+	if cancelResp.HttpStatusCode != http.StatusOK || derefStr(cancelResp.RequestId) == "" {
+		t.Errorf("CancelSubscription = %+v, want 200 with request_id", cancelResp)
+	}
+
+	delByTopicResp, err := c.DeleteSubscriptionsByTopic(&smn.DeleteSubscriptionsByTopicRequest{
+		TopicUrn:        topicURN,
+		SubscriptionUrn: emailSubURN,
+	})
+	if err != nil {
+		t.Fatalf("DeleteSubscriptionsByTopic: %v", err)
+	}
+	if delByTopicResp.HttpStatusCode != http.StatusOK || derefStr(delByTopicResp.RequestId) == "" {
+		t.Errorf("DeleteSubscriptionsByTopic = %+v, want 200 with request_id", delByTopicResp)
+	}
+
+	afterDel, err := c.ListSubscriptions(&smn.ListSubscriptionsRequest{})
+	if err != nil || afterDel.SubscriptionCount == nil || *afterDel.SubscriptionCount != 0 ||
+		afterDel.Subscriptions == nil || len(*afterDel.Subscriptions) != 0 {
+		t.Fatalf("ListSubscriptions(after delete) = %+v, %v", afterDel, err)
+	}
+	afterDelByTopic, err := c.ListSubscriptionsByTopic(&smn.ListSubscriptionsByTopicRequest{TopicUrn: topicURN})
+	if err != nil || afterDelByTopic.SubscriptionCount == nil || *afterDelByTopic.SubscriptionCount != 0 ||
+		afterDelByTopic.Subscriptions == nil || len(*afterDelByTopic.Subscriptions) != 0 {
+		t.Fatalf("ListSubscriptionsByTopic(after delete) = %+v, %v", afterDelByTopic, err)
+	}
+}
+
 // TestSMNPermissions runs only with WEISTACK_SDK_IAM=enforce. In an isolated
 // account it creates an IAM user with an IAM 5.0 policy allowing only
 // smn:topic:listTopic and smn:topic:get, and verifies that user can call
@@ -714,7 +1030,7 @@ func TestSMNPermissions(t *testing.T) {
 	acctSMN := smnIn(t, acct.AK, acct.SK, acct.ProjectID)
 	acctSTS := stsIn(t, acct.AK, acct.SK, acct.ProjectID)
 
-	// Root user creates a fixture topic.
+	// Root user creates a fixture topic and a fixture subscription.
 	fixtureName := "sdk-smn-perm-topic-" + suffix
 	created, err := acctSMN.CreateTopic(&smn.CreateTopicRequest{
 		Body: &smn.CreateTopicRequestBody{
@@ -729,6 +1045,18 @@ func TestSMNPermissions(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = acctSMN.DeleteTopic(&smn.DeleteTopicRequest{TopicUrn: fixtureURN})
 	})
+
+	fixtureSub, err := acctSMN.AddSubscription(&smn.AddSubscriptionRequest{
+		TopicUrn: fixtureURN,
+		Body: &smn.AddSubscriptionRequestBody{
+			Protocol: "email",
+			Endpoint: "perm-fixture@example.com",
+		},
+	})
+	if err != nil || fixtureSub.SubscriptionUrn == nil || *fixtureSub.SubscriptionUrn == "" {
+		t.Fatalf("AddSubscription(fixture): %+v, %v", fixtureSub, err)
+	}
+	fixtureSubURN := *fixtureSub.SubscriptionUrn
 
 	// Create IAM 5.0 user, access key, and read-only topic policy.
 	u, err := acctIAM5.CreateUserV5(&v5.CreateUserV5Request{
@@ -805,4 +1133,30 @@ func TestSMNPermissions(t *testing.T) {
 	// Refused: DeleteTopic on fixture topic also returns 403 SMN.0001 with encoded message.
 	_, err = reader.DeleteTopic(&smn.DeleteTopicRequest{TopicUrn: fixtureURN})
 	denialOf(t, err, "SMN.0001")
+
+	// Refused: AddSubscription and CancelSubscription return 403 SMN.0001 with
+	// non-empty encoded_authorization_message.
+	_, err = reader.AddSubscription(&smn.AddSubscriptionRequest{
+		TopicUrn: fixtureURN,
+		Body: &smn.AddSubscriptionRequestBody{
+			Protocol: "email",
+			Endpoint: "denied-sub@example.com",
+		},
+	})
+	subEncoded := denialOf(t, err, "SMN.0001")
+	subDecoded, err := acctSTS.DecodeAuthorizationMessage(&sts.DecodeAuthorizationMessageRequest{
+		Body: &sts.DecodeAuthorizationMessageReq{EncodedMessage: subEncoded},
+	})
+	if err != nil || subDecoded.DecodedMessage == nil || !strings.Contains(*subDecoded.DecodedMessage, `"smn:topic:subscribe"`) {
+		t.Fatalf("decoded AddSubscription denial = %+v, %v", subDecoded, err)
+	}
+
+	_, err = reader.CancelSubscription(&smn.CancelSubscriptionRequest{SubscriptionUrn: fixtureSubURN})
+	cancelEncoded := denialOf(t, err, "SMN.0001")
+	cancelDecoded, err := acctSTS.DecodeAuthorizationMessage(&sts.DecodeAuthorizationMessageRequest{
+		Body: &sts.DecodeAuthorizationMessageReq{EncodedMessage: cancelEncoded},
+	})
+	if err != nil || cancelDecoded.DecodedMessage == nil || !strings.Contains(*cancelDecoded.DecodedMessage, `"smn:topic:deleteSubscription"`) {
+		t.Fatalf("decoded CancelSubscription denial = %+v, %v", cancelDecoded, err)
+	}
 }

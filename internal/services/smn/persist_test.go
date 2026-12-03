@@ -1,12 +1,15 @@
 package smn
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -117,9 +120,76 @@ func TestPersistenceBoltReopen(t *testing.T) {
 	}
 	beforeTmpl := decodeInto[listMessageTemplateDetailsResponse](t, raw)
 
-	// 5. Close Bolt store and reopen with a brand-new SMN service.
+	// 5. Add an HTTP subscription (with remark, custom header, and client_secret)
+	// and an email subscription, capturing the confirmation token before reopen.
+	const (
+		httpSubEndpoint = "http://127.0.0.1:9/hook"
+		httpSubRemark   = "Persisted HTTP webhook"
+		httpHeaderKey   = "X-Persist-Auth"
+		httpHeaderVal   = "Bearer persist-header-secret-value"
+		httpClientSec   = "persist-client-secret-value"
+		emailSubAddr    = "persist-alerts@example.com"
+		emailSubRemark  = "Persisted email alerts"
+	)
+	var capturedSubURN, capturedToken string
+	e1.svc.onConfirmToken = func(subURN, tok string) {
+		capturedSubURN = subURN
+		capturedToken = tok
+	}
+
+	e1.clock.Advance(1 * time.Second)
+	addHTTPBody, err := json.Marshal(addSubscriptionRequestBody{
+		Protocol: "http",
+		Endpoint: httpSubEndpoint,
+		Remark:   httpSubRemark,
+		Extension: &subscriptionExtensionBody{
+			ClientSecret: ptrStr(httpClientSec),
+			Header:       map[string]string{httpHeaderKey: httpHeaderVal},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal addHTTPBody: %v", err)
+	}
+	status, raw = e1.call(t, http.MethodPost, "/v2/{project}/notifications/topics/"+createdTopic.TopicURN+"/subscriptions", string(addHTTPBody))
+	if status != http.StatusCreated {
+		t.Fatalf("AddSubscription(http) status = %d, want 201: %s", status, raw)
+	}
+	httpSub := decodeInto[subscriptionURNResponse](t, raw)
+	if capturedSubURN != httpSub.SubscriptionURN || len(capturedToken) != 2*confirmTokenBytes {
+		t.Fatalf("captured token = (%q, len=%d), want (%q, len=%d)", capturedSubURN, len(capturedToken), httpSub.SubscriptionURN, 2*confirmTokenBytes)
+	}
+
+	e1.clock.Advance(1 * time.Second)
+	status, raw = e1.call(t, http.MethodPost, "/v2/{project}/notifications/topics/"+createdTopic.TopicURN+"/subscriptions",
+		`{"protocol":"email","endpoint":"`+emailSubAddr+`","remark":"`+emailSubRemark+`"}`)
+	if status != http.StatusCreated {
+		t.Fatalf("AddSubscription(email) status = %d, want 201: %s", status, raw)
+	}
+	emailSub := decodeInto[subscriptionURNResponse](t, raw)
+
+	status, raw = e1.call(t, http.MethodGet, "/v2/{project}/notifications/subscriptions", "")
+	if status != http.StatusOK {
+		t.Fatalf("ListSubscriptions(before) status = %d: %s", status, raw)
+	}
+	beforeSubs := decodeInto[listSubscriptionsResponse](t, raw)
+	if beforeSubs.SubscriptionCount != 2 || len(beforeSubs.Subscriptions) != 2 {
+		t.Fatalf("ListSubscriptions(before) = %+v, want 2 subscriptions", beforeSubs)
+	}
+
+	// 6. Close Bolt store, inspect raw Bolt bytes for secrets, and reopen with a fresh SMN service.
 	if err := st1.Close(); err != nil {
 		t.Fatalf("st1.Close: %v", err)
+	}
+
+	rawBolt, err := os.ReadFile(dbPath)
+	if err != nil {
+		t.Fatalf("ReadFile(%s): %v", dbPath, err)
+	}
+	if bytes.Contains(rawBolt, []byte(capturedToken)) {
+		t.Fatal("plaintext confirmation token found in raw Bolt DB bytes")
+	}
+	if bytes.Contains(rawBolt, []byte(httpClientSec)) {
+		t.Fatal("plaintext extension.client_secret found in raw Bolt DB bytes")
 	}
 
 	st2, err := store.OpenBolt(dbPath)
@@ -271,7 +341,89 @@ func TestPersistenceBoltReopen(t *testing.T) {
 		afterTmpl.UpdateTime != beforeTmpl.UpdateTime {
 		t.Fatalf("ListMessageTemplateDetails mismatch after reopen:\ngot  %+v\nwant %+v", afterTmpl, beforeTmpl)
 	}
+
+	// 10. Verify ListSubscriptions and ListSubscriptionsByTopic return both
+	// subscriptions unchanged after reopen without exposing secrets or headers.
+	checkSubItems := func(label string, rawResp []byte) listSubscriptionsResponse {
+		t.Helper()
+		for _, secret := range []string{httpClientSec, httpHeaderKey, strings.ToLower(httpHeaderKey), httpHeaderVal, capturedToken} {
+			if bytes.Contains(rawResp, []byte(secret)) {
+				t.Errorf("%s leaked %q in response: %s", label, secret, rawResp)
+			}
+		}
+		got := decodeInto[listSubscriptionsResponse](t, rawResp)
+		if got.SubscriptionCount != 2 || len(got.Subscriptions) != 2 {
+			t.Fatalf("%s = %+v, want 2 subscriptions", label, got)
+		}
+		for i := range beforeSubs.Subscriptions {
+			w := beforeSubs.Subscriptions[i]
+			g := got.Subscriptions[i]
+			if g.TopicURN != w.TopicURN ||
+				g.Protocol != w.Protocol ||
+				g.SubscriptionURN != w.SubscriptionURN ||
+				g.Owner != w.Owner ||
+				g.Endpoint != w.Endpoint ||
+				g.Remark != w.Remark ||
+				g.Status != w.Status ||
+				len(g.FilterPolices) != 0 ||
+				g.Extension.VerificationCodeEnabled {
+				t.Fatalf("%s[%d] mismatch after reopen:\ngot  %+v\nwant %+v", label, i, g, w)
+			}
+		}
+		return got
+	}
+
+	status, raw = e2.call(t, http.MethodGet, "/v2/{project}/notifications/subscriptions", "")
+	if status != http.StatusOK {
+		t.Fatalf("ListSubscriptions(after) status = %d: %s", status, raw)
+	}
+	checkSubItems("ListSubscriptions(after)", raw)
+
+	status, raw = e2.call(t, http.MethodGet, "/v2/{project}/notifications/topics/"+createdTopic.TopicURN+"/subscriptions", "")
+	if status != http.StatusOK {
+		t.Fatalf("ListSubscriptionsByTopic(after) status = %d: %s", status, raw)
+	}
+	checkSubItems("ListSubscriptionsByTopic(after)", raw)
+
+	// 11. Confirm the HTTP subscription using the token issued before reopen;
+	// verify status transitions to 1 while email stays 0.
+	q := url.Values{}
+	q.Set("token", capturedToken)
+	q.Set("topic_urn", createdTopic.TopicURN)
+	status, raw = e2.call(t, http.MethodGet, "/rest/v2/notifications/subscription/confirm?"+q.Encode(), "")
+	if status != http.StatusOK {
+		t.Fatalf("ConfirmSubscription(after reopen) status = %d, want 200: %s", status, raw)
+	}
+	confirmed := decodeInto[confirmSubscriptionResponse](t, raw)
+	if confirmed.RequestID == "" || confirmed.SubscriptionURN != httpSub.SubscriptionURN {
+		t.Fatalf("ConfirmSubscription(after reopen) = %+v, want subscription_urn %q", confirmed, httpSub.SubscriptionURN)
+	}
+
+	status, raw = e2.call(t, http.MethodGet, "/v2/{project}/notifications/topics/"+createdTopic.TopicURN+"/subscriptions", "")
+	if status != http.StatusOK {
+		t.Fatalf("ListSubscriptionsByTopic(after confirm) status = %d: %s", status, raw)
+	}
+	afterConfirm := decodeInto[listSubscriptionsResponse](t, raw)
+	if afterConfirm.SubscriptionCount != 2 || len(afterConfirm.Subscriptions) != 2 {
+		t.Fatalf("ListSubscriptionsByTopic(after confirm) = %+v, want 2", afterConfirm)
+	}
+	for _, item := range afterConfirm.Subscriptions {
+		switch item.SubscriptionURN {
+		case httpSub.SubscriptionURN:
+			if item.Status != subStatusConfirmed {
+				t.Errorf("http subscription status after confirm = %d, want %d", item.Status, subStatusConfirmed)
+			}
+		case emailSub.SubscriptionURN:
+			if item.Status != subStatusUnconfirmed {
+				t.Errorf("email subscription status after confirm = %d, want %d", item.Status, subStatusUnconfirmed)
+			}
+		default:
+			t.Errorf("unexpected subscription_urn %q", item.SubscriptionURN)
+		}
+	}
 }
+
+func ptrStr(s string) *string { return &s }
 
 type memoryAuditSink struct {
 	mu     sync.Mutex
@@ -388,6 +540,21 @@ func TestAuditTraces(t *testing.T) {
 			r.Header.Set(k, v)
 		}
 		sigcheck.SignSDKHMAC(r, creds.AccessKey, creds.SecretKey, r.URL.Path, []byte(body), clock.Now())
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		res := w.Result()
+		defer res.Body.Close()
+		out, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatalf("reading response: %v", err)
+		}
+		return res.StatusCode, out, sink.last(t)
+	}
+
+	callUnsigned := func(host, method, path string) (int, []byte, audit.Event) {
+		t.Helper()
+		r := httptest.NewRequest(method, path, nil)
+		r.Host = host
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
 		res := w.Result()
@@ -522,7 +689,175 @@ func TestAuditTraces(t *testing.T) {
 	}
 	assertTrace("DeleteMessageTemplate", ev, "DeleteMessageTemplate", "deleteMessageTemplate", "message_template", tmplID, tmplName, http.StatusOK, audit.OutcomeAllowed, "")
 
-	// 7. Denied requests in enforce mode (unprivileged user) -> 403 SMN.0001, OutcomeDenied.
+	// 7. Subscriptions: AddSubscription (with secrets stripped from audit + slog),
+	// ListSubscriptions, ListSubscriptionsByTopic, UpdateSubscription,
+	// ConfirmSubscription (Derived, unsigned in enforce), UnsubscribeSubscription
+	// (Derived, unsigned in enforce), refused public endpoint (403 SMN.0069,
+	// audit.ByEndpointGuard), DeleteSubscriptionsByTopic, and CancelSubscription.
+	const (
+		auditClientSecret = "audit-client-secret-111"
+		auditSignSecret   = "audit-sign-secret-222"
+		auditAppSecret    = "audit-app-secret-333"
+		auditHeaderVal1   = "Bearer audit-header-secret-444"
+		auditHeaderVal2   = "audit-api-key-secret-555"
+	)
+	var latestConfirmToken string
+	svc.onConfirmToken = func(_, tok string) {
+		latestConfirmToken = tok
+	}
+
+	addSubBody, err := json.Marshal(addSubscriptionRequestBody{
+		Protocol: "http",
+		Endpoint: "http://127.0.0.1:9/audit-hook",
+		Remark:   "audit sub",
+		Extension: &subscriptionExtensionBody{
+			ClientSecret: ptrStr(auditClientSecret),
+			SignSecret:   ptrStr(auditSignSecret),
+			AppSecret:    ptrStr(auditAppSecret),
+			Header: map[string]string{
+				"Authorization": auditHeaderVal1,
+				"X-Api-Key":     auditHeaderVal2,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal addSubBody: %v", err)
+	}
+	status, raw, ev = callSigned(testHost, http.MethodPost, "/v2/{project}/notifications/topics/"+urn+"/subscriptions",
+		string(addSubBody), nil, adm)
+	if status != http.StatusCreated {
+		t.Fatalf("AddSubscription(http) status = %d: %s", status, raw)
+	}
+	httpSubURN := decodeInto[subscriptionURNResponse](t, raw).SubscriptionURN
+	assertTrace("AddSubscription", ev, "AddSubscription", "subscribe", "subscription", httpSubURN, topicName, http.StatusCreated, audit.OutcomeAllowed, "")
+	if ev.Op.ReadOnly || ev.Op.Derived {
+		t.Errorf("AddSubscription flags = (read_only=%v, derived=%v), want (false, false)", ev.Op.ReadOnly, ev.Op.Derived)
+	}
+	if !strings.Contains(ev.Request, audit.HiddenValue) {
+		t.Errorf("AddSubscription audit request should contain %q, got %s", audit.HiddenValue, ev.Request)
+	}
+	confirmToken := latestConfirmToken
+	if confirmToken == "" {
+		t.Fatal("AddSubscription(http) did not emit a confirmation token")
+	}
+	evJSON, err := json.Marshal(ev)
+	if err != nil {
+		t.Fatalf("marshal AddSubscription audit event: %v", err)
+	}
+	auditSecrets := []string{auditClientSecret, auditSignSecret, auditAppSecret, auditHeaderVal1, auditHeaderVal2, confirmToken}
+	for _, sec := range auditSecrets {
+		if bytes.Contains(evJSON, []byte(sec)) {
+			t.Errorf("AddSubscription audit event leaked secret %q: %s", sec, evJSON)
+		}
+	}
+
+	// Add an email subscription as well so both DeleteSubscriptionsByTopic and CancelSubscription are traced.
+	status, raw, _ = callSigned(testHost, http.MethodPost, "/v2/{project}/notifications/topics/"+urn+"/subscriptions",
+		`{"protocol":"email","endpoint":"audit@example.com","remark":"audit email"}`, nil, adm)
+	if status != http.StatusCreated {
+		t.Fatalf("AddSubscription(email) status = %d: %s", status, raw)
+	}
+	emailSubURN := decodeInto[subscriptionURNResponse](t, raw).SubscriptionURN
+
+	// ListSubscriptions -> listSubscriptions (ReadOnly).
+	status, raw, ev = callSigned(testHost, http.MethodGet, "/v2/{project}/notifications/subscriptions", "", nil, adm)
+	if status != http.StatusOK {
+		t.Fatalf("ListSubscriptions status = %d: %s", status, raw)
+	}
+	assertTrace("ListSubscriptions", ev, "ListSubscriptions", "listSubscriptions", "subscription", "", "", http.StatusOK, audit.OutcomeAllowed, "")
+	if !ev.Op.ReadOnly || ev.Op.Derived {
+		t.Errorf("ListSubscriptions flags = (read_only=%v, derived=%v), want (true, false)", ev.Op.ReadOnly, ev.Op.Derived)
+	}
+
+	// ListSubscriptionsByTopic -> listSubscriptionsByTopic (ReadOnly).
+	status, raw, ev = callSigned(testHost, http.MethodGet, "/v2/{project}/notifications/topics/"+urn+"/subscriptions", "", nil, adm)
+	if status != http.StatusOK {
+		t.Fatalf("ListSubscriptionsByTopic status = %d: %s", status, raw)
+	}
+	assertTrace("ListSubscriptionsByTopic", ev, "ListSubscriptionsByTopic", "listSubscriptionsByTopic", "subscription", urn, topicName, http.StatusOK, audit.OutcomeAllowed, "")
+	if !ev.Op.ReadOnly || ev.Op.Derived {
+		t.Errorf("ListSubscriptionsByTopic flags = (read_only=%v, derived=%v), want (true, false)", ev.Op.ReadOnly, ev.Op.Derived)
+	}
+
+	// UpdateSubscription -> updateSubscriberRemark.
+	status, raw, ev = callSigned(testHost, http.MethodPut, "/v2/{project}/notifications/topics/"+urn+"/subscriptions/"+httpSubURN,
+		`{"remark":"audit sub updated"}`, nil, adm)
+	if status != http.StatusOK {
+		t.Fatalf("UpdateSubscription status = %d: %s", status, raw)
+	}
+	assertTrace("UpdateSubscription", ev, "UpdateSubscription", "updateSubscriberRemark", "subscription", httpSubURN, topicName, http.StatusOK, audit.OutcomeAllowed, "")
+
+	// ConfirmSubscription (Derived, unsigned in enforce mode) -> confirmSubscription.
+	confirmQ := url.Values{}
+	confirmQ.Set("token", confirmToken)
+	confirmQ.Set("topic_urn", urn)
+	status, raw, ev = callUnsigned(testHost, http.MethodGet, "/rest/v2/notifications/subscription/confirm?"+confirmQ.Encode())
+	if status != http.StatusOK {
+		t.Fatalf("ConfirmSubscription (unsigned in enforce) status = %d: %s", status, raw)
+	}
+	assertTrace("ConfirmSubscription", ev, "ConfirmSubscription", "confirmSubscription", "subscription", httpSubURN, topicName, http.StatusOK, audit.OutcomeNotChecked, "")
+	if !ev.Op.Derived || ev.Op.ReadOnly {
+		t.Errorf("ConfirmSubscription flags = (read_only=%v, derived=%v), want (false, true)", ev.Op.ReadOnly, ev.Op.Derived)
+	}
+	if ev.Decision.By != audit.ByPublic {
+		t.Errorf("ConfirmSubscription decision.by = %q, want %q", ev.Decision.By, audit.ByPublic)
+	}
+	if evRaw, err := json.Marshal(ev); err == nil && bytes.Contains(evRaw, []byte(confirmToken)) {
+		t.Errorf("ConfirmSubscription audit event leaked confirmation token: %s", evRaw)
+	}
+
+	// UnsubscribeSubscription (Derived, unsigned in enforce mode) -> unsubscribeSubscription.
+	latestConfirmToken = ""
+	unsubQ := url.Values{}
+	unsubQ.Set("subscription_urn", httpSubURN)
+	status, raw, ev = callUnsigned(testHost, http.MethodGet, "/rest/v2/notifications/subscription/unsubscribe?"+unsubQ.Encode())
+	if status != http.StatusOK {
+		t.Fatalf("UnsubscribeSubscription (unsigned in enforce) status = %d: %s", status, raw)
+	}
+	assertTrace("UnsubscribeSubscription", ev, "UnsubscribeSubscription", "unsubscribeSubscription", "subscription", httpSubURN, topicName, http.StatusOK, audit.OutcomeNotChecked, "")
+	if !ev.Op.Derived || ev.Op.ReadOnly {
+		t.Errorf("UnsubscribeSubscription flags = (read_only=%v, derived=%v), want (false, true)", ev.Op.ReadOnly, ev.Op.Derived)
+	}
+	if ev.Decision.By != audit.ByPublic {
+		t.Errorf("UnsubscribeSubscription decision.by = %q, want %q", ev.Decision.By, audit.ByPublic)
+	}
+	unsubToken := latestConfirmToken
+	if unsubToken != "" {
+		auditSecrets = append(auditSecrets, unsubToken)
+		if evRaw, err := json.Marshal(ev); err == nil && bytes.Contains(evRaw, []byte(unsubToken)) {
+			t.Errorf("UnsubscribeSubscription audit event leaked re-issued token: %s", evRaw)
+		}
+	}
+
+	// Refused public endpoint -> 403 SMN.0069, Decision.By == audit.ByEndpointGuard.
+	status, raw, ev = callSigned(testHost, http.MethodPost, "/v2/{project}/notifications/topics/"+urn+"/subscriptions",
+		`{"protocol":"http","endpoint":"http://203.0.113.10/hook"}`, nil, adm)
+	if status != http.StatusForbidden {
+		t.Fatalf("refused public AddSubscription status = %d, want 403: %s", status, raw)
+	}
+	assertTrace("refused public AddSubscription", ev, "AddSubscription", "subscribe", "subscription", urn, topicName, http.StatusForbidden, audit.OutcomeRefused, "SMN.0069")
+	if ev.Decision.By != audit.ByEndpointGuard {
+		t.Errorf("refused public AddSubscription decision.by = %q, want %q", ev.Decision.By, audit.ByEndpointGuard)
+	}
+	if !strings.HasPrefix(ev.Decision.Detail, "smn endpoint: ") || strings.Contains(ev.Decision.Detail, "/hook") {
+		t.Errorf("refused public AddSubscription decision.detail = %q, want smn endpoint rule without URL path", ev.Decision.Detail)
+	}
+
+	// DeleteSubscriptionsByTopic -> delsubscribe.
+	status, raw, ev = callSigned(testHost, http.MethodDelete, "/v2/{project}/notifications/topics/"+urn+"/subscriptions/"+httpSubURN, "", nil, adm)
+	if status != http.StatusOK {
+		t.Fatalf("DeleteSubscriptionsByTopic status = %d: %s", status, raw)
+	}
+	assertTrace("DeleteSubscriptionsByTopic", ev, "DeleteSubscriptionsByTopic", "delsubscribe", "subscription", httpSubURN, topicName, http.StatusOK, audit.OutcomeAllowed, "")
+
+	// CancelSubscription -> delsubscribe.
+	status, raw, ev = callSigned(testHost, http.MethodDelete, "/v2/{project}/notifications/subscriptions/"+emailSubURN, "", nil, adm)
+	if status != http.StatusOK {
+		t.Fatalf("CancelSubscription status = %d: %s", status, raw)
+	}
+	assertTrace("CancelSubscription", ev, "CancelSubscription", "delsubscribe", "subscription", emailSubURN, topicName, http.StatusOK, audit.OutcomeAllowed, "")
+
+	// 8. Denied requests in enforce mode (unprivileged user) -> 403 SMN.0001, OutcomeDenied.
 	status, raw, ev = callSigned(testHost, http.MethodPost, "/v2/{project}/notifications/topics",
 		`{"name":"denied-topic"}`, nil, nobody)
 	if status != http.StatusForbidden {
@@ -543,15 +878,21 @@ func TestAuditTraces(t *testing.T) {
 	}
 	assertTrace("denied DeleteTopic", ev, "DeleteTopic", "deleteTopic", "topic", urn, topicName, http.StatusForbidden, audit.OutcomeDenied, "SMN.0001")
 
-	// 8. DeleteTopic as admin -> deleteTopic.
+	// 9. DeleteTopic as admin -> deleteTopic.
 	status, raw, ev = callSigned(testHost, http.MethodDelete, "/v2/{project}/notifications/topics/"+urn, "", nil, adm)
 	if status != http.StatusOK {
 		t.Fatalf("DeleteTopic status = %d: %s", status, raw)
 	}
 	assertTrace("DeleteTopic", ev, "DeleteTopic", "deleteTopic", "topic", urn, topicName, http.StatusOK, audit.OutcomeAllowed, "")
 
-	// 9. Verify slog debug logs contain no unexpected errors.
-	if logText := logs.String(); strings.Contains(logText, "level=ERROR") {
+	// 10. Verify slog debug logs contain no unexpected errors and no leaked secrets.
+	logText := logs.String()
+	if strings.Contains(logText, "level=ERROR") {
 		t.Errorf("unexpected ERROR in slog output:\n%s", logText)
+	}
+	for _, sec := range auditSecrets {
+		if strings.Contains(logText, sec) {
+			t.Errorf("secret %q leaked into debug slog output", sec)
+		}
 	}
 }

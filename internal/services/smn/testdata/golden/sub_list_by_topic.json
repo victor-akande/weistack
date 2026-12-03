@@ -1,0 +1,23 @@
+{
+  "source": "docs",
+  "status": 200,
+  "body": {
+    "request_id": "<hex32>",
+    "subscription_count": 1,
+    "subscriptions": [
+      {
+        "topic_urn": "urn:smn:ap-southeast-1:0123456789abcdef0123456789abcdef:sub-topic",
+        "protocol": "http",
+        "subscription_urn": "<string>",
+        "owner": "0123456789abcdef0123456789abcdef",
+        "endpoint": "http://127.0.0.1:9/hook",
+        "remark": "initial remark",
+        "status": 0,
+        "filter_polices": [],
+        "extension": {
+          "verification_code_enabled": false
+        }
+      }
+    ]
+  }
+}
