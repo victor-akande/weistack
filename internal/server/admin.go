@@ -28,6 +28,8 @@ func (s *Server) newAdmin() http.Handler {
 		// Open to every client, as they need these before credentials.
 		r.With(reqctx.Op("Health")).Get("/health", s.adminOp(s.handleHealth))
 		r.With(reqctx.Op("ListOperations")).Get("/operations", s.adminOp(s.handleOperations))
+		// Any signed caller, about its own policies.
+		r.With(reqctx.Op("CheckPermissions"), s.callerAuth).Post("/permissions", s.adminOp(s.handlePermissions))
 		if s.ca != nil {
 			r.With(reqctx.Op("GetCACertificate")).Get("/ca", s.adminOp(s.handleCA))
 		}

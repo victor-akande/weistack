@@ -254,3 +254,20 @@ func BenchmarkEvaluate(b *testing.B) {
 		}
 	}
 }
+
+func TestPossible(t *testing.T) {
+	t.Parallel()
+	p, err := Parse([]byte(`{"Version":"5.0","Statement":[` +
+		`{"Effect":"Allow","Action":["vpc:subnets:create"],"Resource":["vpc:*:*:vpc:one"]},` +
+		`{"Effect":"Allow","Action":["vpc:vpcs:list"],"Condition":{"StringEquals":{"g:UserName":["x"]}}},` +
+		`{"Effect":"Deny","Action":["vpc:vpcs:delete"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := []Source{{Name: "p", Policy: p}}
+	for action, want := range map[string]bool{"vpc:subnets:create": true, "vpc:vpcs:list": true, "vpc:vpcs:delete": false, "vpc:vpcs:create": false} {
+		if got := Possible(Request{Action: action}, src); got != want {
+			t.Errorf("Possible(%s) = %v", action, got)
+		}
+	}
+}

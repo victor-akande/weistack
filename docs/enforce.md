@@ -227,8 +227,10 @@ denial at the `info` level, with the action, resources, user and reason.
   or temporary credentials of theirs without session policies. Others
   get `APIGW.0305` without credentials, `APIGW.0301` with a bad
   signature, and 403 `WeiStack.0403` for any other caller, IAM users and
-  other accounts' root users included. `/_weistack/health` and
-  `/_weistack/ca` stay open, since clients need them first. From a
+  other accounts' root users included. `/_weistack/health`,
+  `/_weistack/ca` and `/_weistack/operations` stay open, since clients
+  need them first, and `/_weistack/permissions` answers any signed
+  caller about its own policies. From a
   script, `weistack admin` signs the request for you, with the flags the
   server was started with:
 

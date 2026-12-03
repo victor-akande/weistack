@@ -51,6 +51,12 @@ func (s *Server) addMoreTools(srv *mcp.Server, reads *mcp.ToolAnnotations) {
 		InputSchema: activitySchema,
 	}, s.myActivity)
 	mcp.AddTool(srv, &mcp.Tool{
+		Name:        ToolExplain,
+		Description: "Why a call was refused: decodes the encoded_authorization_message of a 403 response with STS, into the action, resources and principal, and the reason (no policy allowed it, or one denied it).",
+		Annotations: reads,
+		InputSchema: explainSchema,
+	}, s.explainDenial)
+	mcp.AddTool(srv, &mcp.Tool{
 		Name:        ToolQuotas,
 		Description: "The project's quotas and how much of each is used, from each service's quota operation. A service whose quota this agent may not read shows its status and error.",
 		Annotations: reads,

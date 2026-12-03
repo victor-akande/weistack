@@ -43,7 +43,7 @@ make a look-alike agent.
 
 | `-policy` | Rights |
 | --- | --- |
-| `readonly` | What Tenant Guest and CTS ReadOnlyAccess allow: it reads everything but IAM, and changes nothing |
+| `readonly` | What Tenant Guest and CTS ReadOnlyAccess allow: it reads everything but IAM, and changes nothing. It may also decode the authorization message a denial gives it (`sts::decodeAuthorizationMessage`, which Tenant Guest does not allow), to learn why it was refused |
 | `operator` | What Tenant Administrator allows: everything but IAM |
 | `-policy-file FILE` | The IAM 5.0 identity policy in `FILE`, created as `weistack-agent-NAME` and attached to the agency |
 
@@ -131,6 +131,7 @@ MCP servers cannot mistake it for another server's.
 | `weistack_call_operation` | no | Calls one operation: `service`, `operation`, `path_params`, `query`, `body`, and `reason`. A `query` value is a string, number or `true`/`false`, or a list of them for a parameter given several times |
 | `weistack_wait_for` | yes | Calls an operation that reads until a field of its response (a dot path, such as `server.status` or `servers.0.status`) has one of `values`, or any value; until it has one of `fail_values`; or, with `gone`, until the operation answers `404`. `timeout_seconds` is 1 to 600 (120 by default), `interval_seconds` 1 to 60 (3). Returns `done`, `failed` or `timed_out`, the field's `value`, the number of calls and the last response. Each call is an ordinary read in the audit log |
 | `weistack_my_activity` | yes | The agent's own calls, as CTS recorded them (ListTraces with the agent's user, `account/agency`), newest first: time, service, trace name, resource, code and rating. `since_minutes` (60 by default, up to seven days), `limit` (1 to 200, 20 by default), `service`, `trace_name`, and `next` for older calls. Needs `cts:trace:list`, which both presets give |
+| `weistack_explain_denial` | yes | Decodes the `encoded_authorization_message` of a `403` with STS DecodeAuthorizationMessage: the action, resources, principal and the reason. Needs `sts::decodeAuthorizationMessage`, which both presets give |
 | `weistack_quota_status` | yes | Each service's quota operation, called as the agent: quotas and usage, or the status and error of one the agent may not read |
 
 - `{project_id}` defaults to the agent's project. Each path parameter is
@@ -144,6 +145,12 @@ MCP servers cannot mistake it for another server's.
   longer body is cut, marked `truncated`, and comes with a `hint` to ask
   for fewer items with the operation's `limit` and `marker` or `offset`.
   A refusal (`403`) is a result the agent reads, with Huawei's error body.
+- Each operation that search and describe return says whether the
+  agent's policies allow it: `allowed`, `denied`, or `depends` (on the
+  resource, the request's conditions, or, for an operation with several
+  actions, which one the request needs). It comes from
+  `POST /_weistack/permissions`, asked as the agent, and is kept for a
+  minute. It is a guide: the call itself is what WeiStack authorizes.
 - List operations return one page. The server's instructions tell the
   client so, and to ask for the next page before concluding anything
   about all items.

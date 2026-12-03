@@ -182,3 +182,28 @@ func (st *statement) conditionsHold(keys map[string][]string) bool {
 	}
 	return true
 }
+
+// Possible reports whether some Allow statement of sources matches the
+// request's action and caller, whatever its resources and conditions: the
+// action may be allowed on some resource, or under some conditions, even
+// when Evaluate of a request on no particular resource denies it.
+func Possible(req Request, sources []Source) bool {
+	action := strings.ToLower(req.Action)
+	aliases := make([]string, len(req.Aliases))
+	for i, a := range req.Aliases {
+		aliases[i] = strings.ToLower(a)
+	}
+	for _, src := range sources {
+		if src.Policy == nil {
+			continue
+		}
+		classic := src.Policy.classic()
+		for i := range src.Policy.statements {
+			st := &src.Policy.statements[i]
+			if !st.deny && st.matchesAction(action, aliases, classic) && st.matchesCaller(req.Caller) {
+				return true
+			}
+		}
+	}
+	return false
+}
