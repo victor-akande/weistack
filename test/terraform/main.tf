@@ -136,6 +136,10 @@ resource "huaweicloud_rds_instance" "db" {
     size               = 40
     disk_encryption_id = huaweicloud_kms_key.app.id
   }
+
+  tags = {
+    env = "tf"
+  }
 }
 
 output "server_status" {
