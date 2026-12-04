@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/quota"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
@@ -296,6 +297,9 @@ func (s *Service) handleUpdateUser(w http.ResponseWriter, r *http.Request) error
 // PUT /v3.0/OS-USER/users/{user_id}/info: a user's own email and mobile
 // number, the mobile as "<country code>-<number>".
 func (s *Service) handleUpdateUserInformation(w http.ResponseWriter, r *http.Request) error {
+	if authz.Enforced(r) && !authz.IsCaller(r, chi.URLParam(r, "user_id")) {
+		return errForbidden()
+	}
 	var b struct {
 		User *struct {
 			Email  *string `json:"email"`
