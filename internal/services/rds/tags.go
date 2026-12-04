@@ -29,8 +29,9 @@ type batchTagsRequest struct {
 
 // instanceTag mirrors the SDK model rds/v3 ResourceTag.
 type instanceTag struct {
-	Key   string `json:"key"`
-	Value string `json:"value"`
+	Key     string `json:"key"`
+	Value   string `json:"value"`
+	TagType string `json:"tag_type"`
 }
 
 type listInstanceTagsResponse struct {
@@ -120,7 +121,7 @@ func (s *Service) listInstanceTags(ctx context.Context, t Tenant, id string) ([]
 	}
 	out := make([]instanceTag, 0, len(inst.Tags))
 	for _, tg := range inst.Tags {
-		out = append(out, instanceTag(tg))
+		out = append(out, instanceTag{Key: tg.Key, Value: tg.Value, TagType: "user"})
 	}
 	return out, nil
 }

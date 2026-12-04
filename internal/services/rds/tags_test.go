@@ -44,12 +44,14 @@ func TestTagsGoldenLifecycle(t *testing.T) {
 	// Fresh instance has empty tags list (never null).
 	e.expect(t, "tag_list_instance_empty", http.MethodGet, "/instances/"+id1+"/tags", "")
 
-	// Batch create tags and verify response and list output (no tag_type field).
+	// Batch create tags and verify response and list output (tag_type: "user").
 	e.expect(t, "tag_batch_ok", http.MethodPost, "/instances/"+id1+"/tags/action",
 		`{"action": "create", "tags": [{"key": "env", "value": "prod"}, {"key": "team", "value": "core"}]}`)
 	raw := e.expect(t, "tag_list_instance", http.MethodGet, "/instances/"+id1+"/tags", "")
-	if strings.Contains(string(raw), "tag_type") {
-		t.Errorf("ListInstanceTags unexpectedly included tag_type: %s", raw)
+	for _, tg := range decodeInto[listInstanceTagsResponse](t, raw).Tags {
+		if tg.TagType != "user" {
+			t.Errorf("ListInstanceTags tag %q tag_type = %q, want %q", tg.Key, tg.TagType, "user")
+		}
 	}
 
 	// Overwrite existing key on id1 and tag id2 with overlapping and new keys.

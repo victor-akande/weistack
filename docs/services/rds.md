@@ -26,7 +26,7 @@ Legend: **Yes** implemented, **Partial** implemented with the listed gaps,
 | ListBackups | `GET /v3/{project_id}/backups` | Yes | `instance_id` (required), `backup_id`, `backup_type`, `status`, `offset`, `limit` |
 | DeleteManualBackup | `DELETE /v3/{project_id}/backups/{backup_id}` | Yes | |
 | BatchTagAddAction / BatchTagDelAction | `POST /v3/{project_id}/instances/{instance_id}/tags/action` | Yes | `action` `create` or `delete` (case-sensitive); returns `200` with `{}` |
-| ListInstanceTags | `GET /v3/{project_id}/instances/{instance_id}/tags` | Yes | Returns `key` and `value` only (no `tag_type`, matching the Go SDK model) |
+| ListInstanceTags | `GET /v3/{project_id}/instances/{instance_id}/tags` | Yes | Returns `key`, `value` and `"tag_type": "user"` |
 | ListProjectTags | `GET /v3/{project_id}/tags` | Yes | Distinct values per key, sorted by key |
 | Stop/start, storage shrinking, automated backups, restore | | No | |
 | SQL Server, MariaDB | | No | |
@@ -160,9 +160,10 @@ Tags can be set on create or managed through `BatchTagAddAction` /
   other values return `DBS.200001`). `create` overwrites an existing key;
   deleting an absent key succeeds.
 - **Status:** tags can be changed in any non-deleted instance status.
-- **Listing:** `ListInstanceTags` returns `key` and `value` only (omitting
-  `tag_type` to match the Go SDK model). `ListProjectTags` returns every
-  key used in the project, sorted by key, with its distinct values.
+- **Listing:** `ListInstanceTags` returns `key`, `value` and
+  `"tag_type": "user"` (every tag set through the API is a user tag;
+  `ListInstances` returns `key` and `value` only). `ListProjectTags` returns
+  every key used in the project, sorted by key, with its distinct values.
 
 ## Quotas
 

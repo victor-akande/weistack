@@ -441,7 +441,7 @@ func TestRDSTags(t *testing.T) {
 	// 1. ListInstanceTags returns the initial create-time tag on A and an empty slice on B.
 	initA, err := c.ListInstanceTags(&rds.ListInstanceTagsRequest{InstanceId: idA})
 	if err != nil || initA.HttpStatusCode != http.StatusOK || initA.Tags == nil ||
-		len(*initA.Tags) != 1 || (*initA.Tags)[0].Key != "init" || (*initA.Tags)[0].Value != "v1" {
+		len(*initA.Tags) != 1 || (*initA.Tags)[0].Key != "init" || (*initA.Tags)[0].Value != "v1" || (*initA.Tags)[0].TagType != "user" {
 		t.Fatalf("ListInstanceTags(A initial) = %+v, %v", initA, err)
 	}
 	initB, err := c.ListInstanceTags(&rds.ListInstanceTagsRequest{InstanceId: idB})
@@ -486,6 +486,9 @@ func TestRDSTags(t *testing.T) {
 	}
 	gotA := make(map[string]string, len(*tagsA.Tags))
 	for _, tg := range *tagsA.Tags {
+		if tg.TagType != "user" {
+			t.Fatalf("ListInstanceTags(A after add) tag %q tag_type = %q, want %q", tg.Key, tg.TagType, "user")
+		}
 		gotA[tg.Key] = tg.Value
 	}
 	if gotA["init"] != "v2" || gotA["env"] != "prod" || gotA["team"] != "core" {
@@ -541,7 +544,7 @@ func TestRDSTags(t *testing.T) {
 	}
 	afterDelA, err := c.ListInstanceTags(&rds.ListInstanceTagsRequest{InstanceId: idA})
 	if err != nil || afterDelA.HttpStatusCode != http.StatusOK || afterDelA.Tags == nil ||
-		len(*afterDelA.Tags) != 1 || (*afterDelA.Tags)[0].Key != "env" || (*afterDelA.Tags)[0].Value != "prod" {
+		len(*afterDelA.Tags) != 1 || (*afterDelA.Tags)[0].Key != "env" || (*afterDelA.Tags)[0].Value != "prod" || (*afterDelA.Tags)[0].TagType != "user" {
 		t.Fatalf("ListInstanceTags(A after delete) = %+v, %v", afterDelA, err)
 	}
 
