@@ -118,6 +118,9 @@ func (s *Service) handleCreateSecurityToken(w http.ResponseWriter, r *http.Reque
 		seconds = *d
 	}
 	if obsPolicy != "" {
+		if authz.Enforced(r) && p.Session != nil && p.Session.OBSPolicy != "" {
+			return errInvalidField("policy", "")
+		}
 		ses := identity.Session{OBSPolicy: obsPolicy}
 		if p.Session != nil {
 			ses.Policy, ses.PolicyIDs = p.Session.Policy, p.Session.PolicyIDs
