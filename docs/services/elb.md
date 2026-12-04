@@ -39,7 +39,7 @@ Common behaviour across ELB v3 APIs:
 | ShowLoadBalancer | `GET /v3/{project_id}/elb/loadbalancers/{loadbalancer_id}` | `elb:loadbalancers:show` | Yes | |
 | UpdateLoadBalancer | `PUT /v3/{project_id}/elb/loadbalancers/{loadbalancer_id}` | `elb:loadbalancers:update` | Partial | Supports VIP move/removal, same-type flavor change, `ip_target_enable`; out-of-scope options return `501 WeiStack.0501` |
 | DeleteLoadBalancer | `DELETE /v3/{project_id}/elb/loadbalancers/{loadbalancer_id}` | `elb:loadbalancers:delete` | Yes | Requires `deletion_protection_enable: false` and no listeners or pools (`ELB.8907`) |
-| DeleteLoadBalancerForce | `DELETE /v3/{project_id}/elb/loadbalancers/{loadbalancer_id}/force-elb` | `elb:loadbalancers:delete` | Yes | Cascade-deletes listeners, pools, members, health monitors, L7 policies and L7 rules; deletion protection still applies |
+| DeleteLoadBalancerForce | `DELETE /v3/{project_id}/elb/loadbalancers/{loadbalancer_id}/force-elb` | `elb:loadbalancers:delete` | Yes | Cascade-deletes listeners, pools, members, health monitors, L7 policies and L7 rules; deletion protection still applies, and a pool with member deletion protection and members refuses it |
 | ShowLoadBalancerStatus | `GET /v3/{project_id}/elb/loadbalancers/{loadbalancer_id}/statuses` | `elb:loadbalancers:show` | Yes | Returns full status tree with dynamically computed member `operating_status` |
 | BatchAddAvailableZones | `POST /v3/{project_id}/elb/loadbalancers/{loadbalancer_id}/availability-zone/batch-add` | `elb:loadbalancers:update` | Yes | Each AZ must exist in the region and not already be attached (`ELB.8902`) |
 | BatchRemoveAvailableZones | `POST /v3/{project_id}/elb/loadbalancers/{loadbalancer_id}/availability-zone/batch-remove` | `elb:loadbalancers:update` | Yes | Each AZ must be attached and at least one AZ must remain (`ELB.8902`) |
@@ -136,7 +136,7 @@ Behaviour:
 | ListMembers | `GET /v3/{project_id}/elb/pools/{pool_id}/members` | `elb:members:list` | Yes | Repeatable SDK filters; `marker`/`limit` with `page_info` |
 | ShowMember | `GET /v3/{project_id}/elb/pools/{pool_id}/members/{member_id}` | `elb:members:show` | Yes | |
 | UpdateMember | `PUT /v3/{project_id}/elb/pools/{pool_id}/members/{member_id}` | `elb:members:update` | Yes | Updates `name`, `weight`, `admin_state_up`, `protocol_port`, `availability_zone` |
-| DeleteMember | `DELETE /v3/{project_id}/elb/pools/{pool_id}/members/{member_id}` | `elb:members:delete` | Yes | |
+| DeleteMember | `DELETE /v3/{project_id}/elb/pools/{pool_id}/members/{member_id}` | `elb:members:delete` | Yes | Refused with `ELB.8907` while the pool has member deletion protection |
 | ListAllMembers | `GET /v3/{project_id}/elb/members` | `elb:members:list` | Yes | Cross-pool listing with repeatable SDK filters and `page_info` |
 
 Behaviour:
