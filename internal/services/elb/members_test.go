@@ -926,6 +926,35 @@ func TestMemberListenerStatusesAndListFilters(t *testing.T) {
 	_ = m2
 }
 
+func TestMemberDeleteRefusedByPoolProtection(t *testing.T) {
+	t.Parallel()
+	e := newMemEnv(t)
+	ctx := t.Context()
+
+	lb := e.seedLB(t, loadBalancer{AdminStateUp: true, IPTargetEnable: true})
+	p := e.seedPool(t, pool{LoadBalancerID: lb.ID, MemberDeletionProtectionEnable: true})
+	m := member{
+		ID:           e.svc.ids.UUID(),
+		PoolID:       p.ID,
+		Name:         "protected-member",
+		Address:      "192.168.1.10",
+		ProtocolPort: 80,
+		MemberType:   memberTypeIP,
+		Weight:       1,
+		AdminStateUp: true,
+		CreatedAt:    memTestEpoch,
+		UpdatedAt:    memTestEpoch,
+	}
+	if err := e.svc.members(memTestTenant).Create(ctx, m.ID, m); err != nil {
+		t.Fatalf("seed member: %v", err)
+	}
+
+	memAssertErrCode(t, e.svc.deleteMember(ctx, memTestTenant, p.ID, m.ID), http.StatusConflict, "ELB.8907")
+	if _, err := e.svc.members(memTestTenant).Get(ctx, m.ID); err != nil {
+		t.Fatalf("protected member was deleted: %v", err)
+	}
+}
+
 func TestMemberCreateConcurrency(t *testing.T) {
 	t.Parallel()
 	e := newMemEnv(t)

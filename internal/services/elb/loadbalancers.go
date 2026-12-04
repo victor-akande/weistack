@@ -1089,6 +1089,21 @@ func (s *Service) deleteLoadBalancerForce(ctx context.Context, t Tenant, id stri
 	if lb.DeletionProtectionEnable {
 		return errConflict("The load balancer has deletion protection enabled.")
 	}
+	protectedPools, err := s.pools(t).List(ctx, func(p pool) bool {
+		return p.LoadBalancerID == lb.ID && p.MemberDeletionProtectionEnable
+	})
+	if err != nil {
+		return err
+	}
+	for _, p := range protectedPools {
+		members, err := s.members(t).List(ctx, func(m member) bool { return m.PoolID == p.ID })
+		if err != nil {
+			return err
+		}
+		if len(members) > 0 {
+			return errConflict("Member deletion protection is enabled on the pool.")
+		}
+	}
 
 	// 1. Delete L7 rules and L7 policies belonging to this load balancer's listeners.
 	lsns, err := s.listeners(t).List(ctx, func(l listener) bool {
