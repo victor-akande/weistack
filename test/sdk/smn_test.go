@@ -1,13 +1,24 @@
 package sdk
 
 import (
+	"bytes"
+	"crypto"
 	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"path"
 	"slices"
+	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1158,5 +1169,417 @@ func TestSMNPermissions(t *testing.T) {
 	})
 	if err != nil || cancelDecoded.DecodedMessage == nil || !strings.Contains(*cancelDecoded.DecodedMessage, `"smn:topic:deleteSubscription"`) {
 		t.Fatalf("decoded CancelSubscription denial = %+v, %v", cancelDecoded, err)
+	}
+
+	// Refused: PublishMessage returns 403 SMN.0001 with smn:topic:publish.
+	_, err = reader.PublishMessage(&smn.PublishMessageRequest{
+		TopicUrn: fixtureURN,
+		Body:     &smn.PublishMessageRequestBody{Message: ptr("denied")},
+	})
+	pubEncoded := denialOf(t, err, "SMN.0001")
+	pubDecoded, err := acctSTS.DecodeAuthorizationMessage(&sts.DecodeAuthorizationMessageRequest{
+		Body: &sts.DecodeAuthorizationMessageReq{EncodedMessage: pubEncoded},
+	})
+	if err != nil || pubDecoded.DecodedMessage == nil || !strings.Contains(*pubDecoded.DecodedMessage, `"smn:topic:publish"`) {
+		t.Fatalf("decoded PublishMessage denial = %+v, %v", pubDecoded, err)
+	}
+
+	// Allowed: IAM user with smn:topic:publish can call PublishMessage (200).
+	pubUser, err := acctIAM5.CreateUserV5(&v5.CreateUserV5Request{
+		Body: &v5.CreateUserReqBody{
+			Name:    "sdk-smn-publisher-" + suffix,
+			Enabled: true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateUserV5(publisher): %v", err)
+	}
+	pubUID := pubUser.User.UserId
+	t.Cleanup(func() {
+		_, _ = acctIAM5.DeleteUserV5(&v5.DeleteUserV5Request{UserId: pubUID})
+	})
+
+	pubAK, err := acctIAM5.CreateAccessKeyV5(&v5.CreateAccessKeyV5Request{UserId: pubUID})
+	if err != nil {
+		t.Fatalf("CreateAccessKeyV5(publisher): %v", err)
+	}
+
+	const pubPolicyDoc = `{"Version":"5.0","Statement":[{"Effect":"Allow","Action":["smn:topic:publish"]}]}`
+	pubPol, err := acctIAM5.CreatePolicyV5(&v5.CreatePolicyV5Request{
+		Body: &v5.CreatePolicyReqBody{
+			PolicyName:     "sdk-smn-topic-publisher-" + suffix,
+			PolicyDocument: pubPolicyDoc,
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreatePolicyV5(publisher): %v", err)
+	}
+	pubPID := pubPol.Policy.PolicyId
+	t.Cleanup(func() {
+		_, _ = acctIAM5.DeletePolicyV5(&v5.DeletePolicyV5Request{PolicyId: pubPID})
+	})
+
+	if _, err := acctIAM5.AttachUserPolicyV5(&v5.AttachUserPolicyV5Request{
+		PolicyId: pubPID,
+		Body:     &v5.AttachUserPolicyReqBody{UserId: pubUID},
+	}); err != nil {
+		t.Fatalf("AttachUserPolicyV5(publisher): %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = acctIAM5.DetachUserPolicyV5(&v5.DetachUserPolicyV5Request{
+			PolicyId: pubPID,
+			Body:     &v5.DetachUserPolicyReqBody{UserId: pubUID},
+		})
+	})
+
+	publisher := smnIn(t, pubAK.AccessKey.AccessKeyId, pubAK.AccessKey.SecretAccessKey, acct.ProjectID)
+	pubResp, err := publisher.PublishMessage(&smn.PublishMessageRequest{
+		TopicUrn: fixtureURN,
+		Body:     &smn.PublishMessageRequestBody{Message: ptr("allowed publish")},
+	})
+	if err != nil || pubResp.HttpStatusCode != http.StatusOK || derefStr(pubResp.MessageId) == "" {
+		t.Fatalf("publisher PublishMessage = %+v, %v", pubResp, err)
+	}
+}
+
+type smnReceivedMsg struct {
+	Headers http.Header
+	Raw     []byte
+	Fields  map[string]any
+}
+
+type smnTestReceiver struct {
+	srv    *httptest.Server
+	mu     sync.Mutex
+	msgs   []smnReceivedMsg
+	notify chan struct{}
+}
+
+func newSMNTestReceiver(t *testing.T) *smnTestReceiver {
+	t.Helper()
+	rc := &smnTestReceiver{
+		notify: make(chan struct{}, 32),
+	}
+	rc.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		var fields map[string]any
+		_ = json.Unmarshal(raw, &fields)
+
+		rc.mu.Lock()
+		rc.msgs = append(rc.msgs, smnReceivedMsg{
+			Headers: r.Header.Clone(),
+			Raw:     raw,
+			Fields:  fields,
+		})
+		rc.mu.Unlock()
+		select {
+		case rc.notify <- struct{}{}:
+		default:
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(rc.srv.Close)
+	return rc
+}
+
+func (rc *smnTestReceiver) waitFor(t *testing.T, count int, timeout time.Duration) smnReceivedMsg {
+	t.Helper()
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	for {
+		rc.mu.Lock()
+		if len(rc.msgs) >= count {
+			msg := rc.msgs[count-1]
+			rc.mu.Unlock()
+			return msg
+		}
+		rc.mu.Unlock()
+		select {
+		case <-rc.notify:
+		case <-deadline.C:
+			rc.mu.Lock()
+			got := len(rc.msgs)
+			rc.mu.Unlock()
+			t.Fatalf("timed out waiting for %d SMN deliveries (got %d)", count, got)
+		}
+	}
+}
+
+func fetchSMNCert(t *testing.T, certURL string) ([]byte, *rsa.PublicKey) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, certURL, nil)
+	if err != nil {
+		t.Fatalf("new cert request %q: %v", certURL, err)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET %q: %v", certURL, err)
+	}
+	body, err := io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	if err != nil {
+		t.Fatalf("read cert %q: %v", certURL, err)
+	}
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("GET %q status = %d, want 200: %s", certURL, res.StatusCode, body)
+	}
+	if ct := res.Header.Get("Content-Type"); !strings.Contains(ct, "application/x-pem-file") {
+		t.Errorf("GET %q Content-Type = %q, want application/x-pem-file", certURL, ct)
+	}
+	block, _ := pem.Decode(body)
+	if block == nil {
+		t.Fatalf("GET %q returned invalid PEM: %s", certURL, body)
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatalf("parse cert from %q: %v", certURL, err)
+	}
+	pub, ok := cert.PublicKey.(*rsa.PublicKey)
+	if !ok {
+		t.Fatalf("cert key from %q is %T, want *rsa.PublicKey", certURL, cert.PublicKey)
+	}
+	return body, pub
+}
+
+func verifySMNMessage(t *testing.T, msg smnReceivedMsg, pub *rsa.PublicKey) {
+	t.Helper()
+	sigB64, _ := msg.Fields["signature"].(string)
+	sig, err := base64.StdEncoding.DecodeString(sigB64)
+	if err != nil {
+		t.Fatalf("decode signature %q: %v", sigB64, err)
+	}
+	sts := smnStringToSign(msg.Fields)
+	sum := sha256.Sum256([]byte(sts))
+	if err := rsa.VerifyPKCS1v15(pub, crypto.SHA256, sum[:], sig); err != nil {
+		t.Fatalf("RSA signature verify failed: %v\nstring to sign:\n%s", err, sts)
+	}
+}
+
+func smnStringToSign(fields map[string]any) string {
+	typ, _ := fields["type"].(string)
+	var keys []string
+	if typ == "Notification" {
+		keys = []string{"message", "message_id", "subject", "timestamp", "topic_urn", "type"}
+	} else {
+		keys = []string{"message", "message_id", "subscribe_url", "timestamp", "topic_urn", "type"}
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		v, ok := fields[k].(string)
+		if !ok || (k == "subject" && v == "") {
+			continue
+		}
+		b.WriteString(k)
+		b.WriteByte('\n')
+		b.WriteString(v)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// TestSMNPublishAndDelivery exercises HTTP subscription confirmation, signing
+// certificate downloads (both public routes), RSA signature verification, and
+// PublishMessage in all three forms (message, message_structure, and
+// message_template_name + tags) against the running emulator binary.
+func TestSMNPublishAndDelivery(t *testing.T) {
+	t.Parallel()
+	suffix := strings.ToLower(rand.Text()[:6])
+	acct := addAccount(t, "sdk-smn-pub-"+suffix)
+	c := smnIn(t, acct.AK, acct.SK, acct.ProjectID)
+
+	rc := newSMNTestReceiver(t)
+
+	created, err := c.CreateTopic(&smn.CreateTopicRequest{
+		Body: &smn.CreateTopicRequestBody{Name: "sdk-smn-pub-" + suffix},
+	})
+	if err != nil || created.TopicUrn == nil {
+		t.Fatalf("CreateTopic: %+v, %v", created, err)
+	}
+	topicURN := *created.TopicUrn
+	t.Cleanup(func() {
+		_, _ = c.DeleteTopic(&smn.DeleteTopicRequest{TopicUrn: topicURN})
+	})
+
+	// 1. Subscribe local loopback receiver and wait for SubscriptionConfirmation.
+	subResp, err := c.AddSubscription(&smn.AddSubscriptionRequest{
+		TopicUrn: topicURN,
+		Body: &smn.AddSubscriptionRequestBody{
+			Protocol: "http",
+			Endpoint: rc.srv.URL,
+		},
+	})
+	if err != nil || subResp.SubscriptionUrn == nil {
+		t.Fatalf("AddSubscription: %+v, %v", subResp, err)
+	}
+
+	confirmMsg := rc.waitFor(t, 1, 10*time.Second)
+	if got := confirmMsg.Headers.Get("X-SMN-MESSAGE-TYPE"); got != "SubscriptionConfirmation" {
+		t.Errorf("X-SMN-MESSAGE-TYPE = %q, want SubscriptionConfirmation", got)
+	}
+	if got, _ := confirmMsg.Fields["type"].(string); got != "SubscriptionConfirmation" {
+		t.Fatalf("confirmation type = %q, want SubscriptionConfirmation", got)
+	}
+	if got, _ := confirmMsg.Fields["topic_urn"].(string); got != topicURN {
+		t.Errorf("confirmation topic_urn = %q, want %q", got, topicURN)
+	}
+	if got, _ := confirmMsg.Fields["signature_version"].(string); got != "v1" {
+		t.Errorf("signature_version = %q, want v1", got)
+	}
+
+	// 2. Download signing certificate via signing_cert_url (/smn/{certificate_id})
+	// and via /v2/notifications/certifications/download/{certificate_id}, then
+	// verify the SubscriptionConfirmation RSA signature.
+	certURL, _ := confirmMsg.Fields["signing_cert_url"].(string)
+	if certURL == "" {
+		t.Fatalf("missing signing_cert_url in %s", confirmMsg.Raw)
+	}
+	pem1, pub := fetchSMNCert(t, certURL)
+	verifySMNMessage(t, confirmMsg, pub)
+
+	parsedCertURL, err := url.Parse(certURL)
+	if err != nil {
+		t.Fatalf("parse signing_cert_url %q: %v", certURL, err)
+	}
+	certID := path.Base(parsedCertURL.Path)
+	altCertURL := "http://" + emulatorAddr + "/smn/v2/notifications/certifications/download/" + url.PathEscape(certID)
+	pem2, _ := fetchSMNCert(t, altCertURL)
+	if !bytes.Equal(pem1, pem2) {
+		t.Errorf("cert PEM from %q differs from %q", certURL, altCertURL)
+	}
+
+	// Unknown certificate ID returns 404.
+	unknownReq, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
+		"http://"+emulatorAddr+"/smn/smn/SMN_"+region+"_00000000-0000-0000-0000-000000000000.pem", nil)
+	if err != nil {
+		t.Fatalf("new unknown cert request: %v", err)
+	}
+	unknownRes, err := http.DefaultClient.Do(unknownReq)
+	if err != nil {
+		t.Fatalf("GET unknown cert: %v", err)
+	}
+	_ = unknownRes.Body.Close()
+	if unknownRes.StatusCode != http.StatusNotFound {
+		t.Errorf("GET unknown cert status = %d, want 404", unknownRes.StatusCode)
+	}
+
+	// 3. Confirm subscription by GETting subscribe_url.
+	subURL, _ := confirmMsg.Fields["subscribe_url"].(string)
+	if subURL == "" {
+		t.Fatalf("missing subscribe_url in %s", confirmMsg.Raw)
+	}
+	confirmReq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, subURL, nil)
+	if err != nil {
+		t.Fatalf("new subscribe_url request: %v", err)
+	}
+	confirmRes, err := http.DefaultClient.Do(confirmReq)
+	if err != nil {
+		t.Fatalf("GET subscribe_url: %v", err)
+	}
+	_ = confirmRes.Body.Close()
+	if confirmRes.StatusCode != http.StatusOK {
+		t.Fatalf("GET subscribe_url status = %d, want 200", confirmRes.StatusCode)
+	}
+
+	subs, err := c.ListSubscriptionsByTopic(&smn.ListSubscriptionsByTopicRequest{TopicUrn: topicURN})
+	if err != nil || subs.Subscriptions == nil || len(*subs.Subscriptions) != 1 || (*subs.Subscriptions)[0].Status != 1 {
+		t.Fatalf("ListSubscriptionsByTopic after confirm = %+v, %v", subs, err)
+	}
+
+	// 4a. PublishMessage with plain message + subject.
+	plainText := "plain message " + suffix
+	pub1, err := c.PublishMessage(&smn.PublishMessageRequest{
+		TopicUrn: topicURN,
+		Body: &smn.PublishMessageRequestBody{
+			Subject: ptr("Plain Subject"),
+			Message: ptr(plainText),
+		},
+	})
+	if err != nil || pub1.HttpStatusCode != http.StatusOK || derefStr(pub1.MessageId) == "" || derefStr(pub1.RequestId) == "" {
+		t.Fatalf("PublishMessage(message): %+v, %v", pub1, err)
+	}
+	n1 := rc.waitFor(t, 2, 10*time.Second)
+	verifySMNMessage(t, n1, pub)
+	if got, _ := n1.Fields["type"].(string); got != "Notification" {
+		t.Errorf("n1 type = %q, want Notification", got)
+	}
+	if got, _ := n1.Fields["subject"].(string); got != "Plain Subject" {
+		t.Errorf("n1 subject = %q, want Plain Subject", got)
+	}
+	if got, _ := n1.Fields["message"].(string); got != plainText {
+		t.Errorf("n1 message = %q, want %q", got, plainText)
+	}
+	if got, _ := n1.Fields["message_id"].(string); got != *pub1.MessageId {
+		t.Errorf("n1 message_id = %q, want %q", got, *pub1.MessageId)
+	}
+
+	// 4b. PublishMessage with message_structure.
+	httpText := "http structure " + suffix
+	structJSON, _ := json.Marshal(map[string]string{
+		"default": "default fallback " + suffix,
+		"http":    httpText,
+	})
+	pub2, err := c.PublishMessage(&smn.PublishMessageRequest{
+		TopicUrn: topicURN,
+		Body: &smn.PublishMessageRequestBody{
+			MessageStructure: ptr(string(structJSON)),
+		},
+	})
+	if err != nil || pub2.HttpStatusCode != http.StatusOK || derefStr(pub2.MessageId) == "" {
+		t.Fatalf("PublishMessage(message_structure): %+v, %v", pub2, err)
+	}
+	n2 := rc.waitFor(t, 3, 10*time.Second)
+	verifySMNMessage(t, n2, pub)
+	if got, _ := n2.Fields["message"].(string); got != httpText {
+		t.Errorf("n2 message = %q, want %q", got, httpText)
+	}
+	if got, _ := n2.Fields["message_id"].(string); got != *pub2.MessageId {
+		t.Errorf("n2 message_id = %q, want %q", got, *pub2.MessageId)
+	}
+	if _, hasSubject := n2.Fields["subject"]; hasSubject {
+		t.Errorf("n2 unexpectedly has subject field: %v", n2.Fields["subject"])
+	}
+
+	// 4c. PublishMessage with message_template_name + tags.
+	tmplName := "sdk-pub-tmpl-" + suffix
+	tmplResp, err := c.CreateMessageTemplate(&smn.CreateMessageTemplateRequest{
+		Body: &smn.CreateMessageTemplateRequestBody{
+			MessageTemplateName: tmplName,
+			Protocol:            ptr("http"),
+			Content:             "Hello {user}, code {code}",
+		},
+	})
+	if err != nil || tmplResp.MessageTemplateId == nil {
+		t.Fatalf("CreateMessageTemplate: %+v, %v", tmplResp, err)
+	}
+	t.Cleanup(func() {
+		_, _ = c.DeleteMessageTemplate(&smn.DeleteMessageTemplateRequest{MessageTemplateId: *tmplResp.MessageTemplateId})
+	})
+
+	pub3, err := c.PublishMessage(&smn.PublishMessageRequest{
+		TopicUrn: topicURN,
+		Body: &smn.PublishMessageRequestBody{
+			MessageTemplateName: ptr(tmplName),
+			Tags: map[string]string{
+				"user": "alice",
+				"code": suffix,
+			},
+		},
+	})
+	if err != nil || pub3.HttpStatusCode != http.StatusOK || derefStr(pub3.MessageId) == "" {
+		t.Fatalf("PublishMessage(template): %+v, %v", pub3, err)
+	}
+	n3 := rc.waitFor(t, 4, 10*time.Second)
+	verifySMNMessage(t, n3, pub)
+	wantTmplMsg := "Hello alice, code " + suffix
+	if got, _ := n3.Fields["message"].(string); got != wantTmplMsg {
+		t.Errorf("n3 message = %q, want %q", got, wantTmplMsg)
+	}
+	if got, _ := n3.Fields["message_id"].(string); got != *pub3.MessageId {
+		t.Errorf("n3 message_id = %q, want %q", got, *pub3.MessageId)
 	}
 }
