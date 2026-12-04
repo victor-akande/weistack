@@ -97,6 +97,7 @@ func TestV4SignaturesRejected(t *testing.T) {
 		"changed query":      {func(r *http.Request) { r.URL.RawQuery = "acl=" }, v4Time, ErrMismatch},
 		"changed length":     {func(r *http.Request) { r.ContentLength = 6 }, v4Time, ErrMismatch},
 		"changed body claim": {func(r *http.Request) { r.Header.Set("X-Amz-Content-Sha256", "UNSIGNED-PAYLOAD") }, v4Time, ErrMismatch},
+		"unsigned S3 header": {func(r *http.Request) { r.Header.Set("X-Amz-Copy-Source", "/source/object") }, v4Time, ErrMismatch},
 		"too late":           {nil, v4Time.Add(16 * time.Minute), ErrSkewed},
 		"scope of another day": {func(r *http.Request) {
 			r.Header.Set("Authorization", strings.Replace(r.Header.Get("Authorization"), "/20261115/", "/20261114/", 1))
@@ -116,6 +117,10 @@ func TestV4SignaturesRejected(t *testing.T) {
 	tampered := strings.Replace(awsPresigned, "text%2Fplain", "text%2Fhtml", 1)
 	if _, err := checkV4(t, v4Request(http.MethodGet, tampered, "", nil), v4Time); !errors.Is(err, ErrMismatch) {
 		t.Errorf("tampered URL: %v", err)
+	}
+	withHeader := v4Request(http.MethodGet, awsPresigned, "", map[string]string{"X-Amz-Copy-Source": "/source/object"})
+	if _, err := checkV4(t, withHeader, v4Time); !errors.Is(err, ErrMismatch) {
+		t.Errorf("pre-signed request with an unsigned S3 header: %v", err)
 	}
 }
 

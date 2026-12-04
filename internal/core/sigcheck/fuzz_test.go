@@ -55,12 +55,26 @@ func FuzzParseAuthorization(f *testing.F) {
 	})
 }
 
-// FuzzSDKHMACRoundTrip: whatever the request, a signature made the way
+// refusedQuery reports whether r's query does not parse, in which case
+// no signature may verify.
+func refusedQuery(t *testing.T, r *http.Request, err error) bool {
+	t.Helper()
+	if _, perr := url.ParseQuery(r.URL.RawQuery); perr == nil {
+		return false
+	}
+	if err == nil {
+		t.Fatalf("a request with an unparsable query verified: %q", r.URL.RawQuery)
+	}
+	return true
+}
+
+// FuzzSDKHMACRoundTrip: for any request with a query that parses, a signature made the way
 // the SDKs make it verifies, and a changed body does not.
 func FuzzSDKHMACRoundTrip(f *testing.F) {
 	f.Add("GET", "/v1/p/vpcs", "limit=10&marker=a", "p", []byte(""))
 	f.Add("POST", "/v1/p/vpcs/a b/%2F", "x=%20&y&z=1&z=0", "", []byte(`{"vpc":{}}`))
 	f.Add("DELETE", "/v3/p/ü", "a=b=c", "x y", []byte{0})
+	f.Add("GET", "/", "%", "", []byte(""))
 	f.Fuzz(func(t *testing.T, method, path, query, header string, body []byte) {
 		r := fuzzRequest(method, path, query, header)
 		if r == nil {
@@ -71,7 +85,11 @@ func FuzzSDKHMACRoundTrip(f *testing.F) {
 		if err != nil {
 			t.Fatalf("parsing our own signature: %v (%q)", err, r.Header.Get("Authorization"))
 		}
-		if err := VerifySDKHMAC(r, a, "fuzz-secret", body, []string{r.URL.Path}, fuzzNow); err != nil {
+		err = VerifySDKHMAC(r, a, "fuzz-secret", body, []string{r.URL.Path}, fuzzNow)
+		if refusedQuery(t, r, err) {
+			return
+		}
+		if err != nil {
 			t.Fatalf("our own signature does not verify: %v (%s %s?%s)", err, method, path, query)
 		}
 		if err := VerifySDKHMAC(r, a, "fuzz-secret", append(body, 'x'), []string{r.URL.Path}, fuzzNow); err == nil {
@@ -84,6 +102,7 @@ func FuzzSDKHMACRoundTrip(f *testing.F) {
 func FuzzV2RoundTrip(f *testing.F) {
 	f.Add("PUT", "/bucket/key", "acl", "v")
 	f.Add("GET", "/bucket/a%20b", "uploads&prefix=x", "")
+	f.Add("GET", "/", "%", "")
 	f.Fuzz(func(t *testing.T, method, path, query, header string) {
 		r := fuzzRequest(method, path, query, "")
 		if r == nil {
@@ -98,7 +117,11 @@ func FuzzV2RoundTrip(f *testing.F) {
 		if !ok || err != nil {
 			t.Fatalf("parsing our own signature: %v, %v", ok, err)
 		}
-		if err := VerifyV2(r, a, "fuzz-secret", []string{resource}, fuzzNow); err != nil {
+		err = VerifyV2(r, a, "fuzz-secret", []string{resource}, fuzzNow)
+		if refusedQuery(t, r, err) {
+			return
+		}
+		if err != nil {
 			t.Fatalf("our own signature does not verify: %v (%s %s?%s)", err, method, path, query)
 		}
 	})
@@ -108,6 +131,7 @@ func FuzzV2RoundTrip(f *testing.F) {
 func FuzzV4RoundTrip(f *testing.F) {
 	f.Add("GET", "/bucket/key", "list-type=2&prefix=a")
 	f.Add("PUT", "/bucket/a%20b/c", "partNumber=1&uploadId=x")
+	f.Add("GET", "/", "%")
 	f.Fuzz(func(t *testing.T, method, path, query string) {
 		r := fuzzRequest(method, path, query, "")
 		if r == nil {
@@ -119,7 +143,11 @@ func FuzzV4RoundTrip(f *testing.F) {
 		if !ok || err != nil {
 			t.Fatalf("parsing our own signature: %v, %v", ok, err)
 		}
-		if _, err := VerifyV4(r, a, "fuzz-secret", []string{escaped}, fuzzNow); err != nil {
+		_, err = VerifyV4(r, a, "fuzz-secret", []string{escaped}, fuzzNow)
+		if refusedQuery(t, r, err) {
+			return
+		}
+		if err != nil {
 			t.Fatalf("our own signature does not verify: %v (%s %s?%s)", err, method, path, query)
 		}
 	})

@@ -177,6 +177,9 @@ func VerifyV4(r *http.Request, a V4Auth, secret string, paths []string, now time
 	if _, err := url.ParseQuery(r.URL.RawQuery); err != nil {
 		return nil, ErrMismatch
 	}
+	if hasUnsignedAmzHeader(r, a.SignedHeaders) {
+		return nil, ErrMismatch
+	}
 	amzDate, t, err := signingTime(r, a)
 	if err != nil {
 		return nil, err
@@ -221,6 +224,22 @@ func VerifyV4(r *http.Request, a V4Auth, secret string, paths []string, now time
 		}
 	}
 	return nil, ErrMismatch
+}
+
+func hasUnsignedAmzHeader(r *http.Request, signed []string) bool {
+	signedSet := make(map[string]struct{}, len(signed))
+	for _, name := range signed {
+		signedSet[strings.ToLower(name)] = struct{}{}
+	}
+	for name := range r.Header {
+		name = strings.ToLower(name)
+		if strings.HasPrefix(name, "x-amz-") {
+			if _, ok := signedSet[name]; !ok {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func hmacSHA256(key []byte, data string) []byte {
