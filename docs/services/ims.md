@@ -3,9 +3,10 @@
 Endpoint: `ims.{region}.myhuaweicloud.com`, `ims.localhost`, or the `/ims`
 path prefix.
 
-IMS paths do not contain a project ID. The emulator takes the project from
-the `X-Project-Id` header, which the SDKs send, and falls back to its default
-project.
+Most IMS paths do not contain a project ID; `ShowJob` and the image tag
+paths carry `{project_id}` in the URL path. Where a path has no project ID,
+the emulator takes the project from the `X-Project-Id` header, which the
+SDKs send, and falls back to its default project.
 
 Legend: **Yes** implemented, **Partial** implemented with the listed gaps,
 **No** returns `501 WeiStack.0501`.
@@ -19,8 +20,15 @@ Legend: **Yes** implemented, **Partial** implemented with the listed gaps,
 | GlanceDeleteImage | `DELETE /v2/images/{image_id}` | Yes | `delete_backup` ignored |
 | ShowJob | `GET /v1/{project_id}/jobs/{job_id}` | Yes | |
 | ShowImageQuota | `GET /v1/cloudimages/quota` | Yes | Private image quota and usage (`ims:quotas:get`) |
+| AddImageTag | `POST /v2/{project_id}/images/{image_id}/tags` | Yes | `204 No Content`; private images only |
+| BatchAddOrDeleteTags | `POST /v2/{project_id}/images/{image_id}/tags/action` | Yes | `204 No Content`; `action` `create` or `delete` |
+| DeleteImageTag | `DELETE /v2/{project_id}/images/{image_id}/tags/{key}` | Yes | `204 No Content`; `404 IMG.0027` when the key is absent |
+| ListImageTags | `GET /v2/{project_id}/images/{image_id}/tags` | Yes | Returns `{"tags": [{"key", "value"}]}` |
+| ListImagesTags | `GET /v2/{project_id}/images/tags` | Yes | Distinct values per key across project's private images, sorted by key |
+| ListImageByTags | `POST /v2/{project_id}/images/resource_instances/action` | Yes | `action` `filter` or `count`; supports `tags`, `tags_any`, `not_tags`, `not_tags_any`, `without_any_tag`, `matches`, and paging |
 | GlanceListImages | `GET /v2/images` | No | |
-| Tags, members, copy, export, import, OS versions | | No | |
+| v1 and Glance tag routes | | No | `PUT /v1/cloudimages/tags`, `PUT /v2/images/{image_id}/tags/{tag}`, and related routes |
+| Members, copy, export, import, OS versions | | No | |
 
 ## Public images
 
@@ -95,6 +103,37 @@ entry.
 - A caller sees the region's public images and its own project's private
   images.
 
+## Image tags
+
+- **Storage.** Tags are stored in the image's `tags` list as `key=value`
+  strings (matching create-time `image_tags`). Tag reads split each entry
+  on the first `=`; a key-only entry without `=` is read with an empty
+  value `""`. Writes store `key=value`.
+- **Scope.** Only private images belonging to the caller's project can be
+  tagged or queried. Tag operations on a public image return
+  `403 IMG.0047`; a missing image or an image belonging to another project
+  returns `404 IMG.0027`.
+- **Limits and validation.** Tag keys are 1 to 36 characters and values
+  0 to 43 characters. An image may hold at most 10 tags, and keys must be
+  unique within a request. Validation failures return `400 IMG.0001`.
+- **Add and batch create/delete.** `AddImageTag` upserts a single tag by
+  key and returns `204 No Content`. `BatchAddOrDeleteTags` accepts
+  `action` `create` (upsert) or `delete` and returns `204 No Content`.
+  Batch `delete` checks key and value lengths only up to 127 and 255
+  characters and ignores keys that are not present on the image.
+- **Single delete.** `DeleteImageTag` is not idempotent: deleting a key
+  the image does not have returns `404 IMG.0027`.
+- **Listing and filtering.** `ListImageTags` returns
+  `{"tags": [{"key", "value"}]}` (`[]` when empty). `ListImagesTags`
+  returns every tag key used by the project's private images, sorted by
+  key, with its distinct values. `ListImageByTags` accepts `action`
+  `filter` or `count`, supporting `tags`, `tags_any`, `not_tags`,
+  `not_tags_any`, `without_any_tag`, `matches`, and `limit`/`offset`
+  paging.
+- **Not emulated.** v1 and Glance tag routes (`PUT /v1/cloudimages/tags`,
+  `PUT /v2/images/{image_id}/tags/{tag}`, and related routes) remain
+  unemulated and return `501 WeiStack.0501`.
+
 ## Quotas
 
 `ShowImageQuota` (`GET /v1/cloudimages/quota`, action `ims:quotas:get`)
@@ -112,9 +151,12 @@ the name CTS gives it, from Huawei's list of IMS traces: `createImage`,
 `updateImage`, `listImages`, `queryImage` and `queryImageQuota`
 (resource type `ims`), and `deleteImage` for the Glance delete, whose
 resource type is `image`, as Huawei records native OpenStack calls. A
-create names the new image and its job. Huawei lists no trace for
-querying a job, so that one is derived: `showJob`. IMS takes no secrets,
-so nothing beyond the global list is hidden.
+create names the new image and its job. Huawei lists no traces for
+querying a job or for the image tag operations, so those are derived from
+the SDK operation names (resource type `ims`): `showJob`, `addImageTag`,
+`batchAddOrDeleteTags`, `deleteImageTag`, `listImageTags`,
+`listImagesTags` and `listImageByTags`. IMS takes no secrets, so nothing
+beyond the global list is hidden.
 
 ## Error codes
 
@@ -133,9 +175,10 @@ IMS errors are `{"error": {"code": "...", "message": "..."}}`.
 | `IMG.0013` | 400 | Image name missing |
 | `IMG.0015` | 400 | Private image quota reached |
 | `IMG.0023` | 400 | Job does not exist in the project |
-| `IMG.0027` | 404 | Image does not exist or belongs to another project |
+| `IMG.0027` | 404 | Image does not exist, belongs to another project, or tag key is absent on `DeleteImageTag` |
 | `IMG.0046` | 400 | Updating an image that is not `active` |
 | `IMG.0047` | 400 | Updating a public image |
+| `IMG.0047` | 403 | Tag operation on a public image |
 | `IMG.0054` | 400 | Description contains angle brackets or line breaks |
 | `IMG.0090` | 400 | Deleting an image that is still being created |
 | `IMG.0091` | 400 | Deleting a protected image |

@@ -30,6 +30,12 @@ func (s *Service) Routes(r chi.Router) {
 	r.With(reqctx.Op("GlanceDeleteImage"), act("ims:images:deleteImage", image)).Delete("/v2/images/{image_id}", s.handle(s.handleDeleteImage))
 	r.With(reqctx.Op("ShowJob"), act("ims:images:getJob")).Get("/v1/{project_id}/jobs/{job_id}", s.handle(s.handleShowJob))
 	r.With(reqctx.Op("ShowImageQuota"), act("ims:quotas:get")).Get("/v1/cloudimages/quota", s.handle(s.handleShowImageQuota))
+	r.With(reqctx.Op("AddImageTag"), act("ims:images:setTags", image)).Post("/v2/{project_id}/images/{image_id}/tags", s.handle(s.handleAddImageTag))
+	r.With(reqctx.Op("BatchAddOrDeleteTags"), act("ims:images:setOrDeleteTags")).Post("/v2/{project_id}/images/{image_id}/tags/action", s.handle(s.handleBatchImageTags))
+	r.With(reqctx.Op("DeleteImageTag"), act("ims:images:deleteTags", image)).Delete("/v2/{project_id}/images/{image_id}/tags/{key}", s.handle(s.handleDeleteImageTag))
+	r.With(reqctx.Op("ListImageTags"), act("ims:images:showImageTags", image)).Get("/v2/{project_id}/images/{image_id}/tags", s.handle(s.handleListImageTags))
+	r.With(reqctx.Op("ListImagesTags"), act("ims:images:listImageTags")).Get("/v2/{project_id}/images/tags", s.handle(s.handleListImagesTags))
+	r.With(reqctx.Op("ListImageByTags"), act("ims:images:listImagesByTag")).Post("/v2/{project_id}/images/resource_instances/action", s.handle(s.handleListImageByTags))
 }
 
 // listLimits bounds "limit" on ListImages: 1 to 1000, 1000 when omitted.

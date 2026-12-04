@@ -129,6 +129,16 @@ resource "huaweicloud_compute_instance" "web" {
   }
 }
 
+resource "huaweicloud_ims_ecs_system_image" "web" {
+  name        = "tf-web-image"
+  instance_id = huaweicloud_compute_instance.web.id
+
+  tags = {
+    env   = "tf"
+    owner = "weistack"
+  }
+}
+
 resource "huaweicloud_obs_bucket" "assets" {
   bucket = "tf-assets-bucket"
 
@@ -181,4 +191,8 @@ output "vpc_tags" {
     subnet   = huaweicloud_vpc_subnet.main.tags
     secgroup = huaweicloud_networking_secgroup.web.tags
   }
+}
+
+output "ims_image_tags" {
+  value = huaweicloud_ims_ecs_system_image.web.tags
 }

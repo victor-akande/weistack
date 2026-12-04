@@ -228,6 +228,12 @@ var all = []Action{
 	{"ims:serverImages:create", nil, Write, ""},
 	{"ims:images:getJob", []string{"ims:images:list"}, Read, ""},
 	{"ims:quotas:get", nil, Read, ""},
+	{"ims:images:setTags", []string{"ims:images:update"}, Tagging, "image"},
+	{"ims:images:setOrDeleteTags", nil, Write, ""},
+	{"ims:images:deleteTags", []string{"ims:images:update"}, Tagging, "image"},
+	{"ims:images:showImageTags", []string{"ims:images:list"}, Read, "image"},
+	{"ims:images:listImageTags", []string{"ims:images:list"}, List, ""},
+	{"ims:images:listImagesByTag", []string{"ims:images:list"}, Read, ""},
 
 	// RDS: support.huaweicloud.com/intl/en-us/usermanual-permissions/iam_11_0033.html
 	{"rds:instance:listAll", []string{"rds:instance:list"}, Read, ""},

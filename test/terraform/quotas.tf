@@ -30,7 +30,9 @@ data "huaweicloud_compute_quotas" "all" {
   ]
 }
 
-data "huaweicloud_ims_quotas" "all" {}
+data "huaweicloud_ims_quotas" "all" {
+  depends_on = [huaweicloud_ims_ecs_system_image.web]
+}
 
 data "huaweicloud_rds_quotas" "all" {
   depends_on = [huaweicloud_rds_instance.db]
