@@ -218,10 +218,6 @@ resource "huaweicloud_elb_pool" "web" {
   protocol    = "HTTP"
   lb_method   = "ROUND_ROBIN"
   listener_id = huaweicloud_elb_listener.http.id
-  # A listener's default pool cannot be deleted, nor a listener that has
-  # one (ELB.8907, as on Huawei Cloud): the pool is deleted with its
-  # members and health monitor, and unbound from the listener.
-  cascade_delete = true
 }
 
 resource "huaweicloud_elb_monitor" "web" {

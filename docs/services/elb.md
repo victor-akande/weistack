@@ -109,7 +109,7 @@ Behaviour:
 | ListPools | `GET /v3/{project_id}/elb/pools` | `elb:pools:list` | Yes | Repeatable SDK filters; `marker`/`limit` with `page_info` |
 | ShowPool | `GET /v3/{project_id}/elb/pools/{pool_id}` | `elb:pools:show` | Yes | |
 | UpdatePool | `PUT /v3/{project_id}/elb/pools/{pool_id}` | `elb:pools:update` | Yes | Supports optional null-clearing of `session_persistence`, `slow_start`, `connection_drain`, `pool_health`, `az_affinity` |
-| DeletePool | `DELETE /v3/{project_id}/elb/pools/{pool_id}` | `elb:pools:delete` | Yes | Refused with `ELB.8907` if members, a health monitor, a listener or an L7 policy uses it |
+| DeletePool | `DELETE /v3/{project_id}/elb/pools/{pool_id}` | `elb:pools:delete` | Yes | Refused with `ELB.8907` if members, a health monitor or an L7 policy uses it; unbinds the pool from listeners |
 | DeletePoolCascade | `DELETE /v3/{project_id}/elb/pools/{pool_id}/delete-cascade` | `elb:pools:delete` | Yes | Deletes members and health monitor and unbinds from listeners and L7 policies |
 
 Behaviour:
@@ -120,7 +120,9 @@ Behaviour:
   IP pool). When attached to a listener, allowed listener → pool pairings
   are: `UDP` → `UDP`/`QUIC`; `TCP` → `TCP`; `HTTP` → `HTTP`; `HTTPS` →
   `HTTP`/`HTTPS`/`GRPC`; `TLS` → `TCP`/`TLS`; `QUIC` → `UDP`/`QUIC`
-  (`ELB.8902` otherwise).
+  (`ELB.8902` otherwise). Deleting a listener-bound pool unbinds it from the
+  listener; members, health monitors and L7 policy references still block a
+  plain delete with `ELB.8907`.
 - **Algorithms and session persistence.** `lb_algorithm` accepts
   `ROUND_ROBIN`, `LEAST_CONNECTIONS`, `SOURCE_IP` or `QUIC_CID` (`QUIC_CID`
   only on `QUIC` pools). `session_persistence` supports `SOURCE_IP`,
