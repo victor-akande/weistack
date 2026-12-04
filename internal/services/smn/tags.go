@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
@@ -77,22 +78,71 @@ func setTopicTags(tp *Topic, add []Tag) error {
 	return nil
 }
 
-func (s *Service) updateTagTopic(ctx context.Context, r *http.Request, t Tenant, fn func(*Topic) error) error {
+func (s *Service) updateTagTopic(ctx context.Context, r *http.Request, t Tenant, action string, requestTags func([]Tag) []authz.RequestTag, fn func(*Topic) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	tp, err := s.resolveTagTopic(ctx, r, t)
 	if err != nil {
+		if authErr := authz.CheckRequest(r, action, authz.Request{Resources: []authz.Resource{{Type: "topic", Path: chi.URLParam(r, "resource_id"), Missing: true}}, Tags: requestTags(nil)}); authErr != nil {
+			return authErr
+		}
 		return err
 	}
-	_, err = s.topics(t).Update(ctx, tp.Name, fn)
+	_, err = s.topics(t).Update(ctx, tp.Name, func(cur *Topic) error {
+		if err := authz.CheckRequest(r, action, authz.Request{Resources: []authz.Resource{{Type: "topic", Path: tp.ID, Tags: smnAuthzTags(cur.Tags), HasTags: true}}, Tags: requestTags(cur.Tags)}); err != nil {
+			return err
+		}
+		return fn(cur)
+	})
 	if errors.Is(err, store.ErrNotFound) {
 		return errTopicNotFound
 	}
 	return err
 }
 
+func smnAuthzTags(tags []Tag) []authz.Tag {
+	out := make([]authz.Tag, len(tags))
+	for i, tag := range tags {
+		out[i] = authz.Tag{Key: tag.Key, Value: tag.Value}
+	}
+	return out
+}
+
+func smnRequestTags(stored []Tag, add []Tag, keys []string, deleting bool) []authz.RequestTag {
+	out := make([]authz.RequestTag, 0, len(add)+len(keys))
+	if deleting {
+		for _, key := range keys {
+			found := false
+			for _, tag := range stored {
+				if tag.Key == key {
+					out = append(out, authz.RequestTag{Key: key, Value: tag.Value, HasValue: true})
+					found = true
+					break
+				}
+			}
+			if !found {
+				out = append(out, authz.RequestTag{Key: key})
+			}
+		}
+		return out
+	}
+	for _, tag := range add {
+		out = append(out, authz.RequestTag{Key: tag.Key, Value: tag.Value, HasValue: true})
+		for _, old := range stored {
+			if old.Key == tag.Key && old.Value != tag.Value {
+				out = append(out, authz.RequestTag{Key: old.Key, Value: old.Value, HasValue: true})
+				break
+			}
+		}
+	}
+	return out
+}
+
 func (s *Service) handleCreateResourceTag(w http.ResponseWriter, r *http.Request, t Tenant) error {
+	if authErr := authz.CheckRequest(r, "smn:tag:create", authz.Request{Resources: []authz.Resource{{Type: "topic", Path: chi.URLParam(r, "resource_id")}}}); authErr != nil {
+		return authErr
+	}
 	if err := checkTagResourceType(r); err != nil {
 		return err
 	}
@@ -100,7 +150,13 @@ func (s *Service) handleCreateResourceTag(w http.ResponseWriter, r *http.Request
 		Tag *tagInput `json:"tag"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
+		if authErr := authz.CheckRequest(r, "smn:tag:create", authz.Request{Resources: []authz.Resource{{Type: "topic", Path: chi.URLParam(r, "resource_id")}}}); authErr != nil {
+			return authErr
+		}
 		return err
+	}
+	if authErr := authz.CheckRequest(r, "smn:tag:create", authz.Request{Resources: []authz.Resource{{Type: "topic", Path: chi.URLParam(r, "resource_id")}}}); authErr != nil {
+		return authErr
 	}
 	if body.Tag == nil {
 		return errTagInvalid
@@ -108,7 +164,9 @@ func (s *Service) handleCreateResourceTag(w http.ResponseWriter, r *http.Request
 	if !validTagKey(body.Tag.Key) || !validTagValue(body.Tag.Value) {
 		return errTagInvalid
 	}
-	if err := s.updateTagTopic(r.Context(), r, t, func(tp *Topic) error {
+	if err := s.updateTagTopic(r.Context(), r, t, "smn:tag:create", func([]Tag) []authz.RequestTag {
+		return []authz.RequestTag{{Key: body.Tag.Key, Value: body.Tag.Value, HasValue: true}}
+	}, func(tp *Topic) error {
 		return setTopicTags(tp, []Tag{Tag(*body.Tag)})
 	}); err != nil {
 		return err
@@ -118,6 +176,9 @@ func (s *Service) handleCreateResourceTag(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Service) handleDeleteResourceTag(w http.ResponseWriter, r *http.Request, t Tenant) error {
+	if authErr := authz.CheckRequest(r, "smn:tag:delete", authz.Request{Resources: []authz.Resource{{Type: "topic", Path: chi.URLParam(r, "resource_id")}}}); authErr != nil {
+		return authErr
+	}
 	if err := checkTagResourceType(r); err != nil {
 		return err
 	}
@@ -126,9 +187,12 @@ func (s *Service) handleDeleteResourceTag(w http.ResponseWriter, r *http.Request
 		key = unescaped
 	}
 	if key == "" || !utf8.ValidString(key) {
+		if authErr := authz.CheckRequest(r, "smn:tag:delete", authz.Request{Resources: []authz.Resource{{Type: "topic", Path: chi.URLParam(r, "resource_id")}}}); authErr != nil {
+			return authErr
+		}
 		return errTagInvalid
 	}
-	if err := s.updateTagTopic(r.Context(), r, t, func(tp *Topic) error {
+	if err := s.updateTagTopic(r.Context(), r, t, "smn:tag:delete", func(stored []Tag) []authz.RequestTag { return smnRequestTags(stored, nil, []string{key}, true) }, func(tp *Topic) error {
 		i := slices.IndexFunc(tp.Tags, func(o Tag) bool { return o.Key == key })
 		if i < 0 {
 			return errNotFound("tag key not found")
@@ -161,6 +225,9 @@ func (s *Service) handleListResourceTags(w http.ResponseWriter, r *http.Request,
 }
 
 func (s *Service) handleBatchCreateOrDeleteResourceTags(w http.ResponseWriter, r *http.Request, t Tenant) error {
+	if authErr := authz.CheckRequest(r, "smn:tag:batchModify", authz.Request{Resources: []authz.Resource{{Type: "topic", Path: chi.URLParam(r, "resource_id")}}}); authErr != nil {
+		return authErr
+	}
 	if err := checkTagResourceType(r); err != nil {
 		return err
 	}
@@ -169,7 +236,13 @@ func (s *Service) handleBatchCreateOrDeleteResourceTags(w http.ResponseWriter, r
 		Tags   []tagInput `json:"tags"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
+		if authErr := authz.CheckRequest(r, "smn:tag:batchModify", authz.Request{Resources: []authz.Resource{{Type: "topic", Path: chi.URLParam(r, "resource_id")}}}); authErr != nil {
+			return authErr
+		}
 		return err
+	}
+	if authErr := authz.CheckRequest(r, "smn:tag:batchModify", authz.Request{Resources: []authz.Resource{{Type: "topic", Path: chi.URLParam(r, "resource_id")}}}); authErr != nil {
+		return authErr
 	}
 	switch body.Action {
 	case "create":
@@ -202,7 +275,17 @@ func (s *Service) handleBatchCreateOrDeleteResourceTags(w http.ResponseWriter, r
 		tags = append(tags, Tag(it))
 	}
 
-	if err := s.updateTagTopic(r.Context(), r, t, func(tp *Topic) error {
+	actionName := "smn:tag:batchModify"
+	if body.Action == "create" {
+		actionName = "smn:tag:batchModify"
+	}
+	if err := s.updateTagTopic(r.Context(), r, t, actionName, func(stored []Tag) []authz.RequestTag {
+		keys := make([]string, 0, len(body.Tags))
+		for _, it := range body.Tags {
+			keys = append(keys, it.Key)
+		}
+		return smnRequestTags(stored, tags, keys, body.Action == "delete")
+	}, func(tp *Topic) error {
 		if body.Action == "create" {
 			return setTopicTags(tp, tags)
 		}

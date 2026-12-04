@@ -79,7 +79,8 @@ func validateTags(tags []Tag) error {
 	return nil
 }
 
-func (s *Service) batchTags(ctx context.Context, t Tenant, id, action string, tags []Tag) error {
+func (s *Service) batchTags(r *http.Request, t Tenant, id, action string, tags []Tag) error {
+	ctx := r.Context()
 	if len(tags) == 0 {
 		return errInvalid("tags must not be empty")
 	}
@@ -87,6 +88,37 @@ func (s *Service) batchTags(ctx context.Context, t Tenant, id, action string, ta
 		return err
 	}
 	_, err := s.instances(t).Update(ctx, id, func(inst *Instance) error {
+		actionName := "rds:instance:createTag"
+		if action == "delete" {
+			actionName = "rds:instance:deleteTag"
+		}
+		reqTags := make([]authz.RequestTag, 0, len(tags)*2)
+		for _, tag := range tags {
+			if action == "delete" {
+				found := false
+				for _, existing := range inst.Tags {
+					if existing.Key == tag.Key {
+						reqTags = append(reqTags, authz.RequestTag{Key: tag.Key, Value: existing.Value, HasValue: true})
+						found = true
+						break
+					}
+				}
+				if !found {
+					reqTags = append(reqTags, authz.RequestTag{Key: tag.Key})
+				}
+				continue
+			}
+			reqTags = append(reqTags, authz.RequestTag{Key: tag.Key, Value: tag.Value, HasValue: true})
+			for _, existing := range inst.Tags {
+				if existing.Key == tag.Key && existing.Value != tag.Value {
+					reqTags = append(reqTags, authz.RequestTag{Key: tag.Key, Value: existing.Value, HasValue: true})
+					break
+				}
+			}
+		}
+		if err := authz.CheckRequest(r, actionName, authz.Request{Resources: []authz.Resource{{Type: "instance", Path: id, Tags: rdsAuthzTags(inst.Tags), HasTags: true}}, Tags: reqTags}); err != nil {
+			return err
+		}
 		if action == "create" {
 			updated := slices.Clone(inst.Tags)
 			for _, tg := range tags {
@@ -112,6 +144,14 @@ func (s *Service) batchTags(ctx context.Context, t Tenant, id, action string, ta
 		return errInstanceNotFound(id)
 	}
 	return err
+}
+
+func rdsAuthzTags(tags []Tag) []authz.Tag {
+	out := make([]authz.Tag, len(tags))
+	for i, tag := range tags {
+		out[i] = authz.Tag{Key: tag.Key, Value: tag.Value}
+	}
+	return out
 }
 
 func (s *Service) listInstanceTags(ctx context.Context, t Tenant, id string) ([]instanceTag, error) {
@@ -173,7 +213,7 @@ func (s *Service) handleBatchTags(w http.ResponseWriter, r *http.Request, t Tena
 	if decErr != nil {
 		return errInvalid("The request body is invalid: %s", decErr)
 	}
-	if err := s.batchTags(r.Context(), t, id, req.Action, req.Tags); err != nil {
+	if err := s.batchTags(r, t, id, req.Action, req.Tags); err != nil {
 		return err
 	}
 	return httpx.WriteJSON(w, http.StatusOK, struct{}{})

@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
@@ -115,24 +116,66 @@ func setTags(k *tracker, add []tag) error {
 // updateTags changes the tags of the tracker the route names. The
 // system tracker exists from the start, so its tags can be set before
 // anything else asked for it.
-func (s *Service) updateTags(ctx context.Context, t tenant, id string, fn func(*tracker) error) error {
+func (s *Service) updateTags(ctx context.Context, r *http.Request, t tenant, id, action string, requestTags func([]tag) []authz.RequestTag, fn func(*tracker) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, err := s.systemTracker(ctx, t); err != nil {
 		return readFailed(err)
 	}
-	_, err := s.trackers(t).Update(ctx, id, fn)
+	_, err := s.trackers(t).Update(ctx, id, func(cur *tracker) error {
+		resourceTags := make([]authz.Tag, len(cur.Tags))
+		for i, item := range cur.Tags {
+			resourceTags[i] = authz.Tag{Key: item.Key, Value: item.Value}
+		}
+		if err := authz.CheckRequest(r, action, authz.Request{Resources: []authz.Resource{{Type: "tracker", Path: id, Tags: resourceTags, HasTags: true}}, Tags: requestTags(cur.Tags)}); err != nil {
+			return err
+		}
+		return fn(cur)
+	})
 	var apiErr *apierr.Error
 	switch {
 	case err == nil:
 		return nil
 	case errors.Is(err, store.ErrNotFound):
+		if authErr := authz.CheckRequest(r, action, authz.Request{Resources: []authz.Resource{{Type: "tracker", Path: id, Missing: true}}, Tags: requestTags(nil)}); authErr != nil {
+			return authErr
+		}
 		return errTrackerNotFound
 	case errors.As(err, &apiErr):
 		return err
 	default:
 		return writeFailed(err)
 	}
+}
+
+func ctsRequestTags(stored, add []tag, keys []*string, deleting bool) []authz.RequestTag {
+	out := make([]authz.RequestTag, 0, len(add)+len(keys))
+	if deleting {
+		for _, key := range keys {
+			found := false
+			for _, old := range stored {
+				if old.Key == *key {
+					out = append(out, authz.RequestTag{Key: *key, Value: old.Value, HasValue: true})
+					found = true
+					break
+				}
+			}
+			if !found {
+				out = append(out, authz.RequestTag{Key: *key})
+			}
+		}
+		return out
+	}
+	for _, item := range add {
+		out = append(out, authz.RequestTag{Key: item.Key, Value: item.Value, HasValue: true})
+		for _, old := range stored {
+			if old.Key == item.Key && old.Value != item.Value {
+				out = append(out, authz.RequestTag{Key: old.Key, Value: old.Value, HasValue: true})
+				break
+			}
+		}
+	}
+	return out
 }
 
 // handleBatchCreateTags is POST /v3/{project_id}/cts-tracker/
@@ -143,13 +186,19 @@ func (s *Service) handleBatchCreateTags(w http.ResponseWriter, r *http.Request, 
 		Tags []tagItem `json:"tags"`
 	}
 	if err := httpx.DecodeJSON(r, &b); err != nil {
+		if authErr := authz.CheckRequest(r, "cts:tag:create", authz.Request{Resources: []authz.Resource{{Type: "tracker", Path: chi.URLParam(r, "resource_id")}}}); authErr != nil {
+			return authErr
+		}
 		return invalid("send a JSON object with tags")
+	}
+	if authErr := authz.CheckRequest(r, "cts:tag:create", authz.Request{Resources: []authz.Resource{{Type: "tracker", Path: chi.URLParam(r, "resource_id")}}}); authErr != nil {
+		return authErr
 	}
 	add, err := checkTags(b.Tags)
 	if err != nil {
 		return err
 	}
-	if err := s.updateTags(r.Context(), t, chi.URLParam(r, "resource_id"), func(k *tracker) error { return setTags(k, add) }); err != nil {
+	if err := s.updateTags(r.Context(), r, t, chi.URLParam(r, "resource_id"), "cts:tag:create", func(_ []tag) []authz.RequestTag { return ctsRequestTags(nil, add, nil, false) }, func(k *tracker) error { return setTags(k, add) }); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusOK)
@@ -165,7 +214,13 @@ func (s *Service) handleBatchDeleteTags(w http.ResponseWriter, r *http.Request, 
 		Tags []tagItem `json:"tags"`
 	}
 	if err := httpx.DecodeJSON(r, &b); err != nil {
+		if authErr := authz.CheckRequest(r, "cts:tag:delete", authz.Request{Resources: []authz.Resource{{Type: "tracker", Path: chi.URLParam(r, "resource_id")}}}); authErr != nil {
+			return authErr
+		}
 		return invalid("send a JSON object with tags")
+	}
+	if authErr := authz.CheckRequest(r, "cts:tag:delete", authz.Request{Resources: []authz.Resource{{Type: "tracker", Path: chi.URLParam(r, "resource_id")}}}); authErr != nil {
+		return authErr
 	}
 	if len(b.Tags) == 0 {
 		return invalid("tags holds at least one tag")
@@ -175,7 +230,11 @@ func (s *Service) handleBatchDeleteTags(w http.ResponseWriter, r *http.Request, 
 			return invalid("each tag to delete has a key")
 		}
 	}
-	err := s.updateTags(r.Context(), t, chi.URLParam(r, "resource_id"), func(k *tracker) error {
+	keys := make([]*string, 0, len(b.Tags))
+	for i := range b.Tags {
+		keys = append(keys, b.Tags[i].Key)
+	}
+	err := s.updateTags(r.Context(), r, t, chi.URLParam(r, "resource_id"), "cts:tag:delete", func(stored []tag) []authz.RequestTag { return ctsRequestTags(stored, nil, keys, true) }, func(k *tracker) error {
 		k.Tags = slices.DeleteFunc(k.Tags, func(o tag) bool {
 			return slices.ContainsFunc(b.Tags, func(d tagItem) bool {
 				return *d.Key == o.Key && (d.Value == nil || *d.Value == "" || *d.Value == o.Value)
@@ -196,13 +255,19 @@ func (s *Service) handleAddTag(w http.ResponseWriter, r *http.Request, t tenant)
 		Tag *tagItem `json:"tag"`
 	}
 	if err := httpx.DecodeJSON(r, &b); err != nil || b.Tag == nil {
+		if authErr := authz.CheckRequest(r, "cts:resourceTag:create", authz.Request{Resources: []authz.Resource{{Type: "tracker", Path: chi.URLParam(r, "resource_id")}}}); authErr != nil {
+			return authErr
+		}
 		return invalid("send a JSON object with a tag")
+	}
+	if authErr := authz.CheckRequest(r, "cts:resourceTag:create", authz.Request{Resources: []authz.Resource{{Type: "tracker", Path: chi.URLParam(r, "resource_id")}}}); authErr != nil {
+		return authErr
 	}
 	add, err := checkTags([]tagItem{*b.Tag})
 	if err != nil {
 		return err
 	}
-	if err := s.updateTags(r.Context(), t, chi.URLParam(r, "resource_id"), func(k *tracker) error { return setTags(k, add) }); err != nil {
+	if err := s.updateTags(r.Context(), r, t, chi.URLParam(r, "resource_id"), "cts:resourceTag:create", func(_ []tag) []authz.RequestTag { return ctsRequestTags(nil, add, nil, false) }, func(k *tracker) error { return setTags(k, add) }); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -213,7 +278,7 @@ func (s *Service) handleAddTag(w http.ResponseWriter, r *http.Request, t tenant)
 // tags/{key}. A key the tracker lacks is no error.
 func (s *Service) handleDeleteTag(w http.ResponseWriter, r *http.Request, t tenant) error {
 	key := chi.URLParam(r, "key")
-	err := s.updateTags(r.Context(), t, chi.URLParam(r, "resource_id"), func(k *tracker) error {
+	err := s.updateTags(r.Context(), r, t, chi.URLParam(r, "resource_id"), "cts:resourceTag:delete", func(_ []tag) []authz.RequestTag { return nil }, func(k *tracker) error {
 		k.Tags = slices.DeleteFunc(k.Tags, func(o tag) bool { return o.Key == key })
 		return nil
 	})
