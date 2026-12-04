@@ -365,6 +365,7 @@ secret's scheduled deletion falls due. Each such transition records a
 | `rds.instance.create`, `.delete`, `.restart`, `.resize`, `.enlarge`, `.backup` | `createInstance`, `deleteInstance`, `restartInstance`, `resizeInstance`, `enlargeInstance`, `backupInstance` | `instance` |
 | `kps.keypair.associate`, `.disassociate` | `associateKeypair`, `disassociateKeypair` | `keypair` |
 | `csms.secret.delete` | `deleteSecret` | `secret` |
+| `smn.message.deliver` | `deliverMessage` | `subscription` |
 
 `op.service` is CTS's service type (`ECS`, `DEW` for KPS and CSMS) and
 `op.resource_id` the resource the transition changed (for KPS, the task).

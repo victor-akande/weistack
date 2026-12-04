@@ -2,9 +2,11 @@
 
 Endpoint: `smn.{region}.myhuaweicloud.com`, or the `/smn` path prefix.
 SMN (Simple Message Notification) serves topic, attribute, tag, subscription,
-and message template operations under `/v2/{project_id}`, plus the public
-subscription confirmation and unsubscribe links under
-`/rest/v2/notifications/subscription/`.
+message template, and publishing operations under `/v2/{project_id}`, plus
+the public subscription confirmation and unsubscribe links under
+`/rest/v2/notifications/subscription/` and signing certificate downloads
+under `/smn/{certificate_id}` and
+`/v2/notifications/certifications/download/{certificate_id}`.
 
 Legend: **Yes** implemented, **No** returns `501 WeiStack.0501`.
 
@@ -73,14 +75,28 @@ These routes are not under a project and require no credentials, even under
 | UpdateMessageTemplate | `PUT /v2/{project_id}/notifications/message_template/{message_template_id}` | Yes | Replaces `content` and recomputes `tag_names` |
 | DeleteMessageTemplate | `DELETE /v2/{project_id}/notifications/message_template/{message_template_id}` | Yes | `200 OK` |
 
+## Publishing
+
+| Operation | Method and path | Status | Notes |
+| --- | --- | --- | --- |
+| PublishMessage | `POST /v2/{project_id}/notifications/topics/{topic_urn}/publish` | Yes | `200 OK` with `request_id` and `message_id`; supports `message_structure`, `message_template_name` (with `tags`), `message`, `subject`, `time_to_live`, `message_attributes` (`smn_protocol`), and `locale` (ignored); fans out to confirmed `http`/`https` subscriptions |
+
+## Signing certificates
+
+These routes are not under a project and require no credentials, even under
+`-iam=enforce` and `-lan`.
+
+| Operation | Method and path | Status | Notes |
+| --- | --- | --- | --- |
+| DownloadHttpCert | `GET /smn/{certificate_id}` | Yes | Public; returns `200 OK` with the region's PEM certificate (`Content-Type: application/x-pem-file`); `404 WeiStack.0404` when unknown |
+| DownloadHttpSignCert | `GET /v2/notifications/certifications/download/{certificate_id}` | Yes | Public; same PEM certificate response as `DownloadHttpCert`; `404 WeiStack.0404` when unknown |
+
 ## Not emulated
 
 The following SMN features are not emulated and return `501 WeiStack.0501`:
 
-- **Message publishing, delivery, and signing certificates:** `PublishMessage`
-  (`publish`), outbound HTTP/HTTPS delivery, confirmation and notification
-  delivery, signing certificate downloads (`DownloadHttpCert`,
-  `DownloadHttpSignCert`), and SMS/email delivery.
+- **Non-HTTP/HTTPS delivery:** SMS, email, FunctionStage/FunctionGraph,
+  WeChat, DingTalk, Feishu, WeLink, and callnotify delivery.
 - **Batch subscriptions:** calling `AddSubscription` with a `subscriptions`
   array.
 - **Alternate subscription link routes:** `SubscribeTopic` and
@@ -104,6 +120,26 @@ The following SMN features are not emulated and return `501 WeiStack.0501`:
   [Allowed endpoints](#allowed-endpoints)). On `AddSubscription`, IP
   literals are checked immediately; host names are accepted without DNS
   resolution.
+- **API links instead of a console.** `subscribe_url`, `unsubscribe_url`, and
+  `signing_cert_url` in delivered JSON payloads point at WeiStack's own
+  main listener under the `/smn` path prefix (`http://<listener>/smn/...`,
+  with `0.0.0.0` or `::` rewritten to `127.0.0.1`) rather than a Huawei
+  Cloud console.
+- **Self-signed signing certificate.** WeiStack generates one RSA-2048
+  key pair and self-signed X.509 certificate (`SHA256WithRSA`, subject
+  `CN=WeiStack SMN signing <region>, O=WeiStack`, valid 10 years, key usage
+  digital signature) per region on first use, identified as
+  `SMN_<region>_<uuid>.pem` and never rotated.
+- **Retries and no failure queue.** `push_policy` is always `0`, and
+  WeiStack does not keep failed messages in a failure queue after
+  exhausting retries. Each delivery attempt uses a 5-second timeout and
+  never follows HTTP redirects (`3xx` is a failed attempt). Non-2xx
+  responses, timeouts, connection errors, and `smn.message.deliver`
+  faults are retried up to 3 times with exponential backoff (1 s, 2 s,
+  4 s — up to 4 attempts total) until `time_to_live` expires (default
+  3,600 s, max 86,400 s), then dropped. Pending deliveries are capped at
+  10,000; `PublishMessage` returns `429 SMN.00359` if the batch would
+  exceed the queue.
 - **Idempotent `AddSubscription`.** Calling `AddSubscription` with a
   `(topic, protocol, endpoint)` tuple that already exists returns `200 OK`
   with the existing `subscription_urn` (`201 Created` when newly created).
@@ -228,6 +264,100 @@ matches the host:
   on the listener's bound address, or on any local interface address when
   bound to an unspecified address.
 
+## Receiving and verifying a message
+
+### Confirmation handshake
+
+1. `AddSubscription` with `protocol: "http"` or `"https"` creates the
+   subscription at `status: 0` (unconfirmed), generates a 64-byte random
+   token (valid for 48 hours), and enqueues a `SubscriptionConfirmation`
+   POST to the endpoint with `subscribe_url`.
+2. The receiver performs an HTTP `GET` on `subscribe_url` (or calls
+   `ConfirmSubscription` with `token` and `topic_urn`), which sets the
+   subscription to `status: 1` (confirmed) and clears the token.
+3. `PublishMessage` delivers `Notification` messages only to confirmed
+   (`status: 1`) `http` and `https` subscriptions.
+4. Performing a `GET` on `unsubscribe_url` (included in every
+   `Notification`) sets `status: 3` (cancelled), issues a fresh token, and
+   delivers an `UnsubscribeConfirmation` message whose `subscribe_url` can
+   re-confirm the subscription.
+
+### Headers and payloads
+
+Every delivery POST sets `Content-Type: application/json; charset=UTF-8`,
+`User-Agent: WeiStack-SMN`, `X-SMN-MESSAGE-TYPE`, `X-SMN-MESSAGE-ID`, and
+`X-SMN-TOPIC-URN`. `Notification` deliveries also include any custom
+headers configured in the subscription's `extension.header`.
+
+- **`SubscriptionConfirmation` and `UnsubscribeConfirmation`:** JSON with
+  `type`, `signature`, `topic_urn`, `message_id`, `signature_version`
+  (`"v1"`), `message`, `subscribe_url`, `signing_cert_url`, and `timestamp`.
+- **`Notification`:** JSON with `type`, `signature`, `subject` (omitted
+  when empty), `topic_urn`, `message_id`, `signature_version` (`"v1"`),
+  `message`, `unsubscribe_url`, `signing_cert_url`, and `timestamp`.
+
+### String to sign and Go verifier
+
+WeiStack signs messages using RSA PKCS#1 v1.5 with SHA-256 over a
+canonical string built from fields in alphabetical order, each formatted as
+`<name>\n<value>\n` (including a trailing `\n` after the final value):
+
+- **`Notification`:** `message`, `message_id`, `subject` (only when
+  non-empty), `timestamp`, `topic_urn`, `type`.
+- **`SubscriptionConfirmation` and `UnsubscribeConfirmation`:** `message`,
+  `message_id`, `subscribe_url`, `timestamp`, `topic_urn`, `type`.
+
+`unsubscribe_url`, `signing_cert_url`, and `signature_version` are not
+included in the string to sign.
+
+```go
+func verifySMNMessage(fields map[string]any, certPEM []byte) error {
+	block, _ := pem.Decode(certPEM)
+	if block == nil {
+		return errors.New("invalid certificate PEM")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return err
+	}
+	pub, ok := cert.PublicKey.(*rsa.PublicKey)
+	if !ok {
+		return errors.New("signing key is not RSA")
+	}
+
+	var keys []string
+	switch fields["type"] {
+	case "Notification":
+		keys = []string{"message", "message_id", "subject", "timestamp", "topic_urn", "type"}
+	case "SubscriptionConfirmation", "UnsubscribeConfirmation":
+		keys = []string{"message", "message_id", "subscribe_url", "timestamp", "topic_urn", "type"}
+	default:
+		return fmt.Errorf("unsupported type %v", fields["type"])
+	}
+	sort.Strings(keys)
+
+	var b strings.Builder
+	for _, k := range keys {
+		v, ok := fields[k].(string)
+		if !ok || (k == "subject" && v == "") {
+			continue
+		}
+		b.WriteString(k)
+		b.WriteByte('\n')
+		b.WriteString(v)
+		b.WriteByte('\n')
+	}
+
+	sigStr, _ := fields["signature"].(string)
+	sig, err := base64.StdEncoding.DecodeString(sigStr)
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256([]byte(b.String()))
+	return rsa.VerifyPKCS1v15(pub, crypto.SHA256, sum[:], sig)
+}
+```
+
 ## Quotas
 
 SMN exposes no quota API; keys are WeiStack's and are configurable with
@@ -259,6 +389,8 @@ the SMN error code is still recorded on the request's audit event.
 | `SMN.0005` | 400 | Malformed `{topic_urn}` |
 | `SMN.0006` | 404 | Topic does not exist (or URN belongs to another region or project) |
 | `SMN.0007` | 403 | Topic subscription quota (`smn.subscription`) exceeded |
+| `SMN.0008` | 403 | Invalid `subject` on `PublishMessage` (not valid UTF-8 or over 512 bytes) |
+| `SMN.0009` | 403 | Missing or invalid `message` on `PublishMessage` (not valid UTF-8 or over 256 KB) |
 | `SMN.0011` | 400 | Invalid subscription or message template protocol |
 | `SMN.0012` | 400 | Invalid subscription `endpoint` |
 | `SMN.0013` | 404 | Subscription does not exist (or URN does not belong to the region, project, or topic) |
@@ -266,6 +398,7 @@ the SMN error code is still recorded on the request's audit event.
 | `SMN.0015` | 400 | Invalid `offset` or `limit` |
 | `SMN.0017` | 400 | Invalid `remark` (not valid UTF-8) or invalid `fuzzy_remark` |
 | `SMN.0018` | 500 | Service internal error |
+| `SMN.0021` | 400 | Invalid `message_structure` on `PublishMessage` |
 | `SMN.0022` | 403 | Missing, wrong, reused, or expired confirmation `token` (`{"message": "..."}` body on `ConfirmSubscription`) |
 | `SMN.0024` | 400 | Invalid or empty message template `content` |
 | `SMN.0025` | 400 | Message template with the same name and protocol already exists |
@@ -273,6 +406,7 @@ the SMN error code is still recorded on the request's audit event.
 | `SMN.0031` | 400 | Malformed `message_template_id` (not 32 lowercase hex characters) |
 | `SMN.0032` | 400 | Invalid `message_template_name` |
 | `SMN.0038` | 400 | Invalid tag key/value, empty tag list, invalid batch action, or duplicate key in one request |
+| `SMN.0042` | 400 | Invalid `message_template_name` or template `tags` on `PublishMessage` |
 | `SMN.0043` | 400 | Invalid subscription `extension.header` |
 | `SMN.0044` | 400 | Project message template quota (`smn.message_template`) exceeded |
 | `SMN.0046` | 400 | Invalid topic attribute name (only `access_policy` and `introduction` are accepted) |
@@ -281,8 +415,9 @@ the SMN error code is still recorded on the request's audit event.
 | `SMN.0069` | 403 | Subscription endpoint refused (public address not in `-smn-allow`, always-refused range, or WeiStack listen port) |
 | `SMN.0075` | 403 | Topic tag limit (10 per topic) exceeded |
 | `SMN.0082` | 400 | Subscription `remark` exceeds 128 bytes |
-| `WeiStack.0400` | 400 | Unreadable JSON request body, invalid `enterprise_project_id`, or invalid `status` filter on `ListSubscriptions` |
-| `WeiStack.0404` | 404 | Tag key does not exist on `DeleteResourceTag` |
+| `SMN.00359` | 429 | Topic publishing exceeds the flow control limit (delivery queue full; 5-digit code) |
+| `WeiStack.0400` | 400 | Unreadable JSON request body, invalid `enterprise_project_id`, invalid `status` filter on `ListSubscriptions`, or invalid `time_to_live` / `message_attributes` on `PublishMessage` |
+| `WeiStack.0404` | 404 | Tag key does not exist on `DeleteResourceTag`, or unknown `certificate_id` on `DownloadHttpCert` / `DownloadHttpSignCert` |
 | `WeiStack.0501` | 501 | Batch `AddSubscription` (`subscriptions` array), unsupported tag `resource_type` (anything other than `smn_topic`), or unimplemented operation |
 
 Where Huawei documents no SMN error code for a condition (unreadable JSON
@@ -302,7 +437,7 @@ action and its classic alias, returning `403 SMN.0001` with
   or `*` for create and list): `smn:topic:create`, `smn:topic:listTopic`
   (alias `smn:topic:list`), `smn:topic:get` (alias `smn:topic:list`),
   `smn:topic:updateTopic` (alias `smn:topic:update`), `smn:topic:delete`,
-  `smn:topic:listAttributes` (alias `smn:topic:list`),
+  `smn:topic:publish`, `smn:topic:listAttributes` (alias `smn:topic:list`),
   `smn:topic:updateAttribute` (alias `smn:topic:update`), and
   `smn:topic:deleteAttribute` (alias `smn:topic:update`).
 - **Topic tags** (`topic` resource resolved from `{resource_id}` and
@@ -316,8 +451,9 @@ action and its classic alias, returning `403 SMN.0001` with
   `smn:topic:listSubscriptionsByTopic` (alias `smn:topic:list`),
   `smn:topic:updateSubscription` (alias `smn:topic:update`), and
   `smn:topic:deleteSubscription` (alias `smn:topic:update`).
-- **Public subscription links:** `ConfirmSubscription` and
-  `UnsubscribeSubscription` require no credentials or IAM permissions, even
+- **Public subscription links and signing certificates:**
+  `ConfirmSubscription`, `UnsubscribeSubscription`, `DownloadHttpCert`, and
+  `DownloadHttpSignCert` require no credentials or IAM permissions, even
   under `-iam=enforce` and `-lan`.
 - **Message templates** (`template` resource URN
   `smn:<region>:<account-id>:template:<message-template-id>`, or `*` for
@@ -345,7 +481,8 @@ Every SMN request is recorded in the [audit log](../audit.md) and exposed in
 [CTS](cts.md) with service type `SMN`.
 
 - **Topics** (`resource_type: topic`): `createTopic`, `listTopics`,
-  `listTopicDetails`, `updateTopic`, `deleteTopic`.
+  `listTopicDetails`, `updateTopic`, `deleteTopic`, plus derived trace
+  `publishMessage` (`PublishMessage`).
 - **Topic attributes** (`resource_type: topic`): `listTopicAttributes`,
   `updateTopicAttribute`, `deleteTopicAttributeByName`,
   `deleteTopicAttributes`.
@@ -363,12 +500,17 @@ Every SMN request is recorded in the [audit log](../audit.md) and exposed in
   `createMessageTemplate`, `listMessageTemplates`,
   `listMessageTemplateDetails`, `updateMessageTemplate`,
   `deleteMessageTemplate`.
+- **Signing certificates:** derived read-only traces `downloadHttpCert`
+  (`DownloadHttpCert`) and `downloadHttpSignCert` (`DownloadHttpSignCert`).
+- **Delivery attempts** (`kind: system`, `resource_type: subscription`):
+  one derived `deliverMessage` (`op.operation: smn.message.deliver`) event
+  per delivery attempt.
 
-`resource_id` is the topic URN for topic, attribute, and tag operations, the
-subscription URN for subscription operations (falling back to the topic URN
-before a subscription URN is known), or the `message_template_id` for message
-template operations. `resource_name` is the topic name (or template name),
-including when a request is refused.
+`resource_id` is the topic URN for topic, attribute, publish, and tag
+operations, the subscription URN for subscription and delivery events
+(falling back to the topic URN before a subscription URN is known), or the
+`message_template_id` for message template operations. `resource_name` is
+the topic name (or template name), including when a request is refused.
 
 On `AddSubscription`, secret and bearer fields (`extension.client_secret`,
 `extension.sign_secret`, `extension.app_secret`, and `extension.header`) are
@@ -376,6 +518,17 @@ stripped from audit and CTS records. When `AddSubscription` refuses an
 endpoint (`403 SMN.0069`), the audit event records a `refused` decision with
 `by: endpoint_guard` and a `detail` naming the guard rule (never the endpoint
 URL).
+
+Each `deliverMessage` system event holds the subscription URN
+(`op.resource_id`), topic name (`op.resource_name`), HTTP status
+(`result.status`), rating (`normal`, `warning`, or `incident`), latency
+(`result.latency_ms`), `links.trace_id` and `links.origin` tying back to
+the request that enqueued it, `decision` (`by: host_guard` or `by: fault`
+when refused), and `decision.detail` formatted as
+`<type> attempt <n> of <max> to <scheme>://<host>:<port>: <outcome>`.
+Delivery events **never** record the URL path or query string (which may
+carry confirmation tokens or secrets), request or response bodies, or
+headers.
 
 ## Inventory
 
