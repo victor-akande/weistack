@@ -460,20 +460,28 @@ func (s *Service) secGroupTags() tagFamily {
 }
 
 func (s *Service) handleCreateTag(fam tagFamily, w http.ResponseWriter, r *http.Request, t Tenant) error {
+	id := chi.URLParam(r, "id")
 	var req createTagRequest
 	if err := decode(r, &req, errInvalidTag); err != nil {
+		if denied := checkPathOnly(r, fam, id, fam.createAction); denied != nil {
+			return denied
+		}
 		return err
 	}
-	if req.Tag == nil {
-		return errInvalidTag("Tag can not be null.")
+	var add []Tag
+	if req.Tag != nil {
+		add = []Tag{*req.Tag}
 	}
-	if err := validateTag(*req.Tag); err != nil {
-		return err
-	}
-	id := chi.URLParam(r, "id")
-	if err := fam.mutate(r.Context(), t, id, func(cur []Tag) ([]Tag, error) {
-		return upsertTags(cur, []Tag{*req.Tag}, fam.maxPerResource)
-	}); err != nil {
+	if err := s.tagWrite(r, fam, t, id, fam.createAction,
+		func(stored []Tag) []authz.RequestTag { return upsertRequestTags(stored, add) },
+		func() error {
+			if req.Tag == nil {
+				return errInvalidTag("Tag can not be null.")
+			}
+			return validateTag(*req.Tag)
+		},
+		func(cur []Tag) ([]Tag, error) { return upsertTags(cur, add, fam.maxPerResource) },
+	); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -494,9 +502,12 @@ func (s *Service) handleDeleteTag(fam tagFamily, w http.ResponseWriter, r *http.
 	if unescaped, err := url.PathUnescape(key); err == nil {
 		key = unescaped
 	}
-	if err := fam.mutate(r.Context(), t, id, func(cur []Tag) ([]Tag, error) {
-		return deleteTags(cur, []string{key}), nil
-	}); err != nil {
+	keys := []string{key}
+	if err := s.tagWrite(r, fam, t, id, fam.deleteAction,
+		func(stored []Tag) []authz.RequestTag { return deleteRequestTags(stored, keys) },
+		func() error { return nil },
+		func(cur []Tag) ([]Tag, error) { return deleteTags(cur, keys), nil },
+	); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -507,37 +518,51 @@ func (s *Service) handleBatchTags(fam tagFamily, w http.ResponseWriter, r *http.
 	id := chi.URLParam(r, "id")
 	var req batchTagsRequest
 	decErr := decode(r, &req, errInvalidTag)
+	action := fam.createAction
 	if req.Action == "delete" {
 		reqctx.From(r.Context()).SetOperation(fam.batchDeleteOp)
-		if err := authz.Check(r, fam.deleteAction, authz.Resource{Type: fam.resourceType, Path: id}); err != nil {
-			return err
-		}
-	} else {
-		if err := authz.Check(r, fam.createAction, authz.Resource{Type: fam.resourceType, Path: id}); err != nil {
-			return err
-		}
-		if decErr == nil && req.Action != "create" {
-			return errInvalidTag("action is invalid.")
-		}
+		action = fam.deleteAction
 	}
-	if decErr != nil {
+	// A body that cannot be decoded, names no known action or exceeds
+	// the count limit is checked with the path's resource alone.
+	switch {
+	case decErr != nil:
+		if denied := checkPathOnly(r, fam, id, action); denied != nil {
+			return denied
+		}
 		return decErr
-	}
-	if len(req.Tags) == 0 {
-		return errInvalidTag("Tag can not be null.")
-	}
-	if len(req.Tags) > maxBatchTags {
+	case req.Action != "create" && req.Action != "delete":
+		if denied := checkPathOnly(r, fam, id, action); denied != nil {
+			return denied
+		}
+		return errInvalidTag("action is invalid.")
+	case len(req.Tags) > maxBatchTags:
+		if denied := checkPathOnly(r, fam, id, action); denied != nil {
+			return denied
+		}
 		return errInvalidTag("number of tags exceeds max num of %d.", maxBatchTags)
 	}
 	tags := make([]Tag, 0, len(req.Tags))
 	for _, tp := range req.Tags {
-		if tp == nil {
+		if tp != nil {
+			tags = append(tags, *tp)
+		}
+	}
+	validate := func() error {
+		if len(req.Tags) == 0 {
 			return errInvalidTag("Tag can not be null.")
 		}
-		tags = append(tags, *tp)
-	}
-
-	if req.Action == "create" {
+		if len(tags) != len(req.Tags) {
+			return errInvalidTag("Tag can not be null.")
+		}
+		if req.Action == "delete" {
+			for _, tg := range tags {
+				if tg.Key == "" {
+					return errInvalidTag("Tag length is invalid. The key length must be in range [1,%d] and value in range [0,%d].", maxTagKeyLen, maxTagValueLen)
+				}
+			}
+			return nil
+		}
 		seen := make(map[string]bool, len(tags))
 		for _, tg := range tags {
 			if err := validateTag(tg); err != nil {
@@ -548,24 +573,27 @@ func (s *Service) handleBatchTags(fam tagFamily, w http.ResponseWriter, r *http.
 			}
 			seen[tg.Key] = true
 		}
-		if err := fam.mutate(r.Context(), t, id, func(cur []Tag) ([]Tag, error) {
-			return upsertTags(cur, tags, fam.maxPerResource)
-		}); err != nil {
-			return err
-		}
+		return nil
+	}
+
+	var err error
+	if req.Action == "create" {
+		err = s.tagWrite(r, fam, t, id, action,
+			func(stored []Tag) []authz.RequestTag { return upsertRequestTags(stored, tags) },
+			validate,
+			func(cur []Tag) ([]Tag, error) { return upsertTags(cur, tags, fam.maxPerResource) })
 	} else {
 		keys := make([]string, 0, len(tags))
 		for _, tg := range tags {
-			if tg.Key == "" {
-				return errInvalidTag("Tag length is invalid. The key length must be in range [1,%d] and value in range [0,%d].", maxTagKeyLen, maxTagValueLen)
-			}
 			keys = append(keys, tg.Key)
 		}
-		if err := fam.mutate(r.Context(), t, id, func(cur []Tag) ([]Tag, error) {
-			return deleteTags(cur, keys), nil
-		}); err != nil {
-			return err
-		}
+		err = s.tagWrite(r, fam, t, id, action,
+			func(stored []Tag) []authz.RequestTag { return deleteRequestTags(stored, keys) },
+			validate,
+			func(cur []Tag) ([]Tag, error) { return deleteTags(cur, keys), nil })
+	}
+	if err != nil {
+		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
