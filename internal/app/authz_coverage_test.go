@@ -43,7 +43,7 @@ var openRoutes = map[string]string{
 	"iam GET /v3/projects/{project_id}":                                  "documented: no permission needed",
 	"iam POST /v3/auth/tokens":                                           "documented: no permission needed",
 	"iam GET /v3/auth/tokens":                                            "a token's holder may check it",
-	"iam PUT /v3.0/OS-USER/users/{user_id}/info":                         "documented: no permission needed",
+	"iam PUT /v3.0/OS-USER/users/{user_id}/info":                         "the caller's own only",
 	"iam POST /v3/users/{user_id}/password":                              "documented: no permission needed",
 	"iam POST /v3.0/OS-CREDENTIAL/credentials":                           "checked once the body names the user",
 	"iam POST /v3.0/OS-CREDENTIAL/securitytokens":                        "documented: none for oneself; checked once the body names an agency",

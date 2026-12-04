@@ -85,6 +85,9 @@ func ParseV2(r *http.Request) (a V2Auth, ok bool, err error) {
 // path. Header-signed requests must be dated within MaxSkew of now;
 // pre-signed ones must not have expired.
 func VerifyV2(r *http.Request, a V2Auth, secret string, resources []string, now time.Time) error {
+	if _, err := url.ParseQuery(r.URL.RawQuery); err != nil {
+		return ErrMismatch
+	}
 	want, err := base64.StdEncoding.DecodeString(a.Signature)
 	if err != nil {
 		return ErrMalformed

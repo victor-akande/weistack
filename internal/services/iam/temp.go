@@ -151,6 +151,20 @@ func (s *Service) FindAgency(ctx context.Context, accountID, pathName string) (i
 	return a.ID, time.Duration(a.MaxSession) * time.Second, true
 }
 
+// AgencyResource returns the canonical resource name and agency name for an
+// assumable agency.
+func (s *Service) AgencyResource(ctx context.Context, accountID, agencyID string) (resourceName, agencyName string, ok bool) {
+	acct, ok := s.dir.AccountByID(accountID)
+	if !ok {
+		return "", "", false
+	}
+	a, ok := s.liveAgency(withAccount(ctx, acct), agencyID)
+	if !ok {
+		return "", "", false
+	}
+	return a.Path + a.Name, a.Name, true
+}
+
 // agencyAt finds an assumable agency of ctx's account by path and name,
 // or by ID.
 func (s *Service) agencyAt(ctx context.Context, pathName string) (agency, bool) {

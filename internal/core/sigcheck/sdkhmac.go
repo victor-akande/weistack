@@ -87,6 +87,9 @@ func ParseSDKHMAC(authorization string) (SDKHMACAuth, error) {
 // hash. paths are the paths the client may have signed; the first that
 // matches wins. The date must be within MaxSkew of now.
 func VerifySDKHMAC(r *http.Request, a SDKHMACAuth, secret string, body []byte, paths []string, now time.Time) error {
+	if _, err := url.ParseQuery(r.URL.RawQuery); err != nil {
+		return ErrMismatch
+	}
 	date := r.Header.Get(headerDate)
 	t, err := time.Parse(dateFormat, date)
 	if err != nil {

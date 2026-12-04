@@ -28,6 +28,9 @@ type Agencies interface {
 	// FindAgency returns an agency of an account that can be assumed, by
 	// its path and name, with its longest session.
 	FindAgency(ctx context.Context, accountID, pathName string) (id string, maxSession time.Duration, ok bool)
+	// AgencyResource returns the canonical IAM resource name and agency name
+	// for an agency that can be assumed.
+	AgencyResource(ctx context.Context, accountID, agencyID string) (resourceName, agencyName string, ok bool)
 	// Trusts reports whether the agency's trust lets caller assume it.
 	Trusts(ctx context.Context, accountID, agencyID string, caller identity.Principal) bool
 	// AgencyPrincipal is who a session of the agency acts as.

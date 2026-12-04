@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/victor-akande/weistack/internal/core/config"
+	"github.com/victor-akande/weistack/internal/core/identity"
 	"github.com/victor-akande/weistack/internal/core/quota"
 )
 
@@ -158,6 +160,34 @@ func TestClassicUsers(t *testing.T) {
 	}
 	e.wantErr(t, http.StatusNotFound, "IAM.0004", http.MethodGet, "/v3/users/"+id, "")
 	e.wantErr(t, http.StatusNotFound, "IAM.0004", http.MethodGet, "/v3.0/OS-USER/users/"+id+"/login-protect", "")
+}
+
+func TestUpdateUserInformationIsSelfOnly(t *testing.T) {
+	t.Parallel()
+	e := newEnvIAM(t, config.IAMEnforce)
+
+	caller := obj(e.signedWant(t, testAdmin, http.StatusCreated, http.MethodPost, "/v3/users",
+		`{"user":{"name":"caller"}}`)["user"])["id"].(string)
+	victim := obj(e.signedWant(t, testAdmin, http.StatusCreated, http.MethodPost, "/v3/users",
+		`{"user":{"name":"victim"}}`)["user"])["id"].(string)
+	credential := obj(e.signedWant(t, testAdmin, http.StatusCreated, http.MethodPost,
+		"/v3.0/OS-CREDENTIAL/credentials", `{"credential":{"user_id":"`+caller+`"}}`)["credential"])
+	callerCredentials := identity.Credentials{
+		AccessKey: credential["access"].(string),
+		SecretKey: credential["secret"].(string),
+	}
+
+	code, _ := e.signed(t, callerCredentials, http.MethodPut, "/v3.0/OS-USER/users/"+caller+"/info",
+		`{"user":{"email":"caller@example.com"}}`)
+	if code != http.StatusNoContent {
+		t.Fatalf("updating own information = %d, want %d", code, http.StatusNoContent)
+	}
+
+	code, _ = e.signed(t, callerCredentials, http.MethodPut, "/v3.0/OS-USER/users/"+victim+"/info",
+		`{"user":{"email":"victim@example.com"}}`)
+	if code != http.StatusForbidden {
+		t.Fatalf("updating another user's information = %d, want %d", code, http.StatusForbidden)
+	}
 }
 
 func TestClassicUserErrors(t *testing.T) {

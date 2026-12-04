@@ -1,10 +1,15 @@
 package iam
 
 import (
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/victor-akande/weistack/internal/core/config"
+	"github.com/victor-akande/weistack/internal/core/sigcheck"
 
 	"github.com/victor-akande/weistack/internal/core/actions"
 	"github.com/victor-akande/weistack/internal/core/authz"
@@ -105,6 +110,30 @@ func TestTemporaryCredentialsForOneself(t *testing.T) {
 	}
 }
 
+func TestTemporaryUserCannotManagePermanentAccessKeys(t *testing.T) {
+	t.Parallel()
+	for mode, refused := range map[string]bool{config.IAMEnforce: true, config.IAMAccept: false} {
+		e := newEnvIAM(t, mode)
+		userID, tmp := e.newSession(t, "temporary-user", `{"auth":{"identity":{"methods":["token"]}}}`)
+		for _, c := range []struct {
+			method, path, body string
+			status             int
+		}{
+			{http.MethodPut, "/v3.0/OS-CREDENTIAL/credentials/" + tmp.permanent, `{"credential":{"description":"updated"}}`, http.StatusOK},
+			{http.MethodPost, "/v3.0/OS-CREDENTIAL/credentials", `{"credential":{"user_id":"` + userID + `"}}`, http.StatusCreated},
+		} {
+			want := c.status
+			if refused {
+				want = http.StatusForbidden
+			}
+			code, out := e.signedSession(t, tmp.creds, tmp.token, c.method, c.path, c.body)
+			if code != want {
+				t.Errorf("%s: %s as a temporary user = %d %v, want %d", mode, c.method, code, out, want)
+			}
+		}
+	}
+}
+
 func TestAssumingAgencies(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -187,4 +216,54 @@ func TestSessionPolicies(t *testing.T) {
 	if err != nil || len(g.Session) != 1 {
 		t.Errorf("Grants with policy_ids = %+v, %v", g, err)
 	}
+}
+
+func TestReissueKeepsOBSPolicy(t *testing.T) {
+	t.Parallel()
+	body := `{"auth":{"identity":{"methods":["token"],"policy":{"Version":"1.1","Statement":[{"Effect":"Allow","Action":["obs:*:*"]}]}}}}`
+	for mode, want := range map[string]int{config.IAMEnforce: http.StatusBadRequest, config.IAMAccept: http.StatusCreated} {
+		e := newEnvIAM(t, mode)
+		_, first := e.newSession(t, "reissue-user", body)
+		code, out := e.signedSession(t, first.creds, first.token, http.MethodPost, securityTokens, body)
+		if code != want {
+			t.Errorf("%s: reissuing with a policy = %d %v, want %d", mode, code, out, want)
+		}
+	}
+}
+
+type testSession struct {
+	creds            identity.Credentials
+	token, permanent string
+}
+
+// newSession creates a user with a key and gets temporary credentials
+// for it with the securitytokens body given.
+func (e *env) newSession(t *testing.T, name, body string) (string, testSession) {
+	t.Helper()
+	userID := obj(e.signedWant(t, testAdmin, http.StatusCreated, http.MethodPost, "/v3/users",
+		`{"user":{"name":"`+name+`"}}`)["user"])["id"].(string)
+	key := obj(e.signedWant(t, testAdmin, http.StatusCreated, http.MethodPost, "/v3.0/OS-CREDENTIAL/credentials",
+		`{"credential":{"user_id":"`+userID+`"}}`)["credential"])
+	permanent := identity.Credentials{AccessKey: key["access"].(string), SecretKey: key["secret"].(string)}
+	tmp := obj(e.signedWant(t, permanent, http.StatusCreated, http.MethodPost, securityTokens, body)["credential"])
+	return userID, testSession{
+		creds:     identity.Credentials{AccessKey: tmp["access"].(string), SecretKey: tmp["secret"].(string)},
+		token:     tmp["securitytoken"].(string),
+		permanent: permanent.AccessKey,
+	}
+}
+
+// signedSession is signed with temporary credentials and their token.
+func (e *env) signedSession(t *testing.T, c identity.Credentials, token, method, path, body string) (int, map[string]any) {
+	t.Helper()
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	r.Host = "iam.myhuaweicloud.com"
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("X-Security-Token", token)
+	sigcheck.SignSDKHMAC(r, c.AccessKey, c.SecretKey, r.URL.Path, []byte(body), time.Now())
+	w := httptest.NewRecorder()
+	e.handler.ServeHTTP(w, r)
+	var out map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	return w.Code, out
 }

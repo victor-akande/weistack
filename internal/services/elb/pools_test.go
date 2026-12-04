@@ -740,7 +740,7 @@ func TestPoolDeleteRefusedWhileInUseAndCascadeDelete(t *testing.T) {
 	}
 	poolAssertAPIError(t, e.svc.deletePool(ctx, poolTestTenant, pHM.Pool.ID), http.StatusConflict, "ELB.8907")
 
-	// Case 3: pool bound to a listener cannot be deleted.
+	// Case 3: deleting a pool bound to a listener unbinds the listener.
 	lsnID := e.seedListener(t, e.lbID, "HTTP", 8080)
 	pLsn, err := e.svc.createPool(ctx, poolTestTenant, createPoolInput{
 		Protocol: "HTTP", LBAlgorithm: "ROUND_ROBIN", ListenerID: lsnID,
@@ -748,11 +748,20 @@ func TestPoolDeleteRefusedWhileInUseAndCascadeDelete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create pool: %v", err)
 	}
-	poolAssertAPIError(t, e.svc.deletePool(ctx, poolTestTenant, pLsn.Pool.ID), http.StatusConflict, "ELB.8907")
+	if err := e.svc.deletePool(ctx, poolTestTenant, pLsn.Pool.ID); err != nil {
+		t.Fatalf("delete listener-bound pool: %v", err)
+	}
+	lsnAfterPoolDelete, err := e.svc.listeners(poolTestTenant).Get(ctx, lsnID)
+	if err != nil {
+		t.Fatalf("get listener after pool delete: %v", err)
+	}
+	if lsnAfterPoolDelete.DefaultPoolID != "" {
+		t.Fatalf("listener.DefaultPoolID = %q, want empty", lsnAfterPoolDelete.DefaultPoolID)
+	}
 
 	// Case 4: pool referenced by L7 policy RedirectPoolID or RedirectPoolsConfig cannot be deleted.
 	pPol1, err := e.svc.createPool(ctx, poolTestTenant, createPoolInput{
-		Protocol: "HTTP", LBAlgorithm: "ROUND_ROBIN", LoadBalancerID: e.lbID,
+		Protocol: "HTTP", LBAlgorithm: "ROUND_ROBIN", ListenerID: lsnID,
 	})
 	if err != nil {
 		t.Fatalf("create pool: %v", err)
@@ -794,6 +803,16 @@ func TestPoolDeleteRefusedWhileInUseAndCascadeDelete(t *testing.T) {
 
 	// Member deletion protection blocks cascade delete while members exist.
 	poolAssertAPIError(t, e.svc.deletePoolCascade(ctx, poolTestTenant, pCas.Pool.ID), http.StatusConflict, "ELB.8907")
+
+	// A plain delete remains refused by the L7 policy and leaves the listener bound.
+	poolAssertAPIError(t, e.svc.deletePool(ctx, poolTestTenant, pPol1.Pool.ID), http.StatusConflict, "ELB.8907")
+	lsnWithPolicy, err := e.svc.listeners(poolTestTenant).Get(ctx, lsnID)
+	if err != nil {
+		t.Fatalf("get listener with policy-bound pool: %v", err)
+	}
+	if lsnWithPolicy.DefaultPoolID != pPol1.Pool.ID {
+		t.Fatalf("listener.DefaultPoolID = %q, want %q", lsnWithPolicy.DefaultPoolID, pPol1.Pool.ID)
+	}
 
 	// Disable member deletion protection, then cascade delete succeeds.
 	if _, err := e.svc.updatePool(ctx, poolTestTenant, pCas.Pool.ID, updatePoolInput{

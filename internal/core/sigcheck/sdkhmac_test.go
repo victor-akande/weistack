@@ -128,6 +128,24 @@ func TestSDKSignaturesRejected(t *testing.T) {
 	}
 }
 
+func TestSDKSignatureRejectsUnparsableQuery(t *testing.T) {
+	t.Parallel()
+	r := httptest.NewRequest(http.MethodGet, "http://vpc.local/v1/p/vpcs", nil)
+	r.URL.RawQuery = "value=a%3Bb%25c"
+	SignSDKHMAC(r, vectorAK, vectorSK, r.URL.Path, nil, vectorTime)
+	a, err := ParseSDKHMAC(r.Header.Get("Authorization"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifySDKHMAC(r, a, vectorSK, nil, []string{r.URL.Path}, vectorTime); err != nil {
+		t.Fatalf("encoded query: %v", err)
+	}
+	r.URL.RawQuery = "valid=a%2Fb&x=%zz"
+	if err := VerifySDKHMAC(r, a, vectorSK, nil, []string{r.URL.Path}, vectorTime); !errors.Is(err, ErrMismatch) {
+		t.Fatalf("unparsable query: %v, want %v", err, ErrMismatch)
+	}
+}
+
 func TestUnsignedPayload(t *testing.T) {
 	t.Parallel()
 	// With X-Sdk-Content-Sha256, the body is not hashed: the header's
