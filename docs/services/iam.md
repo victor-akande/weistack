@@ -121,6 +121,10 @@ returned only when the key is created. A user has at most 2 keys.
   last use, as documented; IAM 5.0 shows no time.
 - **Deleting a user deletes its keys.** Huawei documents a 409 for
   `DeleteUserV5` without saying when; WeiStack does not refuse.
+- **Temporary user credentials cannot create or update permanent access keys under
+  `-iam=enforce`.**
+  This is a WeiStack-specific restriction; it does not describe Huawei's
+  behavior. Agency sessions retain the existing access-key behavior.
 - The administrator's key (`weistack credentials`) is not an IAM access
   key and is not listed.
 
