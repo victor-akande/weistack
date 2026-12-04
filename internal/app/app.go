@@ -5,6 +5,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"errors"
 	"flag"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -393,6 +395,11 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 	go func() { defer close(agentsDone); srv.RetireAgents(agentsCtx) }()
 	defer func() { stopAgents(); <-agentsDone }()
 
+	if smnSvc := smnOf(services); smnSvc != nil {
+		stopSMN := smnSvc.Start(ctx, smnRuntime(ln.Addr(), lanAddr, cfg.LAN, bound, ca, auditLog, injected))
+		defer stopSMN()
+	}
+
 	serveErr := make(chan error, 8)
 	for i, group := range bound {
 		for _, l := range group {
@@ -463,6 +470,58 @@ func agentsOf(services []server.Service) server.Agents {
 		}
 	}
 	return nil
+}
+
+func smnOf(services []server.Service) *smn.Service {
+	for _, svc := range services {
+		if s, ok := svc.(*smn.Service); ok {
+			return s
+		}
+	}
+	return nil
+}
+
+func smnRuntime(mainAddr net.Addr, lanAddr string, lan bool, bound [][]net.Listener, ca *tlsca.Authority, auditLog audit.Sink, faults lifecycle.FaultInjector) smn.Runtime {
+	baseURL := "http://127.0.0.1/smn"
+	if host, port, err := net.SplitHostPort(mainAddr.String()); err == nil {
+		if host == "" || host == "0.0.0.0" || host == "::" {
+			host = "127.0.0.1"
+		}
+		baseURL = "http://" + net.JoinHostPort(host, port) + "/smn"
+	}
+	if lan && lanAddr != "" {
+		if _, pStr, err := net.SplitHostPort(lanAddr); err == nil {
+			if p, err := strconv.Atoi(pStr); err == nil {
+				if urls := lanURLs(p); len(urls) > 0 {
+					baseURL = urls[0] + "/smn"
+				}
+			}
+		}
+	}
+	var own []netip.AddrPort
+	for _, group := range bound {
+		for _, l := range group {
+			if ap, ok := l.Addr().(*net.TCPAddr); ok && ap.Port >= 0 && ap.Port <= 65535 {
+				if addr, ok := netip.AddrFromSlice(ap.IP); ok {
+					own = append(own, netip.AddrPortFrom(addr.Unmap(), uint16(ap.Port)))
+				}
+			}
+		}
+	}
+	pool, err := x509.SystemCertPool()
+	if err != nil || pool == nil {
+		pool = x509.NewCertPool()
+	}
+	if ca != nil {
+		pool.AppendCertsFromPEM(ca.CertPEM())
+	}
+	return smn.Runtime{
+		BaseURL: baseURL,
+		Own:     own,
+		RootCAs: pool,
+		Audit:   auditLog,
+		Faults:  faults,
+	}
 }
 
 // tokenChecker returns the service that validates IAM tokens: IAM, if

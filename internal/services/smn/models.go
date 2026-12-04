@@ -12,8 +12,14 @@ const (
 	kindTopic        = "smn.topic"
 	kindTemplate     = "smn.template"
 	kindSubscription = "smn.subscription"
+	kindDelivery     = "smn.delivery"
+	kindSigningKey   = "smn.signing_key"
 
-	vaultLabelExtension = "weistack:smn:extension"
+	taskDeliver = "smn.message.deliver"
+
+	vaultLabelExtension  = "weistack:smn:extension"
+	vaultLabelLink       = "weistack:smn:link"
+	vaultLabelSigningKey = "weistack:smn:signing-key"
 
 	subStatusUnconfirmed = 0
 	subStatusConfirmed   = 1
@@ -39,18 +45,35 @@ const (
 	maxTemplateNameLen      = 64             // R§1.4: 1-64 chars
 	maxTemplateContentBytes = 256 * 1024     // R§1.4: up to 256 KB
 
+	// Publishing and delivery limits (R§1.3, D6, W17).
+	maxSubjectBytes          = 512             // R§1.3: up to 512 bytes
+	maxMessageBytes          = 256 * 1024      // R§1.3: up to 256 KB
+	defaultTTL               = 3600            // R§1.3: 3,600 s
+	maxTTL                   = 86400           // R§1.3: 86,400 s
+	maxTemplateTagKeyLen     = 21              // R§1.3: 1-21 chars
+	maxTemplateTagValueBytes = 1024            // R§1.3: up to 1,024 bytes
+	maxAttributeNameLen      = 32              // R§1.3: 1-32 chars
+	deliveryTimeout          = 5 * time.Second // D6: 5 s
+	deliveryRetries          = 3               // D6: 3 retries (up to 4 attempts)
+	retryBackoff             = 1 * time.Second // WeiStack decision: 1, 2, 4 s
+	maxPendingDeliveries     = 10000           // W17: bounded queue
+	deliveryWorkers          = 4               // WeiStack decision: 4 workers
+	maxDeliveryBodyBytes     = 2 * 1024 * 1024 // WeiStack decision: 2 MiB
+	maxResponseReadBytes     = 64 * 1024       // WeiStack decision: 64 KiB read and discarded
+
 	timeFormat = "2006-01-02T15:04:05Z"
 
 	tagResourceTypeTopic = "smn_topic"
 )
 
 var (
-	topicNameRE    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
-	templateNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
-	hex32RE        = regexp.MustCompile(`^[0-9a-f]{32}$`)
-	templateIDRE   = hex32RE
-	epIDRE         = regexp.MustCompile(`^(0|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$`)
-	topicURNRE     = regexp.MustCompile(`^urn:smn:([a-z0-9-]+):([0-9a-f]{32}):([A-Za-z0-9][A-Za-z0-9_-]*)$`)
+	topicNameRE     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
+	templateNameRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+	hex32RE         = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	templateIDRE    = hex32RE
+	epIDRE          = regexp.MustCompile(`^(0|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$`)
+	topicURNRE      = regexp.MustCompile(`^urn:smn:([a-z0-9-]+):([0-9a-f]{32}):([A-Za-z0-9][A-Za-z0-9_-]*)$`)
+	attributeNameRE = regexp.MustCompile(`^[a-z0-9]+(_[a-z0-9]+)*$`)
 )
 
 // Topic is a persisted SMN topic record, keyed by Name in kind "smn.topic".
@@ -101,6 +124,34 @@ type Subscription struct {
 	TokenExpiresAt  int64             `json:"token_expires_at,omitempty"` // ms
 	CreatedAt       int64             `json:"created_at"`
 	UpdatedAt       int64             `json:"updated_at"`
+}
+
+// Delivery is a persisted outbound HTTP/HTTPS delivery in kind "smn.delivery".
+type Delivery struct {
+	ID             string `json:"id"`
+	SubscriptionID string `json:"subscription_id"`
+	TopicName      string `json:"topic_name"`
+	Type           string `json:"type"` // Notification | SubscriptionConfirmation | UnsubscribeConfirmation
+	MessageID      string `json:"message_id"`
+	Subject        string `json:"subject,omitempty"`
+	Message        string `json:"message"`
+	SealedLink     []byte `json:"sealed_link,omitempty"` // subscribe_url with its token, vault-sealed
+	Timestamp      string `json:"timestamp"`             // first send, YYYY-MM-DDTHH:MM:SSZ
+	Attempts       int    `json:"attempts"`
+	NextAt         int64  `json:"next_at"`    // ms
+	ExpiresAt      int64  `json:"expires_at"` // ms; publish time + time_to_live
+	OriginRequest  string `json:"origin_request,omitempty"`
+	OriginTrace    string `json:"origin_trace,omitempty"`
+	AccountID      string `json:"account_id,omitempty"`
+}
+
+// SigningKey is a per-region RSA signing key and self-signed certificate
+// stored in kind "smn.signing_key" under {Region, store.Global}.
+type SigningKey struct {
+	ID        string `json:"id"` // SMN_{region}_{uuid}.pem
+	CertPEM   string `json:"cert_pem"`
+	SealedKey []byte `json:"sealed_key"` // PKCS#8 PEM, vault-sealed
+	CreatedAt int64  `json:"created_at"`
 }
 
 func validTopicName(name string) bool {

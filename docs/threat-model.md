@@ -112,6 +112,42 @@ signs.
 - **The real cloud.** WeiStack never contacts Huawei Cloud. Treat any
   real credentials you use with it as exposed.
 
+## Outbound requests: SMN delivery
+
+SMN `http` and `https` subscriptions cause WeiStack to send outbound HTTP
+requests when confirming subscriptions, publishing messages, and
+unsubscribing. To limit server-side request forgery (SSRF):
+
+- **Private-by-default endpoint policy.** By default, SMN delivery allows
+  only loopback (`127.0.0.0/8`, `::1`) and private (`10.0.0.0/8`,
+  `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`) addresses. Public
+  addresses are refused (`403 SMN.0069`) unless the endpoint host matches
+  a pattern in `-smn-allow`.
+- **Always-refused ranges.** Even when `-smn-allow` matches, delivery
+  always refuses unspecified addresses (`0.0.0.0/8`, `::`), link-local
+  and cloud metadata addresses (`169.254.0.0/16` including
+  `169.254.169.254`, `fe80::/10`, `100.100.100.200`, `fd00:ec2::254`,
+  `168.63.129.16`), multicast, broadcast and reserved IPv4
+  (`255.255.255.255`, `240.0.0.0/4`), IPv4-embedded IPv6 ranges (`::/96`
+  except `::1`, `64:ff9b::/96`, `64:ff9b:1::/48`, `2002::/16`;
+  IPv4-mapped IPv6 addresses are unmapped first), and WeiStack's own
+  listen ports.
+- **Resolve once, connect to the checked IP.** Each delivery attempt
+  resolves the host name once, picks the first address that passes the
+  guard, and dials that IP directly with `Proxy: nil` (ignoring
+  environment proxy variables). Redirects are never followed (`3xx` is
+  treated as a failed attempt).
+- **Resource caps.** Delivery uses a bounded queue (10,000 pending
+  deliveries), a 5-second timeout per attempt, at most 3 retries, and caps
+  on request bodies (2 MiB), response headers (64 KiB), and response
+  bodies read and discarded (64 KiB).
+- **Residual risk.** A principal who is allowed both to create
+  subscriptions (`smn:topic:subscribe`) and to read CTS or the audit log
+  can probe which private hosts and ports answer by observing
+  `deliverMessage` system events. This residual risk is accepted: the
+  audit event records only the target's scheme, host, port, and outcome
+  class, and never records the URL path, query string, body, or headers.
+
 ## Reporting
 
 See [SECURITY.md](../SECURITY.md).

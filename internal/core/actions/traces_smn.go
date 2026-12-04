@@ -49,5 +49,10 @@ func init() {
 		Trace{Service: "smn", Operation: "DeleteSubscriptionsByTopic", Name: "delsubscribe", Resource: "subscription"},
 		Trace{Service: "smn", Operation: "ConfirmSubscription", Name: "confirmSubscription", Resource: "subscription", Source: Derived},
 		Trace{Service: "smn", Operation: "UnsubscribeSubscription", Name: "unsubscribeSubscription", Resource: "subscription", Source: Derived},
+
+		// Publishing and signing certificates.
+		Trace{Service: "smn", Operation: "PublishMessage", Name: "publishMessage", Resource: "topic", Source: Derived},
+		Trace{Service: "smn", Operation: "DownloadHttpCert", Name: "downloadHttpCert", Resource: "certificate", ReadOnly: true, Source: Derived},
+		Trace{Service: "smn", Operation: "DownloadHttpSignCert", Name: "downloadHttpSignCert", Resource: "certificate", ReadOnly: true, Source: Derived},
 	)
 }

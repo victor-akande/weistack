@@ -43,6 +43,7 @@ The kinds of transition:
 | NAT | `nat.gateway.create`, `nat.snat.create`, `nat.dnat.create` (leaves the gateway or rule `INACTIVE`) |
 | KPS | `kps.keypair.associate`, `kps.keypair.disassociate` |
 | CSMS | `csms.secret.delete` (leaves the secret `PENDING_DELETE`) |
+| SMN | `smn.message.deliver` (an attempt fails and is retried) |
 
 ### Request faults
 

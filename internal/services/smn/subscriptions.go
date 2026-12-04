@@ -348,8 +348,11 @@ func (s *Service) handleAddSubscription(w http.ResponseWriter, r *http.Request, 
 	}
 
 	subURN := subscriptionURN(t, tp.Name, sub.ID)
-	if token != "" && s.onConfirmToken != nil {
-		s.onConfirmToken(subURN, token)
+	if token != "" {
+		if s.onConfirmToken != nil {
+			s.onConfirmToken(subURN, token)
+		}
+		s.sendConfirmation(ctx, t, sub, token)
 	}
 	info := reqctx.From(ctx)
 	info.SetResource(subURN, tp.Name)

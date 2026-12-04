@@ -1,0 +1,9 @@
+{
+  "source": "docs",
+  "status": 429,
+  "body": {
+    "request_id": "<hex32>",
+    "code": "SMN.00359",
+    "message": "Topic publishing exceeds the flow control limit, please try again later."
+  }
+}

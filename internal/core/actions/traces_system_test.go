@@ -144,7 +144,7 @@ func TestEveryTaskKindHasASystemTrace(t *testing.T) {
 }
 
 // systemServices are the services whose tasks the catalogue names.
-var systemServices = []string{"ecs", "evs", "ims", "vpc", "eip", "nat", "rds", "kps", "csms"}
+var systemServices = []string{"ecs", "evs", "ims", "vpc", "eip", "nat", "rds", "kps", "csms", "smn"}
 
 func TestSystemTracesCoverTheirServices(t *testing.T) {
 	seen := map[string]bool{}

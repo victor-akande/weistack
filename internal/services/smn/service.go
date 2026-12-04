@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -34,6 +35,11 @@ type Tenant struct {
 	ProjectID string
 }
 
+// Resolver resolves hostnames to IP addresses for outbound SMN deliveries.
+type Resolver interface {
+	LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error)
+}
+
 // Deps are the dependencies of the SMN service.
 type Deps struct {
 	Store     store.Store
@@ -43,19 +49,28 @@ type Deps struct {
 	Quotas    quota.Limits
 	Directory *identity.Directory
 	Allow     []*hostpattern.Pattern // -smn-allow, compiled
-	Clock     lifecycle.Clock        // default lifecycle.SystemClock{}
+	Resolver  Resolver               // default net.DefaultResolver
+	Dial      func(ctx context.Context, network, addr string) (net.Conn, error)
+	Clock     lifecycle.Clock // default lifecycle.SystemClock{}
 }
 
 // Service is the SMN emulator.
 type Service struct {
-	store  store.Store
-	ids    *ids.Generator
-	log    *slog.Logger
-	vault  *vault.Vault
-	quotas quota.Limits
-	dir    *identity.Directory
-	guard  *guard
-	clock  lifecycle.Clock
+	store    store.Store
+	ids      *ids.Generator
+	log      *slog.Logger
+	vault    *vault.Vault
+	quotas   quota.Limits
+	dir      *identity.Directory
+	guard    *guard
+	resolver Resolver
+	dial     func(ctx context.Context, network, addr string) (net.Conn, error)
+	clock    lifecycle.Clock
+
+	rtMu sync.RWMutex
+	rt   Runtime
+
+	signMu sync.Mutex
 
 	// onConfirmToken is a test-only hook notified when a confirmation token
 	// is issued (used until delivery exists in PR 3).
@@ -73,15 +88,20 @@ func New(d Deps) (*Service, error) {
 	if d.Clock == nil {
 		d.Clock = lifecycle.SystemClock{}
 	}
+	if d.Resolver == nil {
+		d.Resolver = net.DefaultResolver
+	}
 	return &Service{
-		store:  d.Store,
-		ids:    d.IDs,
-		log:    d.Logger,
-		vault:  d.Vault,
-		quotas: d.Quotas,
-		dir:    d.Directory,
-		guard:  newGuard(d.Allow, nil, nil),
-		clock:  d.Clock,
+		store:    d.Store,
+		ids:      d.IDs,
+		log:      d.Logger,
+		vault:    d.Vault,
+		quotas:   d.Quotas,
+		dir:      d.Directory,
+		guard:    newGuard(d.Allow, nil, nil),
+		resolver: d.Resolver,
+		dial:     d.Dial,
+		clock:    d.Clock,
 	}, nil
 }
 
@@ -111,11 +131,13 @@ func (s *Service) Routes(r chi.Router) {
 		Deny:  denied,
 	})
 
-	// Public subscription link routes (not under a project).
+	// Public subscription link and signing certificate routes (not under a project).
 	r.Group(func(r chi.Router) {
 		r.Use(svcOpt)
 		r.With(reqctx.Op("ConfirmSubscription"), authz.Public()).Get("/rest/v2/notifications/subscription/confirm", s.handleLink(s.handleConfirmSubscription))
 		r.With(reqctx.Op("UnsubscribeSubscription"), authz.Public()).Get("/rest/v2/notifications/subscription/unsubscribe", s.handleLink(s.handleUnsubscribeSubscription))
+		r.With(reqctx.Op("DownloadHttpCert"), authz.Public()).Get("/smn/{certificate_id}", s.handle(s.handleDownloadCert))
+		r.With(reqctx.Op("DownloadHttpSignCert"), authz.Public()).Get("/v2/notifications/certifications/download/{certificate_id}", s.handle(s.handleDownloadCert))
 	})
 
 	r.Route("/v2/{project_id}", func(r chi.Router) {
@@ -127,6 +149,7 @@ func (s *Service) Routes(r chi.Router) {
 		r.With(reqctx.Op("ListTopicDetails"), s.reportTopic, act("smn:topic:get", s.topicResource)).Get("/notifications/topics/{topic_urn}", s.handle(s.handleListTopicDetails))
 		r.With(reqctx.Op("UpdateTopic"), s.reportTopic, act("smn:topic:updateTopic", s.topicResource)).Put("/notifications/topics/{topic_urn}", s.handle(s.handleUpdateTopic))
 		r.With(reqctx.Op("DeleteTopic"), s.reportTopic, act("smn:topic:delete", s.topicResource)).Delete("/notifications/topics/{topic_urn}", s.handle(s.handleDeleteTopic))
+		r.With(reqctx.Op("PublishMessage"), s.reportTopic, act("smn:topic:publish", s.topicResource)).Post("/notifications/topics/{topic_urn}/publish", s.handle(s.handlePublishMessage))
 
 		// Topic attributes.
 		r.With(reqctx.Op("ListTopicAttributes"), s.reportTopic, act("smn:topic:listAttributes", s.topicResource)).Get("/notifications/topics/{topic_urn}/attributes", s.handle(s.handleListTopicAttributes))

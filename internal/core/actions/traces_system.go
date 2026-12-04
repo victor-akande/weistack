@@ -53,10 +53,11 @@ func init() {
 		system("rds.instance.enlarge", "enlargeInstance", "instance"),
 		system("rds.instance.backup", "backupInstance", "instance"),
 
-		// KPS associate and disassociate tasks; CSMS's scheduled deletion.
+		// KPS associate and disassociate tasks; CSMS's scheduled deletion; SMN delivery.
 		system("kps.keypair.associate", "associateKeypair", "keypair"),
 		system("kps.keypair.disassociate", "disassociateKeypair", "keypair"),
 		system("csms.secret.delete", "deleteSecret", "secret"),
+		system("smn.message.deliver", "deliverMessage", "subscription"),
 	)
 }
 
