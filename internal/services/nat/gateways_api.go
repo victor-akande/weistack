@@ -161,16 +161,28 @@ func toGatewayResp(t Tenant, g gateway) natGatewayResponseBody {
 func (s *Service) handleCreateNatGateway(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req createNatGatewayRequest
 	if err := decodePublic(r, &req); err != nil {
+		if denied := checkNatCreate(r, "nat:natGateways:create", "gateway", nil); denied != nil {
+			return denied
+		}
 		return err
+	}
+	var tags []string
+	if req.NatGateway != nil && req.NatGateway.Tags != nil {
+		tags = *req.NatGateway.Tags
+	}
+	if len(tags) > maxTags {
+		if denied := checkNatCreate(r, "nat:natGateways:create", "gateway", nil); denied != nil {
+			return denied
+		}
+		return errTooManyTags()
+	}
+	if denied := checkNatCreate(r, "nat:natGateways:create", "gateway", v1CreateRequestTags(tags)); denied != nil {
+		return denied
 	}
 	if req.NatGateway == nil {
 		return errInvalidParams("")
 	}
 	opt := req.NatGateway
-	var tags []string
-	if opt.Tags != nil {
-		tags = *opt.Tags
-	}
 	g, err := s.createGateway(r.Context(), t, createGatewayInput{
 		Name:                opt.Name,
 		RouterID:            opt.RouterID,

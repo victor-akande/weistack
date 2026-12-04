@@ -3,11 +3,13 @@ package nat
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
@@ -161,19 +163,75 @@ func matchesGatewayQuery(g gateway, q tagQuery) bool {
 	return true
 }
 
-func (s *Service) createNatGatewayTag(ctx context.Context, t Tenant, id string, tg tag) error {
-	if !validTag(tg.Key, tg.Value) {
-		return errInvalidTag()
-	}
+func (s *Service) tagWritePublic(ctx context.Context, r *http.Request, t Tenant, id, action string,
+	reqTags func(stored []tag) []authz.RequestTag, validate func() error, apply func(g *gateway) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	checked := false
 	_, err := s.gateways(t).Update(ctx, id, func(g *gateway) error {
-		return upsertGatewayTags(g, []tag{tg})
+		checked = true
+		if r != nil {
+			if err := authz.CheckRequest(r, action, authz.Request{
+				Resources: []authz.Resource{{Type: "gateway", Path: id, Tags: toAuthzTags(g.Tags), HasTags: true}},
+				Tags:      reqTags(g.Tags),
+			}); err != nil {
+				return err
+			}
+		}
+		if err := validate(); err != nil {
+			return err
+		}
+		return apply(g)
 	})
+	if checked {
+		if errors.Is(err, store.ErrNotFound) {
+			return errGatewayNotFound(id)
+		}
+		return err
+	}
+	if r != nil {
+		if denied := authz.CheckRequest(r, action, authz.Request{
+			Resources: []authz.Resource{{Type: "gateway", Path: id, Missing: true}},
+			Tags:      reqTags(nil),
+		}); denied != nil {
+			return denied
+		}
+	}
+	if verr := validate(); verr != nil {
+		return verr
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		return errGatewayNotFound(id)
 	}
 	return err
+}
+
+func (s *Service) createNatGatewayTag(ctx context.Context, t Tenant, id string, tg tag) error {
+	return s.createNatGatewayTagRun(ctx, nil, t, id, &tg)
+}
+
+func (s *Service) createNatGatewayTagAuth(r *http.Request, t Tenant, id string, tg *tag) error {
+	return s.createNatGatewayTagRun(r.Context(), r, t, id, tg)
+}
+
+func (s *Service) createNatGatewayTagRun(ctx context.Context, r *http.Request, t Tenant, id string, tg *tag) error {
+	return s.tagWritePublic(ctx, r, t, id, "nat:natGateways:createTags",
+		func(stored []tag) []authz.RequestTag {
+			if tg == nil {
+				return nil
+			}
+			return upsertRequestTags(stored, []tag{*tg})
+		},
+		func() error {
+			if tg == nil || !validTag(tg.Key, tg.Value) {
+				return errInvalidTag()
+			}
+			return nil
+		},
+		func(g *gateway) error {
+			return upsertGatewayTags(g, []tag{*tg})
+		},
+	)
 }
 
 func (s *Service) showNatGatewayTags(ctx context.Context, t Tenant, id string) ([]tag, error) {
@@ -190,64 +248,87 @@ func (s *Service) showNatGatewayTags(ctx context.Context, t Tenant, id string) (
 	return slices.Clone(g.Tags), nil
 }
 
-func (s *Service) deleteNatGatewayTag(ctx context.Context, t Tenant, id, key string) error {
-	if key == "" {
-		return errInvalidParams("tag key is required")
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, err := s.gateways(t).Update(ctx, id, func(g *gateway) error {
-		i := slices.IndexFunc(g.Tags, func(existing tag) bool {
-			return existing.Key == key
-		})
-		if i < 0 {
-			return errInvalidParams("tag %q does not exist", key)
-		}
-		g.Tags = slices.Delete(g.Tags, i, i+1)
-		return nil
-	})
-	if errors.Is(err, store.ErrNotFound) {
-		return errGatewayNotFound(id)
-	}
-	return err
+func (s *Service) deleteNatGatewayTagAuth(r *http.Request, t Tenant, id, key string) error {
+	return s.deleteNatGatewayTagRun(r.Context(), r, t, id, key)
 }
 
-func (s *Service) batchNatGatewayTags(ctx context.Context, t Tenant, id, action string, tags []tag) error {
-	if action != "create" && action != "delete" {
-		return errInvalidParams("invalid action %q", action)
+func (s *Service) deleteNatGatewayTagRun(ctx context.Context, r *http.Request, t Tenant, id, key string) error {
+	return s.tagWritePublic(ctx, r, t, id, "nat:natGateways:deleteTags",
+		func(stored []tag) []authz.RequestTag {
+			return deleteRequestTags(stored, []string{key})
+		},
+		func() error {
+			if key == "" {
+				return errInvalidParams("tag key is required")
+			}
+			return nil
+		},
+		func(g *gateway) error {
+			i := slices.IndexFunc(g.Tags, func(existing tag) bool {
+				return existing.Key == key
+			})
+			if i < 0 {
+				return errInvalidParams("tag %q does not exist", key)
+			}
+			g.Tags = slices.Delete(g.Tags, i, i+1)
+			return nil
+		},
+	)
+}
+
+func (s *Service) batchNatGatewayTagsAuth(r *http.Request, t Tenant, id, action string, tags []tag) error {
+	return s.batchNatGatewayTagsRun(r.Context(), r, t, id, action, tags)
+}
+
+func (s *Service) batchNatGatewayTagsRun(ctx context.Context, r *http.Request, t Tenant, id, action string, tags []tag) error {
+	authAction := "nat:natGateways:createTags"
+	if action == "delete" {
+		authAction = "nat:natGateways:deleteTags"
 	}
-	if len(tags) == 0 {
-		return errInvalidTag()
-	}
-	seen := make(map[string]bool, len(tags))
-	for _, tg := range tags {
-		if !validTag(tg.Key, tg.Value) {
-			return errInvalidTag()
-		}
-		if action == "create" {
-			if seen[tg.Key] {
+	return s.tagWritePublic(ctx, r, t, id, authAction,
+		func(stored []tag) []authz.RequestTag {
+			if action == "create" {
+				return upsertRequestTags(stored, tags)
+			}
+			keys := make([]string, len(tags))
+			for i, tg := range tags {
+				keys[i] = tg.Key
+			}
+			return deleteRequestTags(stored, keys)
+		},
+		func() error {
+			if action != "create" && action != "delete" {
+				return errInvalidParams("invalid action %q", action)
+			}
+			if len(tags) == 0 {
 				return errInvalidTag()
 			}
-			seen[tg.Key] = true
-		}
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, err := s.gateways(t).Update(ctx, id, func(g *gateway) error {
-		if action == "create" {
-			return upsertGatewayTags(g, tags)
-		}
-		g.Tags = slices.DeleteFunc(g.Tags, func(existing tag) bool {
-			return slices.ContainsFunc(tags, func(d tag) bool {
-				return d.Key == existing.Key
+			seen := make(map[string]bool, len(tags))
+			for _, tg := range tags {
+				if !validTag(tg.Key, tg.Value) {
+					return errInvalidTag()
+				}
+				if action == "create" {
+					if seen[tg.Key] {
+						return errInvalidTag()
+					}
+					seen[tg.Key] = true
+				}
+			}
+			return nil
+		},
+		func(g *gateway) error {
+			if action == "create" {
+				return upsertGatewayTags(g, tags)
+			}
+			g.Tags = slices.DeleteFunc(g.Tags, func(existing tag) bool {
+				return slices.ContainsFunc(tags, func(d tag) bool {
+					return d.Key == existing.Key
+				})
 			})
-		})
-		return nil
-	})
-	if errors.Is(err, store.ErrNotFound) {
-		return errGatewayNotFound(id)
-	}
-	return err
+			return nil
+		},
+	)
 }
 
 func (s *Service) listNatGatewaysByTags(ctx context.Context, t Tenant, q tagQuery) ([]gateway, error) {

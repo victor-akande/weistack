@@ -44,14 +44,15 @@ func handleShowPrivateResourceTags[T any](w http.ResponseWriter, r *http.Request
 }
 
 func handleCreatePrivateResourceTag[T any](w http.ResponseWriter, r *http.Request, s *Service, t Tenant, res privateTagResource[T]) error {
+	id := chi.URLParam(r, "resource_id")
 	var req createNatGatewayTagRequest
 	if err := decode(r, &req); err != nil {
+		if denied := checkTagPathOnly(r, res.resourceType, id, res.createAction); denied != nil {
+			return denied
+		}
 		return err
 	}
-	if req.Tag == nil {
-		return errInvalidTag()
-	}
-	if err := createPrivateResourceTag(r.Context(), s, t, res, chi.URLParam(r, "resource_id"), *req.Tag); err != nil {
+	if err := createPrivateResourceTagAuth(r, s, t, res, id, req.Tag); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -61,7 +62,7 @@ func handleCreatePrivateResourceTag[T any](w http.ResponseWriter, r *http.Reques
 func handleDeletePrivateResourceTag[T any](w http.ResponseWriter, r *http.Request, s *Service, t Tenant, res privateTagResource[T]) error {
 	id := chi.URLParam(r, "resource_id")
 	key := chi.URLParam(r, "key")
-	if err := deletePrivateResourceTag(r.Context(), s, t, res, id, key); err != nil {
+	if err := deletePrivateResourceTagAuth(r, s, t, res, id, key); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -69,11 +70,26 @@ func handleDeletePrivateResourceTag[T any](w http.ResponseWriter, r *http.Reques
 }
 
 func handleBatchPrivateResourceTags[T any](w http.ResponseWriter, r *http.Request, s *Service, t Tenant, res privateTagResource[T]) error {
+	id := chi.URLParam(r, "resource_id")
 	var req batchNatGatewayTagsRequest
-	if err := decode(r, &req); err != nil {
-		return err
+	decErr := decode(r, &req)
+	action := res.createAction
+	if req.Action == "delete" {
+		action = res.deleteAction
 	}
-	if err := batchPrivateResourceTags(r.Context(), s, t, res, chi.URLParam(r, "resource_id"), req.Action, req.Tags); err != nil {
+	if decErr != nil {
+		if denied := checkTagPathOnly(r, res.resourceType, id, action); denied != nil {
+			return denied
+		}
+		return decErr
+	}
+	if req.Action != "create" && req.Action != "delete" {
+		if denied := checkTagPathOnly(r, res.resourceType, id, action); denied != nil {
+			return denied
+		}
+		return errBadJSON("invalid action %q", req.Action)
+	}
+	if err := batchPrivateResourceTagsAuth(r, s, t, res, id, req.Action, req.Tags); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

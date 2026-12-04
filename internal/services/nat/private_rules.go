@@ -952,7 +952,7 @@ func validatePrivateSnatTransitIPIDList(ids []string) error {
 		return errBadJSON("transit_ip_ids is required")
 	}
 	if len(ids) > maxSnatEIPs {
-		return errPrivateSnatTransitIPLimit(maxSnatEIPs)
+		return errPrivateSnatTransitIPLimit()
 	}
 	seen := make(map[string]bool, len(ids))
 	for _, id := range ids {

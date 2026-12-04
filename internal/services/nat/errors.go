@@ -406,8 +406,8 @@ func errPrivateSnatCIDRExists(cidr string) *apierr.Error {
 }
 
 // errPrivateSnatTransitIPLimit is NAT.1506 (CreatePrivateSnat, UpdatePrivateSnat).
-func errPrivateSnatTransitIPLimit(limit int) *apierr.Error {
-	return apierr.New(http.StatusBadRequest, "NAT.1506", "%d transit ip has been associated to this SNAT rules's transit ip pool, no more is allowed.", limit)
+func errPrivateSnatTransitIPLimit() *apierr.Error {
+	return apierr.New(http.StatusBadRequest, "NAT.1506", "%d transit ip has been associated to this SNAT rules's transit ip pool, no more is allowed.", maxSnatEIPs)
 }
 
 // errPrivateSnatInvalidTransitIPID is NAT.1507 (CreatePrivateSnat, UpdatePrivateSnat).
