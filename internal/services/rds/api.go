@@ -43,6 +43,9 @@ func (s *Service) Routes(r chi.Router) {
 		r.With(reqctx.Op("DeleteManualBackup"), act("rds:backup:delete")).Delete("/backups/{backup_id}", s.handle(s.handleDeleteBackup))
 		r.With(reqctx.Op("ListJobInfo"), act("rds:task:listAll")).Get("/jobs", s.handle(s.handleShowJob))
 		r.With(reqctx.Op("ShowQuotas"), act("rds:instance:listQuotas")).Get("/quotas", s.handle(s.handleShowQuotas))
+		r.With(reqctx.Op("BatchTagAddAction"), authz.Defer()).Post("/instances/{instance_id}/tags/action", s.handle(s.handleBatchTags))
+		r.With(reqctx.Op("ListInstanceTags"), act("rds:instance:get")).Get("/instances/{instance_id}/tags", s.handle(s.handleListInstanceTags))
+		r.With(reqctx.Op("ListProjectTags"), act("rds:tag:list")).Get("/tags", s.handle(s.handleListProjectTags))
 	})
 }
 

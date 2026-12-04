@@ -1,11 +1,20 @@
 package sdk
 
 import (
+	"crypto/rand"
+	"net/http"
+	"slices"
+	"strings"
 	"testing"
 
+	"github.com/huaweicloud/huaweicloud-sdk-go-v3/core/auth/basic"
+	v5 "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/iam/v5/model"
 	rdsv3 "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/rds/v3"
 	rds "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/rds/v3/model"
+	sts "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/sts/v1/model"
+	vpcv2 "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/vpc/v2"
 	v2 "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/vpc/v2/model"
+	vpcv3 "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/vpc/v3"
 	v3 "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/vpc/v3/model"
 )
 
@@ -27,11 +36,52 @@ func newRDSAt(t *testing.T, addr string) *rdsv3.RdsClient {
 	return rdsv3.NewRdsClient(hc)
 }
 
+// rdsIn builds an RDS client that signs with ak and sk in project.
+func rdsIn(t *testing.T, ak, sk, project string) *rdsv3.RdsClient {
+	t.Helper()
+	cred, err := basic.NewCredentialsBuilder().WithAk(ak).WithSk(sk).WithProjectId(project).SafeBuild()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hc, err := rdsv3.RdsClientBuilder().
+		WithEndpoints([]string{"http://rds." + region + ".myhuaweicloud.com"}).
+		WithCredential(cred).
+		WithHttpConfig(httpConfigAt(emulatorAddr)).
+		SafeBuild()
+	if err != nil {
+		t.Fatalf("building RDS client: %v", err)
+	}
+	return rdsv3.NewRdsClient(hc)
+}
+
+// vpcV3In builds a VPC v3 client that signs with ak and sk in project.
+func vpcV3In(t *testing.T, ak, sk, project string) *vpcv3.VpcClient {
+	t.Helper()
+	cred, err := basic.NewCredentialsBuilder().WithAk(ak).WithSk(sk).WithProjectId(project).SafeBuild()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hc, err := vpcv3.VpcClientBuilder().
+		WithEndpoints([]string{realEndpoint}).
+		WithCredential(cred).
+		WithHttpConfig(httpConfigAt(emulatorAddr)).
+		SafeBuild()
+	if err != nil {
+		t.Fatalf("building VPC v3 client: %v", err)
+	}
+	return vpcv3.NewVpcClient(hc)
+}
+
 // dbNetwork creates the VPC, subnet and security group a database lives
 // in, and returns their IDs and a function that deletes them.
 func dbNetwork(t *testing.T, name, cidr string) (vpcID, subnetID, groupID string, teardown func()) {
 	t.Helper()
-	net2, net3 := newV2(t, realEndpoint), newV3(t)
+	return dbNetworkIn(t, newV2(t, realEndpoint), newV3(t), name, cidr)
+}
+
+// dbNetworkIn creates the VPC, subnet and security group using the given VPC clients.
+func dbNetworkIn(t *testing.T, net2 *vpcv2.VpcClient, net3 *vpcv3.VpcClient, name, cidr string) (vpcID, subnetID, groupID string, teardown func()) {
+	t.Helper()
 	vc, err := net2.CreateVpc(&v2.CreateVpcRequest{Body: &v2.CreateVpcRequestBody{Vpc: &v2.CreateVpcOption{Name: ptr(name), Cidr: ptr("10.30.0.0/16")}}})
 	if err != nil {
 		t.Fatalf("CreateVpc: %v", err)
@@ -332,4 +382,312 @@ func TestRDSScenario(t *testing.T) {
 	_, err = c.DeleteManualBackup(&rds.DeleteManualBackupRequest{BackupId: backupID})
 	wantError(t, err, 404, "DBS.201010")
 	teardown()
+}
+
+// TestRDSTags exercises RDS instance tag operations (BatchTagAddAction,
+// ListInstanceTags, ListProjectTags, ListInstances tag filtering,
+// BatchTagDelAction, validation and not-found errors) and, under
+// WEISTACK_SDK_IAM=enforce, verifies read-only access and deferred
+// authorization on create vs delete tag actions.
+func TestRDSTags(t *testing.T) {
+	t.Parallel()
+	suffix := strings.ToLower(rand.Text()[:6])
+
+	acct := addAccount(t, "sdk-rds-tags-"+suffix)
+	c := rdsIn(t, acct.AK, acct.SK, acct.ProjectID)
+	net2 := vpcIn(t, acct.AK, acct.SK, acct.ProjectID)
+	net3 := vpcV3In(t, acct.AK, acct.SK, acct.ProjectID)
+
+	vpcID, subnetID, groupID, teardown := dbNetworkIn(t, net2, net3, "rds-tags-"+suffix, "10.30.3.0/24")
+	t.Cleanup(teardown)
+
+	createInstance := func(name string, tags []rds.TagWithKeyValue) string {
+		t.Helper()
+		body := rds.InstanceRequest{
+			Name:             name,
+			Region:           region,
+			VpcId:            vpcID,
+			SubnetId:         subnetID,
+			SecurityGroupId:  groupID,
+			Datastore:        &rds.Datastore{Type: rds.GetDatastoreTypeEnum().MY_SQL, Version: "8.0"},
+			FlavorRef:        "rds.mysql.n1.large.2",
+			Volume:           &rds.Volume{Type: rds.GetVolumeTypeEnum().CLOUDSSD, Size: 40},
+			AvailabilityZone: region + "a",
+			Password:         ptr("Weistack@2026"),
+		}
+		if len(tags) > 0 {
+			body.Tags = &tags
+		}
+		created, err := c.CreateInstance(&rds.CreateInstanceRequest{Body: &body})
+		if err != nil || created.Instance == nil || created.Instance.Id == nil || created.JobId == nil {
+			t.Fatalf("CreateInstance(%s): %+v, %v", name, created, err)
+		}
+		id := *created.Instance.Id
+		t.Cleanup(func() {
+			del, err := c.DeleteInstance(&rds.DeleteInstanceRequest{InstanceId: id})
+			if err != nil || del.JobId == nil {
+				t.Errorf("DeleteInstance(%s): %+v, %v", name, del, err)
+				return
+			}
+			waitRDSJob(t, c, "deleting "+name, *del.JobId)
+		})
+		waitRDSJob(t, c, "creating "+name, *created.JobId)
+		return id
+	}
+
+	idA := createInstance("sdk-tags-a-"+suffix, []rds.TagWithKeyValue{{Key: "init", Value: "v1"}})
+	idB := createInstance("sdk-tags-b-"+suffix, nil)
+
+	// 1. ListInstanceTags returns the initial create-time tag on A and an empty slice on B.
+	initA, err := c.ListInstanceTags(&rds.ListInstanceTagsRequest{InstanceId: idA})
+	if err != nil || initA.HttpStatusCode != http.StatusOK || initA.Tags == nil ||
+		len(*initA.Tags) != 1 || (*initA.Tags)[0].Key != "init" || (*initA.Tags)[0].Value != "v1" || (*initA.Tags)[0].TagType != "user" {
+		t.Fatalf("ListInstanceTags(A initial) = %+v, %v", initA, err)
+	}
+	initB, err := c.ListInstanceTags(&rds.ListInstanceTagsRequest{InstanceId: idB})
+	if err != nil || initB.HttpStatusCode != http.StatusOK || initB.Tags == nil || len(*initB.Tags) != 0 {
+		t.Fatalf("ListInstanceTags(B initial) = %+v, %v", initB, err)
+	}
+
+	// 2. BatchTagAddAction adds tags and overwrites an existing key on A, and tags B.
+	addA, err := c.BatchTagAddAction(&rds.BatchTagAddActionRequest{
+		InstanceId: idA,
+		Body: &rds.BatchTagActionAddRequestBody{
+			Action: "create",
+			Tags: []rds.TagWithKeyValue{
+				{Key: "init", Value: "v2"},
+				{Key: "env", Value: "prod"},
+				{Key: "team", Value: "core"},
+			},
+		},
+	})
+	if err != nil || addA.HttpStatusCode != http.StatusOK {
+		t.Fatalf("BatchTagAddAction(A) = %+v, %v", addA, err)
+	}
+	addB, err := c.BatchTagAddAction(&rds.BatchTagAddActionRequest{
+		InstanceId: idB,
+		Body: &rds.BatchTagActionAddRequestBody{
+			Action: "create",
+			Tags: []rds.TagWithKeyValue{
+				{Key: "env", Value: "staging"},
+				{Key: "team", Value: "core"},
+				{Key: "tier", Value: "1"},
+			},
+		},
+	})
+	if err != nil || addB.HttpStatusCode != http.StatusOK {
+		t.Fatalf("BatchTagAddAction(B) = %+v, %v", addB, err)
+	}
+
+	// 3. ListInstanceTags confirms overwrite and new tags on A.
+	tagsA, err := c.ListInstanceTags(&rds.ListInstanceTagsRequest{InstanceId: idA})
+	if err != nil || tagsA.HttpStatusCode != http.StatusOK || tagsA.Tags == nil || len(*tagsA.Tags) != 3 {
+		t.Fatalf("ListInstanceTags(A after add) = %+v, %v", tagsA, err)
+	}
+	gotA := make(map[string]string, len(*tagsA.Tags))
+	for _, tg := range *tagsA.Tags {
+		if tg.TagType != "user" {
+			t.Fatalf("ListInstanceTags(A after add) tag %q tag_type = %q, want %q", tg.Key, tg.TagType, "user")
+		}
+		gotA[tg.Key] = tg.Value
+	}
+	if gotA["init"] != "v2" || gotA["env"] != "prod" || gotA["team"] != "core" {
+		t.Fatalf("ListInstanceTags(A after add) = %+v, want init=v2, env=prod, team=core", gotA)
+	}
+
+	// 4. ListProjectTags aggregates across instances with sorted keys and distinct values.
+	projTags, err := c.ListProjectTags(&rds.ListProjectTagsRequest{})
+	if err != nil || projTags.HttpStatusCode != http.StatusOK || projTags.Tags == nil {
+		t.Fatalf("ListProjectTags = %+v, %v", projTags, err)
+	}
+	gotKeys := make([]string, 0, len(*projTags.Tags))
+	gotProj := make(map[string][]string, len(*projTags.Tags))
+	for _, pt := range *projTags.Tags {
+		gotKeys = append(gotKeys, pt.Key)
+		gotProj[pt.Key] = pt.Values
+	}
+	if !slices.Equal(gotKeys, []string{"env", "init", "team", "tier"}) {
+		t.Fatalf("ListProjectTags keys = %v, want [env init team tier]", gotKeys)
+	}
+	if !slices.Equal(gotProj["env"], []string{"prod", "staging"}) ||
+		!slices.Equal(gotProj["init"], []string{"v2"}) ||
+		!slices.Equal(gotProj["team"], []string{"core"}) ||
+		!slices.Equal(gotProj["tier"], []string{"1"}) {
+		t.Fatalf("ListProjectTags values = %+v", gotProj)
+	}
+
+	// 5. ListInstances with Tags filter returns only matching instances.
+	byEnv, err := c.ListInstances(&rds.ListInstancesRequest{Tags: ptr("env=prod")})
+	if err != nil || byEnv.TotalCount == nil || *byEnv.TotalCount != 1 ||
+		byEnv.Instances == nil || len(*byEnv.Instances) != 1 || (*byEnv.Instances)[0].Id != idA {
+		t.Fatalf("ListInstances(tags=env=prod) = %+v, %v", byEnv, err)
+	}
+	byTeam, err := c.ListInstances(&rds.ListInstancesRequest{Tags: ptr("team=core")})
+	if err != nil || byTeam.TotalCount == nil || *byTeam.TotalCount != 2 {
+		t.Fatalf("ListInstances(tags=team=core) = %+v, %v", byTeam, err)
+	}
+
+	// 6. BatchTagDelAction deletes existing keys and ignores absent keys; ListInstanceTags confirms.
+	delA, err := c.BatchTagDelAction(&rds.BatchTagDelActionRequest{
+		InstanceId: idA,
+		Body: &rds.BatchTagActionDelRequestBody{
+			Action: "delete",
+			Tags: []rds.TagDelWithKeyValue{
+				{Key: "init"},
+				{Key: "team", Value: ptr("core")},
+				{Key: "absent"},
+			},
+		},
+	})
+	if err != nil || delA.HttpStatusCode != http.StatusOK {
+		t.Fatalf("BatchTagDelAction(A) = %+v, %v", delA, err)
+	}
+	afterDelA, err := c.ListInstanceTags(&rds.ListInstanceTagsRequest{InstanceId: idA})
+	if err != nil || afterDelA.HttpStatusCode != http.StatusOK || afterDelA.Tags == nil ||
+		len(*afterDelA.Tags) != 1 || (*afterDelA.Tags)[0].Key != "env" || (*afterDelA.Tags)[0].Value != "prod" || (*afterDelA.Tags)[0].TagType != "user" {
+		t.Fatalf("ListInstanceTags(A after delete) = %+v, %v", afterDelA, err)
+	}
+
+	// 7. Validation and not-found errors.
+	_, err = c.BatchTagAddAction(&rds.BatchTagAddActionRequest{
+		InstanceId: idA,
+		Body: &rds.BatchTagActionAddRequestBody{
+			Action: "create",
+			Tags:   []rds.TagWithKeyValue{{Key: "_sys_reserved", Value: "x"}},
+		},
+	})
+	wantError(t, err, http.StatusBadRequest, "DBS.200001")
+
+	_, err = c.BatchTagAddAction(&rds.BatchTagAddActionRequest{
+		InstanceId: idA,
+		Body: &rds.BatchTagActionAddRequestBody{
+			Action: "create",
+			Tags:   []rds.TagWithKeyValue{},
+		},
+	})
+	wantError(t, err, http.StatusBadRequest, "DBS.200001")
+
+	const missingID = "00000000000000000000000000000000in01"
+	_, err = c.ListInstanceTags(&rds.ListInstanceTagsRequest{InstanceId: missingID})
+	wantError(t, err, http.StatusNotFound, "DBS.200002")
+
+	_, err = c.BatchTagAddAction(&rds.BatchTagAddActionRequest{
+		InstanceId: missingID,
+		Body: &rds.BatchTagActionAddRequestBody{
+			Action: "create",
+			Tags:   []rds.TagWithKeyValue{{Key: "k", Value: "v"}},
+		},
+	})
+	wantError(t, err, http.StatusNotFound, "DBS.200002")
+
+	_, err = c.BatchTagDelAction(&rds.BatchTagDelActionRequest{
+		InstanceId: missingID,
+		Body: &rds.BatchTagActionDelRequestBody{
+			Action: "delete",
+			Tags:   []rds.TagDelWithKeyValue{{Key: "k"}},
+		},
+	})
+	wantError(t, err, http.StatusNotFound, "DBS.200002")
+
+	// 8. Under enforce mode, a readonly user can read tags and list instances,
+	// and is denied both BatchTagAddAction (rds:instance:createTag) and
+	// BatchTagDelAction (rds:instance:deleteTag) with 403.
+	if !enforcing {
+		return
+	}
+
+	_, acctIAM5 := iamClientsAs(t, acct.AK, acct.SK)
+	acctSTS := stsIn(t, acct.AK, acct.SK, acct.ProjectID)
+
+	u, err := acctIAM5.CreateUserV5(&v5.CreateUserV5Request{
+		Body: &v5.CreateUserReqBody{
+			Name:    "sdk-rds-reader-" + suffix,
+			Enabled: true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateUserV5: %v", err)
+	}
+	uid := u.User.UserId
+	t.Cleanup(func() {
+		_, _ = acctIAM5.DeleteUserV5(&v5.DeleteUserV5Request{UserId: uid})
+	})
+
+	akResp, err := acctIAM5.CreateAccessKeyV5(&v5.CreateAccessKeyV5Request{UserId: uid})
+	if err != nil {
+		t.Fatalf("CreateAccessKeyV5: %v", err)
+	}
+
+	const readonlyPolicy = `{"Version":"5.0","Statement":[{"Effect":"Allow","Action":["rds:instance:get","rds:tag:list","rds:instance:listAll"]}]}`
+	pol, err := acctIAM5.CreatePolicyV5(&v5.CreatePolicyV5Request{
+		Body: &v5.CreatePolicyReqBody{
+			PolicyName:     "sdk-rds-tag-reader-" + suffix,
+			PolicyDocument: readonlyPolicy,
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreatePolicyV5: %v", err)
+	}
+	pid := pol.Policy.PolicyId
+	t.Cleanup(func() {
+		_, _ = acctIAM5.DeletePolicyV5(&v5.DeletePolicyV5Request{PolicyId: pid})
+	})
+
+	if _, err := acctIAM5.AttachUserPolicyV5(&v5.AttachUserPolicyV5Request{
+		PolicyId: pid,
+		Body:     &v5.AttachUserPolicyReqBody{UserId: uid},
+	}); err != nil {
+		t.Fatalf("AttachUserPolicyV5: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = acctIAM5.DetachUserPolicyV5(&v5.DetachUserPolicyV5Request{
+			PolicyId: pid,
+			Body:     &v5.DetachUserPolicyReqBody{UserId: uid},
+		})
+	})
+
+	reader := rdsIn(t, akResp.AccessKey.AccessKeyId, akResp.AccessKey.SecretAccessKey, acct.ProjectID)
+
+	if rTags, err := reader.ListInstanceTags(&rds.ListInstanceTagsRequest{InstanceId: idA}); err != nil ||
+		rTags.HttpStatusCode != http.StatusOK || rTags.Tags == nil || len(*rTags.Tags) != 1 {
+		t.Fatalf("reader ListInstanceTags = %+v, %v", rTags, err)
+	}
+	if rProj, err := reader.ListProjectTags(&rds.ListProjectTagsRequest{}); err != nil ||
+		rProj.HttpStatusCode != http.StatusOK || rProj.Tags == nil || len(*rProj.Tags) == 0 {
+		t.Fatalf("reader ListProjectTags = %+v, %v", rProj, err)
+	}
+	if rList, err := reader.ListInstances(&rds.ListInstancesRequest{Tags: ptr("env=prod")}); err != nil ||
+		rList.HttpStatusCode != http.StatusOK || rList.TotalCount == nil || *rList.TotalCount != 1 {
+		t.Fatalf("reader ListInstances(tags=env=prod) = %+v, %v", rList, err)
+	}
+
+	_, err = reader.BatchTagAddAction(&rds.BatchTagAddActionRequest{
+		InstanceId: idA,
+		Body: &rds.BatchTagActionAddRequestBody{
+			Action: "create",
+			Tags:   []rds.TagWithKeyValue{{Key: "denied", Value: "1"}},
+		},
+	})
+	addEncoded := denialOf(t, err, "WeiStack.0403")
+	addDecoded, err := acctSTS.DecodeAuthorizationMessage(&sts.DecodeAuthorizationMessageRequest{
+		Body: &sts.DecodeAuthorizationMessageReq{EncodedMessage: addEncoded},
+	})
+	if err != nil || addDecoded.DecodedMessage == nil || !strings.Contains(*addDecoded.DecodedMessage, `"rds:instance:createTag"`) {
+		t.Fatalf("decoded BatchTagAddAction denial = %+v, %v", addDecoded, err)
+	}
+
+	_, err = reader.BatchTagDelAction(&rds.BatchTagDelActionRequest{
+		InstanceId: idA,
+		Body: &rds.BatchTagActionDelRequestBody{
+			Action: "delete",
+			Tags:   []rds.TagDelWithKeyValue{{Key: "env"}},
+		},
+	})
+	delEncoded := denialOf(t, err, "WeiStack.0403")
+	delDecoded, err := acctSTS.DecodeAuthorizationMessage(&sts.DecodeAuthorizationMessageRequest{
+		Body: &sts.DecodeAuthorizationMessageReq{EncodedMessage: delEncoded},
+	})
+	if err != nil || delDecoded.DecodedMessage == nil || !strings.Contains(*delDecoded.DecodedMessage, `"rds:instance:deleteTag"`) {
+		t.Fatalf("decoded BatchTagDelAction denial = %+v, %v", delDecoded, err)
+	}
 }

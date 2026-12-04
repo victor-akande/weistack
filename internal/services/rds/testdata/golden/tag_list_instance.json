@@ -1,0 +1,10 @@
+{
+  "source": "docs",
+  "status": 200,
+  "body": {
+    "tags": [
+      {"key": "env", "value": "prod", "tag_type": "user"},
+      {"key": "team", "value": "core", "tag_type": "user"}
+    ]
+  }
+}

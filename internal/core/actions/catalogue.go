@@ -249,6 +249,10 @@ var all = []Action{
 	{"rds:backup:delete", nil, Write, ""},
 	{"rds:task:listAll", []string{"rds:task:list"}, List, ""},
 	{"rds:instance:listQuotas", []string{"rds:instance:list"}, Read, ""},
+	{"rds:instance:createTag", []string{"rds:instance:dealTag"}, Write, "instance"},
+	{"rds:instance:deleteTag", []string{"rds:instance:dealTag"}, Write, "instance"},
+	{"rds:instance:get", []string{"rds:tag:list"}, Read, ""},
+	{"rds:tag:list", nil, List, ""},
 
 	// OBS: support.huaweicloud.com/intl/en-us/usermanual-permissions/iam_11_0011.html
 	{"obs:bucket:listAllMyBuckets", nil, List, "bucket"},

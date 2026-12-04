@@ -19,7 +19,12 @@ func TestReportResources(t *testing.T) {
 		"enterprise_project_id", `"ep-1"`,
 		"tags", `[{"key": "env", "value": "prod"}]`,
 	)
-	status, out := e.call(t, http.MethodPost, "/backups",
+	status, out := e.call(t, http.MethodPost, "/instances/"+instID+"/tags/action",
+		`{"action": "create", "tags": [{"key": "owner", "value": "team"}]}`)
+	if status != http.StatusOK {
+		t.Fatalf("adding tags: %d %s", status, out)
+	}
+	status, out = e.call(t, http.MethodPost, "/backups",
 		fmt.Sprintf(`{"instance_id": %q, "name": "nightly-01"}`, instID))
 	if status != http.StatusAccepted {
 		t.Fatalf("creating a backup: %d %s", status, out)
@@ -61,7 +66,7 @@ func TestReportResources(t *testing.T) {
 	if inst.Name != "primary-db" || inst.RegionID != testRegion || inst.ProjectID != testProject ||
 		inst.EnterpriseProjectID != "ep-1" || inst.State != inventory.Succeeded ||
 		inst.Created.IsZero() || !inst.Created.Equal(instRecord.Created) || !inst.Updated.Equal(instRecord.Updated) ||
-		inst.Tags["env"] != "prod" || len(inst.Tags) != 1 || len(inst.Relations) != 0 {
+		inst.Tags["env"] != "prod" || inst.Tags["owner"] != "team" || len(inst.Tags) != 2 || len(inst.Relations) != 0 {
 		t.Errorf("instance = %+v", inst)
 	}
 

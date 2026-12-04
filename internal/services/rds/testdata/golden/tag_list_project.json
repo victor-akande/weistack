@@ -1,0 +1,11 @@
+{
+  "source": "docs",
+  "status": 200,
+  "body": {
+    "tags": [
+      {"key": "env", "values": ["prod", "staging"]},
+      {"key": "team", "values": ["core"]},
+      {"key": "tier", "values": ["1"]}
+    ]
+  }
+}
