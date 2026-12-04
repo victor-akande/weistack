@@ -489,10 +489,14 @@ func (s *Service) deleteMember(ctx context.Context, t Tenant, poolID, memberID s
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if _, err := s.pools(t).Get(ctx, poolID); errors.Is(err, store.ErrNotFound) {
+	p, err := s.pools(t).Get(ctx, poolID)
+	if errors.Is(err, store.ErrNotFound) {
 		return errNotFound("pool", poolID)
 	} else if err != nil {
 		return err
+	}
+	if p.MemberDeletionProtectionEnable {
+		return errConflict("Member deletion protection is enabled on the pool.")
 	}
 	m, err := s.members(t).Get(ctx, memberID)
 	if errors.Is(err, store.ErrNotFound) || (err == nil && m.PoolID != poolID) {

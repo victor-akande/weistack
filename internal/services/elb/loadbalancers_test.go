@@ -831,6 +831,21 @@ func TestLoadBalancerForceDeleteAndStatusTree(t *testing.T) {
 		t.Fatalf("force delete with protection = %v, want ELB.8907", err)
 	}
 	_, _ = e.svc.updateLoadBalancer(ctx, lbTestTenant, lb.ID, updateLoadBalancerInput{DeletionProtectionEnable: lbPtr(false)})
+	if _, err := e.svc.updatePool(ctx, lbTestTenant, pID, updatePoolInput{MemberDeletionProtectionEnable: poolBoolPtr(true)}); err != nil {
+		t.Fatalf("enable member deletion protection: %v", err)
+	}
+	if err := e.svc.deleteLoadBalancerForce(ctx, lbTestTenant, lb.ID); lbCodeOf(err) != "ELB.8907" {
+		t.Fatalf("force delete with member protection = %v, want ELB.8907", err)
+	}
+	if _, err := e.svc.loadBalancers(lbTestTenant).Get(ctx, lb.ID); err != nil {
+		t.Fatalf("load balancer deleted despite member protection: %v", err)
+	}
+	if _, err := e.svc.members(lbTestTenant).Get(ctx, mID); err != nil {
+		t.Fatalf("member deleted despite member protection: %v", err)
+	}
+	if _, err := e.svc.updatePool(ctx, lbTestTenant, pID, updatePoolInput{MemberDeletionProtectionEnable: poolBoolPtr(false)}); err != nil {
+		t.Fatalf("disable member deletion protection: %v", err)
+	}
 
 	// Force delete removes LB and all children, unbinds EIP, releases VIP.
 	if err := e.svc.deleteLoadBalancerForce(ctx, lbTestTenant, lb.ID); err != nil {
