@@ -21,7 +21,7 @@ A request for anything else answers `501 WeiStack.0501`. The pages under
 | [NAT](#nat) | v2 (public), v3 (private, tags) | 73 |
 | [OBS](#obs) | S3-compatible | 31 |
 | [RDS](#rds) | v3 | 15 |
-| [SMN](#smn) | v2 | 27 |
+| [SMN](#smn) | v2 | 30 |
 | [STS](#sts) | v5 (caller identity, authorization messages, assuming agencies) | 3 |
 | [VPC](#vpc) | v1, v3 | 81 |
 
@@ -605,6 +605,8 @@ Endpoint: `smn.{region}.myhuaweicloud.com`. Details: [SMN](services/smn.md).
 | --- | --- | --- |
 | `GET` | `/rest/v2/notifications/subscription/confirm` | None needed |
 | `GET` | `/rest/v2/notifications/subscription/unsubscribe` | None needed |
+| `GET` | `/smn/{certificate_id}` | None needed |
+| `GET` | `/v2/notifications/certifications/download/{certificate_id}` | None needed |
 | `DELETE` | `/v2/{project_id}/notifications/message_template/{message_template_id}` | `smn:template:delete` |
 | `GET` | `/v2/{project_id}/notifications/message_template/{message_template_id}` | `smn:template:get` |
 | `PUT` | `/v2/{project_id}/notifications/message_template/{message_template_id}` | `smn:template:update` |
@@ -616,6 +618,7 @@ Endpoint: `smn.{region}.myhuaweicloud.com`. Details: [SMN](services/smn.md).
 | `PUT` | `/v2/{project_id}/notifications/topics/{topic_urn}/attributes/{name}` | `smn:topic:updateAttribute` |
 | `DELETE` | `/v2/{project_id}/notifications/topics/{topic_urn}/attributes` | `smn:topic:deleteAttribute` |
 | `GET` | `/v2/{project_id}/notifications/topics/{topic_urn}/attributes` | `smn:topic:listAttributes` |
+| `POST` | `/v2/{project_id}/notifications/topics/{topic_urn}/publish` | `smn:topic:publish` |
 | `DELETE` | `/v2/{project_id}/notifications/topics/{topic_urn}/subscriptions/{subscription_urn}` | `smn:topic:deleteSubscription` |
 | `PUT` | `/v2/{project_id}/notifications/topics/{topic_urn}/subscriptions/{subscription_urn}` | `smn:topic:updateSubscription` |
 | `GET` | `/v2/{project_id}/notifications/topics/{topic_urn}/subscriptions` | `smn:topic:listSubscriptionsByTopic` |
