@@ -66,7 +66,7 @@ Follow the web-app guide's
 with this release:
 
 ```bash
-VERSION=0.5.0
+VERSION=0.5.1
 cd /tmp
 curl -fsSLO "https://github.com/victor-akande/weistack/releases/download/v$VERSION/weistack_${VERSION}_linux_amd64.tar.gz"
 curl -fsSLO "https://github.com/victor-akande/weistack/releases/download/v$VERSION/checksums.txt"
