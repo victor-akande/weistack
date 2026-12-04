@@ -1,5 +1,5 @@
-// Code generated once from .handoff research (mapping of each service's
-// "Identity Policy-based Authorization" table); now kept by hand against
+// Code generated once from each service's documented
+// "Identity Policy-based Authorization" table; now kept by hand against
 // those tables. Each entry names its table.
 
 package actions

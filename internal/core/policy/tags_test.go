@@ -6,7 +6,7 @@ import (
 )
 
 // Tag condition keys (#178). Each case names the design review finding
-// it guards, where there is one (.handoff review IDs R*, C*).
+// it guards, where there is one.
 
 const (
 	tagVPC    = "vpc:r1:acct:vpc:v1"
