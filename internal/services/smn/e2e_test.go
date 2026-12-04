@@ -142,7 +142,8 @@ func TestE2EDeliveryLifecycle(t *testing.T) {
 	}
 
 	// 4. Subscribe local testReceiver with client_secret and custom header.
-	subBody := `{"protocol":"http","endpoint":"` + rc.srv.URL + `/hook","extension":{"client_secret":"e2e-client-secret","header":{"X-Hook-Auth":"Bearer hook-token"}}}`
+	hookAuth := "Bearer " + e.svc.ids.Hex32()
+	subBody := `{"protocol":"http","endpoint":"` + rc.srv.URL + `/hook","extension":{"client_secret":` + mustJSONString(t, "cs-"+e.svc.ids.Hex32()) + `,"header":{"X-Hook-Auth":` + mustJSONString(t, hookAuth) + `}}}`
 	st, out = httpCallJSON(t, client, http.MethodPost,
 		baseURL+"/v2/"+testProject+"/notifications/topics/"+tpResp.TopicURN+"/subscriptions",
 		subBody)
@@ -205,8 +206,8 @@ func TestE2EDeliveryLifecycle(t *testing.T) {
 	if got := msg1.Headers.Get("X-Smn-Message-Type"); got != "Notification" {
 		t.Errorf("msg1 X-Smn-Message-Type = %q, want Notification", got)
 	}
-	if got := msg1.Headers.Get("X-Hook-Auth"); got != "Bearer hook-token" {
-		t.Errorf("msg1 X-Hook-Auth = %q, want Bearer hook-token", got)
+	if got := msg1.Headers.Get("X-Hook-Auth"); got != hookAuth {
+		t.Errorf("msg1 X-Hook-Auth = %q, want %q", got, hookAuth)
 	}
 
 	// 7. GET unsubscribe_url and verify UnsubscribeConfirmation arrives.
@@ -260,13 +261,11 @@ func TestE2ENoSecretsInLogsOrEvents(t *testing.T) {
 	rc := newTestReceiver(t, certHandler)
 	client := srv.Client()
 
-	const (
-		clientSecret = "e2e-client-secret-9f8e7d6c"
-		headerValue  = "Bearer e2e-header-secret-1a2b3c4d"
-		secretPath   = "/super-secret-webhook-path"
-		secretQuery  = "api_key=e2e-query-secret-5e6f7a8b"
-		queryToken   = "e2e-query-secret-5e6f7a8b"
-	)
+	clientSecret := "cs-" + e.svc.ids.Hex32()
+	headerValue := "Bearer " + e.svc.ids.Hex32()
+	secretPath := "/webhook-" + e.svc.ids.Hex32()
+	queryToken := "qt-" + e.svc.ids.Hex32()
+	secretQuery := "token=" + queryToken
 	endpoint := rc.srv.URL + secretPath + "?" + secretQuery
 
 	// Create topic.
