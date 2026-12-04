@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/faults"
@@ -38,6 +39,27 @@ func checkUpgradeAudit(t *testing.T, data, fixture string) {
 	}
 }
 
+// waitVPCStatus waits until the named VPC reports status.
+func waitVPCStatus(t *testing.T, inst *instance, name, status string) {
+	t.Helper()
+	var body string
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		_, body = inst.get(t, "/vpc/v1/"+backupProject+"/vpcs")
+		var list struct {
+			VPCs []struct{ Name, Status string } `json:"vpcs"`
+		}
+		if err := json.Unmarshal([]byte(body), &list); err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range list.VPCs {
+			if v.Name == name && v.Status == status {
+				return
+			}
+		}
+	}
+	t.Fatalf("VPC %s never reached %s: %s", name, status, body)
+}
+
 // TestLifecycleTasksAreAudited:a VPC's activation after CreateVpc is a
 // system event linked to the request, and one failed by a fault names
 // the rule.
@@ -46,6 +68,9 @@ func TestLifecycleTasksAreAudited(t *testing.T) {
 	data := t.TempDir()
 	inst := startInstance(t, persistVars(data))
 	createVPC(t, inst, "activated")
+	// Activation is asynchronous even with no delay: let it finish, or
+	// the fault added next can catch it.
+	waitVPCStatus(t, inst, "activated", "OK")
 
 	status, body := inst.send(t, http.MethodPost, "/_weistack/faults", []byte(`{"type":"lifecycle","transition":"vpc.vpc.create"}`))
 	if status != http.StatusCreated {
@@ -58,6 +83,7 @@ func TestLifecycleTasksAreAudited(t *testing.T) {
 		t.Fatal(err)
 	}
 	createVPC(t, inst, "faulted")
+	waitVPCStatus(t, inst, "faulted", "ERROR")
 	if err := inst.stop(t); err != nil {
 		t.Fatal(err)
 	}
