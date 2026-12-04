@@ -78,17 +78,17 @@ Download the release, check it, and install it:
 
 ```bash
 cd /tmp
-curl -fsSLO https://github.com/victor-akande/weistack/releases/download/v0.5.0/weistack_0.5.0_linux_amd64.tar.gz
-curl -fsSLO https://github.com/victor-akande/weistack/releases/download/v0.5.0/checksums.txt
+curl -fsSLO https://github.com/victor-akande/weistack/releases/download/v0.5.1/weistack_0.5.1_linux_amd64.tar.gz
+curl -fsSLO https://github.com/victor-akande/weistack/releases/download/v0.5.1/checksums.txt
 sha256sum --check --ignore-missing checksums.txt
-tar -xzf weistack_0.5.0_linux_amd64.tar.gz weistack
+tar -xzf weistack_0.5.1_linux_amd64.tar.gz weistack
 sudo install -m 0755 weistack /usr/local/bin/weistack
 weistack version
 ```
 
 With the [GitHub CLI](https://cli.github.com/), also check that the
 archive was built by the project's release workflow:
-`gh attestation verify weistack_0.5.0_linux_amd64.tar.gz --repo victor-akande/weistack`.
+`gh attestation verify weistack_0.5.1_linux_amd64.tar.gz --repo victor-akande/weistack`.
 
 Run it as its own user, under systemd, with [`weistack.service`](weistack.service):
 
@@ -501,7 +501,7 @@ repository that holds these files. On each pull request it starts
 WeiStack inside the job with the [GitHub Action](../../docs/github-action.md):
 
 ```yaml
-- uses: victor-akande/weistack@v0.5.0
+- uses: victor-akande/weistack@v0.5.1
   id: weistack
   with:
     iam: enforce
@@ -556,7 +556,6 @@ sudo userdel weistack
 | --- | --- | --- |
 | `IAM.0003 Policy doesn't allow iam:projects:list` from the provider | the deployer may not read IAM | pass the project ID (`TF_VAR_project_id`), as step 4 does |
 | `AccessDenied` from OBS on an upload | SSE-KMS needs KMS permission too | grant `KMS Administrator` in the region's project |
-| `ELB.8907 ... conflict` destroying a pool | a listener's default pool cannot be deleted | `cascade_delete = true` on the pool, as in `infra/` |
 | `[APIE_ERROR]Failed to obtain service list` from KooCLI | over `-lan` WeiStack does not pass KooCLI's metadata downloads through | `. ./use.sh`, which sends them direct |
 | `/usr/local/bin/hcloud: Permission denied` | Huawei's installer made it readable by root only | `sudo chmod 755 /usr/local/bin/hcloud` |
 | `RemoteDisconnected` from the OBS SDK for Python | it cannot use an HTTPS proxy | the `/etc/hosts` entry of step 2 |
