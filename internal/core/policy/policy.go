@@ -72,6 +72,8 @@ type Policy struct {
 	version    string
 	trust      bool // a trust policy: statements name principals
 	statements []statement
+	// tags is which tag keys any statement refers to.
+	tags tagUse
 }
 
 // Version returns the document's language version.
@@ -91,6 +93,9 @@ type statement struct {
 	res     []resourcePattern
 	conds   []condition
 	vars    bool // resources or condition values use ${...} variables
+	// tags is which tag keys the statement refers to, in its conditions
+	// or its resource variables.
+	tags tagUse
 	// uris, from a classic Resource object ({"uri": [...]}), name the
 	// agencies a statement lets the caller assume: it matches only a
 	// request for one of them (Request.URIs).
@@ -136,6 +141,8 @@ func Parse(doc []byte) (*Policy, error) {
 			err.Detail = fmt.Sprintf("statement %d: %s", i, err.Detail)
 			return nil, err
 		}
+		p.tags.resource = p.tags.resource || st.tags.resource
+		p.tags.request = p.tags.request || st.tags.request
 		p.statements = append(p.statements, st)
 	}
 	return p, nil
@@ -204,6 +211,17 @@ func parseStatement(version string, raw json.RawMessage) (statement, *Error) {
 		st.conds = conds
 	}
 	st.vars = v5 && (hasVariables(st.res) || conditionsHaveVariables(st.conds))
+	if v5 {
+		for _, c := range st.conds {
+			st.tags.resource = st.tags.resource || c.tags.resource
+			st.tags.request = st.tags.request || c.tags.request
+		}
+		for _, r := range st.res {
+			for _, k := range variableKeys(r.raw) {
+				st.tags.add(k)
+			}
+		}
+	}
 	return st, nil
 }
 

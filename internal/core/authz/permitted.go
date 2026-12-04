@@ -52,6 +52,9 @@ func permission(req policy.Request, sources []policy.Source) Permission {
 	switch {
 	case d.Allowed:
 		return Allowed
+	case d.Explicit && d.OnTags:
+		// The Deny depends on tags, which differ by resource and request.
+		return Depends
 	case !d.Explicit && policy.Possible(req, sources):
 		return Depends
 	}
