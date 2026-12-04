@@ -47,9 +47,9 @@ func (s *Service) RoutesV20(r chi.Router) {
 		r.With(reqctx.Op("AddPublicipsIntoSharedBandwidth"), act("eip:bandwidths:insertPublicIps", bw)).Post("/bandwidths/{bandwidth_id}/insert", s.v1(s.handleAddPublicIPsIntoSharedBandwidth))
 		r.With(reqctx.Op("RemovePublicipsFromSharedBandwidth"), act("eip:bandwidths:removePublicIps", bw)).Post("/bandwidths/{bandwidth_id}/remove", s.v1(s.handleRemovePublicIPsFromSharedBandwidth))
 
-		r.With(reqctx.Op("CreatePublicipTag"), act("eip:publicIps:createTags", pip)).Post("/publicips/{publicip_id}/tags", s.v1(s.handleCreatePublicIPTag))
+		r.With(reqctx.Op("CreatePublicipTag"), authz.DeferAction("eip:publicIps:createTags")).Post("/publicips/{publicip_id}/tags", s.v1(s.handleCreatePublicIPTag))
 		r.With(reqctx.Op("ShowPublicipTags"), act("eip:publicIps:listTags", pip)).Get("/publicips/{publicip_id}/tags", s.v1(s.handleShowPublicIPTags))
-		r.With(reqctx.Op("DeletePublicipTag"), act("eip:publicIps:deleteTags", pip)).Delete("/publicips/{publicip_id}/tags/{key}", s.v1(s.handleDeletePublicIPTag))
+		r.With(reqctx.Op("DeletePublicipTag"), authz.DeferAction("eip:publicIps:deleteTags")).Delete("/publicips/{publicip_id}/tags/{key}", s.v1(s.handleDeletePublicIPTag))
 		r.With(reqctx.Op("BatchCreatePublicipTags"), authz.Defer()).Post("/publicips/{publicip_id}/tags/action", s.v1(s.handleBatchPublicIPTags))
 		r.With(reqctx.Op("ListPublicipsByTags"), act("eip:publicIps:listTags")).Post("/publicips/resource_instances/action", s.v1(s.handleListPublicIPsByTags))
 		r.With(reqctx.Op("ListPublicipTags"), act("eip:publicIps:listTags")).Get("/publicips/tags", s.v1(s.handleListPublicIPTags))
