@@ -22,9 +22,14 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/weistack-tf-XXXXXX")"
 pid=""
+smn_pid=""
 
 cleanup() {
 	status=$?
+	if [[ -n "$smn_pid" ]]; then
+		kill "$smn_pid" 2>/dev/null || true
+		wait "$smn_pid" 2>/dev/null || true
+	fi
 	if [[ -n "$pid" ]]; then
 		kill "$pid" 2>/dev/null || true
 		wait "$pid" 2>/dev/null || true
@@ -121,6 +126,60 @@ terraform -chdir=cts init -no-color >/dev/null
 # From here on every request goes through WeiStack.
 export HTTPS_PROXY="http://127.0.0.1:$port" HTTP_PROXY="http://127.0.0.1:$port"
 
+step "Starting SMN loopback receiver"
+python3 - "$work/smn_receiver.url" "$work/smn_received.jsonl" >"$work/smn_receiver.log" 2>&1 <<'PY' &
+import http.server, json, sys, threading, urllib.request
+
+url_file, log_file = sys.argv[1], sys.argv[2]
+lock = threading.Lock()
+confirmed = threading.Event()
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/wait-confirmed":
+            ok = confirmed.wait(10)
+            self.send_response(200 if ok else 504)
+            self.end_headers()
+            return
+        self.send_response(404)
+        self.end_headers()
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        body = self.rfile.read(length)
+        msg = json.loads(body.decode("utf-8"))
+        with lock:
+            with open(log_file, "a", encoding="utf-8") as f:
+                f.write(json.dumps(msg) + "\n")
+        self.send_response(200)
+        self.end_headers()
+        if msg.get("type") == "SubscriptionConfirmation":
+            sub_url = msg.get("subscribe_url", "")
+            def confirm():
+                with opener.open(sub_url, timeout=5) as resp:
+                    if resp.status == 200:
+                        confirmed.set()
+            threading.Thread(target=confirm, daemon=True).start()
+
+    def log_message(self, fmt, *args):
+        pass
+
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+with open(url_file + ".tmp", "w", encoding="utf-8") as f:
+    f.write(f"http://127.0.0.1:{srv.server_address[1]}")
+import os
+os.replace(url_file + ".tmp", url_file)
+srv.serve_forever()
+PY
+smn_pid=$!
+for _ in $(seq 1 50); do
+	[[ -f "$work/smn_receiver.url" ]] && break
+	sleep 0.1
+done
+TF_VAR_smn_receiver_url="$(cat "$work/smn_receiver.url")"
+export TF_VAR_smn_receiver_url
+
 step "terraform apply"
 terraform apply -auto-approve -no-color
 
@@ -191,8 +250,42 @@ want = {"server_status": "ACTIVE", "rds_status": "ACTIVE",
 bad = {k: out.get(k) for k, v in want.items() if out.get(k) != v}
 if not out.get("server_ip", "").startswith("192.168.1."):
     bad["server_ip"] = out.get("server_ip")
+smn_pub = out.get("smn_publish") or {}
+if not smn_pub.get("plain_message_id") or not smn_pub.get("structured_message_id"):
+    bad["smn_publish"] = smn_pub
 if bad:
     sys.exit(f"unexpected outputs: {bad}")
+PY
+
+step "Checking SMN loopback deliveries"
+python3 - "$outputs" "$work/smn_received.jsonl" <<'PY'
+import json, sys, time
+out = {k: v["value"] for k, v in json.loads(sys.argv[1]).items()}
+pub = out["smn_publish"]
+log_file = sys.argv[2]
+want = {
+    pub["plain_message_id"]: "Hello from Terraform",
+    pub["structured_message_id"]: "HTTP structured message",
+}
+deadline = time.monotonic() + 10.0
+seen_confirm = False
+seen_msgs = {}
+while time.monotonic() < deadline:
+    try:
+        with open(log_file, encoding="utf-8") as f:
+            for line in f:
+                msg = json.loads(line)
+                if msg.get("type") == "SubscriptionConfirmation":
+                    seen_confirm = True
+                elif msg.get("type") == "Notification":
+                    seen_msgs[msg.get("message_id")] = msg.get("message")
+    except FileNotFoundError:
+        pass
+    if seen_confirm and all(seen_msgs.get(mid) == text for mid, text in want.items()):
+        print("SMN confirmation and both notifications arrived.")
+        sys.exit(0)
+    time.sleep(0.1)
+sys.exit(f"missing SMN deliveries: confirm={seen_confirm} want={want} got={seen_msgs}")
 PY
 
 step "Assuming the agencies from the partner account"
@@ -442,7 +535,7 @@ if any(name != "default" for name in groups.values()):
 orphans = [r["id"] for r in records("vpc.secgroup-rule") if r.get("security_group_id") not in groups]
 if orphans:
     left["rules of deleted groups"] = orphans
-for kind in ("kps.keypair", "kps.task", "kps.failed_task", "csms.secret", "csms.version", "smn.topic", "smn.template", "smn.subscription"):
+for kind in ("kps.keypair", "kps.task", "kps.failed_task", "csms.secret", "csms.version", "smn.topic", "smn.template", "smn.subscription", "smn.delivery"):
     if records(kind):
         left[kind] = len(records(kind))
 if left:

@@ -19,6 +19,12 @@ variable "smn_sub_remark" {
   description = "Remark on the HTTP SMN subscription; updated in run.sh."
 }
 
+variable "smn_receiver_url" {
+  type        = string
+  default     = ""
+  description = "Loopback HTTP receiver URL for SMN delivery testing; set by run.sh."
+}
+
 resource "huaweicloud_smn_topic" "main" {
   name                  = "tf-smn-main"
   display_name          = "TF Main Topic"
@@ -78,6 +84,45 @@ resource "huaweicloud_smn_subscription" "email" {
   remark    = "Email alerts"
 }
 
+resource "huaweicloud_smn_subscription" "receiver" {
+  count     = var.smn_receiver_url != "" ? 1 : 0
+  topic_urn = huaweicloud_smn_topic.main.topic_urn
+  protocol  = "http"
+  endpoint  = var.smn_receiver_url
+  remark    = "Loopback receiver"
+
+  provisioner "local-exec" {
+    command = "curl -fsS --noproxy '*' \"${var.smn_receiver_url}/wait-confirmed\" >/dev/null"
+  }
+}
+
+resource "huaweicloud_smn_message_publish" "plain" {
+  topic_urn = huaweicloud_smn_topic.main.topic_urn
+  subject   = "TF plain subject"
+  message   = "Hello from Terraform"
+
+  depends_on = [huaweicloud_smn_subscription.receiver]
+
+  lifecycle {
+    ignore_changes = all
+  }
+}
+
+resource "huaweicloud_smn_message_publish" "structured" {
+  topic_urn = huaweicloud_smn_topic.main.topic_urn
+  subject   = "TF structured subject"
+  message_structure = jsonencode({
+    default = "Default structured message"
+    http    = "HTTP structured message"
+  })
+
+  depends_on = [huaweicloud_smn_subscription.receiver]
+
+  lifecycle {
+    ignore_changes = all
+  }
+}
+
 data "huaweicloud_smn_topics" "main" {
   name = huaweicloud_smn_topic.main.name
 
@@ -102,5 +147,12 @@ output "smn" {
     email_sub_protocol = huaweicloud_smn_subscription.email.protocol
     email_sub_endpoint = huaweicloud_smn_subscription.email.endpoint
     email_sub_status   = huaweicloud_smn_subscription.email.status
+  }
+}
+
+output "smn_publish" {
+  value = {
+    plain_message_id      = huaweicloud_smn_message_publish.plain.id
+    structured_message_id = huaweicloud_smn_message_publish.structured.id
   }
 }
