@@ -119,6 +119,23 @@ func TestV4SignaturesRejected(t *testing.T) {
 	}
 }
 
+func TestV4SignatureRejectsUnparsableQuery(t *testing.T) {
+	t.Parallel()
+	r := v4Request(http.MethodGet, "https://v4-bucket.obs.ap-southeast-1.myhuaweicloud.com/dir/key?value=a%3Bb%25c", "", nil)
+	SignV4(r, v4AK, v4SK, "ap-southeast-1", "/dir/key", "UNSIGNED-PAYLOAD", v4Time)
+	a, ok, err := ParseV4(r)
+	if !ok || err != nil {
+		t.Fatalf("ParseV4 = %+v, %v, %v", a, ok, err)
+	}
+	if _, err := VerifyV4(r, a, v4SK, []string{r.URL.EscapedPath()}, v4Time); err != nil {
+		t.Fatalf("encoded query: %v", err)
+	}
+	r.URL.RawQuery = "tagging&x=%zz"
+	if _, err := VerifyV4(r, a, v4SK, []string{r.URL.EscapedPath()}, v4Time); !errors.Is(err, ErrMismatch) {
+		t.Fatalf("unparsable query: %v, want %v", err, ErrMismatch)
+	}
+}
+
 func TestParseV4(t *testing.T) {
 	t.Parallel()
 	for _, h := range []string{
