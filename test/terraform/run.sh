@@ -135,6 +135,7 @@ want = {"server_status": "ACTIVE", "rds_status": "ACTIVE",
         "vpc_tags": {"vpc": {"env": "tf", "owner": "weistack"},
                      "subnet": {"env": "tf", "owner": "weistack"},
                      "secgroup": {"env": "tf", "owner": "weistack"}},
+        "ims_image_tags": {"env": "tf", "owner": "weistack"},
         "kms": {"key_state": "2", "rotation": True, "data_key_chars": 128, "grant_creator": True},
         "eip": {"attached_port_match": True, "eips_count": 2,
                 "shared_bw_type": "WHOLE", "shared_bw_size": 5, "shared_bw_eips": 1,
@@ -184,7 +185,7 @@ want = {"server_status": "ACTIVE", "rds_status": "ACTIVE",
                    "evs_gigabytes_limit": 42790, "evs_gigabytes_used": 120,
                    "evs_snapshots_limit": 10, "evs_snapshots_used": 1,
                    "ecs_instances_quota": 20, "ecs_instances_used": 2,
-                   "ims_image_quota": 20, "ims_image_used": 0,
+                   "ims_image_quota": 20, "ims_image_used": 1,
                    "rds_instance_quota": 20, "rds_instance_used": 1,
                    "iam_project_quota": 10, "iam_project_used": 1}}
 bad = {k: out.get(k) for k, v in want.items() if out.get(k) != v}
@@ -429,6 +430,9 @@ left = {scope: len(recs) for scope, recs in state.items()
 users = [u["name"] for u in records("iam.user") if not u.get("root")]
 if users:
     left["IAM users"] = users
+private_images = [img["name"] for img in records("ims.image") if img.get("visibility") != "public"]
+if private_images:
+    left["IMS private images"] = private_images
 user_groups = [g["name"] for g in records("iam.group") if g["name"] != "admin"]
 if user_groups:
     left["IAM user groups"] = user_groups
