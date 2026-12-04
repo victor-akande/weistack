@@ -110,6 +110,30 @@ func TestTemporaryCredentialsForOneself(t *testing.T) {
 	}
 }
 
+func TestTemporaryUserCannotManagePermanentAccessKeys(t *testing.T) {
+	t.Parallel()
+	for mode, refused := range map[string]bool{config.IAMEnforce: true, config.IAMAccept: false} {
+		e := newEnvIAM(t, mode)
+		userID, tmp := e.newSession(t, "temporary-user", `{"auth":{"identity":{"methods":["token"]}}}`)
+		for _, c := range []struct {
+			method, path, body string
+			status             int
+		}{
+			{http.MethodPut, "/v3.0/OS-CREDENTIAL/credentials/" + tmp.permanent, `{"credential":{"description":"updated"}}`, http.StatusOK},
+			{http.MethodPost, "/v3.0/OS-CREDENTIAL/credentials", `{"credential":{"user_id":"` + userID + `"}}`, http.StatusCreated},
+		} {
+			want := c.status
+			if refused {
+				want = http.StatusForbidden
+			}
+			code, out := e.signedSession(t, tmp.creds, tmp.token, c.method, c.path, c.body)
+			if code != want {
+				t.Errorf("%s: %s as a temporary user = %d %v, want %d", mode, c.method, code, out, want)
+			}
+		}
+	}
+}
+
 func TestAssumingAgencies(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
