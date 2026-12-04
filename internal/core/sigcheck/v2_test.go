@@ -148,6 +148,23 @@ func TestOBSSignaturesRejected(t *testing.T) {
 	}
 }
 
+func TestV2SignatureRejectsUnparsableQuery(t *testing.T) {
+	t.Parallel()
+	r := obsRequest(http.MethodGet, "https://vec-bucket.obs.ap-southeast-1.myhuaweicloud.com/?acl=a%3Bb%25c", map[string]string{})
+	SignV2(r, SchemeOBS, obsAK, obsSK, "/", obsVectorTime)
+	a, ok, err := ParseV2(r)
+	if !ok || err != nil {
+		t.Fatalf("ParseV2 = %+v, %v, %v", a, ok, err)
+	}
+	if err := VerifyV2(r, a, obsSK, []string{"/"}, obsVectorTime); err != nil {
+		t.Fatalf("encoded query: %v", err)
+	}
+	r.URL.RawQuery = "acl&x=%zz"
+	if err := VerifyV2(r, a, obsSK, []string{"/"}, obsVectorTime); !errors.Is(err, ErrMismatch) {
+		t.Fatalf("unparsable query: %v, want %v", err, ErrMismatch)
+	}
+}
+
 func TestOBSDateHeader(t *testing.T) {
 	t.Parallel()
 	// With x-obs-date, its time is the one checked; the Date line may hold

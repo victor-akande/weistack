@@ -174,6 +174,9 @@ func ChunkVerifierFrom(ctx context.Context) *ChunkVerifier {
 // within MaxSkew of now; pre-signed ones must not have expired. For a
 // body of signed chunks it returns the verifier of their signatures.
 func VerifyV4(r *http.Request, a V4Auth, secret string, paths []string, now time.Time) (*ChunkVerifier, error) {
+	if _, err := url.ParseQuery(r.URL.RawQuery); err != nil {
+		return nil, ErrMismatch
+	}
 	amzDate, t, err := signingTime(r, a)
 	if err != nil {
 		return nil, err
