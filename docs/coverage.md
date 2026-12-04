@@ -258,7 +258,7 @@ Endpoint: `iam.{region}.myhuaweicloud.com`. Details: [IAM](services/iam.md).
 | `PATCH` | `/v3.0/OS-ROLE/roles/{role_id}` | `iam:roles:update` |
 | `GET` | `/v3.0/OS-ROLE/roles` | `iam:roles:list` |
 | `POST` | `/v3.0/OS-ROLE/roles` | `iam:roles:create` |
-| `PUT` | `/v3.0/OS-USER/users/{user_id}/info` | None needed |
+| `PUT` | `/v3.0/OS-USER/users/{user_id}/info` | None needed (the caller's own only) |
 | `GET` | `/v3.0/OS-USER/users/{user_id}/login-protect` | `iam:users:getLoginProtectSetting` |
 | `PUT` | `/v3.0/OS-USER/users/{user_id}/login-protect` | `iam:users:updateLoginProtectSetting` |
 | `GET` | `/v3.0/OS-USER/users/{user_id}` | `iam:users:get` |

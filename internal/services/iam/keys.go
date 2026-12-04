@@ -11,6 +11,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/auth"
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/identity"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
@@ -251,6 +252,9 @@ func writeKeyQuota(w http.ResponseWriter) error {
 
 // POST /v3.0/OS-CREDENTIAL/credentials.
 func (s *Service) handleCreateCredential(w http.ResponseWriter, r *http.Request) error {
+	if temporaryUser(r) {
+		return errForbidden()
+	}
 	ctx := r.Context()
 	var b struct {
 		Credential *struct {
@@ -364,6 +368,9 @@ func (s *Service) handleShowCredential(w http.ResponseWriter, r *http.Request) e
 
 // PUT /v3.0/OS-CREDENTIAL/credentials/{access_key}.
 func (s *Service) handleUpdateCredential(w http.ResponseWriter, r *http.Request) error {
+	if temporaryUser(r) {
+		return errForbidden()
+	}
 	// Permission first, as the gateway checks it before the body.
 	k, err := s.getCredential(r, "iam::updateAccessKey")
 	if err != nil {
@@ -393,6 +400,13 @@ func (s *Service) handleUpdateCredential(w http.ResponseWriter, r *http.Request)
 		return err
 	}
 	return httpx.WriteJSON(w, http.StatusOK, credentialResponse{credential(k)})
+}
+
+// temporaryUser reports, when permissions are enforced, whether the
+// caller is a user's temporary credentials.
+func temporaryUser(r *http.Request) bool {
+	id := auth.FromContext(r.Context())
+	return authz.Enforced(r) && id.Principal.Temporary && id.Principal.UserID != ""
 }
 
 // DELETE /v3.0/OS-CREDENTIAL/credentials/{access_key}.

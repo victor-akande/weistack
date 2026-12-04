@@ -119,26 +119,42 @@ func (s *Service) assumeAgency(w http.ResponseWriter, r *http.Request) error {
 	info := reqctx.From(ctx)
 	info.SetResource(b.AgencyURN, b.SessionName)
 
-	res := authz.Resource{URN: b.AgencyURN}
-	if err := authz.Check(r, "sts:agencies:assume", res); err != nil {
-		return err
-	}
-	if len(b.Tags) > 0 {
-		if err := authz.Check(r, "sts::tagSession", res); err != nil {
-			return err
-		}
-	}
-	if b.SourceIdentity != nil {
-		if err := authz.Check(r, "sts::setSourceIdentity", res); err != nil {
-			return err
-		}
-	}
-
 	caller := s.caller(r)
+	check := func(res authz.Resource) error {
+		if err := authz.Check(r, "sts:agencies:assume", res); err != nil {
+			return err
+		}
+		if len(b.Tags) > 0 {
+			if err := authz.Check(r, "sts::tagSession", res); err != nil {
+				return err
+			}
+		}
+		if b.SourceIdentity != nil {
+			if err := authz.Check(r, "sts::setSourceIdentity", res); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	if s.agencies == nil {
+		res := authz.Resource{URN: b.AgencyURN}
+		if err := check(res); err != nil {
+			return err
+		}
 		return s.refuse(r, "agencies are not emulated", res)
 	}
 	agencyID, maxSession, ok := s.agencies.FindAgency(ctx, accountID, pathName)
+	res := authz.Resource{URN: b.AgencyURN}
+	if ok {
+		var resourceName string
+		resourceName, _, ok = s.agencies.AgencyResource(ctx, accountID, agencyID)
+		if ok {
+			res = authz.Resource{URN: "iam::" + accountID + ":agency:" + resourceName}
+		}
+	}
+	if err := check(res); err != nil {
+		return err
+	}
 	if !ok {
 		return s.refuse(r, "the agency does not exist", res)
 	}

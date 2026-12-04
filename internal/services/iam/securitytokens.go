@@ -118,6 +118,9 @@ func (s *Service) handleCreateSecurityToken(w http.ResponseWriter, r *http.Reque
 		seconds = *d
 	}
 	if obsPolicy != "" {
+		if authz.Enforced(r) && p.Session != nil && p.Session.OBSPolicy != "" {
+			return errInvalidField("policy", "")
+		}
 		ses := identity.Session{OBSPolicy: obsPolicy}
 		if p.Session != nil {
 			ses.Policy, ses.PolicyIDs = p.Session.Policy, p.Session.PolicyIDs
@@ -218,7 +221,7 @@ func (s *Service) assumeClassic(r *http.Request, name string, domain nameID, su 
 	}
 	uris := []string{"/iam/agencies/" + name}
 	if found {
-		uris = append(uris, "/iam/agencies/"+a.ID)
+		uris = []string{"/iam/agencies/" + a.Path + a.Name, "/iam/agencies/" + a.ID}
 	}
 	res := authz.Resource{URIs: uris}
 	if err := authz.Check(r, "iam:tokens:assume", res); err != nil {

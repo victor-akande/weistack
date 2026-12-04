@@ -15,6 +15,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/auth"
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/identity"
+	"github.com/victor-akande/weistack/internal/core/policy"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 )
 
@@ -26,7 +27,11 @@ type fakeAgencies struct {
 }
 
 func (f *fakeAgencies) FindAgency(_ context.Context, _, name string) (string, time.Duration, bool) {
-	return "agency-1", 2 * time.Hour, name == "ops"
+	return "agency-1", 2 * time.Hour, name == "ops" || name == "AGENCY-ID"
+}
+
+func (f *fakeAgencies) AgencyResource(_ context.Context, _, _ string) (string, string, bool) {
+	return "ops", "ops", true
 }
 
 func (f *fakeAgencies) Trusts(_ context.Context, _, _ string, caller identity.Principal) bool {
@@ -133,6 +138,40 @@ type allGrants struct{}
 
 func (allGrants) Grants(context.Context, identity.Principal, authz.Scope) (authz.Grants, error) {
 	return authz.Grants{All: true}, nil
+}
+
+type canonicalAgencyDeny struct{ resource string }
+
+func (p canonicalAgencyDeny) Grants(context.Context, identity.Principal, authz.Scope) (authz.Grants, error) {
+	doc := `{"Version":"5.0","Statement":[{"Effect":"Allow","Action":["sts:agencies:assume"],"Resource":["*"]},{"Effect":"Deny","Action":["sts:agencies:assume"],"Resource":["` + p.resource + `"]}]}`
+	parsed, err := policy.Parse([]byte(doc))
+	if err != nil {
+		return authz.Grants{}, err
+	}
+	return authz.Grants{Sources: []policy.Source{{Name: "agency policy", Policy: parsed}}}, nil
+}
+
+func TestAssumeAgencyUsesResolvedResource(t *testing.T) {
+	t.Parallel()
+	acct := identity.Account{ID: "fedcba9876543210fedcba9876543210", Name: identity.AccountName}
+	dir := identity.NewDirectory(acct, identity.Credentials{AccessKey: "ADMINKEY000000000000", SecretKey: "s"})
+	agencies := &fakeAgencies{trusted: acct.ID}
+	svc, err := New(slog.New(slog.DiscardHandler), dir, testVault(t), agencies)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := chi.NewRouter()
+	svc.Routes(router)
+	r := httptest.NewRequest(http.MethodPost, "/v5/agencies/assume", strings.NewReader(`{"agency_urn":"iam::`+acct.ID+`:agency:AGENCY-ID","agency_session_name":"s1"}`))
+	ctx := reqctx.With(r.Context(), &reqctx.Info{RequestID: "r", Service: "sts", Region: "ap-southeast-1"})
+	ctx = auth.WithIdentity(ctx, auth.Identity{Known: true, Principal: identity.Principal{AccountID: acct.ID}})
+	ctx = authz.WithGate(ctx, authz.NewGate(authz.GateOptions{Principal: identity.Principal{AccountID: acct.ID}, Account: acct.ID,
+		Sealer: testVault(t), Provider: canonicalAgencyDeny{resource: "iam::" + acct.ID + ":agency:ops"}}))
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, r.WithContext(ctx))
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("assume = %d, want %d", w.Code, http.StatusForbidden)
+	}
 }
 
 func TestCallerIdentityOfAnAssumedAgency(t *testing.T) {

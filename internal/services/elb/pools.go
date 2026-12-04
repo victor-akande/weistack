@@ -979,20 +979,30 @@ func (s *Service) deletePool(ctx context.Context, t Tenant, id string) error {
 		return errConflict("The pool has members.")
 	}
 
-	listeners, err := s.listeners(t).List(ctx, func(l listener) bool { return l.DefaultPoolID == id })
-	if err != nil {
-		return err
-	}
-	if len(listeners) > 0 {
-		return errConflict("The pool is associated with a listener.")
-	}
-
 	policies, err := s.l7Policies(t).List(ctx, func(pol l7Policy) bool { return poolPolicyUsesPool(pol, id) })
 	if err != nil {
 		return err
 	}
 	if len(policies) > 0 {
 		return errConflict("The pool is associated with an L7 policy.")
+	}
+
+	listeners, err := s.listeners(t).List(ctx, func(l listener) bool { return l.DefaultPoolID == id })
+	if err != nil {
+		return err
+	}
+	if len(listeners) > 0 {
+		now := s.nowUTC()
+		for _, l := range listeners {
+			_, err := s.listeners(t).Update(ctx, l.ID, func(cur *listener) error {
+				cur.DefaultPoolID = ""
+				cur.UpdatedAt = now
+				return nil
+			})
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				return err
+			}
+		}
 	}
 
 	if err := s.pools(t).Delete(ctx, id); err != nil && !errors.Is(err, store.ErrNotFound) {
