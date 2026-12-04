@@ -218,7 +218,7 @@ func (s *Service) assumeClassic(r *http.Request, name string, domain nameID, su 
 	}
 	uris := []string{"/iam/agencies/" + name}
 	if found {
-		uris = append(uris, "/iam/agencies/"+a.ID)
+		uris = []string{"/iam/agencies/" + a.Path + a.Name, "/iam/agencies/" + a.ID}
 	}
 	res := authz.Resource{URIs: uris}
 	if err := authz.Check(r, "iam:tokens:assume", res); err != nil {
