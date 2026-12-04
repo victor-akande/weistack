@@ -105,7 +105,13 @@ type deleteVolumeResponse struct {
 func (s *Service) handleCreateVolume(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var body createVolumeRequestBody
 	if err := httpx.DecodeJSON(r, &body); err != nil {
+		if denied := checkVolumeCreate(r, nil); denied != nil {
+			return denied
+		}
 		return errInvalidRequest
+	}
+	if err := checkVolumeCreate(r, body.Volume); err != nil {
+		return err
 	}
 	if body.Volume == nil {
 		return errNullCreateVolumeReq
