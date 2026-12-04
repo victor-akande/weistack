@@ -141,18 +141,18 @@ func (s *Service) handleUnsubscribeSubscription(w http.ResponseWriter, r *http.R
 	t := Tenant{Region: region, ProjectID: projectID}
 
 	s.mu.Lock()
-	issuedToken, err := func() (string, error) {
+	sub, issuedToken, err := func() (Subscription, string, error) {
 		defer s.mu.Unlock()
 
 		sub, err := s.subscriptions(t).Get(ctx, subID)
 		if errors.Is(err, store.ErrNotFound) {
-			return "", errSubscriptionNotFound
+			return Subscription{}, "", errSubscriptionNotFound
 		}
 		if err != nil {
-			return "", err
+			return Subscription{}, "", err
 		}
 		if sub.TopicName != topicName {
-			return "", errSubscriptionNotFound
+			return Subscription{}, "", errSubscriptionNotFound
 		}
 
 		sub.Status = subStatusCancelled
@@ -161,7 +161,7 @@ func (s *Service) handleUnsubscribeSubscription(w http.ResponseWriter, r *http.R
 		if sub.Protocol == "http" || sub.Protocol == "https" {
 			tok, err = s.issueConfirmToken(&sub)
 			if err != nil {
-				return "", err
+				return Subscription{}, "", err
 			}
 		} else {
 			sub.TokenHash = ""
@@ -169,16 +169,19 @@ func (s *Service) handleUnsubscribeSubscription(w http.ResponseWriter, r *http.R
 		}
 
 		if err := s.subscriptions(t).Put(ctx, sub.ID, sub); err != nil {
-			return "", err
+			return Subscription{}, "", err
 		}
-		return tok, nil
+		return sub, tok, nil
 	}()
 	if err != nil {
 		return err
 	}
 
-	if issuedToken != "" && s.onConfirmToken != nil {
-		s.onConfirmToken(rawURN, issuedToken)
+	if issuedToken != "" {
+		if s.onConfirmToken != nil {
+			s.onConfirmToken(rawURN, issuedToken)
+		}
+		s.sendUnsubscribed(ctx, t, sub, issuedToken)
 	}
 
 	return httpx.WriteJSON(w, http.StatusOK, linkMessageResponse{
