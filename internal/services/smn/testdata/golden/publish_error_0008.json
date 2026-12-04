@@ -1,0 +1,9 @@
+{
+  "source": "docs",
+  "status": 403,
+  "body": {
+    "request_id": "<hex32>",
+    "code": "SMN.0008",
+    "message": "Parameter: Subject is invalid."
+  }
+}
