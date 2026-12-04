@@ -29,8 +29,8 @@ func (s *Service) Routes(r chi.Router) {
 	r.With(reqctx.Op("ShowServerLimits"), act("ecs:cloudServerQuotas:get")).Get("/v1/{project_id}/cloudservers/limits", s.handle(s.handleShowLimits))
 
 	// Pay-per-use creation exists under two versions with one body.
-	r.With(reqctx.Op("CreatePostPaidServers"), act("ecs:cloudServers:createServers")).Post("/v1/{project_id}/cloudservers", s.handle(s.handleCreateServers))
-	r.With(reqctx.Op("CreateServers"), act("ecs:cloudServers:createServers")).Post("/v1.1/{project_id}/cloudservers", s.handle(s.handleCreateServers))
+	r.With(reqctx.Op("CreatePostPaidServers"), authz.DeferAction("ecs:cloudServers:createServers")).Post("/v1/{project_id}/cloudservers", s.handle(s.handleCreateServers))
+	r.With(reqctx.Op("CreateServers"), authz.DeferAction("ecs:cloudServers:createServers")).Post("/v1.1/{project_id}/cloudservers", s.handle(s.handleCreateServers))
 	r.With(reqctx.Op("ListServersDetails"), act("ecs:cloudServers:listServersDetails")).Get("/v1/{project_id}/cloudservers/detail", s.handle(s.handleListServers))
 	r.With(reqctx.Op("DeleteServers"), authz.Defer()).Post("/v1/{project_id}/cloudservers/delete", s.handle(s.handleDeleteServers))
 	r.With(reqctx.Op("BatchAction"), authz.Defer()).Post("/v1/{project_id}/cloudservers/action", s.handle(s.handleBatchAction))
@@ -158,6 +158,12 @@ func decode(r *http.Request, dst any) error {
 func (s *Service) handleCreateServers(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req createServersRequest
 	if err := decode(r, &req); err != nil {
+		if denied := checkServerCreate(r, nil); denied != nil {
+			return denied
+		}
+		return err
+	}
+	if err := checkServerCreate(r, req.Server); err != nil {
 		return err
 	}
 	if req.Server == nil {
@@ -382,28 +388,39 @@ func (s *Service) handleShowTags(w http.ResponseWriter, r *http.Request, t Tenan
 
 func (s *Service) handleTagAction(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req tagActionRequest
-	if err := decode(r, &req); err != nil {
-		return err
-	}
+	decErr := decode(r, &req)
 	id := chi.URLParam(r, "server_id")
 	info := reqctx.From(r.Context())
-	server := authz.Resource{Type: "instance", Path: id}
-	var err error
+	action := "ecs:cloudServers:batchCreateServerTags"
 	switch req.Action {
 	case "create":
 		info.SetOperation("BatchCreateServerTags")
-		if err := authz.Check(r, "ecs:cloudServers:batchCreateServerTags", server); err != nil {
-			return err
-		}
-		err = s.AddServerTags(r.Context(), t, id, req.Tags)
 	case "delete":
 		info.SetOperation("BatchDeleteServerTags")
-		if err := authz.Check(r, "ecs:cloudServers:batchDeleteServerTags", server); err != nil {
-			return err
-		}
-		err = s.DeleteServerTags(r.Context(), t, id, req.Tags)
-	default:
+		action = "ecs:cloudServers:batchDeleteServerTags"
+	}
+	switch {
+	case decErr != nil:
+		return decErr
+	case req.Action != "create" && req.Action != "delete":
 		return errInvalidRequest("action must be create or delete")
+	case req.Action == "create" && len(req.Tags) > maxTags:
+		if denied := checkServerPathOnly(r, id, action); denied != nil {
+			return denied
+		}
+		return errTooManyTags
+	}
+	var err error
+	if req.Action == "create" {
+		err = s.tagWrite(r, t, id, action,
+			func(stored []string) []authz.RequestTag { return upsertRequestTags(stored, req.Tags) },
+			func() error { return validateAddTags(req.Tags) },
+			func(srv *Server) error { return applyAddTags(srv, req.Tags) })
+	} else {
+		err = s.tagWrite(r, t, id, action,
+			func(stored []string) []authz.RequestTag { return deleteRequestTags(stored, req.Tags) },
+			func() error { return validateDeleteTags(req.Tags) },
+			func(srv *Server) error { return applyDeleteTags(srv, req.Tags) })
 	}
 	if err != nil {
 		return err
