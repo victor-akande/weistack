@@ -135,14 +135,27 @@ func (s *Service) newSSE(c *call, region string, req sseRequest) (*sse, error) {
 	if s.keys == nil {
 		return nil, errNoKMS
 	}
+	resolvedFirst := false
+	if resolver, ok := s.keys.(cmk.Resolver); ok {
+		resolved, resolveErr := resolver.Resolve(c.r.Context(), region, req.KeyID)
+		if resolveErr != nil {
+			return nil, kmsError(resolveErr)
+		}
+		if err := authz.CheckDependency(c.r, "kms", "kms:cmk:createDataKey", authz.Resource{URN: resolved}); err != nil {
+			return nil, err
+		}
+		resolvedFirst = true
+	}
 	dk, err := s.keys.NewDataKey(c.r.Context(), region, req.KeyID, kmsService)
 	if err != nil {
 		return nil, kmsError(err)
 	}
 	// Using a key needs the KMS permission too (OBS's dependency on
 	// kms:cmk:createDataKey).
-	if err := authz.CheckDependency(c.r, "kms", "kms:cmk:createDataKey", keyResource(dk.KeyURN)); err != nil {
-		return nil, err
+	if !resolvedFirst {
+		if err := authz.CheckDependency(c.r, "kms", "kms:cmk:createDataKey", keyResource(dk.KeyURN)); err != nil {
+			return nil, err
+		}
 	}
 	iv, err := newIV()
 	if err != nil {

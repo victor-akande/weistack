@@ -42,3 +42,10 @@ type Keys interface {
 	// caller's project in region, or ErrNotFound.
 	ResolveAlias(ctx context.Context, region, alias string) (string, error)
 }
+
+// Resolver resolves a master-key ID to the KMS resource used for
+// authorization. Unlike NewDataKey, it is a pure lookup: it does not create
+// a default key or rotate key material.
+type Resolver interface {
+	Resolve(ctx context.Context, region, keyID string) (string, error)
+}
