@@ -7,9 +7,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/victor-akande/weistack/internal/core/actions"
 	"github.com/victor-akande/weistack/internal/core/authz"
-	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
@@ -20,26 +18,6 @@ import (
 // limits, before validating fields and before any side effect. A tag
 // write checks inside the store's compare-and-swap update, on the
 // version it writes.
-
-// handlerChecks is authz.Defer for a route whose one action its handler
-// checks under Rule H. Without a gate it also records the action, as
-// authz.Action would, so the operations catalogue (and the MCP server's
-// "allowed") still names the route's action: the catalogue is built by
-// running each route's middleware with no gate. The handler's own check
-// records the same action again, which the event keeps once.
-func handlerChecks(name string) func(http.Handler) http.Handler {
-	a := actions.MustLookup(name)
-	deferred := authz.Defer()
-	return func(next http.Handler) http.Handler {
-		inner := deferred(next)
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !authz.Enforced(r) {
-				reqctx.From(r.Context()).AddAction(a.Name)
-			}
-			inner.ServeHTTP(w, r)
-		})
-	}
-}
 
 // Tag sources of VPC's own resources: the URN's service and type,
 // lower case.

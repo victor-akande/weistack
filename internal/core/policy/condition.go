@@ -214,12 +214,6 @@ func checkValues(kind opKind, vals []string) *Error {
 	return nil
 }
 
-// eval reports whether the condition holds for the request's keys.
-func (c condition) eval(keys map[string][]string) bool {
-	reqVals, present := keys[c.key]
-	return c.evalValues(reqVals, present, keys)
-}
-
 // holds reports whether the condition holds in a statement of the given
 // effect, for one resource, with the two rules for tag keys:
 //

@@ -110,7 +110,9 @@ type Store interface {
 // Update applies fn to a record with optimistic concurrency: it reads the
 // record, calls fn on its data without holding any lock, and writes the
 // result only if nobody else wrote in between, retrying otherwise. fn may
-// therefore run more than once and must not have side effects. An error
+// therefore run more than once and must not have side effects, except
+// recording an authorization decision (authz.CheckRequest, #178), which a
+// re-run records again on the version it then sees. An error
 // from fn aborts the update and is returned unchanged.
 func Update(ctx context.Context, s Store, scope Scope, id string, fn func(data []byte) ([]byte, error)) (Record, error) {
 	for {

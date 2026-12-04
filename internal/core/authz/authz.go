@@ -387,6 +387,23 @@ func CheckDependency(r *http.Request, service, name string, resources ...Resourc
 // (with Check), once the body says which action it is.
 func Defer() func(http.Handler) http.Handler { return Public() }
 
+// DeferAction is Defer for a route with one action, which its handler
+// checks with CheckRequest (#178, Rule H). Without a gate it records the
+// action, as Action would, so the operations catalogue, built by running
+// each route's middleware with no gate, still names the route's action;
+// the handler's own record of it is kept once.
+func DeferAction(name string) func(http.Handler) http.Handler {
+	a := actions.MustLookup(name)
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if GateFrom(r.Context()) == nil {
+				reqctx.From(r.Context()).AddAction(a.Name)
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
 func write(w http.ResponseWriter, r *http.Request, err error) {
 	style := apierr.StyleFlat
 	if o := serviceFrom(r.Context()); o != nil {
