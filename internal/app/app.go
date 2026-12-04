@@ -501,7 +501,7 @@ func smnRuntime(mainAddr net.Addr, lanAddr string, lan bool, bound [][]net.Liste
 	var own []netip.AddrPort
 	for _, group := range bound {
 		for _, l := range group {
-			if ap, ok := l.Addr().(*net.TCPAddr); ok {
+			if ap, ok := l.Addr().(*net.TCPAddr); ok && ap.Port >= 0 && ap.Port <= 65535 {
 				if addr, ok := netip.AddrFromSlice(ap.IP); ok {
 					own = append(own, netip.AddrPortFrom(addr.Unmap(), uint16(ap.Port)))
 				}

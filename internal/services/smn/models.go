@@ -46,20 +46,20 @@ const (
 	maxTemplateContentBytes = 256 * 1024     // R§1.4: up to 256 KB
 
 	// Publishing and delivery limits (R§1.3, D6, W17).
-	maxSubjectBytes          = 512                // R§1.3: up to 512 bytes
-	maxMessageBytes          = 256 * 1024         // R§1.3: up to 256 KB
-	defaultTTL               = 3600               // R§1.3: 3,600 s
-	maxTTL                   = 86400              // R§1.3: 86,400 s
-	maxTemplateTagKeyLen     = 21                 // R§1.3: 1-21 chars
-	maxTemplateTagValueBytes = 1024               // R§1.3: up to 1,024 bytes
-	maxAttributeNameLen      = 32                 // R§1.3: 1-32 chars
-	deliveryTimeout          = 5 * time.Second    // D6: 5 s
-	deliveryRetries          = 3                  // D6: 3 retries (up to 4 attempts)
-	retryBackoff             = 1 * time.Second    // WeiStack decision: 1, 2, 4 s
-	maxPendingDeliveries     = 10000              // W17: bounded queue
-	deliveryWorkers          = 4                  // WeiStack decision: 4 workers
-	maxDeliveryBodyBytes     = 2 * 1024 * 1024    // WeiStack decision: 2 MiB
-	maxResponseReadBytes     = 64 * 1024          // WeiStack decision: 64 KiB read and discarded
+	maxSubjectBytes          = 512             // R§1.3: up to 512 bytes
+	maxMessageBytes          = 256 * 1024      // R§1.3: up to 256 KB
+	defaultTTL               = 3600            // R§1.3: 3,600 s
+	maxTTL                   = 86400           // R§1.3: 86,400 s
+	maxTemplateTagKeyLen     = 21              // R§1.3: 1-21 chars
+	maxTemplateTagValueBytes = 1024            // R§1.3: up to 1,024 bytes
+	maxAttributeNameLen      = 32              // R§1.3: 1-32 chars
+	deliveryTimeout          = 5 * time.Second // D6: 5 s
+	deliveryRetries          = 3               // D6: 3 retries (up to 4 attempts)
+	retryBackoff             = 1 * time.Second // WeiStack decision: 1, 2, 4 s
+	maxPendingDeliveries     = 10000           // W17: bounded queue
+	deliveryWorkers          = 4               // WeiStack decision: 4 workers
+	maxDeliveryBodyBytes     = 2 * 1024 * 1024 // WeiStack decision: 2 MiB
+	maxResponseReadBytes     = 64 * 1024       // WeiStack decision: 64 KiB read and discarded
 
 	timeFormat = "2006-01-02T15:04:05Z"
 
@@ -67,10 +67,10 @@ const (
 )
 
 var (
-	topicNameRE    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
-	templateNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
-	hex32RE        = regexp.MustCompile(`^[0-9a-f]{32}$`)
-	templateIDRE   = hex32RE
+	topicNameRE     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
+	templateNameRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+	hex32RE         = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	templateIDRE    = hex32RE
 	epIDRE          = regexp.MustCompile(`^(0|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$`)
 	topicURNRE      = regexp.MustCompile(`^urn:smn:([a-z0-9-]+):([0-9a-f]{32}):([A-Za-z0-9][A-Za-z0-9_-]*)$`)
 	attributeNameRE = regexp.MustCompile(`^[a-z0-9]+(_[a-z0-9]+)*$`)

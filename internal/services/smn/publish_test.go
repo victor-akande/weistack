@@ -3,6 +3,7 @@ package smn
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -364,13 +365,13 @@ func TestPublishQueueFull(t *testing.T) {
 
 func TestPublishInvalidUTF8Helpers(t *testing.T) {
 	t.Parallel()
-	if _, err := parseMessageStructure("{\"default\":\"\xff\"}"); err != errMessageStructureInvalid {
+	if _, err := parseMessageStructure("{\"default\":\"\xff\"}"); !errors.Is(err, errMessageStructureInvalid) {
 		t.Errorf("parseMessageStructure invalid UTF-8 = %v, want errMessageStructureInvalid", err)
 	}
-	if err := validateTemplateTags(map[string]string{"\xff": "ok"}); err != errPublishTemplateName {
+	if err := validateTemplateTags(map[string]string{"\xff": "ok"}); !errors.Is(err, errPublishTemplateName) {
 		t.Errorf("validateTemplateTags invalid UTF-8 key = %v, want errPublishTemplateName", err)
 	}
-	if err := validateTemplateTags(map[string]string{"k": "bad\xff"}); err != errPublishTemplateName {
+	if err := validateTemplateTags(map[string]string{"k": "bad\xff"}); !errors.Is(err, errPublishTemplateName) {
 		t.Errorf("validateTemplateTags invalid UTF-8 val = %v, want errPublishTemplateName", err)
 	}
 	badVal := "bad\xff"

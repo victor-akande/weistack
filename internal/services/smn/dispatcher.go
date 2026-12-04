@@ -297,7 +297,6 @@ func (s *Service) deliverOne(ctx context.Context, d *dispatcher, key deliveryKey
 	}
 
 	subURN := subscriptionURN(t, deliv.TopicName, deliv.SubscriptionID)
-	maxAttempts := deliveryRetries + 1
 	attemptNum := deliv.Attempts + 1
 
 	sub, subErr := s.subscriptions(t).Get(ctx, deliv.SubscriptionID)
@@ -308,7 +307,7 @@ func (s *Service) deliverOne(ctx context.Context, d *dispatcher, key deliveryKey
 		if errors.Is(subErr, store.ErrNotFound) {
 			_ = s.deliveries(t).Delete(context.WithoutCancel(ctx), deliv.ID)
 			d.finish(key)
-			s.recordDeliveryEvent(ctx, rt, start, t, deliv, subURN, "(unknown)", attemptNum, maxAttempts, 0, audit.RatingNormal, audit.OutcomeNotChecked, "", "dropped")
+			s.recordDeliveryEvent(ctx, rt, start, t, deliv, subURN, "(unknown)", attemptNum, 0, audit.RatingNormal, audit.OutcomeNotChecked, "", "dropped")
 			return
 		}
 		d.finish(key)
@@ -320,7 +319,7 @@ func (s *Service) deliverOne(ctx context.Context, d *dispatcher, key deliveryKey
 	if deliv.Type == "Notification" && sub.Status != subStatusConfirmed {
 		_ = s.deliveries(t).Delete(context.WithoutCancel(ctx), deliv.ID)
 		d.finish(key)
-		s.recordDeliveryEvent(ctx, rt, start, t, deliv, subURN, target, attemptNum, maxAttempts, 0, audit.RatingNormal, audit.OutcomeNotChecked, "", "dropped")
+		s.recordDeliveryEvent(ctx, rt, start, t, deliv, subURN, target, attemptNum, 0, audit.RatingNormal, audit.OutcomeNotChecked, "", "dropped")
 		return
 	}
 
@@ -328,7 +327,7 @@ func (s *Service) deliverOne(ctx context.Context, d *dispatcher, key deliveryKey
 	if deliv.ExpiresAt > 0 && nowMS > deliv.ExpiresAt {
 		_ = s.deliveries(t).Delete(context.WithoutCancel(ctx), deliv.ID)
 		d.finish(key)
-		s.recordDeliveryEvent(ctx, rt, start, t, deliv, subURN, target, attemptNum, maxAttempts, 0, audit.RatingNormal, audit.OutcomeNotChecked, "", "expired")
+		s.recordDeliveryEvent(ctx, rt, start, t, deliv, subURN, target, attemptNum, 0, audit.RatingNormal, audit.OutcomeNotChecked, "", "expired")
 		return
 	}
 
@@ -356,7 +355,7 @@ func (s *Service) deliverOne(ctx context.Context, d *dispatcher, key deliveryKey
 	if len(body) > maxDeliveryBodyBytes {
 		_ = s.deliveries(t).Delete(context.WithoutCancel(ctx), deliv.ID)
 		d.finish(key)
-		s.recordDeliveryEvent(ctx, rt, start, t, deliv, subURN, target, attemptNum, maxAttempts, 0, audit.RatingIncident, audit.OutcomeNotChecked, "", "body too large")
+		s.recordDeliveryEvent(ctx, rt, start, t, deliv, subURN, target, attemptNum, 0, audit.RatingIncident, audit.OutcomeNotChecked, "", "body too large")
 		return
 	}
 
@@ -380,14 +379,14 @@ func (s *Service) deliverOne(ctx context.Context, d *dispatcher, key deliveryKey
 	if errors.Is(err, errHostGuardRefused) {
 		_ = s.deliveries(t).Delete(context.WithoutCancel(ctx), deliv.ID)
 		d.finish(key)
-		s.recordDeliveryEvent(ctx, rt, start, t, deliv, subURN, target, attemptNum, maxAttempts, 0, audit.RatingWarning, audit.OutcomeRefused, audit.ByHostGuard, "refused by host guard")
+		s.recordDeliveryEvent(ctx, rt, start, t, deliv, subURN, target, attemptNum, 0, audit.RatingWarning, audit.OutcomeRefused, audit.ByHostGuard, "refused by host guard")
 		return
 	}
 
 	if err == nil && status >= 200 && status < 300 {
 		_ = s.deliveries(t).Delete(context.WithoutCancel(ctx), deliv.ID)
 		d.finish(key)
-		s.recordDeliveryEvent(ctx, rt, start, t, deliv, subURN, target, attemptNum, maxAttempts, status, audit.RatingNormal, audit.OutcomeNotChecked, "", fmt.Sprintf("%d", status))
+		s.recordDeliveryEvent(ctx, rt, start, t, deliv, subURN, target, attemptNum, status, audit.RatingNormal, audit.OutcomeNotChecked, "", fmt.Sprintf("%d", status))
 		return
 	}
 
@@ -410,14 +409,13 @@ func (s *Service) handleFailedAttempt(
 	if ctx.Err() != nil {
 		return
 	}
-	maxAttempts := deliveryRetries + 1
 	deliv.Attempts++
 	attemptNum := deliv.Attempts
 
 	if deliv.Attempts > deliveryRetries {
 		_ = s.deliveries(t).Delete(context.WithoutCancel(ctx), deliv.ID)
 		d.finish(key)
-		s.recordDeliveryEvent(ctx, rt, start, t, deliv, subURN, target, attemptNum, maxAttempts, status, audit.RatingIncident, decisionOutcome, decisionBy, "gave up: "+outcome)
+		s.recordDeliveryEvent(ctx, rt, start, t, deliv, subURN, target, attemptNum, status, audit.RatingIncident, decisionOutcome, decisionBy, "gave up: "+outcome)
 		return
 	}
 
@@ -432,7 +430,7 @@ func (s *Service) handleFailedAttempt(
 		return
 	}
 	d.reschedule(key, nextAt)
-	s.recordDeliveryEvent(ctx, rt, start, t, deliv, subURN, target, attemptNum, maxAttempts, status, audit.RatingWarning, decisionOutcome, decisionBy, outcome)
+	s.recordDeliveryEvent(ctx, rt, start, t, deliv, subURN, target, attemptNum, status, audit.RatingWarning, decisionOutcome, decisionBy, outcome)
 }
 
 func (s *Service) buildAndSignPayload(ctx context.Context, rt Runtime, t Tenant, deliv Delivery, subURN string) ([]byte, error) {
@@ -463,7 +461,7 @@ func (s *Service) buildAndSignPayload(ctx context.Context, rt Runtime, t Tenant,
 		if openErr != nil {
 			return nil, openErr
 		}
-		subscribeURL = string(rawLink)
+		subscribeURL = rawLink
 		fields["subscribe_url"] = subscribeURL
 	}
 
@@ -495,7 +493,7 @@ func (s *Service) recordDeliveryEvent(
 	t Tenant,
 	deliv Delivery,
 	subURN, target string,
-	attemptNum, maxAttempts, status int,
+	attemptNum, status int,
 	rating, decisionOutcome, decisionBy, outcome string,
 ) {
 	if rt.Audit == nil {
@@ -521,7 +519,7 @@ func (s *Service) recordDeliveryEvent(
 		Decision: audit.Decision{
 			Outcome: decisionOutcome,
 			By:      decisionBy,
-			Detail:  fmt.Sprintf("%s attempt %d of %d to %s: %s", deliv.Type, attemptNum, maxAttempts, target, outcome),
+			Detail:  fmt.Sprintf("%s attempt %d of %d to %s: %s", deliv.Type, attemptNum, deliveryRetries+1, target, outcome),
 		},
 		Links: audit.Links{
 			TraceID: deliv.OriginTrace,
@@ -538,7 +536,7 @@ func (s *Service) recordDeliveryEvent(
 }
 
 func safeEndpointTarget(raw string) string {
-	_, _, _, target, err := parseEndpointTarget(raw)
+	_, _, target, err := parseEndpointTarget(raw)
 	if err != nil {
 		return "(invalid)"
 	}

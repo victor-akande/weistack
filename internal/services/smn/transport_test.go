@@ -63,7 +63,7 @@ func TestTransportRedirectNotFollowed(t *testing.T) {
 	e := newEnv(t)
 
 	var targetHits atomic.Int32
-	targetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	targetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		targetHits.Add(1)
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -94,7 +94,7 @@ func TestTransportRedirectNotFollowed(t *testing.T) {
 func TestTransportDNSRebindingUsesCheckedIPOnly(t *testing.T) {
 	t.Parallel()
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	t.Cleanup(srv.Close)
@@ -156,7 +156,7 @@ func TestTransportBlockedIPResolverRefused(t *testing.T) {
 		},
 	}
 	dialCalled := false
-	svc := newTransportTestService(t, res, func(ctx context.Context, network, addr string) (net.Conn, error) {
+	svc := newTransportTestService(t, res, func(_ context.Context, _, _ string) (net.Conn, error) {
 		dialCalled = true
 		return nil, errors.New("should not dial")
 	})
@@ -177,7 +177,7 @@ func TestTransportProxyEnvIgnored(t *testing.T) {
 	t.Setenv("http_proxy", "http://127.0.0.1:1")
 
 	e := newEnv(t)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	t.Cleanup(srv.Close)
@@ -197,7 +197,7 @@ func TestTransportTimeoutWithFakeClock(t *testing.T) {
 
 	arrived := make(chan struct{})
 	release := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		close(arrived)
 		select {
 		case <-r.Context().Done():
@@ -236,7 +236,7 @@ func TestTransportResponseReadCapped(t *testing.T) {
 	e := newEnv(t)
 
 	// Send more than maxResponseReadBytes; server writes in chunks and checks if client closes early or succeeds.
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		chunk := []byte(strings.Repeat("a", 8192))
 		for range (maxResponseReadBytes / len(chunk)) + 16 {

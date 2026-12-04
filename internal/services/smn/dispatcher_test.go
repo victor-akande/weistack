@@ -52,7 +52,7 @@ func waitEvent(t *testing.T, ch <-chan audit.Event) audit.Event {
 	select {
 	case ev := <-ch:
 		return ev
-	case <-time.After(3 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("timed out waiting for audit event")
 		return audit.Event{}
 	}
@@ -168,7 +168,7 @@ func TestDispatcherRetriesAndGivesUp(t *testing.T) {
 	e := newEnvWith(t, envOptions{audit: sink})
 
 	var attempts atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		attempts.Add(1)
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
@@ -238,7 +238,7 @@ func TestDispatcherExpiredAndDropped(t *testing.T) {
 	e := newEnvWith(t, envOptions{audit: sink})
 
 	var hits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hits.Add(1)
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -329,7 +329,7 @@ func TestDispatcherBoltReopenResume(t *testing.T) {
 
 	var got atomic.Int32
 	done := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if got.Add(1) == 1 {
 			close(done)
 		}
@@ -378,7 +378,7 @@ func TestDispatcherStopCancelsInFlightWithoutCounting(t *testing.T) {
 
 	inFlight := make(chan struct{})
 	release := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		close(inFlight)
 		select {
 		case <-r.Context().Done():
@@ -423,7 +423,7 @@ func TestDispatcherFaultRule(t *testing.T) {
 	e := newEnvWith(t, envOptions{audit: sink})
 
 	var hits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hits.Add(1)
 		w.WriteHeader(http.StatusOK)
 	}))

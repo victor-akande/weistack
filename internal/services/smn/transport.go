@@ -17,23 +17,23 @@ import (
 
 var errHostGuardRefused = errors.New("endpoint refused by host guard")
 
-func parseEndpointTarget(raw string) (scheme, host string, port uint16, target string, err error) {
+func parseEndpointTarget(raw string) (host string, port uint16, target string, err error) {
 	u, err := url.Parse(raw)
 	if err != nil {
-		return "", "", 0, "", err
+		return "", 0, "", err
 	}
-	scheme = strings.ToLower(u.Scheme)
+	scheme := strings.ToLower(u.Scheme)
 	if scheme != "http" && scheme != "https" {
-		return "", "", 0, "", fmt.Errorf("unsupported scheme %q", u.Scheme)
+		return "", 0, "", fmt.Errorf("unsupported scheme %q", u.Scheme)
 	}
 	host = u.Hostname()
 	if host == "" {
-		return "", "", 0, "", errors.New("missing host")
+		return "", 0, "", errors.New("missing host")
 	}
 	if rawPort := u.Port(); rawPort != "" {
 		p, parseErr := strconv.ParseUint(rawPort, 10, 16)
 		if parseErr != nil || p == 0 {
-			return "", "", 0, "", errors.New("invalid port")
+			return "", 0, "", errors.New("invalid port")
 		}
 		port = uint16(p)
 	} else if scheme == "https" {
@@ -42,13 +42,13 @@ func parseEndpointTarget(raw string) (scheme, host string, port uint16, target s
 		port = 80
 	}
 	target = scheme + "://" + net.JoinHostPort(host, strconv.FormatUint(uint64(port), 10))
-	return scheme, host, port, target, nil
+	return host, port, target, nil
 }
 
 func (s *Service) deliverHTTP(ctx context.Context, rt Runtime, endpoint string, headers http.Header, body []byte) (int, error) {
-	_, host, port, _, err := parseEndpointTarget(endpoint)
+	host, port, _, err := parseEndpointTarget(endpoint)
 	if err != nil {
-		return 0, fmt.Errorf("%w: %v", errHostGuardRefused, err)
+		return 0, fmt.Errorf("%w: %w", errHostGuardRefused, err)
 	}
 
 	reqCtx, cancel := context.WithCancel(ctx)
@@ -90,19 +90,19 @@ func (s *Service) deliverHTTP(ctx context.Context, rt Runtime, endpoint string, 
 	var found bool
 	var lastGuardErr error
 	for _, ip := range ips {
-		if guardErr := s.guard.checkAddr(ip, port, allowed); guardErr == nil {
+		guardErr := s.guard.checkAddr(ip, port, allowed)
+		if guardErr == nil {
 			checkedIP = ip.WithZone("").Unmap()
 			found = true
 			break
-		} else {
-			lastGuardErr = guardErr
 		}
+		lastGuardErr = guardErr
 	}
 	if !found {
 		if lastGuardErr == nil {
 			lastGuardErr = errors.New("no valid IP addresses")
 		}
-		return 0, fmt.Errorf("%w: %v", errHostGuardRefused, lastGuardErr)
+		return 0, fmt.Errorf("%w: %w", errHostGuardRefused, lastGuardErr)
 	}
 
 	dialAddr := netip.AddrPortFrom(checkedIP, port).String()
