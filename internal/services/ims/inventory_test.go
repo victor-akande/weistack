@@ -121,6 +121,39 @@ func TestReportResources(t *testing.T) {
 	if !maps.Equal(count, want) {
 		t.Errorf("reported %v, want %v", count, want)
 	}
+
+	// Tags added through the tag API appear in ReportResources.
+	if status, out := e.call(t, testProject, http.MethodPost, "/v2/"+testProject+"/images/"+active.ID+"/tags",
+		`{"tag": {"key": "owner", "value": "team-a"}}`); status != http.StatusNoContent {
+		t.Fatalf("AddImageTag: %d %s", status, out)
+	}
+	if status, out := e.call(t, testProject, http.MethodPost, "/v2/"+testProject+"/images/"+active.ID+"/tags/action",
+		`{"action": "create", "tags": [{"key": "tier", "value": "gold"}]}`); status != http.StatusNoContent {
+		t.Fatalf("BatchAddOrDeleteTags: %d %s", status, out)
+	}
+	snap, err = inventory.New(inventory.Options{Reporters: []inventory.Reporter{e.svc}}).Collect(t.Context())
+	if err != nil {
+		t.Fatalf("Collect after tagging: %v", err)
+	}
+	wantUpdatedTags := map[string]string{
+		"env":   "prod",
+		"role":  "web=v1",
+		"bare":  "",
+		"owner": "team-a",
+		"tier":  "gold",
+	}
+	var found bool
+	for _, r := range snap.Resources {
+		if r.Type == inventory.IMSImages && r.ProjectID == testProject && r.ID == active.ID {
+			found = true
+			if !maps.Equal(r.Tags, wantUpdatedTags) {
+				t.Errorf("reported tags after tag API = %v, want %v", r.Tags, wantUpdatedTags)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("active image %s missing after tagging", active.ID)
+	}
 }
 
 func TestResourceStates(t *testing.T) {

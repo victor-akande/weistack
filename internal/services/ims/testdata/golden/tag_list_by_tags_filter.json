@@ -1,0 +1,1 @@
+{"source": "sdk-model", "status": 200, "body": {"resources": [{"resource_id": "<uuid>", "resource_detail": {"status": "active"}, "tags": [{"key": "key1", "value": "value1"}, {"key": "key2", "value": "value1"}], "resource_name": "img-one"}], "total_count": 1}}
