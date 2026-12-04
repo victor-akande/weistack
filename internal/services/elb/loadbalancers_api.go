@@ -395,6 +395,12 @@ func (s *Service) toLoadBalancerWire(ctx context.Context, t Tenant, lb loadBalan
 func (s *Service) handleCreateLoadBalancer(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req createLoadBalancerRequest
 	if err := decode(r, &req); err != nil {
+		if denied := checkLoadBalancerCreate(r, nil); denied != nil {
+			return denied
+		}
+		return err
+	}
+	if err := checkLoadBalancerCreate(r, req.Loadbalancer); err != nil {
 		return err
 	}
 	if req.Loadbalancer == nil {

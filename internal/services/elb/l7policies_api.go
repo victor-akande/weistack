@@ -268,6 +268,12 @@ func l7ConvertInlineRulesReq(items []l7CreateRuleOptionReq) []l7CreateRuleInput 
 func (s *Service) handleCreateL7Policy(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req l7CreatePolicyRequest
 	if err := decode(r, &req); err != nil {
+		if denied := s.checkL7PolicyCreate(r, t, nil); denied != nil {
+			return denied
+		}
+		return err
+	}
+	if err := s.checkL7PolicyCreate(r, t, req.L7Policy); err != nil {
 		return err
 	}
 	if req.L7Policy == nil {
@@ -373,14 +379,20 @@ func (s *Service) handleShowL7Policy(w http.ResponseWriter, r *http.Request, t T
 }
 
 func (s *Service) handleUpdateL7Policy(w http.ResponseWriter, r *http.Request, t Tenant) error {
+	id := chi.URLParam(r, "l7policy_id")
 	var req l7UpdatePolicyRequest
 	if err := decode(r, &req); err != nil {
+		if denied := s.checkL7PolicyUpdate(r, t, id); denied != nil {
+			return denied
+		}
+		return err
+	}
+	if err := s.checkL7PolicyUpdate(r, t, id); err != nil {
 		return err
 	}
 	if req.L7Policy == nil {
 		return errInvalidInput("l7policy")
 	}
-	id := chi.URLParam(r, "l7policy_id")
 	opt := req.L7Policy
 
 	var urlOpt l7Optional[l7RedirectURLConfigInput]

@@ -220,6 +220,12 @@ func toPoolResponse(t Tenant, d poolDetail) poolResponse {
 func (s *Service) handleCreatePool(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req createPoolRequest
 	if err := decode(r, &req); err != nil {
+		if denied := s.checkPoolCreate(r, t, nil); denied != nil {
+			return denied
+		}
+		return err
+	}
+	if err := s.checkPoolCreate(r, t, req.Pool); err != nil {
 		return err
 	}
 	if req.Pool == nil {
