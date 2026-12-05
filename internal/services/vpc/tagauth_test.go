@@ -348,6 +348,10 @@ func TestTagConditionsOnCreatesDeniedLeavesNothing(t *testing.T) {
 		if c, _, _ := g.do(t, reqDoc, http.MethodPost, v1Path("/subnets"), body(vx.ID, "10.20.2.0/24", "10.20.2.1")); c != http.StatusForbidden {
 			t.Errorf("env=dev under env=prod only = %d", c)
 		}
+		devDoc := allowIf("vpc:subnets:create", "StringEquals", "g:RequestTag/env", "dev")
+		if c, out, _ := g.do(t, devDoc, http.MethodPost, v1Path("/subnets"), body(vx.ID, "10.20.3.0/24", "10.20.3.1")); c != http.StatusOK {
+			t.Errorf("R5-5: env=dev under env=dev = %d %s", c, out)
+		}
 	})
 
 	t.Run("vpc:securityGroups:create", func(t *testing.T) {
@@ -695,5 +699,21 @@ func TestTagConditionsR3_1CreateWithoutResourceTagKeys(t *testing.T) {
 	}
 	if c, _, _ := g.do(t, doc, http.MethodPost, v3Path("/security-groups"), `{"security_group":{"name":"sg","tags":[{"key":"env","value":"dev"}]}}`); c != http.StatusForbidden {
 		t.Errorf("R3-1: securityGroups:create under a g:ResourceTag Allow = %d", c)
+	}
+}
+
+// R5-5: g:TagKeys holds the keys as sent, so StringEquals on "env"
+// refuses ENV and StringEqualsIgnoreCase allows it.
+func TestTagConditionsTagKeysKeepCase(t *testing.T) {
+	t.Parallel()
+	g := newTagRig(t, store.NewMemory())
+	body := `{"vpc":{"name":"v","cidr":"10.9.0.0/16","tags":["ENV*dev"]}}`
+	exact := allowIf("vpc:vpcs:create", "ForAllValues:StringEquals", "g:TagKeys", "env")
+	if c, _, _ := g.do(t, exact, http.MethodPost, v1Path("/vpcs"), body); c != http.StatusForbidden {
+		t.Errorf("ENV under StringEquals env = %d", c)
+	}
+	folded := allowIf("vpc:vpcs:create", "ForAllValues:StringEqualsIgnoreCase", "g:TagKeys", "env")
+	if c, out, _ := g.do(t, folded, http.MethodPost, v1Path("/vpcs"), body); c != http.StatusOK {
+		t.Errorf("ENV under StringEqualsIgnoreCase env = %d %s", c, out)
 	}
 }
