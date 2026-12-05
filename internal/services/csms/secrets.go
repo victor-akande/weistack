@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/quota"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
@@ -62,6 +63,9 @@ func (s *Service) handleCreateSecret(w http.ResponseWriter, r *http.Request, t T
 	ctx := r.Context()
 	var b createSecretRequestBody
 	if err := decodeJSON(r, &b); err != nil {
+		return err
+	}
+	if err := authz.CheckRequest(r, "csms:secret:create", authz.Request{Resources: []authz.Resource{{Type: "secretName", Path: b.Name}}}); err != nil {
 		return err
 	}
 	if !nameRE.MatchString(b.Name) {

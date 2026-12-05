@@ -46,3 +46,21 @@ func TagKeyActions() []string {
 	}
 	return out
 }
+
+// tagKeyConflicts lists the actions whose tag keys Huawei's pages, or
+// Huawei's table and WeiStack's catalogue, disagree on, with how the
+// table above settles each (#178). inTable says whether the action is in
+// the table.
+var tagKeyConflicts = map[string]struct {
+	inTable bool
+	why     string
+}{
+	"ims:images:get":         {false, "IMS's API reference lists g:ResourceTag, the service authorization reference does not; the authorization reference wins"},
+	"evs:snapshots:get":      {true, "no catalogue resource type; the table gives snapshot"},
+	"evs:snapshots:update":   {true, "no catalogue resource type; the table gives snapshot"},
+	"evs:snapshots:delete":   {true, "no catalogue resource type; the table gives snapshot"},
+	"evs:snapshots:rollback": {true, "no catalogue resource type; the table gives snapshot and volume"},
+	"rds:instance:get":       {true, "no catalogue resource type; the table gives instance"},
+	"sts::tagSession":        {true, "no catalogue resource type; checked on IAM's agency"},
+	"sts::setSourceIdentity": {true, "no catalogue resource type; checked on IAM's agency"},
+}

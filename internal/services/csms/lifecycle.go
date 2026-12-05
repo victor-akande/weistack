@@ -413,11 +413,17 @@ func (s *Service) handleUploadSecretBlob(w http.ResponseWriter, r *http.Request,
 		return err
 	}
 	if req.SecretBlob == "" {
+		if denied := authz.CheckRequest(r, "csms:secret:create", authz.Request{Resources: []authz.Resource{{Type: "secretName", Path: "*"}}}); denied != nil {
+			return denied
+		}
 		return errParam
 	}
 
 	p, err := s.openBackupBlob(req.SecretBlob)
 	if err != nil {
+		return err
+	}
+	if err := authz.CheckRequest(r, "csms:secret:create", authz.Request{Resources: []authz.Resource{{Type: "secretName", Path: p.Secret.Name}}, Tags: requestTags(p.Secret.Tags, false)}); err != nil {
 		return err
 	}
 

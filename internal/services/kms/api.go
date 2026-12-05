@@ -62,9 +62,9 @@ func (s *Service) Routes(r chi.Router) {
 		r.With(reqctx.Op("ListKmsTags"), act("kms::listAllTags")).Get("/tags", s.handle(s.handleListAllTags))
 		r.With(reqctx.Op("ListKmsByTags"), act("kms:cmk:listKeysByTag")).Post("/resource_instances/action", s.handle(s.handleListByTags))
 		r.With(reqctx.Op("ShowKmsTags"), reportKey, act("kms:cmk:getTags", keyParam)).Get("/{key_id}/tags", s.handle(s.handleKeyTags))
-		r.With(reqctx.Op("CreateKmsTag"), reportKey, act("kms:cmk:createTag", keyParam)).Post("/{key_id}/tags", s.handle(s.handleCreateTag))
-		r.With(reqctx.Op("DeleteTag"), reportKey, act("kms:cmk:deleteTag", keyParam)).Delete("/{key_id}/tags/{key}", s.handle(s.handleDeleteTag))
-		r.With(reqctx.Op("BatchCreateKmsTags"), reportKey, act("kms:cmk:createTags", keyParam)).Post("/{key_id}/tags/action", s.handle(s.handleBatchTags))
+		r.With(reqctx.Op("CreateKmsTag"), reportKey, authz.DeferAction("kms:cmk:createTag")).Post("/{key_id}/tags", s.handle(s.handleCreateTag))
+		r.With(reqctx.Op("DeleteTag"), reportKey, authz.DeferAction("kms:cmk:deleteTag")).Delete("/{key_id}/tags/{key}", s.handle(s.handleDeleteTag))
+		r.With(reqctx.Op("BatchCreateKmsTags"), reportKey, authz.DeferAction("kms:cmk:createTags")).Post("/{key_id}/tags/action", s.handle(s.handleBatchTags))
 
 		r.With(reqctx.Op("ShowUserInstances"), act("kms::getInstance")).Get("/user-instances", s.handle(s.handleUserInstances))
 		r.With(reqctx.Op("ShowUserQuotas"), act("kms::getQuota")).Get("/user-quotas", s.handle(s.handleUserQuotas))
