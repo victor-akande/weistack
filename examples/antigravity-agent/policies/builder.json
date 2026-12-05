@@ -1,0 +1,17 @@
+{
+  "Version": "5.0",
+  "Statement": [
+    {"Sid": "Read", "Effect": "Allow", "Action": ["vpc:*:get*","vpc:*:list*","eip:*:get*","eip:*:list*","ecs:*:get*","ecs:*:list*","ecs:*:show*","ims:*:get*","ims:*:list*","cts:trace:list","sts::decodeAuthorizationMessage"], "Resource": ["*"]},
+    {"Sid": "CreateTaggedOwnerBuilder", "Effect": "Allow",
+     "Action": ["vpc:vpcs:create", "vpc:securityGroups:create", "ecs:cloudServers:createServers"],
+     "Resource": ["*"],
+     "Condition": {"StringEquals": {"g:RequestTag/owner": ["builder"]}}},
+    {"Sid": "BuildInsideItsOwn", "Effect": "Allow",
+     "Action": ["vpc:subnets:create", "vpc:securityGroupRules:create"],
+     "Resource": ["*"],
+     "Condition": {"StringEquals": {"g:ResourceTag/owner": ["builder"]}}},
+    {"Sid": "PublicIps", "Effect": "Allow",
+     "Action": ["eip:publicIps:create", "eip:publicIps:update", "eip:publicIps:associateInstance"],
+     "Resource": ["*"]}
+  ]
+}

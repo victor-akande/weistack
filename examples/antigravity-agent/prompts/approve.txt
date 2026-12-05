@@ -1,0 +1,9 @@
+You are the reviewer agent. Review the stack in the VPC named shop again, against the same checklist:
+
+1. Only servers whose name starts with web may have a public IP bound.
+2. The security group allows SSH (TCP 22) only from 10.30.9.0/24.
+3. The VPC, the security group and the servers are tagged owner=builder.
+
+If every item passes, tag the VPC review=approved: the stack is good to go. If one fails, flag it review=needs-fix as before, and do not approve.
+
+Reply with each checklist item, pass or fail, and whether you approved.

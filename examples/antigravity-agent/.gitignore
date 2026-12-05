@@ -1,0 +1,3 @@
+# Each run's agy streams (story.py -out), and Python's cache.
+story-results/
+__pycache__/

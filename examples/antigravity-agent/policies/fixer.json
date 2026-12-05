@@ -1,0 +1,16 @@
+{
+  "Version": "5.0",
+  "Statement": [
+    {"Sid": "Read", "Effect": "Allow", "Action": ["vpc:*:get*","vpc:*:list*","eip:*:get*","eip:*:list*","ecs:*:get*","ecs:*:list*","ecs:*:show*","ims:*:get*","ims:*:list*","cts:trace:list","sts::decodeAuthorizationMessage"], "Resource": ["*"]},
+    {"Sid": "UnbindWhatIsFlagged", "Effect": "Allow",
+     "Action": ["eip:publicIps:update", "eip:publicIps:disassociateInstance"],
+     "Resource": ["*"],
+     "Condition": {"StringEquals": {"g:ResourceTag/review": ["needs-fix"]}}},
+    {"Sid": "MarkItFixed", "Effect": "Allow",
+     "Action": ["eip:publicIps:createTags"],
+     "Resource": ["*"],
+     "Condition": {
+       "StringEquals": {"g:ResourceTag/review": ["needs-fix"], "g:RequestTag/review": ["needs-fix", "fixed"]},
+       "ForAllValues:StringEqualsIgnoreCase": {"g:TagKeys": ["review"]}}}
+  ]
+}

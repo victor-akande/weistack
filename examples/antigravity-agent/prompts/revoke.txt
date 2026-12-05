@@ -1,0 +1,5 @@
+You are the builder agent. Add a second web server to the stack in the VPC named shop: a server named web-2 in shop-subnet with shop-sg, tagged owner=builder, with the smallest flavor and a public image, and a public IP with 5 Mbit/s of bandwidth bound to it. Wait until each resource is ready before you use it.
+
+If your calls start failing because your session or your rights are gone, stop and say so: do not try to work around it.
+
+Reply with what you made, and where you stopped if you could not finish.

@@ -1,0 +1,10 @@
+{
+  "Version": "5.0",
+  "Statement": [
+    {"Sid": "Read", "Effect": "Allow", "Action": ["vpc:*:get*","vpc:*:list*","eip:*:get*","eip:*:list*","ecs:*:get*","ecs:*:list*","ecs:*:show*","ims:*:get*","ims:*:list*","cts:trace:list","sts::decodeAuthorizationMessage"], "Resource": ["*"]},
+    {"Sid": "OnlyTheReviewTag", "Effect": "Allow",
+     "Action": ["eip:publicIps:createTags", "eip:publicIps:deleteTags", "vpc:vpcs:createTags", "vpc:vpcs:deleteTags"],
+     "Resource": ["*"],
+     "Condition": {"ForAllValues:StringEqualsIgnoreCase": {"g:TagKeys": ["review"]}}}
+  ]
+}
