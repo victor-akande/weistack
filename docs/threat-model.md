@@ -15,6 +15,8 @@ cloud.
   the CA accept the certificates it signs.
 - **The administrator's keys** (`admin-credentials.json` beside the CA,
   or `-admin-access-key`).
+- **AI agents' files** (`agents/NAME.json` beside the CA): each holds the
+  agent's bootstrap key, which starts sessions as the agent.
 - **The machine and the network** around WeiStack: its disk and memory,
   and the hosts its proxy could reach.
 
@@ -60,6 +62,21 @@ cloud.
 - `-max-data-bytes` caps the data on disk or in memory, and
   `-max-body-bytes` caps JSON request bodies.
 
+**AI agents you run** ([agents](agents.md)), through `weistack mcp` or
+with their own credentials.
+
+- An agent acts only through its agency's sessions, whose policy is what
+  you gave it. `weistack mcp` refuses to start under `-iam=accept`, and
+  reads only the agent's file: never the data, the CA key or the
+  administrator's keys.
+- Its sessions' keys are temporary and live only in `weistack mcp`'s
+  memory.
+- `-agent-rate` limits its requests, and the breaker suspends it after
+  `-agent-trip` denials. `weistack agent suspend` and
+  `weistack agent revoke -now` stop it at once.
+- The audit log records each of its calls under the agent's name and
+  session.
+
 **Files you are handed.**
 
 - `weistack restore` writes only regular files, inside a directory that
@@ -97,6 +114,21 @@ signs.
   `-p 127.0.0.1:8780:8780`, as the README and `docker-compose.yml` do.
 - **Your own account on the machine.** Whoever can act as you can read
   the data, the vault key and the CA key, as with any program's files.
+- **What drives an AI agent's credentials.** WeiStack bounds the calls
+  made with an agent's credentials, not the program holding them:
+  - **An agent's client that can run commands or read files as you** can
+    read what your account can: other agents' files, the administrator's
+    keys and the data. With them it is no longer bound by its agent's
+    policy. Some clients cannot refuse file reads at all.
+  - **A client that loads two agents' MCP servers**, for subagents say,
+    lets one model act as both. Each call stays within its agent's
+    policy, but the two are not separate duties, though the audit log
+    shows two agents.
+
+  To keep an agent to its policy, give its client WeiStack's tools only,
+  with no shell or file tools, and one agent per client. Or run the
+  client as another user, or in a container, that holds only that
+  agent's file.
 - **A CA created before v0.3**, which has no name constraints. WeiStack
   warns at start; replace it as the README says.
 - **Gaps in emulated authentication.** WeiStack checks only the
@@ -104,7 +136,7 @@ signs.
   uploads signed with trailing headers it checks the request's signature,
   not each chunk's. Agency tokens and federation are not emulated.
 - **Denial of service on the machine itself.** Request rates are not
-  limited, and the data limit is checked per write, not under one lock,
+  limited, except AI agents' (`-agent-rate`), and the data limit is checked per write, not under one lock,
   so it can be exceeded by about one write per concurrent client.
 - **Whoever controls the data directory and the vault key** can rewrite
   the [audit log](audit.md) so that it still verifies; see its threat
