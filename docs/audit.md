@@ -7,7 +7,8 @@ show. `weistack audit` and `GET /_weistack/audit` read it.
 ## What is recorded
 
 One event per request, whatever its outcome: allowed, denied by IAM,
-refused (a quota, the data limit, an injected fault, the host guard), or
+refused (a quota, the data limit, an injected fault, an agent's rate
+limit, the host guard), or
 failed. Requests to the admin API (`/_weistack/...`) are recorded too,
 reading the audit log included. WeiStack records events of its own as
 well, of kind `system`:
@@ -87,6 +88,7 @@ keys, secret values or object data.
 | `quota` | A quota; the detail names it |
 | `data_budget` | The data limit |
 | `fault` | An injected fault; the detail names the rule |
+| `rate` | An [AI agent](agents.md) over its rate limit (`-agent-rate`) |
 
 ## Where it is kept
 

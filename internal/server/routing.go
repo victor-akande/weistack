@@ -90,6 +90,10 @@ func (s *Server) dispatch(m *mounted, w http.ResponseWriter, r *http.Request, re
 			return
 		}
 		r = authed
+		if s.throttleAgent(m, w, r) {
+			s.nameRoute(m, r)
+			return
+		}
 		r = r.WithContext(authz.WithGate(r.Context(), s.gate(r)))
 	}
 	m.handler.ServeHTTP(w, r)

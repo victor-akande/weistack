@@ -92,6 +92,9 @@ type Options struct {
 	// Agents keeps AI agents' identities (IAM). Nil leaves the admin API
 	// without /_weistack/agents.
 	Agents Agents
+	// AgentRate is how many requests per second each AI agent may make,
+	// with a burst of twice that; 0 is no limit (#202).
+	AgentRate int
 	// Temporary resolves temporary credentials (IAM). Nil treats them
 	// as unknown keys.
 	Temporary auth.TemporaryResolver
@@ -174,6 +177,7 @@ type Server struct {
 	sealer    authz.Sealer
 	accounts  Accounts
 	agents    Agents
+	agentRate *agentLimiter
 	temporary auth.TemporaryResolver
 	faults    *faults.Registry
 	backups   Backups
@@ -258,6 +262,7 @@ func New(opts Options) (*Server, error) {
 	s.perms, s.sealer = opts.Permissions, opts.Sealer
 	s.accounts = opts.Accounts
 	s.agents = opts.Agents
+	s.agentRate = newAgentLimiter(opts.AgentRate)
 	s.temporary = opts.Temporary
 	s.backups = opts.Backups
 	s.faults = opts.Faults
