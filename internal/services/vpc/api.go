@@ -17,7 +17,9 @@ import (
 // Routes implements server.Service. Paths are those of the real API.
 // Each route names the IAM action it needs (usermanual-permissions
 // iam_11_0017, checked against each operation's API page); a route's
-// resource is the one its path names.
+// resource is the one its path names. Routes whose actions supply tag
+// condition keys from the body or the store check in their handler
+// (authz.DeferAction, Rule H: tagauth.go).
 func (s *Service) Routes(r chi.Router) {
 	act, vpc, subnet, group, rule, port := authz.Action, authz.Param("vpc", "vpc_id"), authz.Param("subnet", "subnet_id"),
 		authz.Param("securityGroup", "security_group_id"), authz.Param("securityGroupRule", "security_group_rule_id"),
@@ -27,23 +29,23 @@ func (s *Service) Routes(r chi.Router) {
 		r.Use(PathResource)
 		vpcID, subnetID, groupID := authz.Param("vpc", "id"), authz.Param("subnet", "id"), authz.Param("securityGroup", "id")
 
-		r.With(reqctx.Op("CreateVpcResourceTag"), act("vpc:vpcs:createTags", vpcID)).Post("/vpcs/{id}/tags", s.v1(s.handleCreateVPCTag))
+		r.With(reqctx.Op("CreateVpcResourceTag"), authz.DeferAction("vpc:vpcs:createTags")).Post("/vpcs/{id}/tags", s.v1(s.handleCreateVPCTag))
 		r.With(reqctx.Op("ShowVpcTags"), act("vpc:vpcs:listTags", vpcID)).Get("/vpcs/{id}/tags", s.v1(s.handleShowVPCTags))
-		r.With(reqctx.Op("DeleteVpcTag"), act("vpc:vpcs:deleteTags", vpcID)).Delete("/vpcs/{id}/tags/{key}", s.v1(s.handleDeleteVPCTag))
+		r.With(reqctx.Op("DeleteVpcTag"), authz.DeferAction("vpc:vpcs:deleteTags")).Delete("/vpcs/{id}/tags/{key}", s.v1(s.handleDeleteVPCTag))
 		r.With(reqctx.Op("BatchCreateVpcTags"), authz.Defer()).Post("/vpcs/{id}/tags/action", s.v1(s.handleBatchVPCTags))
 		r.With(reqctx.Op("ListVpcsByTags"), act("vpc:vpcs:listTags")).Post("/vpcs/resource_instances/action", s.v1(s.handleListVPCsByTags))
 		r.With(reqctx.Op("ListVpcTags"), act("vpc:vpcs:listTags")).Get("/vpcs/tags", s.v1(s.handleListVPCTags))
 
-		r.With(reqctx.Op("CreateSubnetTag"), act("vpc:subnets:createTags", subnetID)).Post("/subnets/{id}/tags", s.v1(s.handleCreateSubnetTag))
+		r.With(reqctx.Op("CreateSubnetTag"), authz.DeferAction("vpc:subnets:createTags")).Post("/subnets/{id}/tags", s.v1(s.handleCreateSubnetTag))
 		r.With(reqctx.Op("ShowSubnetTags"), act("vpc:subnets:listTags", subnetID)).Get("/subnets/{id}/tags", s.v1(s.handleShowSubnetTags))
-		r.With(reqctx.Op("DeleteSubnetTag"), act("vpc:subnets:deleteTags", subnetID)).Delete("/subnets/{id}/tags/{key}", s.v1(s.handleDeleteSubnetTag))
+		r.With(reqctx.Op("DeleteSubnetTag"), authz.DeferAction("vpc:subnets:deleteTags")).Delete("/subnets/{id}/tags/{key}", s.v1(s.handleDeleteSubnetTag))
 		r.With(reqctx.Op("BatchCreateSubnetTags"), authz.Defer()).Post("/subnets/{id}/tags/action", s.v1(s.handleBatchSubnetTags))
 		r.With(reqctx.Op("ListSubnetsByTags"), act("vpc:subnets:listTags")).Post("/subnets/resource_instances/action", s.v1(s.handleListSubnetsByTags))
 		r.With(reqctx.Op("ListSubnetTags"), act("vpc:subnets:listTags")).Get("/subnets/tags", s.v1(s.handleListSubnetTags))
 
-		r.With(reqctx.Op("CreateSecurityGroupTag"), act("vpc:securityGroups:createTags", groupID)).Post("/security-groups/{id}/tags", s.v1(s.handleCreateSecurityGroupTag))
+		r.With(reqctx.Op("CreateSecurityGroupTag"), authz.DeferAction("vpc:securityGroups:createTags")).Post("/security-groups/{id}/tags", s.v1(s.handleCreateSecurityGroupTag))
 		r.With(reqctx.Op("ShowSecurityGroupTags"), act("vpc:securityGroups:listTags", groupID)).Get("/security-groups/{id}/tags", s.v1(s.handleShowSecurityGroupTags))
-		r.With(reqctx.Op("DeleteSecurityGroupTag"), act("vpc:securityGroups:deleteTags", groupID)).Delete("/security-groups/{id}/tags/{key}", s.v1(s.handleDeleteSecurityGroupTag))
+		r.With(reqctx.Op("DeleteSecurityGroupTag"), authz.DeferAction("vpc:securityGroups:deleteTags")).Delete("/security-groups/{id}/tags/{key}", s.v1(s.handleDeleteSecurityGroupTag))
 		r.With(reqctx.Op("BatchCreateSecurityGroupTags"), authz.Defer()).Post("/security-groups/{id}/tags/action", s.v1(s.handleBatchSecurityGroupTags))
 		r.With(reqctx.Op("ListSecurityGroupsByTags"), act("vpc:securityGroups:listTags")).Post("/security-groups/resource_instances/action", s.v1(s.handleListSecurityGroupsByTags))
 		r.With(reqctx.Op("ListSecurityGroupTags"), act("vpc:securityGroups:listTags")).Get("/security-groups/tags", s.v1(s.handleListSecurityGroupTags))
@@ -55,13 +57,13 @@ func (s *Service) Routes(r chi.Router) {
 	r.Route("/v1/{project_id}", func(r chi.Router) {
 		r.Use(authz.Service(authz.ServiceOptions{Name: "vpc", Style: apierr.StyleCodeMessage}))
 		r.Use(PathResource)
-		r.With(reqctx.Op("CreateVpc"), act("vpc:vpcs:create")).Post("/vpcs", s.v1(s.handleCreateVPC))
+		r.With(reqctx.Op("CreateVpc"), authz.DeferAction("vpc:vpcs:create")).Post("/vpcs", s.v1(s.handleCreateVPC))
 		r.With(reqctx.Op("ListVpcs"), act("vpc:vpcs:list")).Get("/vpcs", s.v1(s.handleListVPCs))
 		r.With(reqctx.Op("ShowVpc"), act("vpc:vpcs:get", vpc)).Get("/vpcs/{vpc_id}", s.v1(s.handleShowVPC))
 		r.With(reqctx.Op("UpdateVpc"), act("vpc:vpcs:update", vpc)).Put("/vpcs/{vpc_id}", s.v1(s.handleUpdateVPC))
 		r.With(reqctx.Op("DeleteVpc"), act("vpc:vpcs:delete", vpc)).Delete("/vpcs/{vpc_id}", s.v1(s.handleDeleteVPC))
 
-		r.With(reqctx.Op("CreateSubnet"), act("vpc:subnets:create")).Post("/subnets", s.v1(s.handleCreateSubnet))
+		r.With(reqctx.Op("CreateSubnet"), authz.DeferAction("vpc:subnets:create")).Post("/subnets", s.v1(s.handleCreateSubnet))
 		r.With(reqctx.Op("ListSubnets"), act("vpc:subnets:list")).Get("/subnets", s.v1(s.handleListSubnets))
 		r.With(reqctx.Op("ShowSubnet"), act("vpc:subnets:get", subnet)).Get("/subnets/{subnet_id}", s.v1(s.handleShowSubnet))
 		r.With(reqctx.Op("UpdateSubnet"), act("vpc:subnets:update", subnet)).Put("/vpcs/{vpc_id}/subnets/{subnet_id}", s.v1(s.handleUpdateSubnet))
@@ -72,11 +74,11 @@ func (s *Service) Routes(r chi.Router) {
 		r.With(reqctx.Op("ShowPort"), act("vpc:ports:get", port)).Get("/ports/{port_id}", s.v1(s.handleShowPort))
 
 		// The v1 security group API, a view of the v3 records.
-		r.With(reqctx.Op("CreateSecurityGroupV1"), act("vpc:securityGroups:create")).Post("/security-groups", s.v1(s.handleCreateGroupV1))
+		r.With(reqctx.Op("CreateSecurityGroupV1"), authz.DeferAction("vpc:securityGroups:create")).Post("/security-groups", s.v1(s.handleCreateGroupV1))
 		r.With(reqctx.Op("ListSecurityGroupsV1"), act("vpc:securityGroups:list")).Get("/security-groups", s.v1(s.handleListGroupsV1))
 		r.With(reqctx.Op("ShowSecurityGroupV1"), act("vpc:securityGroups:get", group)).Get("/security-groups/{security_group_id}", s.v1(s.handleShowGroupV1))
 		r.With(reqctx.Op("DeleteSecurityGroupV1"), act("vpc:securityGroups:delete", group)).Delete("/security-groups/{security_group_id}", s.v1(s.handleDeleteGroupV1))
-		r.With(reqctx.Op("CreateSecurityGroupRuleV1"), act("vpc:securityGroupRules:create")).Post("/security-group-rules", s.v1(s.handleCreateRuleV1))
+		r.With(reqctx.Op("CreateSecurityGroupRuleV1"), authz.DeferAction("vpc:securityGroupRules:create")).Post("/security-group-rules", s.v1(s.handleCreateRuleV1))
 		r.With(reqctx.Op("ListSecurityGroupRulesV1"), act("vpc:securityGroupRules:list")).Get("/security-group-rules", s.v1(s.handleListRulesV1))
 		r.With(reqctx.Op("ShowSecurityGroupRuleV1"), act("vpc:securityGroupRules:get", rule)).Get("/security-group-rules/{security_group_rule_id}", s.v1(s.handleShowRuleV1))
 		r.With(reqctx.Op("DeleteSecurityGroupRuleV1"), act("vpc:securityGroupRules:delete", rule)).Delete("/security-group-rules/{security_group_rule_id}", s.v1(s.handleDeleteRuleV1))
@@ -89,13 +91,13 @@ func (s *Service) Routes(r chi.Router) {
 	r.Route("/v3/{project_id}/vpc", func(r chi.Router) {
 		r.Use(authz.Service(authz.ServiceOptions{Name: "vpc", Style: apierr.StyleFlatRequestID}))
 		r.Use(PathResource)
-		r.With(reqctx.Op("CreateSecurityGroup"), act("vpc:securityGroups:create")).Post("/security-groups", s.v3(s.handleCreateSecurityGroup))
+		r.With(reqctx.Op("CreateSecurityGroup"), authz.DeferAction("vpc:securityGroups:create")).Post("/security-groups", s.v3(s.handleCreateSecurityGroup))
 		r.With(reqctx.Op("ListSecurityGroups"), act("vpc:securityGroups:list")).Get("/security-groups", s.v3(s.handleListSecurityGroups))
 		r.With(reqctx.Op("ShowSecurityGroup"), act("vpc:securityGroups:get", group)).Get("/security-groups/{security_group_id}", s.v3(s.handleShowSecurityGroup))
 		r.With(reqctx.Op("UpdateSecurityGroup"), act("vpc:securityGroups:update", group)).Put("/security-groups/{security_group_id}", s.v3(s.handleUpdateSecurityGroup))
 		r.With(reqctx.Op("DeleteSecurityGroup"), act("vpc:securityGroups:delete", group)).Delete("/security-groups/{security_group_id}", s.v3(s.handleDeleteSecurityGroup))
 
-		r.With(reqctx.Op("CreateSecurityGroupRule"), act("vpc:securityGroupRules:create")).Post("/security-group-rules", s.v3(s.handleCreateSecurityGroupRule))
+		r.With(reqctx.Op("CreateSecurityGroupRule"), authz.DeferAction("vpc:securityGroupRules:create")).Post("/security-group-rules", s.v3(s.handleCreateSecurityGroupRule))
 		r.With(reqctx.Op("ListSecurityGroupRules"), act("vpc:securityGroupRules:list")).Get("/security-group-rules", s.v3(s.handleListSecurityGroupRules))
 		r.With(reqctx.Op("ShowSecurityGroupRule"), act("vpc:securityGroupRules:get", rule)).Get("/security-group-rules/{security_group_rule_id}", s.v3(s.handleShowSecurityGroupRule))
 		r.With(reqctx.Op("DeleteSecurityGroupRule"), act("vpc:securityGroupRules:delete", rule)).Delete("/security-group-rules/{security_group_rule_id}", s.v3(s.handleDeleteSecurityGroupRule))
@@ -164,8 +166,18 @@ func v1VPC(v VPC) VPC {
 
 func (s *Service) handleCreateVPC(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req createVPCRequest
-	if err := decode(r, &req, errInvalidVPC); err != nil {
+	decErr := decode(r, &req, errInvalidVPC)
+	var tags []authz.RequestTag
+	if decErr == nil && req.VPC != nil {
+		tags = v1CreateRequestTags(req.VPC.Tags, maxTagsPerVPC)
+	}
+	if err := authz.CheckRequest(r, "vpc:vpcs:create", authz.Request{
+		Resources: []authz.Resource{{Type: "vpc", Path: "*"}}, Tags: tags,
+	}); err != nil {
 		return err
+	}
+	if decErr != nil {
+		return decErr
 	}
 	if req.VPC == nil {
 		return errInvalidVPC("the request body must contain a vpc object")
@@ -235,6 +247,12 @@ func (s *Service) handleDeleteVPC(w http.ResponseWriter, r *http.Request, t Tena
 func (s *Service) handleCreateSubnet(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req createSubnetRequest
 	if err := decode(r, &req, errInvalidSubnet); err != nil {
+		if denied := s.checkSubnetCreate(r, t, nil); denied != nil {
+			return denied
+		}
+		return err
+	}
+	if err := s.checkSubnetCreate(r, t, req.Subnet); err != nil {
 		return err
 	}
 	if req.Subnet == nil {

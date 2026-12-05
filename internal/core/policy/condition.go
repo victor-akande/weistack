@@ -93,6 +93,11 @@ type condition struct {
 	key      string // lower case
 	values   []string
 	vars     bool
+	// varKeys are the lower-case keys of the values' ${...} variables.
+	varKeys []string
+	// tags is which tag keys the condition refers to, by its key or its
+	// variables.
+	tags tagUse
 }
 
 // parseConditions reads a Condition element:
@@ -145,6 +150,15 @@ func parseConditions(raw json.RawMessage, v5 bool) ([]condition, *Error) {
 			k := c
 			k.key, k.values = strings.ToLower(key), vals
 			k.vars = v5 && valuesHaveVariables(vals)
+			k.tags.add(k.key)
+			if k.vars {
+				for _, v := range vals {
+					for _, vk := range variableKeys(v) {
+						k.varKeys = append(k.varKeys, vk)
+						k.tags.add(vk)
+					}
+				}
+			}
 			if !k.vars {
 				if err := checkValues(k.op.kind, vals); err != nil {
 					err.Detail = fmt.Sprintf("%q under %q: %s", key, name, err.Detail)
@@ -200,9 +214,48 @@ func checkValues(kind opKind, vals []string) *Error {
 	return nil
 }
 
-// eval reports whether the condition holds for the request's keys.
-func (c condition) eval(keys map[string][]string) bool {
+// holds reports whether the condition holds in a statement of the given
+// effect, for one resource, with the two rules for tag keys:
+//
+//   - Out of play: when the resource's type is not one the action lists
+//     for g:ResourceTag (though it lists some), a condition that refers
+//     to g:ResourceTag is out of play: it holds in an Allow, and a Deny
+//     with it does not apply to that resource.
+//   - Ambiguous keys: a single-valued tag key with several values (env
+//     and ENV, or a replaced value and its replacement) must satisfy an
+//     Allow's condition with every value, and a Deny's with any one. A
+//     variable that refers to an ambiguous key makes an Allow inapplicable
+//     and a Deny apply.
+//
+// Out of play is decided first; the ambiguity rule applies to the
+// conditions that remain.
+func (c condition) holds(keys map[string][]string, deny, outOfPlay bool) bool {
+	if outOfPlay && c.tags.resource {
+		return !deny
+	}
+	if c.vars && refersToAmbiguous(c.varKeys, keys) {
+		return deny
+	}
 	reqVals, present := keys[c.key]
+	if !ambiguous(c.key, keys) {
+		return c.evalValues(reqVals, present, keys)
+	}
+	for _, v := range reqVals {
+		ok := c.evalValues([]string{v}, true, keys)
+		if deny && ok {
+			return true
+		}
+		if !deny && !ok {
+			return false
+		}
+	}
+	return !deny
+}
+
+// evalValues reports whether the condition holds for the request values
+// of its key (present says whether the key is supplied at all); keys
+// gives the values of variables.
+func (c condition) evalValues(reqVals []string, present bool, keys map[string][]string) bool {
 	pol := c.values
 	if c.vars {
 		pol = make([]string, 0, len(c.values))

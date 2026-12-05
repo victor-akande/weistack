@@ -116,6 +116,29 @@ type Options struct {
 	HostedReporters map[string][]inventory.Reporter
 }
 
+// addTagLookups registers the tag lookups of a service that has tagged
+// resources (authz.TagLookuper). Two services may not register the same
+// source.
+func (s *Server) addTagLookups(name string, svc Service) error {
+	tl, ok := svc.(authz.TagLookuper)
+	if !ok {
+		return nil
+	}
+	for src, f := range tl.TagLookups() {
+		if src != (authz.TagSource{Service: strings.ToLower(src.Service), Type: strings.ToLower(src.Type)}) {
+			return fmt.Errorf("server: service %q registers tag source %v, which is not lower case", name, src)
+		}
+		if _, dup := s.tags[src]; dup {
+			return fmt.Errorf("server: tag source %v registered twice", src)
+		}
+		if s.tags == nil {
+			s.tags = make(map[authz.TagSource]authz.TagLookup)
+		}
+		s.tags[src] = f
+	}
+	return nil
+}
+
 // Backups archive the persisted data.
 type Backups interface {
 	// Write writes an archive of the data as it is now.
@@ -155,9 +178,11 @@ type Server struct {
 	faults    *faults.Registry
 	backups   Backups
 	inventory *inventory.Inventory
-	now       func() time.Time
-	hosts     *hostGuard // nil: any Host name
-	audit     audit.Sink
+	// tags look up resources' tags for g:ResourceTag (#178).
+	tags  map[authz.TagSource]authz.TagLookup
+	now   func() time.Time
+	hosts *hostGuard // nil: any Host name
+	audit audit.Sink
 	// auditReader serves GET /_weistack/audit; nil leaves it out.
 	auditReader AuditReader
 	// lookupTrace finds an operation's trace: actions.LookupTrace, or a
@@ -213,6 +238,9 @@ func New(opts Options) (*Server, error) {
 		}
 		s.services[name] = s.mount(svc)
 		s.names = append(s.names, name)
+		if err := s.addTagLookups(name, svc); err != nil {
+			return nil, err
+		}
 	}
 	sort.Strings(s.names)
 

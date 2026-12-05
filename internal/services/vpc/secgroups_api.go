@@ -51,8 +51,16 @@ func paginate[T any](q url.Values, all []T, id func(T) string) ([]T, pageInfo, e
 
 func (s *Service) handleCreateSecurityGroup(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req createSecurityGroupRequest
-	if err := decode(r, &req, errInvalidSecGroup); err != nil {
+	decErr := decode(r, &req, errInvalidSecGroup)
+	var tags *[]Tag
+	if decErr == nil && req.SecurityGroup != nil {
+		tags = req.SecurityGroup.Tags
+	}
+	if err := checkGroupCreate(r, tags); err != nil {
 		return err
+	}
+	if decErr != nil {
+		return decErr
 	}
 	if req.SecurityGroup == nil {
 		return errInvalidSecGroup("the request body must contain a security_group object")
@@ -124,8 +132,17 @@ func (s *Service) handleDeleteSecurityGroup(w http.ResponseWriter, r *http.Reque
 
 func (s *Service) handleCreateSecurityGroupRule(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req createSecurityGroupRuleRequest
-	if err := decode(r, &req, errInvalidSecGroup); err != nil {
+	decErr := decode(r, &req, errInvalidSecGroup)
+	named := decErr == nil && req.SecurityGroupRule != nil
+	var groupID string
+	if named {
+		groupID = req.SecurityGroupRule.SecurityGroupID
+	}
+	if err := s.checkRuleCreate(r, t, groupID, named); err != nil {
 		return err
+	}
+	if decErr != nil {
+		return decErr
 	}
 	if req.SecurityGroupRule == nil {
 		return errInvalidSecGroup("the request body must contain a security_group_rule object")

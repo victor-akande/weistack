@@ -145,6 +145,7 @@ func (s *Server) gate(r *http.Request) *authz.Gate {
 	o := authz.GateOptions{
 		Principal: principal, Account: account,
 		Provider: s.perms, Sealer: s.sealer, Log: s.log, Now: s.now(), SourceIP: ip,
+		ResourceTags: s.tags, ProjectOf: s.projectOf,
 	}
 	if s.accounts != nil {
 		o.ProjectOwner = s.accounts.ProjectOwner
@@ -283,4 +284,24 @@ func signedPaths(received, served string) []string {
 		return []string{received}
 	}
 	return []string{received, served}
+}
+
+// projectOf is the project an account uses in a region, for tag
+// lookups: the configured one for the primary account in the default
+// region, a derived one otherwise.
+func (s *Server) projectOf(accountID, region string) string {
+	if s.dir == nil {
+		return ""
+	}
+	a, ok := s.dir.AccountByID(accountID)
+	if !ok {
+		return ""
+	}
+	if s.accounts != nil {
+		return s.accounts.ProjectIDOf(a, region)
+	}
+	if s.dir.Primary(a) && region == s.cfg.Region && s.projectID != "" {
+		return s.projectID
+	}
+	return a.DerivedProjectID(region)
 }

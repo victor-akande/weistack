@@ -177,6 +177,49 @@ includes the SDKs' automatic discovery of the project ID
 (`GET /v3/projects`, `iam:projects:list`): give such a user's clients the
 project ID, as Huawei advises, or grant it the permission.
 
+### Tag conditions
+
+IAM 5.0 policies can use `g:ResourceTag/<key>`, `g:RequestTag/<key>` and
+`g:TagKeys`, as Huawei documents them:
+
+- A key is present only for the actions whose service's authorization
+  table lists it, and only when the resource has tags or the request
+  passes them. The tag key in `g:ResourceTag` and `g:RequestTag` is
+  case-insensitive.
+- `g:ResourceTag` applies to the resource types the action lists. For an
+  action that lists some types, conditions on `g:ResourceTag` are out of
+  play for the others: with `Resource: "*"`, "allow creating subnets in
+  VPCs tagged `team=x`" and "deny creating subnets unless the VPC is
+  tagged `team=x`" both work. For an action that lists `g:ResourceTag`
+  for no type (ECS's tag writes, for example), the key is absent, so an
+  Allow conditioned on `g:ResourceTag` does not grant it.
+- `g:RequestTag` covers every tag a request stores, adds or removes. For
+  the actions that supply it on deletes, a delete presents the stored
+  value, whatever the request sends (VPC's tag deletes supply only
+  `g:TagKeys`). An overwrite presents both the stored value and the new
+  one, so an Allow must hold for both, and a Deny fires on either.
+- If a resource or request has one key in two cases (`env` and `ENV`),
+  an Allow's condition must hold for both values and a Deny's for either,
+  and a `${...}` variable on that key makes an Allow inapplicable and a
+  Deny apply. Huawei's page lets either value satisfy an Allow; WeiStack
+  fails closed instead.
+- `g:TagKeys` holds the keys as sent; since tag keys are otherwise
+  case-insensitive, compare it with `StringEqualsIgnoreCase`.
+- Classic policies (versions 1.0 and 1.1) do not see these keys.
+- Tags come from the resource's own service. A request is refused if a
+  tag lookup fails, or names another account's resource.
+- A service supplies these keys once its tag support ships (the release
+  notes say which); until then its tag-conditioned Allows grant nothing.
+  IAM users and agencies, and OBS buckets, have no tags in WeiStack.
+- A tag change on a parent between the check and the operation is not
+  re-checked: on another service's resource (a VPC retagged while a NAT
+  rule is created in it), or on the parent of a resource being created
+  (a VPC retagged while a subnet is created in it). A tag write on the
+  resource itself is checked on the version it writes.
+- ECS, EVS and RDS use KMS keys for encryption without checking any KMS
+  action, so KMS conditions, tag conditions included, do not apply to
+  them.
+
 ### Denials
 
 | Service | Status | Body |
@@ -212,13 +255,14 @@ denial at the `info` level, with the action, resources, user and reason.
   and requests without credentials are refused, even to buckets whose ACL
   would allow them.
 - **Service-specific condition keys** (such as `ecs:FlavorId` or
-  `obs:prefix`) and resource tags (`g:ResourceTag/<key>`) are absent from
-  requests.
-- **Resources named in request bodies.** An operation that creates a
-  resource, or acts on one its body names (a subnet's VPC, the user a
-  policy is attached to), is checked on no particular resource, or on all
-  of their type: a statement limited to named resources does not allow it.
-  Operations on resources named in the path are checked on them.
+  `obs:prefix`) are absent from requests.
+- **Resources named in request bodies.** Operations that take tag
+  condition keys name the resources their bodies give (see "Tag
+  conditions"). Other operations that create a resource, or act on one
+  their body names (the user a policy is attached to), are checked on no
+  particular resource, or on all of their type: a statement limited to
+  named resources does not allow them. Operations on resources named in
+  the path are checked on them.
 - **Agency tokens** (`POST /v3/auth/tokens` with `assume_role`) and
   federation (`AssumeAgencyWithSAML`, `AssumeAgencyWithOIDC`) are not
   emulated.

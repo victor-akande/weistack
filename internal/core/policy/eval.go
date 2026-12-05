@@ -27,6 +27,16 @@ type Request struct {
 	// Caller is who makes the request, for trust policies, whose
 	// statements apply only to the principals they name.
 	Caller *Caller
+	// ResourceKeys are condition keys of particular resources (their
+	// g:ResourceTag/<key> tags), keyed by the URN as given in Resources.
+	// A resource's conditions see Keys and its own keys.
+	ResourceKeys map[string]map[string][]string
+	// OutOfPlay names, by URN as given in Resources, the resources whose
+	// type the action does not list for g:ResourceTag although it lists
+	// another: for them, conditions on g:ResourceTag are out of play
+	// (see condition.holds). For an action that lists g:ResourceTag for
+	// no type, no resource is out of play: the key is simply absent.
+	OutOfPlay map[string]bool
 }
 
 // Source is a policy a principal holds, under a name that identifies it
@@ -45,6 +55,10 @@ type Decision struct {
 	// Policy and Sid name the deciding Deny statement's source, or for
 	// an allowed request the first Allow found.
 	Policy, Sid string
+	// OnTags reports that the deciding Deny refers to tag condition
+	// keys, so that on other resources or with other tags it might not
+	// apply.
+	OnTags bool
 }
 
 // Failure describes a denial in the words of Huawei's documented
@@ -72,18 +86,27 @@ func Evaluate(req Request, sources []Source) Decision {
 	for i, u := range req.URIs {
 		uris[i] = strings.ToLower(u)
 	}
-	resources := make([]*urn, 0, max(1, len(req.Resources)))
-	for _, r := range req.Resources {
-		if u, ok := splitURN(r); ok {
-			resources = append(resources, &u)
-		}
+	// Each resource is evaluated with the request's keys and its own.
+	type target struct {
+		u         *urn
+		keys      map[string][]string
+		classic   map[string][]string // keys without tag keys, made on demand
+		outOfPlay bool
 	}
-	if len(resources) == 0 {
-		resources = append(resources, nil)
+	targets := make([]target, 0, max(1, len(req.Resources)))
+	for _, r := range req.Resources {
+		u, ok := splitURN(r)
+		if !ok {
+			continue
+		}
+		targets = append(targets, target{u: &u, keys: mergeKeys(req.Keys, req.ResourceKeys[r]), outOfPlay: req.OutOfPlay[r]})
+	}
+	if len(targets) == 0 {
+		targets = append(targets, target{keys: req.Keys})
 	}
 
 	var allowedBy Decision
-	allowed := make([]bool, len(resources))
+	allowed := make([]bool, len(targets))
 	for _, src := range sources {
 		if src.Policy == nil {
 			continue
@@ -91,15 +114,24 @@ func Evaluate(req Request, sources []Source) Decision {
 		classic := src.Policy.classic()
 		for i := range src.Policy.statements {
 			st := &src.Policy.statements[i]
-			if !st.matchesAction(action, aliases, classic) || !st.matchesCaller(req.Caller) || !st.conditionsHold(req.Keys) {
+			if !st.matchesAction(action, aliases, classic) || !st.matchesCaller(req.Caller) {
 				continue
 			}
-			for j, r := range resources {
-				if !st.matchesResource(r, uris, req.Keys) {
+			for j := range targets {
+				t := &targets[j]
+				keys := t.keys
+				if classic {
+					// Classic policies do not see tag keys.
+					if t.classic == nil {
+						t.classic = withoutTagKeys(t.keys)
+					}
+					keys = t.classic
+				}
+				if !st.conditionsHold(keys, t.outOfPlay && !classic) || !st.matchesResource(t.u, uris, keys) {
 					continue
 				}
 				if st.deny {
-					return Decision{Explicit: true, Policy: src.Name, Sid: st.sid}
+					return Decision{Explicit: true, Policy: src.Name, Sid: st.sid, OnTags: st.tags.any()}
 				}
 				if !allowed[j] && allowedBy.Policy == "" {
 					allowedBy = Decision{Policy: src.Name, Sid: st.sid}
@@ -115,6 +147,22 @@ func Evaluate(req Request, sources []Source) Decision {
 	}
 	allowedBy.Allowed = true
 	return allowedBy
+}
+
+// mergeKeys returns base with extra added, or base itself when extra is
+// empty.
+func mergeKeys(base, extra map[string][]string) map[string][]string {
+	if len(extra) == 0 {
+		return base
+	}
+	out := make(map[string][]string, len(base)+len(extra))
+	for k, v := range base {
+		out[k] = v
+	}
+	for k, v := range extra {
+		out[k] = v
+	}
+	return out
 }
 
 func (st *statement) matchesAction(action string, aliases []string, classic bool) bool {
@@ -155,6 +203,11 @@ func (st *statement) matchesResource(r *urn, uris []string, keys map[string][]st
 	}
 	m := false
 	for _, p := range st.res {
+		if st.vars && refersToAmbiguous(variableKeys(p.raw), keys) {
+			// A variable on an ambiguous tag key: an Allow does not
+			// apply, a Deny does.
+			return st.deny
+		}
 		if st.vars {
 			// A variable that cannot be substituted makes the statement
 			// inapplicable, whichever its effect.
@@ -174,9 +227,9 @@ func (st *statement) matchesResource(r *urn, uris []string, keys map[string][]st
 	return m != st.notRes
 }
 
-func (st *statement) conditionsHold(keys map[string][]string) bool {
+func (st *statement) conditionsHold(keys map[string][]string, outOfPlay bool) bool {
 	for _, c := range st.conds {
-		if !c.eval(keys) {
+		if !c.holds(keys, st.deny, outOfPlay) {
 			return false
 		}
 	}

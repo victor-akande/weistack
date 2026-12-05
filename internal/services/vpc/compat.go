@@ -282,8 +282,12 @@ func errInvalidV1Group(format string, args ...any) *apierr.Error {
 
 func (s *Service) handleCreateGroupV1(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req v1CreateGroupRequest
-	if err := decode(r, &req, errInvalidV1Group); err != nil {
+	decErr := decode(r, &req, errInvalidV1Group)
+	if err := checkGroupCreate(r, nil); err != nil {
 		return err
+	}
+	if decErr != nil {
+		return decErr
 	}
 	if req.SecurityGroup == nil {
 		return errInvalidV1Group("the request body must contain a security_group object")
@@ -365,8 +369,17 @@ func portsToMultiport(lo, hi *int) (*string, error) {
 
 func (s *Service) handleCreateRuleV1(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req v1CreateRuleRequest
-	if err := decode(r, &req, errInvalidV1Group); err != nil {
+	decErr := decode(r, &req, errInvalidV1Group)
+	named := decErr == nil && req.SecurityGroupRule != nil
+	var groupID string
+	if named {
+		groupID = req.SecurityGroupRule.SecurityGroupID
+	}
+	if err := s.checkRuleCreate(r, t, groupID, named); err != nil {
 		return err
+	}
+	if decErr != nil {
+		return decErr
 	}
 	if req.SecurityGroupRule == nil {
 		return errInvalidV1Group("the request body must contain a security_group_rule object")

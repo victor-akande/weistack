@@ -90,6 +90,8 @@ type Gate struct {
 	sourceIP  string
 
 	projectOwner func(projectID, region string) (string, bool)
+	tagLookups   map[TagSource]TagLookup
+	projectOf    func(accountID, region string) string
 
 	mu        sync.Mutex
 	grants    map[Scope]Grants
@@ -113,6 +115,12 @@ type GateOptions struct {
 	// account's project is refused, whatever the caller may do in its
 	// own. Nil skips the check.
 	ProjectOwner func(projectID, region string) (string, bool)
+	// ResourceTags look up resources' tags, for g:ResourceTag, by their
+	// URN's service and type. Nil: no resource has tags.
+	ResourceTags map[TagSource]TagLookup
+	// ProjectOf returns the project an account uses in a region, for
+	// tag lookups.
+	ProjectOf func(accountID, region string) string
 }
 
 // NewGate returns a gate for one request.
@@ -123,6 +131,7 @@ func NewGate(o GateOptions) *Gate {
 	return &Gate{
 		principal: o.Principal, account: o.Account, provider: o.Provider, sealer: o.Sealer,
 		log: o.Log, now: o.Now, sourceIP: o.SourceIP, projectOwner: o.ProjectOwner,
+		tagLookups: o.ResourceTags, projectOf: o.ProjectOf,
 	}
 }
 
@@ -247,6 +256,15 @@ type Resource struct {
 	// URIs, when set, name the resource as classic policies' {"uri":
 	// [...]} Resources do (/iam/agencies/<id>), instead of by URN.
 	URIs []string
+	// Tags are the resource's stored tags, which a handler passes when
+	// it read them under its lock (Rule H); HasTags says they are
+	// authoritative, so no lookup runs.
+	Tags    []Tag
+	HasTags bool
+	// Missing marks a stored parent that does not exist: its tag keys
+	// are absent, so a tag-conditioned Allow fails as it would for
+	// another team's parent.
+	Missing bool
 }
 
 // ResourceFunc finds a resource of a request.
@@ -310,7 +328,7 @@ func Action(name string, resources ...ResourceFunc) func(http.Handler) http.Hand
 						res = append(res, x)
 					}
 				}
-				if err := check(r, a, res); err != nil {
+				if err := checkIn(r, a, res, nil, nil); err != nil {
 					write(w, r, err)
 					return
 				}
@@ -344,7 +362,7 @@ func Check(r *http.Request, name string, resources ...Resource) error {
 		notChecked(r, a.Name)
 		return nil
 	}
-	return check(r, a, resources)
+	return checkIn(r, a, resources, nil, nil)
 }
 
 // CheckDependency reports whether the caller may perform an action of
@@ -361,12 +379,29 @@ func CheckDependency(r *http.Request, service, name string, resources ...Resourc
 		return nil
 	}
 	scope := Scope{Service: service, Region: reqctx.From(r.Context()).Region}
-	return checkIn(r, a, resources, &scope)
+	return checkIn(r, a, resources, &scope, nil)
 }
 
 // Defer marks a request whose route leaves the check to its handler
 // (with Check), once the body says which action it is.
 func Defer() func(http.Handler) http.Handler { return Public() }
+
+// DeferAction is Defer for a route with one action, which its handler
+// checks with CheckRequest (#178, Rule H). Without a gate it records the
+// action, as Action would, so the operations catalogue, built by running
+// each route's middleware with no gate, still names the route's action;
+// the handler's own record of it is kept once.
+func DeferAction(name string) func(http.Handler) http.Handler {
+	a := actions.MustLookup(name)
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if GateFrom(r.Context()) == nil {
+				reqctx.From(r.Context()).AddAction(a.Name)
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
 
 func write(w http.ResponseWriter, r *http.Request, err error) {
 	style := apierr.StyleFlat
@@ -376,15 +411,9 @@ func write(w http.ResponseWriter, r *http.Request, err error) {
 	apierr.Write(w, r, style, err)
 }
 
-// check authorizes a against the gate in r's context, in the scope of
-// the request's own service.
-func check(r *http.Request, a actions.Action, res []Resource) error {
-	return checkIn(r, a, res, nil)
-}
-
 // checkIn authorizes a in scope, or, when scope is nil, in the scope of
-// the request's own service.
-func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope) error {
+// the request's own service, with the request's tags.
+func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope, tags []RequestTag) error {
 	ctx := r.Context()
 	g := GateFrom(ctx)
 	g.markChecked(a.Name)
@@ -427,6 +456,28 @@ func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope) error
 		urns = append(urns, g.urn(o, scope, x))
 	}
 	req := policy.Request{Action: a.Name, Aliases: a.Aliases, Resources: urns, URIs: uris, Keys: g.keys(grants.Keys)}
+	var held [][]policy.Source
+	if !grants.All {
+		held = append(held, grants.Sources)
+	}
+	held = append(held, grants.Session)
+	if needRes, needReq := needsTagKeys(held...); needRes || needReq {
+		tk := actions.TagKeysOf(a.Name)
+		if needReq {
+			requestTagKeys(tk, tags, req.Keys)
+		}
+		if needRes {
+			named := make([]Resource, 0, len(urns))
+			for _, x := range res {
+				if len(x.URIs) == 0 {
+					named = append(named, x)
+				}
+			}
+			if err := g.resourceTags(ctx, o, a, tk, named, urns, scope, &req); err != nil {
+				return err
+			}
+		}
+	}
 	// allowed is the decision the audit event names: the identity
 	// policy that allowed the request, or, for a principal holding every
 	// permission, the session policy.
