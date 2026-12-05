@@ -289,6 +289,11 @@ func TestELBTagConditionsOnRuleHActions(t *testing.T) {
 		if c, _, _ := g.do(t, doc, http.MethodPost, elbV3Path("/pools"), byLsn(lsnMixed.ID)); c != http.StatusForbidden {
 			t.Errorf("on team=x listener with team=y LB = %d, want 403", c)
 		}
+		// R5-8: no listener or loadbalancer presented -> g:ResourceTag is absent, so conditioned Allow refuses.
+		noParent := `{"pool":{"name":"p","protocol":"HTTP","lb_algorithm":"ROUND_ROBIN"}}`
+		if c, _, _ := g.do(t, doc, http.MethodPost, elbV3Path("/pools"), noParent); c != http.StatusForbidden {
+			t.Errorf("with no listener or LB = %d, want 403", c)
+		}
 		if n := count(t, poolsCount); n != before {
 			t.Errorf("denied create left a pool: %d, want %d", n, before)
 		}
