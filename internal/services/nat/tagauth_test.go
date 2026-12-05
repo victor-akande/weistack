@@ -729,3 +729,110 @@ func TestNATLookupErrorRefusesAndPure(t *testing.T) {
 		t.Errorf("lookup error = %d, want 500", code)
 	}
 }
+
+// R5-8: When no presented resource is of a listed taggable type (missing or
+// unpresented optional parents), g:ResourceTag is absent rather than out of
+// play, so any g:ResourceTag-conditioned Allow refuses.
+func TestNATPrivateRuleMissingParentRefusesResourceTagAllow(t *testing.T) {
+	t.Parallel()
+	g := newTagAuthRig(t, store.NewMemory())
+	missingID := "00000000-0000-4000-8000-000000000000"
+
+	cases := []struct {
+		name   string
+		action string
+		path   string
+		body   string
+	}{
+		{"snat empty body", "nat:privateNatSnatRules:create", natV3("/private-nat/snat-rules"), `{}`},
+		{"snat missing parent", "nat:privateNatSnatRules:create", natV3("/private-nat/snat-rules"),
+			fmt.Sprintf(`{"snat_rule":{"gateway_id":%q,"cidr":"10.2.3.0/24"}}`, missingID)},
+		{"dnat empty body", "nat:privateNatDnatRules:create", natV3("/private-nat/dnat-rules"), `{}`},
+		{"dnat missing parent", "nat:privateNatDnatRules:create", natV3("/private-nat/dnat-rules"),
+			fmt.Sprintf(`{"dnat_rule":{"gateway_id":%q,"private_ip_address":"10.2.1.21"}}`, missingID)},
+	}
+	for _, tc := range cases {
+		doc := natAllowIf(tc.action, "StringEquals", "g:ResourceTag/team", "x")
+		if code, out, _ := g.doNAT(t, doc, http.MethodPost, tc.path, tc.body); code != http.StatusForbidden {
+			t.Errorf("%s (StringEquals) = %d %s, want 403", tc.name, code, out)
+		}
+	}
+}
+
+// R5-1: A subnet sitting in a non-canonical path project (different from
+// ProjectOf) still resolves its tags via the path project and meets a
+// g:ResourceTag Deny.
+func TestNATNonCanonicalProjectSubnetMeetsResourceTagDeny(t *testing.T) {
+	t.Parallel()
+	g := newTagAuthRig(t, store.NewMemory())
+	otherProject := "fedcba9876543210fedcba9876543210"
+	otherTenant := Tenant{Region: tagAuthRegion, ProjectID: otherProject}
+
+	vName := "v-other"
+	vCIDR := "10.20.0.0/16"
+	v, err := g.vpcSvc.CreateVPC(t.Context(), otherTenant, vpc.CreateVPCOption{Name: &vName, CIDR: &vCIDR})
+	if err != nil {
+		t.Fatalf("CreateVPC: %v", err)
+	}
+	subTags := []string{"team*x"}
+	sn, err := g.vpcSvc.CreateSubnet(t.Context(), otherTenant, vpc.CreateSubnetOption{
+		Name: "s-other", CIDR: "10.20.1.0/24", GatewayIP: "10.20.1.1", VPCID: v.ID, Tags: &subTags,
+	})
+	if err != nil {
+		t.Fatalf("CreateSubnet: %v", err)
+	}
+	g.settle(t)
+
+	if _, _, err := g.svc.createTransitSubnet(t.Context(), otherTenant, createTransitSubnetInput{
+		Name: "ts-other", VirsubnetID: sn.ID, VirsubnetProjectID: otherProject,
+	}); err != nil {
+		t.Fatalf("createTransitSubnet: %v", err)
+	}
+
+	denyDoc := `{"Version":"5.0","Statement":[
+		{"Effect":"Allow","Action":["nat:*:*"],"Resource":["*"]},
+		{"Effect":"Deny","Action":["nat:privateNatTransitIps:create"],"Resource":["*"],"Condition":{"StringEquals":{"g:ResourceTag/team":["x"]}}}
+	]}`
+	body := fmt.Sprintf(`{"transit_ip":{"virsubnet_id":%q}}`, sn.ID)
+	if code, out, _ := g.do(t, g.natR, denyDoc, http.MethodPost, "/v3/"+otherProject+"/private-nat/transit-ips", body); code != http.StatusForbidden {
+		t.Errorf("transit IP create in non-canonical project under g:ResourceTag Deny = %d %s, want 403", code, out)
+	}
+}
+
+// g:RequestTag Allow coverage for single and batch tag write routes.
+func TestNATTagWriteRequestTagAllow(t *testing.T) {
+	t.Parallel()
+	g := newTagAuthRig(t, store.NewMemory())
+	v1, s1 := g.mustVPCAndSubnet(t, "v1", "10.0.0.0/16", "10.0.1.0/24", "10.0.1.1")
+	gw := g.mustPublicGW(t, "gw", v1.ID, s1.ID)
+	pgw := g.mustPrivateGW(t, "pgw", s1.ID)
+	_, s2 := g.mustVPCAndSubnet(t, "v2", "10.1.0.0/16", "10.1.1.0/24", "10.1.1.1")
+	ts := g.mustTransitSubnet(t, "ts", s2.ID)
+	tip := g.mustTransitIP(t, ts.SubnetID)
+
+	singleBody := `{"tag":{"key":"k1","value":"v1"}}`
+	batchBody := `{"action":"create","tags":[{"key":"k2","value":"v2"}]}`
+
+	for _, tc := range []struct {
+		name   string
+		action string
+		method string
+		path   string
+		body   string
+		key    string
+		val    string
+		want   int
+	}{
+		{"public gw single create", "nat:natGateways:createTags", http.MethodPost, natV3("/nat_gateways/" + gw.ID + "/tags"), singleBody, "k1", "v1", http.StatusNoContent},
+		{"public gw single delete", "nat:natGateways:deleteTags", http.MethodDelete, natV3("/nat_gateways/" + gw.ID + "/tags/k1"), "", "k1", "v1", http.StatusNoContent},
+		{"private gw single create", "nat:privateNatGateways:createTags", http.MethodPost, natV3("/private-nat-gateways/" + pgw.ID + "/tags"), singleBody, "k1", "v1", http.StatusNoContent},
+		{"private gw batch create", "nat:privateNatGateways:createTags", http.MethodPost, natV3("/private-nat-gateways/" + pgw.ID + "/tags/action"), batchBody, "k2", "v2", http.StatusNoContent},
+		{"transit subnet single create", "nat:transitSubnets:createTags", http.MethodPost, natV3("/transit-subnets/" + ts.ID + "/tags"), singleBody, "k1", "v1", http.StatusNoContent},
+		{"transit ip single create", "nat:privateNatTransitIps:createTags", http.MethodPost, natV3("/transit-ips/" + tip.ID + "/tags"), singleBody, "k1", "v1", http.StatusNoContent},
+	} {
+		doc := natAllowIf(tc.action, "StringEquals", "g:RequestTag/"+tc.key, tc.val)
+		if code, out, _ := g.doNAT(t, doc, tc.method, tc.path, tc.body); code != tc.want {
+			t.Errorf("%s = %d %s, want %d", tc.name, code, out, tc.want)
+		}
+	}
+}
