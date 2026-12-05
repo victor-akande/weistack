@@ -110,7 +110,13 @@ func snapshotDetail(sn snapshot, projectID string) snapshotWire {
 func (s *Service) handleCreateSnapshot(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var body createSnapshotRequestBody
 	if err := httpx.DecodeJSON(r, &body); err != nil {
+		if denied := s.checkSnapshotCreate(r, t, nil); denied != nil {
+			return denied
+		}
 		return errInvalidRequest
+	}
+	if err := s.checkSnapshotCreate(r, t, body.Snapshot); err != nil {
+		return err
 	}
 	if body.Snapshot == nil {
 		return errInvalidRequest
@@ -336,7 +342,13 @@ func (s *Service) handleRollbackSnapshot(w http.ResponseWriter, r *http.Request,
 	id := chi.URLParam(r, "snapshot_id")
 	var body rollbackSnapshotRequestBody
 	if err := httpx.DecodeJSON(r, &body); err != nil {
+		if denied := s.checkSnapshotRollback(r, t, id, nil); denied != nil {
+			return denied
+		}
 		return errInvalidRequest
+	}
+	if err := s.checkSnapshotRollback(r, t, id, body.Rollback); err != nil {
+		return err
 	}
 	if body.Rollback == nil {
 		return errInvalidRequest

@@ -16,6 +16,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
@@ -346,20 +347,28 @@ func (s *Service) updatePrivateImageTags(ctx context.Context, t Tenant, id strin
 
 func (s *Service) handleAddImageTag(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	t.ProjectID = chi.URLParam(r, "project_id")
+	id := chi.URLParam(r, "image_id")
 	var req addImageTagRequest
 	if err := decodeTagBody(r, &req); err != nil {
+		if denied := checkImagePathOnly(r, id, "ims:images:setTags"); denied != nil {
+			return denied
+		}
 		return err
 	}
-	if req.Tag == nil {
-		return errInvalidRequest("tag is required")
+	var add []TagKeyValue
+	if req.Tag != nil {
+		add = []TagKeyValue{*req.Tag}
 	}
-	if err := validateImageTag(*req.Tag); err != nil {
-		return err
-	}
-	id := chi.URLParam(r, "image_id")
-	if err := s.updatePrivateImageTags(r.Context(), t, id, func(cur []string) ([]string, error) {
-		return upsertImageTags(cur, []TagKeyValue{*req.Tag})
-	}); err != nil {
+	if err := s.tagWrite(r, t, id, "ims:images:setTags",
+		func(stored []string) []authz.RequestTag { return upsertRequestTags(stored, add) },
+		func() error {
+			if req.Tag == nil {
+				return errInvalidRequest("tag is required")
+			}
+			return validateImageTag(*req.Tag)
+		},
+		func(cur []string) ([]string, error) { return upsertImageTags(cur, add) },
+	); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -368,56 +377,74 @@ func (s *Service) handleAddImageTag(w http.ResponseWriter, r *http.Request, t Te
 
 func (s *Service) handleBatchImageTags(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	t.ProjectID = chi.URLParam(r, "project_id")
+	id := chi.URLParam(r, "image_id")
 	var req batchImageTagsRequest
-	if err := decodeTagBody(r, &req); err != nil {
-		return err
-	}
-	if req.Action != "create" && req.Action != "delete" {
+	decErr := decodeTagBody(r, &req)
+	switch {
+	case decErr != nil:
+		if denied := checkImagePathOnly(r, id, "ims:images:setOrDeleteTags"); denied != nil {
+			return denied
+		}
+		return decErr
+	case req.Action != "create" && req.Action != "delete":
+		if denied := checkImagePathOnly(r, id, "ims:images:setOrDeleteTags"); denied != nil {
+			return denied
+		}
 		return errInvalidRequest("action %q must be create or delete", req.Action)
-	}
-	if len(req.Tags) == 0 {
-		return errInvalidRequest("tags must not be empty")
 	}
 
 	tags := make([]TagKeyValue, 0, len(req.Tags))
-	seen := make(map[string]bool, len(req.Tags))
 	for _, tp := range req.Tags {
-		if tp == nil {
-			return errInvalidRequest("tags must not contain null")
+		if tp != nil {
+			tags = append(tags, *tp)
 		}
-		if req.Action == "create" {
-			if err := validateImageTag(*tp); err != nil {
-				return err
+	}
+	validate := func() error {
+		if len(req.Tags) == 0 {
+			return errInvalidRequest("tags must not be empty")
+		}
+		seen := make(map[string]bool, len(req.Tags))
+		for _, tp := range req.Tags {
+			if tp == nil {
+				return errInvalidRequest("tags must not contain null")
 			}
-		} else {
-			if err := validateDeleteImageTag(*tp); err != nil {
-				return err
+			if req.Action == "create" {
+				if err := validateImageTag(*tp); err != nil {
+					return err
+				}
+			} else {
+				if err := validateDeleteImageTag(*tp); err != nil {
+					return err
+				}
 			}
+			if seen[tp.Key] {
+				return errInvalidRequest("duplicate tag key %q", tp.Key)
+			}
+			seen[tp.Key] = true
 		}
-		if seen[tp.Key] {
-			return errInvalidRequest("duplicate tag key %q", tp.Key)
-		}
-		seen[tp.Key] = true
-		tags = append(tags, *tp)
+		return nil
 	}
 
-	id := chi.URLParam(r, "image_id")
+	var err error
 	if req.Action == "create" {
-		if err := s.updatePrivateImageTags(r.Context(), t, id, func(cur []string) ([]string, error) {
-			return upsertImageTags(cur, tags)
-		}); err != nil {
-			return err
-		}
+		err = s.tagWrite(r, t, id, "ims:images:setOrDeleteTags",
+			func(stored []string) []authz.RequestTag { return upsertRequestTags(stored, tags) },
+			validate,
+			func(cur []string) ([]string, error) { return upsertImageTags(cur, tags) },
+		)
 	} else {
 		keys := make([]string, len(tags))
 		for i, tg := range tags {
 			keys[i] = tg.Key
 		}
-		if err := s.updatePrivateImageTags(r.Context(), t, id, func(cur []string) ([]string, error) {
-			return deleteImageTags(cur, keys), nil
-		}); err != nil {
-			return err
-		}
+		err = s.tagWrite(r, t, id, "ims:images:setOrDeleteTags",
+			func(stored []string) []authz.RequestTag { return deleteRequestTags(stored, keys) },
+			validate,
+			func(cur []string) ([]string, error) { return deleteImageTags(cur, keys), nil },
+		)
+	}
+	if err != nil {
+		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
@@ -430,12 +457,17 @@ func (s *Service) handleDeleteImageTag(w http.ResponseWriter, r *http.Request, t
 	if unescaped, err := url.PathUnescape(key); err == nil {
 		key = unescaped
 	}
-	if err := s.updatePrivateImageTags(r.Context(), t, id, func(cur []string) ([]string, error) {
-		if !slices.ContainsFunc(cur, func(existing string) bool { return tagKey(existing) == key }) {
-			return nil, errTagKeyNotFound(id, key)
-		}
-		return deleteImageTags(cur, []string{key}), nil
-	}); err != nil {
+	keys := []string{key}
+	if err := s.tagWrite(r, t, id, "ims:images:deleteTags",
+		func(stored []string) []authz.RequestTag { return deleteRequestTags(stored, keys) },
+		func() error { return nil },
+		func(cur []string) ([]string, error) {
+			if !slices.ContainsFunc(cur, func(existing string) bool { return tagKey(existing) == key }) {
+				return nil, errTagKeyNotFound(id, key)
+			}
+			return deleteImageTags(cur, keys), nil
+		},
+	); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

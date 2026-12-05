@@ -18,12 +18,12 @@ import (
 
 // Routes implements server.Service. Paths are those of the real API.
 func (s *Service) Routes(r chi.Router) {
-	act, vol := authz.Action, authz.Param("volume", "volume_id")
+	act, vol, snap := authz.Action, authz.Param("volume", "volume_id"), authz.Param("snapshot", "snapshot_id")
 	r.Use(authz.Service(authz.ServiceOptions{Name: "evs", Style: apierr.StyleNested}))
 	r.Use(auditResource("volume_id", "snapshot_id", "job_id", "target_project_id"))
 
 	// Volumes (§3.1)
-	r.With(reqctx.Op("CreateVolume"), act("evs:volumes:create")).Post("/v2.1/{project_id}/cloudvolumes", s.handle(s.handleCreateVolume))
+	r.With(reqctx.Op("CreateVolume"), authz.DeferAction("evs:volumes:create")).Post("/v2.1/{project_id}/cloudvolumes", s.handle(s.handleCreateVolume))
 	r.With(reqctx.Op("ListVolumes"), act("evs:volumes:list")).Get("/v2/{project_id}/cloudvolumes/detail", s.handle(s.handleListVolumes))
 	r.With(reqctx.Op("ShowVolume"), act("evs:volumes:get", vol)).Get("/v2/{project_id}/cloudvolumes/{volume_id}", s.handle(s.handleShowVolume))
 	r.With(reqctx.Op("UpdateVolume"), act("evs:volumes:update", vol)).Put("/v2/{project_id}/cloudvolumes/{volume_id}", s.handle(s.handleUpdateVolume))
@@ -31,12 +31,12 @@ func (s *Service) Routes(r chi.Router) {
 	r.With(reqctx.Op("ResizeVolume"), act("evs:volumes:resize", vol)).Post("/v2.1/{project_id}/cloudvolumes/{volume_id}/action", s.handle(s.handleResizeVolume))
 
 	// Snapshots (§3.2)
-	r.With(reqctx.Op("CreateSnapshot"), act("evs:snapshots:create")).Post("/v2/{project_id}/cloudsnapshots", s.handle(s.handleCreateSnapshot))
+	r.With(reqctx.Op("CreateSnapshot"), authz.DeferAction("evs:snapshots:create")).Post("/v2/{project_id}/cloudsnapshots", s.handle(s.handleCreateSnapshot))
 	r.With(reqctx.Op("ListSnapshots"), act("evs:snapshots:list")).Get("/v2/{project_id}/cloudsnapshots/detail", s.handle(s.handleListSnapshots))
-	r.With(reqctx.Op("ShowSnapshot"), act("evs:snapshots:get")).Get("/v2/{project_id}/cloudsnapshots/{snapshot_id}", s.handle(s.handleShowSnapshot))
-	r.With(reqctx.Op("UpdateSnapshot"), act("evs:snapshots:update")).Put("/v2/{project_id}/cloudsnapshots/{snapshot_id}", s.handle(s.handleUpdateSnapshot))
-	r.With(reqctx.Op("DeleteSnapshot"), act("evs:snapshots:delete")).Delete("/v2/{project_id}/cloudsnapshots/{snapshot_id}", s.handle(s.handleDeleteSnapshot))
-	r.With(reqctx.Op("RollbackSnapshot"), act("evs:snapshots:rollback")).Post("/v2/{project_id}/cloudsnapshots/{snapshot_id}/rollback", s.handle(s.handleRollbackSnapshot))
+	r.With(reqctx.Op("ShowSnapshot"), act("evs:snapshots:get", snap)).Get("/v2/{project_id}/cloudsnapshots/{snapshot_id}", s.handle(s.handleShowSnapshot))
+	r.With(reqctx.Op("UpdateSnapshot"), act("evs:snapshots:update", snap)).Put("/v2/{project_id}/cloudsnapshots/{snapshot_id}", s.handle(s.handleUpdateSnapshot))
+	r.With(reqctx.Op("DeleteSnapshot"), act("evs:snapshots:delete", snap)).Delete("/v2/{project_id}/cloudsnapshots/{snapshot_id}", s.handle(s.handleDeleteSnapshot))
+	r.With(reqctx.Op("RollbackSnapshot"), authz.DeferAction("evs:snapshots:rollback")).Post("/v2/{project_id}/cloudsnapshots/{snapshot_id}/rollback", s.handle(s.handleRollbackSnapshot))
 
 	// Tags (§3.3)
 	r.With(reqctx.Op("BatchVolumeTags"), authz.Defer()).Post("/v2/{project_id}/cloudvolumes/{volume_id}/tags/action", s.handle(s.handleBatchVolumeTags))

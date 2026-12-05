@@ -1,7 +1,6 @@
 package evs
 
 import (
-	"context"
 	"errors"
 	"maps"
 	"net/http"
@@ -81,105 +80,92 @@ func checkTagValue(val string) error {
 
 func (s *Service) handleBatchVolumeTags(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req batchVolumeTagsRequest
-	if err := httpx.DecodeJSON(r, &req); err != nil {
-		return errInvalidRequest
-	}
+	decErr := httpx.DecodeJSON(r, &req)
 	id := chi.URLParam(r, "volume_id")
-	vol := authz.Resource{Type: "volume", Path: id}
 	info := reqctx.From(r.Context())
 
-	var err error
+	action := "evs:volumes:tagResource"
 	switch req.Action {
-	case "create":
-		info.SetOperation("BatchCreateVolumeTags")
-		if err := authz.Check(r, "evs:volumes:tagResource", vol); err != nil {
-			return err
-		}
-		err = s.batchCreateVolumeTags(r.Context(), t, id, req.Tags)
 	case "delete":
 		info.SetOperation("BatchDeleteVolumeTags")
-		if err := authz.Check(r, "evs:volumes:unTagResource", vol); err != nil {
-			return err
+		action = "evs:volumes:unTagResource"
+	case "create":
+		info.SetOperation("BatchCreateVolumeTags")
+	}
+
+	if decErr != nil || (req.Action != "create" && req.Action != "delete") {
+		if denied := checkPathOnly(r, "volume", id, action); denied != nil {
+			return denied
 		}
-		err = s.batchDeleteVolumeTags(r.Context(), t, id, req.Tags)
-	default:
 		return errInvalidRequest
+	}
+
+	var err error
+	if req.Action == "create" {
+		validate := func() error {
+			if len(req.Tags) == 0 {
+				return errInvalidRequest
+			}
+			for _, tag := range req.Tags {
+				if err := checkTagKey(tag.Key); err != nil {
+					return err
+				}
+				if err := checkTagValue(tag.Value); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		err = s.tagWrite(r, t, id, action,
+			func(stored map[string]string) []authz.RequestTag { return upsertRequestTags(stored, req.Tags) },
+			validate,
+			func(cur map[string]string) (map[string]string, error) {
+				merged := maps.Clone(cur)
+				if merged == nil {
+					merged = make(map[string]string, len(req.Tags))
+				}
+				for _, tag := range req.Tags {
+					merged[tag.Key] = tag.Value
+				}
+				if len(merged) > maxVolumeTags {
+					return nil, errTooManyTags
+				}
+				return merged, nil
+			})
+	} else {
+		validate := func() error {
+			if len(req.Tags) == 0 {
+				return errInvalidRequest
+			}
+			for _, tag := range req.Tags {
+				if err := checkTagKey(tag.Key); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		err = s.tagWrite(r, t, id, action,
+			func(stored map[string]string) []authz.RequestTag { return deleteRequestTags(stored, req.Tags) },
+			validate,
+			func(cur map[string]string) (map[string]string, error) {
+				if len(cur) == 0 {
+					return cur, nil
+				}
+				updated := maps.Clone(cur)
+				for _, tag := range req.Tags {
+					delete(updated, tag.Key)
+				}
+				if len(updated) == 0 {
+					return nil, nil
+				}
+				return updated, nil
+			})
 	}
 	if err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
-}
-
-func (s *Service) batchCreateVolumeTags(ctx context.Context, t Tenant, volumeID string, tags []volumeTag) error {
-	if len(tags) == 0 {
-		return errInvalidRequest
-	}
-	for _, tag := range tags {
-		if err := checkTagKey(tag.Key); err != nil {
-			return err
-		}
-		if err := checkTagValue(tag.Value); err != nil {
-			return err
-		}
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	_, err := s.volumes(t).Update(ctx, volumeID, func(v *volume) error {
-		merged := maps.Clone(v.Tags)
-		if merged == nil {
-			merged = make(map[string]string, len(tags))
-		}
-		for _, tag := range tags {
-			merged[tag.Key] = tag.Value
-		}
-		if len(merged) > maxVolumeTags {
-			return errTooManyTags
-		}
-		v.Tags = merged
-		return nil
-	})
-	if errors.Is(err, store.ErrNotFound) {
-		return errVolumeNotFound
-	}
-	return err
-}
-
-func (s *Service) batchDeleteVolumeTags(ctx context.Context, t Tenant, volumeID string, tags []volumeTag) error {
-	if len(tags) == 0 {
-		return errInvalidRequest
-	}
-	for _, tag := range tags {
-		if err := checkTagKey(tag.Key); err != nil {
-			return err
-		}
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	_, err := s.volumes(t).Update(ctx, volumeID, func(v *volume) error {
-		if len(v.Tags) == 0 {
-			return nil
-		}
-		updated := maps.Clone(v.Tags)
-		for _, tag := range tags {
-			delete(updated, tag.Key)
-		}
-		if len(updated) == 0 {
-			v.Tags = nil
-		} else {
-			v.Tags = updated
-		}
-		return nil
-	})
-	if errors.Is(err, store.ErrNotFound) {
-		return errVolumeNotFound
-	}
-	return err
 }
 
 func (s *Service) handleShowVolumeTags(w http.ResponseWriter, r *http.Request, t Tenant) error {

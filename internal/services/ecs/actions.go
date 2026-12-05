@@ -356,9 +356,7 @@ func (s *Service) GetServerTags(ctx context.Context, t Tenant, id string) ([]Ser
 	return out, nil
 }
 
-// AddServerTags adds tags to a server; a tag whose key exists replaces
-// that tag's value.
-func (s *Service) AddServerTags(ctx context.Context, t Tenant, id string, tags []ServerTag) error {
+func validateAddTags(tags []ServerTag) error {
 	if len(tags) == 0 {
 		return errInvalidRequest("tags must contain at least one tag")
 	}
@@ -372,26 +370,39 @@ func (s *Service) AddServerTags(ctx context.Context, t Tenant, id string, tags [
 		}
 		keys[tag.Key] = true
 	}
+	return nil
+}
+
+func applyAddTags(srv *Server, tags []ServerTag) error {
+	// A tag whose key exists is replaced where it stands, so the
+	// order of a server's tags is stable; new keys go to the end.
+	merged := append([]string{}, srv.Tags...)
+	position := map[string]int{}
+	for i, old := range merged {
+		position[splitTag(old).Key] = i
+	}
+	for _, tag := range tags {
+		if i, exists := position[tag.Key]; exists {
+			merged[i] = joinTag(tag)
+			continue
+		}
+		merged = append(merged, joinTag(tag))
+	}
+	if len(merged) > maxTags {
+		return errTooManyTags
+	}
+	srv.Tags = merged
+	return nil
+}
+
+// AddServerTags adds tags to a server; a tag whose key exists replaces
+// that tag's value.
+func (s *Service) AddServerTags(ctx context.Context, t Tenant, id string, tags []ServerTag) error {
+	if err := validateAddTags(tags); err != nil {
+		return err
+	}
 	_, err := s.servers(t).Update(ctx, id, func(srv *Server) error {
-		// A tag whose key exists is replaced where it stands, so the
-		// order of a server's tags is stable; new keys go to the end.
-		merged := append([]string{}, srv.Tags...)
-		position := map[string]int{}
-		for i, old := range merged {
-			position[splitTag(old).Key] = i
-		}
-		for _, tag := range tags {
-			if i, exists := position[tag.Key]; exists {
-				merged[i] = joinTag(tag)
-				continue
-			}
-			merged = append(merged, joinTag(tag))
-		}
-		if len(merged) > maxTags {
-			return errTooManyTags
-		}
-		srv.Tags = merged
-		return nil
+		return applyAddTags(srv, tags)
 	})
 	if errors.Is(err, store.ErrNotFound) {
 		return errServerNotFound(id)
@@ -399,28 +410,41 @@ func (s *Service) AddServerTags(ctx context.Context, t Tenant, id string, tags [
 	return err
 }
 
-// DeleteServerTags removes the tags with the given keys from a server.
-// Keys the server does not have are ignored.
-func (s *Service) DeleteServerTags(ctx context.Context, t Tenant, id string, tags []ServerTag) error {
+func validateDeleteTags(tags []ServerTag) error {
 	if len(tags) == 0 {
 		return errInvalidRequest("tags must contain at least one tag")
 	}
-	keys := map[string]bool{}
 	for _, tag := range tags {
 		if tag.Key == "" {
 			return errTag("Ecs.0906", "A tag key is required.")
 		}
+	}
+	return nil
+}
+
+func applyDeleteTags(srv *Server, tags []ServerTag) error {
+	keys := map[string]bool{}
+	for _, tag := range tags {
 		keys[tag.Key] = true
 	}
-	_, err := s.servers(t).Update(ctx, id, func(srv *Server) error {
-		kept := srv.Tags[:0:0]
-		for _, old := range srv.Tags {
-			if !keys[splitTag(old).Key] {
-				kept = append(kept, old)
-			}
+	kept := srv.Tags[:0:0]
+	for _, old := range srv.Tags {
+		if !keys[splitTag(old).Key] {
+			kept = append(kept, old)
 		}
-		srv.Tags = kept
-		return nil
+	}
+	srv.Tags = kept
+	return nil
+}
+
+// DeleteServerTags removes the tags with the given keys from a server.
+// Keys the server does not have are ignored.
+func (s *Service) DeleteServerTags(ctx context.Context, t Tenant, id string, tags []ServerTag) error {
+	if err := validateDeleteTags(tags); err != nil {
+		return err
+	}
+	_, err := s.servers(t).Update(ctx, id, func(srv *Server) error {
+		return applyDeleteTags(srv, tags)
 	})
 	if errors.Is(err, store.ErrNotFound) {
 		return errServerNotFound(id)
