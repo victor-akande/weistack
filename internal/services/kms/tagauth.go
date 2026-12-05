@@ -50,23 +50,40 @@ func (s *Service) lookupKeyTags(ctx context.Context, u authz.URN) ([]authz.Tag, 
 	return tags, true, nil
 }
 
-// Resolve implements cmk.Resolver without creating a default key or
-// mutating scheduled-deletion state.
-func (s *Service) Resolve(ctx context.Context, region, keyID string) (string, error) {
-	acct := s.account(ctx)
-	project := s.defaultProject
+// Resolve implements cmk.Resolver: it finds the key NewDataKey would use,
+// in the caller's project, without creating a default key, rotating, or
+// removing a key that has passed its deletion date. A service's default
+// key that does not exist yet is presented as KeyId:*.
+func (s *Service) Resolve(ctx context.Context, region, keyID, service string) (string, error) {
+	t := s.projectOf(ctx, region)
+	urn := func(id string) string { return "kms:" + region + ":" + t.Account.ID + ":KeyId:" + id }
 	if keyID == "" {
-		keyID = "*"
+		alias := service + "/default"
+		keys, err := s.keys(region).List(ctx, func(k key) bool {
+			return k.AccountID == t.Account.ID && k.ProjectID == t.ProjectID && k.Default && k.Alias == alias
+		})
+		if err != nil {
+			return "", err
+		}
+		for _, k := range keys {
+			if !s.gone(k) {
+				return urn(k.ID), nil
+			}
+		}
+		return urn("*"), nil
 	}
-	if keyID == "*" {
-		return "kms:" + region + ":" + acct.ID + ":KeyId:*", nil
-	}
-	k, err := s.keys(region).Get(ctx, keyID)
-	if errors.Is(err, store.ErrNotFound) || err != nil {
+	id := bareKeyID(keyID)
+	if !keyIDRE.MatchString(id) {
 		return "", cmk.ErrNotFound
 	}
-	if k.AccountID != acct.ID || k.ProjectID != project || s.gone(k) {
+	k, err := s.keys(region).Get(ctx, id)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return "", cmk.ErrNotFound
+	case err != nil:
+		return "", err
+	case k.AccountID != t.Account.ID || k.ProjectID != t.ProjectID || s.gone(k):
 		return "", cmk.ErrNotFound
 	}
-	return "kms:" + region + ":" + k.AccountID + ":KeyId:" + k.ID, nil
+	return urn(k.ID), nil
 }

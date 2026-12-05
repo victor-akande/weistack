@@ -137,7 +137,7 @@ func (s *Service) newSSE(c *call, region string, req sseRequest) (*sse, error) {
 	}
 	resolvedFirst := false
 	if resolver, ok := s.keys.(cmk.Resolver); ok {
-		resolved, resolveErr := resolver.Resolve(c.r.Context(), region, req.KeyID)
+		resolved, resolveErr := resolver.Resolve(c.r.Context(), region, req.KeyID, kmsService)
 		if resolveErr != nil {
 			return nil, kmsError(resolveErr)
 		}

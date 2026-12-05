@@ -108,7 +108,7 @@ func (s *Service) handleCreateTag(w http.ResponseWriter, r *http.Request, t tena
 		v = *b.Tag.Value
 	}
 	if _, err := s.update(r.Context(), t, chi.URLParam(r, "key_id"), func(k *key) error {
-		if err := authz.CheckRequest(r, "kms:cmk:createTag", authz.Request{Resources: []authz.Resource{{Type: "KeyId", Path: k.ID, Tags: keyAuthzTags(k.Tags), HasTags: true}}, Tags: []authz.RequestTag{{Key: b.Tag.Key, Value: v, HasValue: true}}}); err != nil {
+		if err := authz.CheckRequest(r, "kms:cmk:createTag", authz.Request{Resources: []authz.Resource{{Type: "KeyId", Path: k.ID, Tags: keyAuthzTags(k.Tags), HasTags: true}}, Tags: overwriteTags(k.Tags, []authz.RequestTag{{Key: b.Tag.Key, Value: v, HasValue: true}})}); err != nil {
 			return err
 		}
 		if _, err := checkTag(*b.Tag); err != nil {
@@ -200,13 +200,15 @@ func (s *Service) handleBatchTags(w http.ResponseWriter, r *http.Request, t tena
 		if b.Action == "delete" {
 			act = "kms:cmk:deleteTag"
 		}
-		stored := make([]authz.RequestTag, 0, len(requestTags))
-		for _, rt := range requestTags {
-			v, ok := keyTagValue(k.Tags, rt.Key)
-			if ok {
-				rt.Value, rt.HasValue = v, true
+		stored := overwriteTags(k.Tags, requestTags)
+		if b.Action == "delete" {
+			stored = make([]authz.RequestTag, 0, len(requestTags))
+			for _, rt := range requestTags {
+				if v, ok := keyTagValue(k.Tags, rt.Key); ok {
+					rt.Value, rt.HasValue = v, true
+				}
+				stored = append(stored, rt)
 			}
-			stored = append(stored, rt)
 		}
 		if err := authz.CheckRequest(r, act, authz.Request{Resources: []authz.Resource{{Type: "KeyId", Path: k.ID, Tags: keyAuthzTags(k.Tags), HasTags: true}}, Tags: stored}); err != nil {
 			return err
@@ -239,6 +241,19 @@ func keyAuthzTags(tags []tag) []authz.Tag {
 	out := make([]authz.Tag, len(tags))
 	for i, t := range tags {
 		out[i] = authz.Tag{Key: t.Key, Value: t.Value}
+	}
+	return out
+}
+
+// overwriteTags presents the new values and, for each tag they overwrite
+// with a different value, the stored value too (#178 Rule H).
+func overwriteTags(stored []tag, add []authz.RequestTag) []authz.RequestTag {
+	out := make([]authz.RequestTag, 0, len(add))
+	for _, rt := range add {
+		out = append(out, rt)
+		if v, ok := keyTagValue(stored, rt.Key); ok && v != rt.Value {
+			out = append(out, authz.RequestTag{Key: rt.Key, Value: v, HasValue: true})
+		}
 	}
 	return out
 }

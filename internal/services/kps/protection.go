@@ -98,7 +98,7 @@ func (s *Service) sealPrivateKey(ctx context.Context, r *http.Request, t Tenant,
 		}
 		resolvedFirst := false
 		if resolver, ok := s.keys.(cmk.Resolver); ok {
-			resolved, resolveErr := resolver.Resolve(ctx, t.Region, keyID)
+			resolved, resolveErr := resolver.Resolve(ctx, t.Region, keyID, "kps")
 			if resolveErr != nil {
 				return errEncryptFailed
 			}
@@ -367,7 +367,7 @@ func (s *Service) checkBatchImportKMS(ctx context.Context, r *http.Request, t Te
 		}
 		resolvedFirst := false
 		if resolver, ok := s.keys.(cmk.Resolver); ok {
-			resolved, resolveErr := resolver.Resolve(ctx, t.Region, keyID)
+			resolved, resolveErr := resolver.Resolve(ctx, t.Region, keyID, "kps")
 			if resolveErr != nil {
 				continue
 			}

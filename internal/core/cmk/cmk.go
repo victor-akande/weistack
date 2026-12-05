@@ -43,9 +43,11 @@ type Keys interface {
 	ResolveAlias(ctx context.Context, region, alias string) (string, error)
 }
 
-// Resolver resolves a master-key ID to the KMS resource used for
-// authorization. Unlike NewDataKey, it is a pure lookup: it does not create
-// a default key or rotate key material.
+// Resolver resolves the key NewDataKey would use for service (its default
+// key when keyID is empty) to the KMS resource URN that authorization
+// checks. Unlike NewDataKey it is a pure lookup: it creates no default key
+// and rotates nothing, so a refused request changes nothing. A default key
+// that does not exist yet resolves to the URN with key ID "*".
 type Resolver interface {
-	Resolve(ctx context.Context, region, keyID string) (string, error)
+	Resolve(ctx context.Context, region, keyID, service string) (string, error)
 }

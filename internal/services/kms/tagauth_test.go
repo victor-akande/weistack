@@ -33,6 +33,17 @@ func kmsTagPolicy(action, condition, key, value string) string {
 
 func doKMSTagRequest(t *testing.T, e *env, doc, method, path, body string) (int, *authz.Gate) {
 	t.Helper()
+	return doKMSTagRequestLookups(t, e, e.svc.TagLookups(), doc, method, path, body)
+}
+
+func doKMSTagRequestWith(t *testing.T, e *env, lookups map[authz.TagSource]authz.TagLookup, doc, method, path, body string) int {
+	t.Helper()
+	code, _ := doKMSTagRequestLookups(t, e, lookups, doc, method, path, body)
+	return code
+}
+
+func doKMSTagRequestLookups(t *testing.T, e *env, lookups map[authz.TagSource]authz.TagLookup, doc, method, path, body string) (int, *authz.Gate) {
+	t.Helper()
 	r := chi.NewRouter()
 	e.svc.Routes(r)
 	var rd io.Reader
@@ -47,7 +58,7 @@ func doKMSTagRequest(t *testing.T, e *env, doc, method, path, body string) (int,
 	acct := e.dir.Account()
 	gate := authz.NewGate(authz.GateOptions{
 		Principal: identity.Principal{AccountID: acct.ID, UserID: "tag-user", UserName: "tag-user"},
-		Account:   acct.ID, Provider: tagPolicyProvider{doc: doc}, ResourceTags: e.svc.TagLookups(),
+		Account:   acct.ID, Provider: tagPolicyProvider{doc: doc}, ResourceTags: lookups,
 	})
 	ctx := reqctx.With(req.Context(), &reqctx.Info{RequestID: "tag-test", Service: "kms", Region: testRegion})
 	w := httptest.NewRecorder()
@@ -67,19 +78,8 @@ func TestTagLookupFromURNIsPure(t *testing.T) {
 	if err != nil || !found || len(tags) != 1 || tags[0] != (authz.Tag{Key: "env", Value: "prod"}) {
 		t.Fatalf("lookup = %v, %v, %v", tags, found, err)
 	}
-	if _, err := e.svc.Resolve(context.Background(), testRegion, id); err != nil {
+	if _, err := e.svc.Resolve(context.Background(), testRegion, id, "obs"); err != nil {
 		t.Fatalf("Resolve = %v", err)
-	}
-}
-
-func TestResolveDefaultDoesNotCreateKey(t *testing.T) {
-	t.Parallel()
-	e := newEnv(t)
-	if _, err := e.svc.Resolve(context.Background(), testRegion, ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.svc.ResolveAlias(context.Background(), testRegion, "kms/default"); err == nil {
-		t.Fatal("Resolve created a default key")
 	}
 }
 

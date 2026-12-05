@@ -89,7 +89,7 @@ func (s *Service) newVersionDataKey(r *http.Request, region, keyID string) (reso
 	}
 	resolvedFirst := false
 	if resolver, ok := s.keys.(cmk.Resolver); ok {
-		resolved, resolveErr := resolver.Resolve(r.Context(), region, keyID)
+		resolved, resolveErr := resolver.Resolve(r.Context(), region, keyID, kmsServiceName)
 		if resolveErr != nil {
 			if errors.Is(resolveErr, cmk.ErrNotFound) || errors.Is(resolveErr, cmk.ErrDisabled) {
 				return "", nil, nil, errParamKMSKeyID
