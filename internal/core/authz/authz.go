@@ -473,7 +473,7 @@ func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope, tags 
 					named = append(named, x)
 				}
 			}
-			if err := g.resourceTags(ctx, o, a, tk, named, urns, scope.ProjectID, &req); err != nil {
+			if err := g.resourceTags(ctx, o, a, tk, named, urns, scope, &req); err != nil {
 				return err
 			}
 		}

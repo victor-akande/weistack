@@ -176,12 +176,13 @@ type lookupResult struct {
 
 // resourceTags fills req's per-resource keys for the action: tags of the
 // listed types, and the resources of other types out of play when the
-// action lists some type and the request presents one of it. project is
-// the request's own project (the path's), used for resources the gate
-// names from the request; resources named by URN use the project the
-// account uses in their region. It returns an error that refuses the
-// request.
-func (g *Gate) resourceTags(ctx context.Context, o *ServiceOptions, a actions.Action, tk actions.TagKeys, res []Resource, urns []string, project string, req *policy.Request) error {
+// action lists some type and the request presents one of it. scope is
+// the request's: a resource in its region is looked up in its project
+// (the path's), whether the gate or the handler named it; a resource in
+// another region, or any resource when the scope has no project (a
+// dependency check), is looked up in the project the account uses in its
+// region. It returns an error that refuses the request.
+func (g *Gate) resourceTags(ctx context.Context, o *ServiceOptions, a actions.Action, tk actions.TagKeys, res []Resource, urns []string, scope Scope, req *policy.Request) error {
 	if len(tk.ResourceTag) == 0 {
 		// The action supplies no g:ResourceTag: the key is absent for
 		// every resource (R3-1).
@@ -237,10 +238,11 @@ func (g *Gate) resourceTags(ctx context.Context, o *ServiceOptions, a actions.Ac
 				u.Account = g.account
 			}
 			switch {
-			case x.URN == "" && project != "":
+			case scope.ProjectID != "" && u.Region == scope.Region:
 				// The handler acts in the path's project, which need not
-				// be the account's own one in the region (R5-1).
-				u.ProjectID = project
+				// be the account's own one in the region, and so do the
+				// parents it names in that region (R5-1).
+				u.ProjectID = scope.ProjectID
 			case g.projectOf != nil && u.Region != "":
 				u.ProjectID = g.projectOf(u.Account, u.Region)
 			}

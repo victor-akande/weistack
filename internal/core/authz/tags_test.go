@@ -245,8 +245,23 @@ func TestGateLooksUpInThePathsProject(t *testing.T) {
 	w.do("obs", func(r *http.Request) error {
 		return CheckDependency(r, "kms", "kms:cmk:createDataKey", Resource{URN: "kms:ap-southeast-1:acct:KeyId:k1"})
 	})
-	if len(w.calls) != 2 || w.calls[0].ProjectID != "proj" || w.calls[1].ProjectID != "acct-ap-southeast-1" {
-		t.Errorf("R5-1: lookups = %+v", w.calls)
+	// A parent the handler names by URN, in the request's region: the
+	// path's project too (a NAT rule's subnet).
+	w.do("vpc", func(r *http.Request) error {
+		return CheckRequest(r, "vpc:subnets:create", Request{Resources: []Resource{{URN: "vpc:ap-southeast-1:acct:vpc:v9"}, {Type: "subnet", Path: "*"}}})
+	})
+	// The same in another region: the account's project there.
+	w.do("vpc", func(r *http.Request) error {
+		return CheckRequest(r, "vpc:subnets:create", Request{Resources: []Resource{{URN: "vpc:eu-west-0:acct:vpc:v9"}, {Type: "subnet", Path: "*"}}})
+	})
+	want := []string{"proj", "acct-ap-southeast-1", "proj", "acct-eu-west-0"}
+	if len(w.calls) != len(want) {
+		t.Fatalf("R5-1: lookups = %+v", w.calls)
+	}
+	for i, p := range want {
+		if w.calls[i].ProjectID != p {
+			t.Errorf("R5-1: lookup %d (%s) in project %q, want %q", i, w.calls[i].Path, w.calls[i].ProjectID, p)
+		}
 	}
 }
 
