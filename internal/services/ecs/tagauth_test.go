@@ -369,6 +369,9 @@ func TestTagConditionsRuleHChecksBeforeRefusing(t *testing.T) {
 		"create missing server":  {serversPath, `{}`},
 		"create over maxTags":    {serversPath, string(overCreate)},
 		"tag write empty tags":   {tagsPath, `{"action":"create","tags":[]}`},
+		"tag action {}":          {tagsPath, `{}`},
+		"tag action undecodable": {tagsPath, `[`},
+		"tag action unknown":     {tagsPath, `{"action":"bogus"}`},
 		"tag write over maxTags": {tagsPath, string(overTags)},
 	} {
 		c, _, gate := g.do(t, "", http.MethodPost, tc.path, tc.body)

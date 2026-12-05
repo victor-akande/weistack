@@ -401,8 +401,14 @@ func (s *Service) handleTagAction(w http.ResponseWriter, r *http.Request, t Tena
 	}
 	switch {
 	case decErr != nil:
+		if denied := checkServerPathOnly(r, id, action); denied != nil {
+			return denied
+		}
 		return decErr
 	case req.Action != "create" && req.Action != "delete":
+		if denied := checkServerPathOnly(r, id, action); denied != nil {
+			return denied
+		}
 		return errInvalidRequest("action must be create or delete")
 	case req.Action == "create" && len(req.Tags) > maxTags:
 		if denied := checkServerPathOnly(r, id, action); denied != nil {
