@@ -103,6 +103,12 @@ func (e kmsExtension) Routes(r chi.Router) {
 	e.s.routes(r)
 }
 
+// TagLookups passes CSMS's secret lookups to KMS, which registers its
+// extensions' lookups with its own (#178).
+func (e kmsExtension) TagLookups() map[authz.TagSource]authz.TagLookup {
+	return e.s.TagLookups()
+}
+
 func (s *Service) routes(r chi.Router) {
 	act := authz.Action
 	deferAct := authz.DeferAction

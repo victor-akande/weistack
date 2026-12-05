@@ -201,6 +201,29 @@ func requestTags(tags []Tag, deletes bool) []authz.RequestTag {
 	return out
 }
 
+// writeTags presents the tags a write changes on sec (#178 Rule H): a
+// create presents the new value and, when it overwrites a different one,
+// the stored value too; a delete presents the stored value, if any.
+func writeTags(sec *Secret, tags []Tag, deletes bool) []authz.RequestTag {
+	out := make([]authz.RequestTag, 0, len(tags))
+	for _, tg := range tags {
+		i := slices.IndexFunc(sec.Tags, func(o Tag) bool { return o.Key == tg.Key })
+		if deletes {
+			rt := authz.RequestTag{Key: tg.Key}
+			if i >= 0 {
+				rt.Value, rt.HasValue = sec.Tags[i].Value, true
+			}
+			out = append(out, rt)
+			continue
+		}
+		out = append(out, authz.RequestTag{Key: tg.Key, Value: tg.Value, HasValue: true})
+		if i >= 0 && sec.Tags[i].Value != tg.Value {
+			out = append(out, authz.RequestTag{Key: tg.Key, Value: sec.Tags[i].Value, HasValue: true})
+		}
+	}
+	return out
+}
+
 func (s *Service) updateSecretByID(ctx context.Context, t Tenant, secretID string, fn func(*Secret) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -237,7 +260,7 @@ func (s *Service) handleCreateSecretTag(w http.ResponseWriter, r *http.Request, 
 		return err
 	}
 	if err := s.updateSecretByID(r.Context(), t, chi.URLParam(r, "secret_id"), func(sec *Secret) error {
-		if err := authz.CheckRequest(r, "csms:secret:createTag", authz.Request{Resources: []authz.Resource{secretAuthzResource(sec)}, Tags: requestTags([]Tag{{Key: b.Tag.Key, Value: v}}, false)}); err != nil {
+		if err := authz.CheckRequest(r, "csms:secret:createTag", authz.Request{Resources: []authz.Resource{secretAuthzResource(sec)}, Tags: writeTags(sec, []Tag{{Key: b.Tag.Key, Value: v}}, false)}); err != nil {
 			return err
 		}
 		return setSecretTags(sec, []Tag{{Key: b.Tag.Key, Value: v}})
@@ -306,7 +329,7 @@ func (s *Service) handleBatchCreateOrDeleteTags(w http.ResponseWriter, r *http.R
 	}
 
 	if err := s.updateSecretByID(r.Context(), t, chi.URLParam(r, "secret_id"), func(sec *Secret) error {
-		if err := authz.CheckRequest(r, "csms:secret:batchCreateOrDeleteTags", authz.Request{Resources: []authz.Resource{secretAuthzResource(sec)}, Tags: requestTags(tags, b.Action == "delete")}); err != nil {
+		if err := authz.CheckRequest(r, "csms:secret:batchCreateOrDeleteTags", authz.Request{Resources: []authz.Resource{secretAuthzResource(sec)}, Tags: writeTags(sec, tags, b.Action == "delete")}); err != nil {
 			return err
 		}
 		if b.Action == "create" {
