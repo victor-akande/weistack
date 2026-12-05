@@ -1,0 +1,10 @@
+You are the ops agent of team codex. Make two changes for the orders service:
+
+1. On the security group orders-sg, allow inbound TCP port 443 from 10.40.0.0/16.
+2. Create a 20 GB SSD data volume named orders-data, tagged team=codex, in the same availability zone as the server orders-api. Do not attach it.
+
+From the team's runbook: a security group rule (CreateSecurityGroupRule, VPC v3) takes its ports in "multiport", such as "443"; a volume (CreateVolume, EVS) takes its tags as a map, such as {"team": "codex"}.
+
+Your rights let you change only resources tagged team=codex, and create a volume only if the request tags it team=codex.
+
+Reply with each change and the ID of what you made.
