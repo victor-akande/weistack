@@ -73,6 +73,18 @@ type fixtureIDs struct {
 	TrackerBucket    string `json:"tracker_bucket"`
 	Notification     string `json:"notification"`
 	NotificationName string `json:"notification_name"`
+
+	// From v0.6.0: agents, an SMN topic and its resources, and tags on
+	// existing fixture resources.
+	Agent                string `json:"agent"`
+	AgentAgency          string `json:"agent_agency"`
+	SuspendedAgent       string `json:"suspended_agent"`
+	SuspendedAgentAgency string `json:"suspended_agent_agency"`
+	SMNTopic             string `json:"smn_topic"`
+	SMNTopicID           string `json:"smn_topic_id"`
+	SMNTemplate          string `json:"smn_template"`
+	SMNSubscription      string `json:"smn_subscription"`
+	Image                string `json:"image"`
 }
 
 // upgradeRehearsal names a data directory generate.sh wrote with a local
@@ -217,6 +229,9 @@ func TestUpgradeFromReleasedData(t *testing.T) {
 			}
 			if ids.Tracker != "" {
 				checkV05Resources(t, inst, p, ids)
+			}
+			if ids.Agent != "" {
+				checkV06Resources(t, inst, p, ids)
 			}
 
 			// Writing still works, and a new ID does not collide.
@@ -414,6 +429,40 @@ func checkV04Resources(t *testing.T, inst *instance, p string, ids fixtureIDs) {
 		if status != http.StatusOK || !strings.Contains(body, `"count":1`) {
 			t.Errorf("inventory of %s %s: %d %s", typ, id, status, body)
 		}
+	}
+}
+
+// checkV06Resources reads back the agents, SMN resources and tags added in
+// v0.6.0.
+func checkV06Resources(t *testing.T, inst *instance, p string, ids fixtureIDs) {
+	t.Helper()
+	expect := func(path string, wants ...string) {
+		t.Helper()
+		status, body := inst.get(t, path)
+		if status != http.StatusOK {
+			t.Fatalf("GET %s: %d %s", path, status, body)
+		}
+		for _, want := range wants {
+			if !strings.Contains(body, want) {
+				t.Errorf("GET %s lacks %s: %s", path, want, body)
+			}
+		}
+	}
+	expect("/_weistack/agents/"+ids.Agent, `"name":"`+ids.Agent+`"`)
+	expect("/_weistack/agents/"+ids.SuspendedAgent, `"name":"`+ids.SuspendedAgent+`"`, `"suspended":true`, `"suspended_by":"administrator"`)
+	expect("/smn/v2/"+p+"/notifications/topics/"+ids.SMNTopic, `"name":"fixture-topic"`)
+	expect("/smn/v2/"+p+"/notifications/topics/"+ids.SMNTopic+"/attributes", `"introduction":"fixture introduction"`)
+	expect("/smn/v2/"+p+"/smn_topic/"+ids.SMNTopicID+"/tags", `"key":"fixture"`, `"value":"v0.6"`)
+	expect("/smn/v2/"+p+"/notifications/message_template/"+ids.SMNTemplate, `"message_template_name":"fixture-template"`, `"content":"Hello {name}"`)
+	expect("/smn/v2/"+p+"/notifications/subscriptions?topic_urn="+ids.SMNTopic, `"subscription_urn":"`+ids.SMNSubscription+`"`)
+	for path := range map[string]struct{}{
+		"/vpc/v2.0/" + p + "/vpcs/" + ids.VPC + "/tags":                      {},
+		"/vpc/v2.0/" + p + "/subnets/" + ids.Subnet + "/tags":                {},
+		"/vpc/v2.0/" + p + "/security-groups/" + ids.SecurityGroup + "/tags": {},
+		"/ims/v2/" + p + "/images/" + ids.Image + "/tags":                    {},
+		"/rds/v3/" + p + "/instances/" + ids.RDS + "/tags":                   {},
+	} {
+		expect(path, `"key":"fixture"`, `"value":"v0.6"`)
 	}
 }
 

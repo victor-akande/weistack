@@ -50,6 +50,12 @@ written after the upgrade follow them in the same chain, and runs
 release's segments, older than 30 days once the fixture is, are not
 pruned before the checks run.
 
+From v0.6.0 it also creates:
+
+- a readonly WeiStack agent and a second agent suspended by the administrator
+- an SMN topic with an attribute, a tag, a message template and a subscription
+- tags on the fixture VPC, subnet, security group, private image and RDS instance
+
 `ids.json` records their IDs for the test. The CA goes to a scratch
 directory and is not committed: v0.1.0 kept it in the data directory, and
 its private key does not belong in the repository. The RDS password is

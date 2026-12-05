@@ -239,6 +239,38 @@ echo configured by WeiStack v${version}"
  \"notification\": \"$notification\", \"notification_name\": \"fixture_key_events\""
 fi
 
+if at_least 0.6.0; then
+	# Added in v0.6: agent identities and their persisted state, SMN topic
+	# resources, and resource tags on the fixture resources.
+	agent_create=$(./weistack agent create fixture-readonly -policy readonly -port "$port" -tls-dir "$work/tls" -agents-dir "$work/agents" -output json)
+	agent_create_suspended=$(./weistack agent create fixture-suspended -policy readonly -port "$port" -tls-dir "$work/tls" -agents-dir "$work/agents" -output json)
+	./weistack agent suspend fixture-suspended -port "$port" -tls-dir "$work/tls" -agents-dir "$work/agents" -output json >/dev/null
+	agent=$(printf '%s' "$agent_create" | field "['name']")
+	suspended_agent=$(printf '%s' "$agent_create_suspended" | field "['name']")
+	agency=$(printf '%s' "$agent_create" | field "['agency_id']")
+	suspended_agency=$(printf '%s' "$agent_create_suspended" | field "['agency_id']")
+
+	topic=$(call POST "/smn/v2/$project/notifications/topics" '{"name":"fixture-topic","display_name":"Fixture Topic"}' | field "['topic_urn']")
+	call PUT "/smn/v2/$project/notifications/topics/$topic/attributes/introduction" '{"value":"fixture introduction"}' >/dev/null
+	topic_id=$(call GET "/smn/v2/$project/notifications/topics/$topic" | field "['topic_id']")
+	call POST "/smn/v2/$project/smn_topic/$topic_id/tags" '{"tag":{"key":"fixture","value":"v0.6"}}' >/dev/null
+	template=$(call POST "/smn/v2/$project/notifications/message_template" '{"message_template_name":"fixture-template","protocol":"default","content":"Hello {name}"}' | field "['message_template_id']")
+	subscription=$(call POST "/smn/v2/$project/notifications/topics/$topic/subscriptions" '{"protocol":"http","endpoint":"http://127.0.0.1:9/fixture"}' | field "['subscription_urn']")
+
+	call POST "/vpc/v2.0/$project/vpcs/$vpc/tags" '{"tag":{"key":"fixture","value":"v0.6"}}' >/dev/null
+	call POST "/vpc/v2.0/$project/subnets/$subnet/tags" '{"tag":{"key":"fixture","value":"v0.6"}}' >/dev/null
+	call POST "/vpc/v2.0/$project/security-groups/$group/tags" '{"tag":{"key":"fixture","value":"v0.6"}}' >/dev/null
+	image=$(call GET "/ims/v1/$project/jobs/$job" | field "['entities']['image_id']")
+	call POST "/ims/v2/$project/images/$image/tags" '{"tag":{"key":"fixture","value":"v0.6"}}' >/dev/null
+	call POST "/rds/v3/$project/instances/$rds/tags/action" '{"action":"create","tags":[{"key":"fixture","value":"v0.6"}]}' >/dev/null
+
+	extra="$extra,
+ \"agent\": \"$agent\", \"agent_agency\": \"$agency\",
+ \"suspended_agent\": \"$suspended_agent\", \"suspended_agent_agency\": \"$suspended_agency\",
+ \"smn_topic\": \"$topic\", \"smn_topic_id\": \"$topic_id\", \"smn_template\": \"$template\", \"smn_subscription\": \"$subscription\",
+ \"image\": \"$image\""
+fi
+
 kill -INT "$pid"
 wait "$pid" || true
 pid=""
