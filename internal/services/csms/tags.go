@@ -347,7 +347,7 @@ func (s *Service) handleDeleteSecretTag(w http.ResponseWriter, r *http.Request, 
 		sec.Tags = slices.Delete(sec.Tags, i, i+1)
 		return nil
 	}); err != nil {
-		if err == errNotFound {
+		if errors.Is(err, errNotFound) {
 			if denied := authz.CheckRequest(r, "csms:secret:deleteTag", authz.Request{Resources: []authz.Resource{{Type: "secretName", Path: chi.URLParam(r, "secret_id"), Missing: true}}, Tags: []authz.RequestTag{{Key: key}}}); denied != nil {
 				return denied
 			}

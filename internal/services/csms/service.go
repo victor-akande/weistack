@@ -8,11 +8,8 @@
 package csms
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -183,46 +180,6 @@ func (s *Service) reportSecret(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-// createSecretResource extracts the target secret name from a CreateSecret body
-// without consuming r.Body, falling back to "*" when absent or malformed.
-func (s *Service) createSecretResource(r *http.Request) (authz.Resource, bool) {
-	if r.Body == nil {
-		return authz.Resource{Type: "secretName", Path: "*"}, true
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-	r.Body = io.NopCloser(bytes.NewReader(raw))
-	if err == nil {
-		var b struct {
-			Name string `json:"name"`
-		}
-		if json.Unmarshal(raw, &b) == nil && b.Name != "" {
-			return authz.Resource{Type: "secretName", Path: b.Name}, true
-		}
-	}
-	return authz.Resource{Type: "secretName", Path: "*"}, true
-}
-
-// restoreSecretResource extracts the secret name from an UploadSecretBlob body
-// if the backup envelope can be opened, falling back to "*".
-func (s *Service) restoreSecretResource(r *http.Request) (authz.Resource, bool) {
-	if r.Body == nil {
-		return authz.Resource{Type: "secretName", Path: "*"}, true
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 6<<20))
-	r.Body = io.NopCloser(bytes.NewReader(raw))
-	if err == nil {
-		var b struct {
-			SecretBlob string `json:"secret_blob"`
-		}
-		if json.Unmarshal(raw, &b) == nil && b.SecretBlob != "" {
-			if name := s.peekBackupSecretName(b.SecretBlob); name != "" {
-				return authz.Resource{Type: "secretName", Path: name}, true
-			}
-		}
-	}
-	return authz.Resource{Type: "secretName", Path: "*"}, true
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, t Tenant) error
