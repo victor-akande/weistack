@@ -683,3 +683,17 @@ func TestTagKeysCoveredAreInTable(t *testing.T) {
 		}
 	}
 }
+
+// R5-2 (R3-1 end to end): vpc:vpcs:create and vpc:securityGroups:create
+// list no type for g:ResourceTag, so a tag-confined Allow grants neither.
+func TestTagConditionsR3_1CreateWithoutResourceTagKeys(t *testing.T) {
+	t.Parallel()
+	g := newTagRig(t, store.NewMemory())
+	doc := allowIf("vpc:*:*", "StringEquals", "g:ResourceTag/env", "dev")
+	if c, _, _ := g.do(t, doc, http.MethodPost, v1Path("/vpcs"), `{"vpc":{"name":"v","cidr":"10.9.0.0/16","tags":["env*dev"]}}`); c != http.StatusForbidden {
+		t.Errorf("R3-1: vpcs:create under a g:ResourceTag Allow = %d", c)
+	}
+	if c, _, _ := g.do(t, doc, http.MethodPost, v3Path("/security-groups"), `{"security_group":{"name":"sg","tags":[{"key":"env","value":"dev"}]}}`); c != http.StatusForbidden {
+		t.Errorf("R3-1: securityGroups:create under a g:ResourceTag Allow = %d", c)
+	}
+}
