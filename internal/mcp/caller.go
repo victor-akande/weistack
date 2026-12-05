@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +36,16 @@ const renewBefore = 5 * time.Minute
 // maxResponse bounds a response read from WeiStack.
 const maxResponse = 8 << 20
 
+// An agent over WeiStack's -agent-rate gets 429 (OBS: 503 SlowDown) with
+// Retry-After, and its request is not run (#202). The caller waits as long and sends it again,
+// up to throttleRetries times, so that a tool making several requests
+// slows down instead of returning some of them refused. A longer wait
+// than maxThrottleWait is returned to the agent as it is.
+const (
+	throttleRetries = 3
+	maxThrottleWait = 10 * time.Second
+)
+
 // session is an agent session's temporary keys. They live only in memory.
 type session struct {
 	accessKey, secretKey, token string
@@ -48,6 +59,7 @@ type Caller struct {
 	base string
 	http *http.Client
 	now  func() time.Time
+	wait func(context.Context, time.Duration) bool
 
 	mu   sync.Mutex
 	sess session
@@ -76,7 +88,7 @@ func NewCaller(f agents.File, base string) (*Caller, error) {
 	} else {
 		client.Transport = &http.Transport{Proxy: nil}
 	}
-	return &Caller{file: f, base: strings.TrimSuffix(base, "/"), http: client, now: time.Now}, nil
+	return &Caller{file: f, base: strings.TrimSuffix(base, "/"), http: client, now: time.Now, wait: sleep}, nil
 }
 
 // Expires returns when the current session expires, zero before the first.
@@ -173,7 +185,46 @@ func (c *Caller) send(ctx context.Context, s session, method, path, rawQuery str
 	return status, got, err
 }
 
+// sendFull sends the request, again after each Retry-After while WeiStack
+// throttles the agent.
 func (c *Caller) sendFull(ctx context.Context, s session, method, path, rawQuery string, body []byte, header http.Header) (int, http.Header, []byte, error) {
+	for try := 0; ; try++ {
+		status, h, got, err := c.sendOnce(ctx, s, method, path, rawQuery, body, header)
+		if err != nil || status != http.StatusTooManyRequests && status != http.StatusServiceUnavailable || try == throttleRetries {
+			return status, h, got, err
+		}
+		wait, ok := retryAfter(h)
+		if !ok || !c.wait(ctx, wait) {
+			return status, h, got, nil
+		}
+	}
+}
+
+// retryAfter is a response's Retry-After, in seconds, when it is one to
+// wait for.
+func retryAfter(h http.Header) (time.Duration, bool) {
+	n, err := strconv.Atoi(h.Get("Retry-After"))
+	if err != nil || n < 0 {
+		return 0, false
+	}
+	d := time.Duration(n) * time.Second
+	return d, d <= maxThrottleWait
+}
+
+// sleep waits d, or until ctx ends, and reports whether it waited d.
+func sleep(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// sendOnce signs and sends the request once.
+func (c *Caller) sendOnce(ctx context.Context, s session, method, path, rawQuery string, body []byte, header http.Header) (int, http.Header, []byte, error) {
 	u := c.base + path
 	if rawQuery != "" {
 		u += "?" + rawQuery

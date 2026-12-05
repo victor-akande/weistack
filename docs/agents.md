@@ -175,6 +175,9 @@ gets API Gateway's throttling error, `429` with `APIGW.0308` ("The
 throttling threshold has been reached."), or OBS's `503 SlowDown`, and a
 `Retry-After` header with the seconds to wait. The audit log records it
 as `refused` by `rate`. Throttling does not count toward the breaker.
+`weistack mcp` waits for `Retry-After` and sends the request again, up to
+three times and for no more than 10 seconds at once, so a tool that makes
+several requests slows down instead of returning some of them refused.
 People, CI and other callers are not limited; `-agent-rate 0` turns the
 limit off.
 
