@@ -216,9 +216,12 @@ IAM 5.0 policies can use `g:ResourceTag/<key>`, `g:RequestTag/<key>` and
   rule is created in it), or on the parent of a resource being created
   (a VPC retagged while a subnet is created in it). A tag write on the
   resource itself is checked on the version it writes.
-- ECS, EVS and RDS use KMS keys for encryption without checking any KMS
-  action, so KMS conditions, tag conditions included, do not apply to
-  them.
+- Encrypting a server's disks, a volume or a DB instance with a KMS key
+  checks no KMS action, as on Huawei: its authorization pages list no
+  KMS dependency for these creates. So a KMS key's policy conditions,
+  tag conditions included, do not apply to them. Huawei restricts the
+  key on the create action instead, with `ecs:KmsKeyId`, `evs:KmsKeyId`
+  and `evs:Encrypted`; WeiStack does not supply these keys yet (#195).
 
 ### Denials
 
