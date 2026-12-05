@@ -274,12 +274,13 @@ func (w *writer) sync() {
 
 // fail stops the writer for good: after a failed write the file's end is
 // unknown, and appending to it could break the chain. Every later Record
-// returns the error.
+// returns the error. The failure is logged before callers can see it, so
+// that whoever gets the error finds it in the log too.
 func (w *writer) fail(err error) {
 	w.err = fmt.Errorf("audit: writing the log: %w", err)
-	w.l.setErr(w.err)
 	w.l.logger.Error("audit: writing the log failed; no more events are recorded",
 		"err", err, "last_seq", w.l.LastSeq(), "unwritten", w.seq-w.l.LastSeq())
+	w.l.setErr(w.err)
 }
 
 // rotate ends the active segment with a checkpoint and starts the next.
