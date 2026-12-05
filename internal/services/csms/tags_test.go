@@ -448,3 +448,38 @@ func TestTagEnforceReadOnlyAccess(t *testing.T) {
 		tagAssertDenied(t, tc.name, st, body)
 	}
 }
+
+func TestCSMS5TagConditionsOnTagWrites(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	sec := tagCreateSecret(t, e, "tag-condition-secret", "tags")
+	if status, out := e.call(t, http.MethodPost, "/v1/{project}/csms/"+sec.ID+"/tags", `{"tag":{"key":"team","value":"x"}}`); status != http.StatusNoContent {
+		t.Fatalf("seed tag = %d %s", status, out)
+	}
+	acct := e.dir.Account()
+	principal := identity.Principal{AccountID: acct.ID, UserID: "tag-condition-user", UserName: "tag-condition-user"}
+	allow := `{"Version":"5.0","Statement":[{"Effect":"Allow","Action":["csms:secret:createTag"],"Resource":["*"],"Condition":{"StringEquals":{"g:ResourceTag/team":["x"]}}}]}`
+	status, out := tagDoWithProvider(t, e, principal, tagStaticGrants{doc: allow}, http.MethodPost,
+		"/v1/{project}/csms/"+sec.ID+"/tags", `{"tag":{"key":"env","value":"prod"}}`)
+	if status != http.StatusNoContent {
+		t.Fatalf("matching createTag = %d %s", status, out)
+	}
+	deny := strings.Replace(allow, `["x"]`, `["y"]`, 1)
+	status, out = tagDoWithProvider(t, e, principal, tagStaticGrants{doc: deny}, http.MethodPost,
+		"/v1/{project}/csms/"+sec.ID+"/tags", `{"tag":{"key":"blocked","value":"yes"}}`)
+	tagAssertDenied(t, "nonmatching createTag", status, out)
+}
+
+func TestCSMSClassicPolicyIgnoresTagConditions(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	sec := tagCreateSecret(t, e, "classic-tag-secret", "tags")
+	acct := e.dir.Account()
+	principal := identity.Principal{AccountID: acct.ID, UserID: "classic-user", UserName: "classic-user"}
+	doc := `{"Version":"1.1","Statement":[{"Effect":"Allow","Action":["csms:secret:createTag"],"Resource":["*"]}]}`
+	status, out := tagDoWithProvider(t, e, principal, tagStaticGrants{doc: doc}, http.MethodPost,
+		"/v1/{project}/csms/"+sec.ID+"/tags", `{"tag":{"key":"env","value":"prod"}}`)
+	if status != http.StatusNoContent {
+		t.Fatalf("classic createTag = %d %s", status, out)
+	}
+}

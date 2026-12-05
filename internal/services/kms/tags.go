@@ -1,6 +1,7 @@
 package kms
 
 import (
+	"errors"
 	"net/http"
 	"slices"
 	"sort"
@@ -115,7 +116,7 @@ func (s *Service) handleCreateTag(w http.ResponseWriter, r *http.Request, t tena
 		}
 		return setTags(k, []tag{{Key: b.Tag.Key, Value: v}})
 	}); err != nil {
-		if err == errNoKey || err == errKeyID {
+		if errors.Is(err, errNoKey) || errors.Is(err, errKeyID) {
 			if denied := authz.CheckRequest(r, "kms:cmk:createTag", authz.Request{Resources: []authz.Resource{{Type: "KeyId", Path: chi.URLParam(r, "key_id"), Missing: true}}, Tags: []authz.RequestTag{{Key: b.Tag.Key, Value: v, HasValue: true}}}); denied != nil {
 				return denied
 			}
@@ -144,7 +145,7 @@ func (s *Service) handleDeleteTag(w http.ResponseWriter, r *http.Request, t tena
 		k.Tags = slices.Delete(k.Tags, i, i+1)
 		return nil
 	}); err != nil {
-		if err == errNoKey || err == errKeyID {
+		if errors.Is(err, errNoKey) || errors.Is(err, errKeyID) {
 			if denied := authz.CheckRequest(r, "kms:cmk:deleteTag", authz.Request{Resources: []authz.Resource{{Type: "KeyId", Path: chi.URLParam(r, "key_id"), Missing: true}}, Tags: []authz.RequestTag{{Key: name}}}); denied != nil {
 				return denied
 			}
@@ -219,7 +220,7 @@ func (s *Service) handleBatchTags(w http.ResponseWriter, r *http.Request, t tena
 		})
 		return nil
 	}); err != nil {
-		if err == errNoKey || err == errKeyID {
+		if errors.Is(err, errNoKey) || errors.Is(err, errKeyID) {
 			act := "kms:cmk:createTags"
 			if b.Action == "delete" {
 				act = "kms:cmk:deleteTag"
