@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/pagination"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
@@ -163,6 +164,18 @@ type listDnatRulesResponse struct {
 func (s *Service) handleCreateSnatRule(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req createSnatRuleRequest
 	if err := decodePublic(r, &req); err != nil {
+		if denied := authz.CheckRequest(r, "nat:snatRules:create", authz.Request{
+			Resources: []authz.Resource{{Type: "snatRule", Path: "*"}},
+		}); denied != nil {
+			return denied
+		}
+		return err
+	}
+	var gwIDs []string
+	if req.SnatRule != nil {
+		gwIDs = []string{req.SnatRule.NatGatewayID}
+	}
+	if err := s.checkPublicRuleOnGateway(r, t, "nat:snatRules:create", "snatRule", "*", gwIDs); err != nil {
 		return err
 	}
 	if req.SnatRule == nil {
@@ -221,6 +234,13 @@ func (s *Service) handleListSnatRules(w http.ResponseWriter, r *http.Request, t 
 
 func (s *Service) handleShowSnatRule(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	id := chi.URLParam(r, "snat_rule_id")
+	gwIDs, err := s.lookupPublicSnatGatewayID(r.Context(), t, id)
+	if err != nil {
+		return err
+	}
+	if err := s.checkPublicRuleOnGateway(r, t, "nat:snatRules:get", "snatRule", id, gwIDs); err != nil {
+		return err
+	}
 	rule, addrs, err := s.getSnatRule(r.Context(), t, id)
 	if err != nil {
 		return err
@@ -231,14 +251,26 @@ func (s *Service) handleShowSnatRule(w http.ResponseWriter, r *http.Request, t T
 }
 
 func (s *Service) handleUpdateSnatRule(w http.ResponseWriter, r *http.Request, t Tenant) error {
+	id := chi.URLParam(r, "snat_rule_id")
 	var req updateSnatRuleRequest
 	if err := decodePublic(r, &req); err != nil {
+		if denied := authz.CheckRequest(r, "nat:snatRules:update", authz.Request{
+			Resources: []authz.Resource{{Type: "snatRule", Path: id}},
+		}); denied != nil {
+			return denied
+		}
+		return err
+	}
+	gwIDs, err := s.lookupPublicSnatGatewayID(r.Context(), t, id)
+	if err != nil {
+		return err
+	}
+	if err := s.checkPublicRuleOnGateway(r, t, "nat:snatRules:update", "snatRule", id, gwIDs); err != nil {
 		return err
 	}
 	if req.SnatRule == nil {
 		return errInvalidParams("snat_rule is required")
 	}
-	id := chi.URLParam(r, "snat_rule_id")
 	rule, addrs, err := s.updateSnatRule(r.Context(), t, id, *req.SnatRule)
 	if err != nil {
 		return err
@@ -263,6 +295,18 @@ func (s *Service) handleDeleteSnatRule(w http.ResponseWriter, r *http.Request, t
 func (s *Service) handleCreateDnatRule(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req createDnatRuleRequest
 	if err := decodePublic(r, &req); err != nil {
+		if denied := authz.CheckRequest(r, "nat:dnatRules:create", authz.Request{
+			Resources: []authz.Resource{{Type: "dnatRule", Path: "*"}},
+		}); denied != nil {
+			return denied
+		}
+		return err
+	}
+	var gwIDs []string
+	if req.DnatRule != nil {
+		gwIDs = []string{req.DnatRule.NatGatewayID}
+	}
+	if err := s.checkPublicRuleOnGateway(r, t, "nat:dnatRules:create", "dnatRule", "*", gwIDs); err != nil {
 		return err
 	}
 	if req.DnatRule == nil {
@@ -281,6 +325,18 @@ func (s *Service) handleCreateDnatRule(w http.ResponseWriter, r *http.Request, t
 func (s *Service) handleBatchCreateDnatRules(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req batchCreateDnatRulesRequest
 	if err := decodePublic(r, &req); err != nil {
+		if denied := authz.CheckRequest(r, "nat:dnatRules:create", authz.Request{
+			Resources: []authz.Resource{{Type: "dnatRule", Path: "*"}},
+		}); denied != nil {
+			return denied
+		}
+		return err
+	}
+	gwIDs := make([]string, 0, len(req.DnatRules))
+	for _, opt := range req.DnatRules {
+		gwIDs = append(gwIDs, opt.NatGatewayID)
+	}
+	if err := s.checkPublicRuleOnGateway(r, t, "nat:dnatRules:create", "dnatRule", "*", gwIDs); err != nil {
 		return err
 	}
 	rules, addrs, err := s.batchCreateDnatRules(r.Context(), t, req.DnatRules)
@@ -343,6 +399,13 @@ func (s *Service) handleListDnatRules(w http.ResponseWriter, r *http.Request, t 
 
 func (s *Service) handleShowDnatRule(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	id := chi.URLParam(r, "dnat_rule_id")
+	gwIDs, err := s.lookupPublicDnatGatewayID(r.Context(), t, id)
+	if err != nil {
+		return err
+	}
+	if err := s.checkPublicRuleOnGateway(r, t, "nat:dnatRules:get", "dnatRule", id, gwIDs); err != nil {
+		return err
+	}
 	rule, addr, err := s.getDnatRule(r.Context(), t, id)
 	if err != nil {
 		return err
@@ -353,14 +416,26 @@ func (s *Service) handleShowDnatRule(w http.ResponseWriter, r *http.Request, t T
 }
 
 func (s *Service) handleUpdateDnatRule(w http.ResponseWriter, r *http.Request, t Tenant) error {
+	id := chi.URLParam(r, "dnat_rule_id")
 	var req updateDnatRuleRequest
 	if err := decodePublic(r, &req); err != nil {
+		if denied := authz.CheckRequest(r, "nat:dnatRules:update", authz.Request{
+			Resources: []authz.Resource{{Type: "dnatRule", Path: id}},
+		}); denied != nil {
+			return denied
+		}
+		return err
+	}
+	gwIDs, err := s.lookupPublicDnatGatewayID(r.Context(), t, id)
+	if err != nil {
+		return err
+	}
+	if err := s.checkPublicRuleOnGateway(r, t, "nat:dnatRules:update", "dnatRule", id, gwIDs); err != nil {
 		return err
 	}
 	if req.DnatRule == nil {
 		return errInvalidParams("dnat_rule is required")
 	}
-	id := chi.URLParam(r, "dnat_rule_id")
 	rule, addr, err := s.updateDnatRule(r.Context(), t, id, *req.DnatRule)
 	if err != nil {
 		return err

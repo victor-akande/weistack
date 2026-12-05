@@ -33,7 +33,7 @@ func (s *Service) Routes(r chi.Router) {
 
 		r.Route("/v3/{project_id}/elb", func(r chi.Router) {
 			// §3.1 Load balancers.
-			r.With(reqctx.Op("CreateLoadBalancer"), act("elb:loadbalancers:create")).Post("/loadbalancers", s.handle(s.handleCreateLoadBalancer))
+			r.With(reqctx.Op("CreateLoadBalancer"), authz.DeferAction("elb:loadbalancers:create")).Post("/loadbalancers", s.handle(s.handleCreateLoadBalancer))
 			r.With(reqctx.Op("ListLoadBalancers"), act("elb:loadbalancers:list")).Get("/loadbalancers", s.handle(s.handleListLoadBalancers))
 			r.With(reqctx.Op("ShowLoadBalancer"), act("elb:loadbalancers:show", lb)).Get("/loadbalancers/{loadbalancer_id}", s.handle(s.handleShowLoadBalancer))
 			r.With(reqctx.Op("UpdateLoadBalancer"), act("elb:loadbalancers:update", lb)).Put("/loadbalancers/{loadbalancer_id}", s.handle(s.handleUpdateLoadBalancer))
@@ -44,7 +44,7 @@ func (s *Service) Routes(r chi.Router) {
 			r.With(reqctx.Op("BatchRemoveAvailableZones"), act("elb:loadbalancers:update", lb)).Post("/loadbalancers/{loadbalancer_id}/availability-zone/batch-remove", s.handle(s.handleBatchRemoveAvailableZones))
 
 			// §3.2 Listeners.
-			r.With(reqctx.Op("CreateListener"), act("elb:listeners:create")).Post("/listeners", s.handle(s.handleCreateListener))
+			r.With(reqctx.Op("CreateListener"), authz.DeferAction("elb:listeners:create")).Post("/listeners", s.handle(s.handleCreateListener))
 			r.With(reqctx.Op("ListListeners"), act("elb:listeners:list")).Get("/listeners", s.handle(s.handleListListeners))
 			r.With(reqctx.Op("ShowListener"), act("elb:listeners:show", lsn)).Get("/listeners/{listener_id}", s.handle(s.handleShowListener))
 			r.With(reqctx.Op("UpdateListener"), act("elb:listeners:update", lsn)).Put("/listeners/{listener_id}", s.handle(s.handleUpdateListener))
@@ -52,7 +52,7 @@ func (s *Service) Routes(r chi.Router) {
 			r.With(reqctx.Op("DeleteListenerForce"), act("elb:listeners:delete", lsn)).Delete("/listeners/{listener_id}/force", s.handle(s.handleDeleteListenerForce))
 
 			// §3.3 Pools.
-			r.With(reqctx.Op("CreatePool"), act("elb:pools:create")).Post("/pools", s.handle(s.handleCreatePool))
+			r.With(reqctx.Op("CreatePool"), authz.DeferAction("elb:pools:create")).Post("/pools", s.handle(s.handleCreatePool))
 			r.With(reqctx.Op("ListPools"), act("elb:pools:list")).Get("/pools", s.handle(s.handleListPools))
 			r.With(reqctx.Op("ShowPool"), act("elb:pools:show", pl)).Get("/pools/{pool_id}", s.handle(s.handleShowPool))
 			r.With(reqctx.Op("UpdatePool"), act("elb:pools:update", pl)).Put("/pools/{pool_id}", s.handle(s.handleUpdatePool))
@@ -82,11 +82,11 @@ func (s *Service) Routes(r chi.Router) {
 			r.With(reqctx.Op("DeleteCertificate"), act("elb:certificates:delete", cert)).Delete("/certificates/{certificate_id}", s.handle(s.handleDeleteCertificate))
 
 			// §3.8 L7 policies and rules (/l7policies/rules before /l7policies/{l7policy_id}).
-			r.With(reqctx.Op("CreateL7Policy"), act("elb:l7policies:create")).Post("/l7policies", s.handle(s.handleCreateL7Policy))
+			r.With(reqctx.Op("CreateL7Policy"), authz.DeferAction("elb:l7policies:create")).Post("/l7policies", s.handle(s.handleCreateL7Policy))
 			r.With(reqctx.Op("ListL7Policies"), act("elb:l7policies:list")).Get("/l7policies", s.handle(s.handleListL7Policies))
 			r.With(reqctx.Op("ListAllL7Rules"), act("elb:l7rules:list")).Get("/l7policies/rules", s.handle(s.handleListAllL7Rules))
 			r.With(reqctx.Op("ShowL7Policy"), act("elb:l7policies:show", pol)).Get("/l7policies/{l7policy_id}", s.handle(s.handleShowL7Policy))
-			r.With(reqctx.Op("UpdateL7Policy"), act("elb:l7policies:update", pol)).Put("/l7policies/{l7policy_id}", s.handle(s.handleUpdateL7Policy))
+			r.With(reqctx.Op("UpdateL7Policy"), inPath("l7policy_id"), authz.DeferAction("elb:l7policies:update")).Put("/l7policies/{l7policy_id}", s.handle(s.handleUpdateL7Policy))
 			r.With(reqctx.Op("DeleteL7Policy"), act("elb:l7policies:delete", pol)).Delete("/l7policies/{l7policy_id}", s.handle(s.handleDeleteL7Policy))
 			r.With(reqctx.Op("CreateL7Rule"), act("elb:l7rules:create")).Post("/l7policies/{l7policy_id}/rules", s.handle(s.handleCreateL7Rule))
 			r.With(reqctx.Op("ListL7Rules"), inPath("l7policy_id"), act("elb:l7rules:list")).Get("/l7policies/{l7policy_id}/rules", s.handle(s.handleListL7Rules))

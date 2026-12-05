@@ -182,7 +182,23 @@ func toTransitSubnetResp(t Tenant, ts transitSubnet, ipCount int) transitSubnetR
 func (s *Service) handleCreatePrivateNat(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req createPrivateNatRequest
 	if err := decode(r, &req); err != nil {
+		if denied := checkNatCreate(r, "nat:privateNatGateways:create", "privateGateway", nil); denied != nil {
+			return denied
+		}
 		return err
+	}
+	var tags []tag
+	if req.Gateway != nil && req.Gateway.Tags != nil {
+		tags = *req.Gateway.Tags
+	}
+	if len(tags) > maxTags {
+		if denied := checkNatCreate(r, "nat:privateNatGateways:create", "privateGateway", nil); denied != nil {
+			return denied
+		}
+		return errTooManyTags()
+	}
+	if denied := checkNatCreate(r, "nat:privateNatGateways:create", "privateGateway", createRequestTags(tags)); denied != nil {
+		return denied
 	}
 	if req.Gateway == nil {
 		return errBadJSON("gateway is required")
@@ -194,10 +210,6 @@ func (s *Service) handleCreatePrivateNat(w http.ResponseWriter, r *http.Request,
 			VirsubnetID:     dl.VirsubnetID,
 			NgportIPAddress: derefString(dl.NgportIPAddress),
 		}
-	}
-	var tags []tag
-	if opt.Tags != nil {
-		tags = *opt.Tags
 	}
 	g, err := s.createPrivateGateway(r.Context(), t, createPrivateGatewayInput{
 		Name:                opt.Name,
@@ -304,16 +316,28 @@ func (s *Service) handleListSpecs(w http.ResponseWriter, r *http.Request, _ Tena
 func (s *Service) handleCreateTransitSubnet(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req createTransitSubnetRequest
 	if err := decode(r, &req); err != nil {
+		if denied := checkNatCreate(r, "nat:transitSubnets:create", "transitSubnet", nil); denied != nil {
+			return denied
+		}
 		return err
+	}
+	var tags []tag
+	if req.TransitSubnet != nil && req.TransitSubnet.Tags != nil {
+		tags = *req.TransitSubnet.Tags
+	}
+	if len(tags) > maxTags {
+		if denied := checkNatCreate(r, "nat:transitSubnets:create", "transitSubnet", nil); denied != nil {
+			return denied
+		}
+		return errTooManyTags()
+	}
+	if denied := checkNatCreate(r, "nat:transitSubnets:create", "transitSubnet", createRequestTags(tags)); denied != nil {
+		return denied
 	}
 	if req.TransitSubnet == nil {
 		return errBadJSON("transit_subnet is required")
 	}
 	opt := req.TransitSubnet
-	var tags []tag
-	if opt.Tags != nil {
-		tags = *opt.Tags
-	}
 	ts, ipCount, err := s.createTransitSubnet(r.Context(), t, createTransitSubnetInput{
 		Name:               opt.Name,
 		Description:        derefString(opt.Description),

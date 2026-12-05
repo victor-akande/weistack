@@ -78,7 +78,7 @@ func TestPrivateScaffoldAndErrorCatalogue(t *testing.T) {
 		{errPrivateSnatInvalidCIDR(), http.StatusBadRequest, "NAT.1502"},
 		{errPrivateSnatNetworkExists("s1"), http.StatusConflict, "NAT.1503"},
 		{errPrivateSnatCIDRExists("10.0.0.0/24"), http.StatusConflict, "NAT.1505"},
-		{errPrivateSnatTransitIPLimit(maxSnatEIPs), http.StatusBadRequest, "NAT.1506"},
+		{errPrivateSnatTransitIPLimit(), http.StatusBadRequest, "NAT.1506"},
 		{errPrivateSnatInvalidTransitIPID(), http.StatusBadRequest, "NAT.1507"},
 	}
 	for _, tc := range cases {

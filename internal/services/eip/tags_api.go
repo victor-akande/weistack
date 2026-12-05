@@ -14,14 +14,31 @@ import (
 )
 
 func (s *Service) handleCreatePublicIPTag(w http.ResponseWriter, r *http.Request, t Tenant) error {
+	id := chi.URLParam(r, "publicip_id")
 	var req createPublicIPTagRequest
 	if err := decode(r, &req, errInvalidPublicIP); err != nil {
+		if denied := checkPathOnly(r, id, "eip:publicIps:createTags"); denied != nil {
+			return denied
+		}
 		return err
 	}
-	if req.Tag == nil {
-		return errInvalidPublicIP("tag is required")
+	var add []tag
+	if req.Tag != nil {
+		add = []tag{*req.Tag}
 	}
-	if err := s.createPublicIPTag(r.Context(), t, chi.URLParam(r, "publicip_id"), *req.Tag); err != nil {
+	if err := s.tagWrite(r, t, id, "eip:publicIps:createTags",
+		func(stored []tag) []authz.RequestTag { return upsertRequestTags(stored, add) },
+		func() error {
+			if req.Tag == nil {
+				return errInvalidPublicIP("tag is required")
+			}
+			return validateTag(*req.Tag)
+		},
+		func(pip *publicIP) error {
+			upsertTags(pip, add)
+			return nil
+		},
+	); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -39,7 +56,17 @@ func (s *Service) handleShowPublicIPTags(w http.ResponseWriter, r *http.Request,
 func (s *Service) handleDeletePublicIPTag(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	id := chi.URLParam(r, "publicip_id")
 	key := chi.URLParam(r, "key")
-	if err := s.deletePublicIPTag(r.Context(), t, id, key); err != nil {
+	keys := []string{key}
+	if err := s.tagWrite(r, t, id, "eip:publicIps:deleteTags",
+		func(stored []tag) []authz.RequestTag { return deleteRequestTags(stored, keys) },
+		func() error { return nil },
+		func(pip *publicIP) error {
+			pip.Tags = slices.DeleteFunc(pip.Tags, func(existing tag) bool {
+				return existing.Key == key
+			})
+			return nil
+		},
+	); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -50,23 +77,63 @@ func (s *Service) handleBatchPublicIPTags(w http.ResponseWriter, r *http.Request
 	id := chi.URLParam(r, "publicip_id")
 	var req batchPublicIPTagsRequest
 	decErr := decode(r, &req, errInvalidPublicIP)
+	action := "eip:publicIps:createTags"
 	if req.Action == "delete" {
 		reqctx.From(r.Context()).SetOperation("BatchDeletePublicipTags")
-		if err := authz.Check(r, "eip:publicIps:deleteTags", authz.Resource{Type: "publicip", Path: id}); err != nil {
-			return err
-		}
-	} else {
-		if err := authz.Check(r, "eip:publicIps:createTags", authz.Resource{Type: "publicip", Path: id}); err != nil {
-			return err
-		}
-		if decErr == nil && req.Action != "create" {
-			return errInvalidPublicIP("invalid action %q", req.Action)
-		}
+		action = "eip:publicIps:deleteTags"
 	}
-	if decErr != nil {
+	switch {
+	case decErr != nil:
+		if denied := checkPathOnly(r, id, action); denied != nil {
+			return denied
+		}
 		return decErr
+	case req.Action != "create" && req.Action != "delete":
+		if denied := checkPathOnly(r, id, action); denied != nil {
+			return denied
+		}
+		return errInvalidPublicIP("invalid action %q", req.Action)
 	}
-	if err := s.batchPublicIPTags(r.Context(), t, id, req.Action, req.Tags); err != nil {
+	validate := func() error {
+		if len(req.Tags) == 0 {
+			return errInvalidPublicIP("tags must not be empty")
+		}
+		for _, tg := range req.Tags {
+			if err := validateTag(tg); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	var err error
+	if req.Action == "create" {
+		err = s.tagWrite(r, t, id, action,
+			func(stored []tag) []authz.RequestTag { return upsertRequestTags(stored, req.Tags) },
+			validate,
+			func(pip *publicIP) error {
+				upsertTags(pip, req.Tags)
+				return nil
+			},
+		)
+	} else {
+		keys := make([]string, 0, len(req.Tags))
+		for _, tg := range req.Tags {
+			keys = append(keys, tg.Key)
+		}
+		err = s.tagWrite(r, t, id, action,
+			func(stored []tag) []authz.RequestTag { return deleteRequestTags(stored, keys) },
+			validate,
+			func(pip *publicIP) error {
+				pip.Tags = slices.DeleteFunc(pip.Tags, func(existing tag) bool {
+					return slices.ContainsFunc(req.Tags, func(d tag) bool {
+						return d.Key == existing.Key
+					})
+				})
+				return nil
+			},
+		)
+	}
+	if err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

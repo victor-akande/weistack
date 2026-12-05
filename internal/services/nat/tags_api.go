@@ -77,14 +77,15 @@ func (s *Service) handleShowNatGatewayTag(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Service) handleCreateNatGatewayTag(w http.ResponseWriter, r *http.Request, t Tenant) error {
+	id := chi.URLParam(r, "nat_gateway_id")
 	var req createNatGatewayTagRequest
 	if err := decode(r, &req); err != nil {
+		if denied := checkTagPathOnly(r, "gateway", id, "nat:natGateways:createTags"); denied != nil {
+			return denied
+		}
 		return err
 	}
-	if req.Tag == nil {
-		return errInvalidTag()
-	}
-	if err := s.createNatGatewayTag(r.Context(), t, chi.URLParam(r, "nat_gateway_id"), *req.Tag); err != nil {
+	if err := s.createNatGatewayTagAuth(r, t, id, req.Tag); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -94,7 +95,7 @@ func (s *Service) handleCreateNatGatewayTag(w http.ResponseWriter, r *http.Reque
 func (s *Service) handleDeleteNatGatewayTag(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	id := chi.URLParam(r, "nat_gateway_id")
 	key := chi.URLParam(r, "key")
-	if err := s.deleteNatGatewayTag(r.Context(), t, id, key); err != nil {
+	if err := s.deleteNatGatewayTagAuth(r, t, id, key); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -102,11 +103,26 @@ func (s *Service) handleDeleteNatGatewayTag(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Service) handleBatchNatGatewayTag(w http.ResponseWriter, r *http.Request, t Tenant) error {
+	id := chi.URLParam(r, "nat_gateway_id")
 	var req batchNatGatewayTagsRequest
-	if err := decode(r, &req); err != nil {
-		return err
+	decErr := decode(r, &req)
+	action := "nat:natGateways:createTags"
+	if req.Action == "delete" {
+		action = "nat:natGateways:deleteTags"
 	}
-	if err := s.batchNatGatewayTags(r.Context(), t, chi.URLParam(r, "nat_gateway_id"), req.Action, req.Tags); err != nil {
+	if decErr != nil {
+		if denied := checkTagPathOnly(r, "gateway", id, action); denied != nil {
+			return denied
+		}
+		return decErr
+	}
+	if req.Action != "create" && req.Action != "delete" {
+		if denied := checkTagPathOnly(r, "gateway", id, action); denied != nil {
+			return denied
+		}
+		return errInvalidParams("invalid action %q", req.Action)
+	}
+	if err := s.batchNatGatewayTagsAuth(r, t, id, req.Action, req.Tags); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

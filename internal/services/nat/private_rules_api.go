@@ -1,14 +1,17 @@
 package nat
 
 import (
+	"errors"
 	"net/http"
 	"slices"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/pagination"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
+	"github.com/victor-akande/weistack/internal/core/store"
 )
 
 // --- Transit IP wire types (§3.7) ---
@@ -167,14 +170,34 @@ type listPrivateDnatsResponse struct {
 func (s *Service) handleCreateTransitIP(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req createTransitIPRequest
 	if err := decode(r, &req); err != nil {
+		if denied := checkNatCreate(r, "nat:privateNatTransitIps:create", "privateTransitIp", nil); denied != nil {
+			return denied
+		}
 		return err
+	}
+	var tags []tag
+	if req.TransitIP != nil && req.TransitIP.Tags != nil {
+		tags = *req.TransitIP.Tags
+	}
+	if len(tags) > maxTags {
+		if denied := checkNatCreate(r, "nat:privateNatTransitIps:create", "privateTransitIp", nil); denied != nil {
+			return denied
+		}
+		return errTooManyTags()
+	}
+	res := make([]authz.Resource, 0, 2)
+	if req.TransitIP != nil {
+		res = append(res, authz.Resource{URN: vpcSubnetURN(r, t.Region, req.TransitIP.VirsubnetID)})
+	}
+	res = append(res, authz.Resource{Type: "privateTransitIp", Path: "*"})
+	if denied := authz.CheckRequest(r, "nat:privateNatTransitIps:create", authz.Request{
+		Resources: res,
+		Tags:      createRequestTags(tags),
+	}); denied != nil {
+		return denied
 	}
 	if req.TransitIP == nil {
 		return errBadJSON("transit_ip is required")
-	}
-	var tags []tag
-	if req.TransitIP.Tags != nil {
-		tags = *req.TransitIP.Tags
 	}
 	ti, err := s.createTransitIP(r.Context(), t, createTransitIPInput{
 		VirsubnetID:         req.TransitIP.VirsubnetID,
@@ -249,9 +272,25 @@ func (s *Service) handleDeleteTransitIP(w http.ResponseWriter, r *http.Request, 
 func (s *Service) handleCreatePrivateSnat(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req createPrivateSnatRequest
 	if err := decode(r, &req); err != nil {
+		if denied := s.checkPrivateRule(r, t, "nat:privateNatSnatRules:create", "privateSnatRule", "*", "", false, nil, false); denied != nil {
+			return denied
+		}
 		return err
 	}
-	if req.SnatRule == nil {
+	if req.SnatRule != nil && len(req.SnatRule.TransitIPIDs) > maxSnatEIPs {
+		if denied := s.checkPrivateRule(r, t, "nat:privateNatSnatRules:create", "privateSnatRule", "*", "", false, nil, false); denied != nil {
+			return denied
+		}
+		return errPrivateSnatTransitIPLimit()
+	}
+	if req.SnatRule != nil {
+		if denied := s.checkPrivateRule(r, t, "nat:privateNatSnatRules:create", "privateSnatRule", "*", req.SnatRule.GatewayID, true, req.SnatRule.TransitIPIDs, true); denied != nil {
+			return denied
+		}
+	} else {
+		if denied := s.checkPrivateRule(r, t, "nat:privateNatSnatRules:create", "privateSnatRule", "*", "", false, nil, false); denied != nil {
+			return denied
+		}
 		return errBadJSON("snat_rule is required")
 	}
 	view, err := s.createPrivateSnat(r.Context(), t, createPrivateSnatInput{
@@ -305,6 +344,19 @@ func (s *Service) handleListPrivateSnats(w http.ResponseWriter, r *http.Request,
 
 func (s *Service) handleShowPrivateSnat(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	id := chi.URLParam(r, "snat_rule_id")
+	gwID := ""
+	if id != "" {
+		rule, err := s.privateSnats(t).Get(r.Context(), id)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if err == nil {
+			gwID = rule.GatewayID
+		}
+	}
+	if denied := s.checkPrivateRule(r, t, "nat:privateNatSnatRules:get", "privateSnatRule", id, gwID, true, nil, false); denied != nil {
+		return denied
+	}
 	view, err := s.getPrivateSnat(r.Context(), t, id)
 	if err != nil {
 		return err
@@ -316,14 +368,41 @@ func (s *Service) handleShowPrivateSnat(w http.ResponseWriter, r *http.Request, 
 }
 
 func (s *Service) handleUpdatePrivateSnat(w http.ResponseWriter, r *http.Request, t Tenant) error {
+	id := chi.URLParam(r, "snat_rule_id")
 	var req updatePrivateSnatRequest
 	if err := decode(r, &req); err != nil {
+		if denied := s.checkPrivateRule(r, t, "nat:privateNatSnatRules:update", "privateSnatRule", id, "", false, nil, false); denied != nil {
+			return denied
+		}
 		return err
+	}
+	if req.SnatRule != nil && req.SnatRule.TransitIPIDs != nil && len(*req.SnatRule.TransitIPIDs) > maxSnatEIPs {
+		if denied := s.checkPrivateRule(r, t, "nat:privateNatSnatRules:update", "privateSnatRule", id, "", false, nil, false); denied != nil {
+			return denied
+		}
+		return errPrivateSnatTransitIPLimit()
+	}
+	gwID := ""
+	var tipIDs []string
+	if id != "" {
+		rule, err := s.privateSnats(t).Get(r.Context(), id)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if err == nil {
+			gwID = rule.GatewayID
+			tipIDs = append(tipIDs, rule.TransitIPIDs...)
+		}
+	}
+	if req.SnatRule != nil && req.SnatRule.TransitIPIDs != nil {
+		tipIDs = append(tipIDs, *req.SnatRule.TransitIPIDs...)
+	}
+	if denied := s.checkPrivateRule(r, t, "nat:privateNatSnatRules:update", "privateSnatRule", id, gwID, true, uniqueNonEmpty(tipIDs), true); denied != nil {
+		return denied
 	}
 	if req.SnatRule == nil {
 		return errBadJSON("snat_rule is required")
 	}
-	id := chi.URLParam(r, "snat_rule_id")
 	view, err := s.updatePrivateSnat(r.Context(), t, id, updatePrivateSnatInput{
 		TransitIPIDs: req.SnatRule.TransitIPIDs,
 		Description:  req.SnatRule.Description,
@@ -339,6 +418,19 @@ func (s *Service) handleUpdatePrivateSnat(w http.ResponseWriter, r *http.Request
 
 func (s *Service) handleDeletePrivateSnat(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	id := chi.URLParam(r, "snat_rule_id")
+	gwID := ""
+	if id != "" {
+		rule, err := s.privateSnats(t).Get(r.Context(), id)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if err == nil {
+			gwID = rule.GatewayID
+		}
+	}
+	if denied := s.checkPrivateRule(r, t, "nat:privateNatSnatRules:delete", "privateSnatRule", id, gwID, true, nil, false); denied != nil {
+		return denied
+	}
 	if err := s.deletePrivateSnat(r.Context(), t, id); err != nil {
 		return err
 	}
@@ -351,9 +443,19 @@ func (s *Service) handleDeletePrivateSnat(w http.ResponseWriter, r *http.Request
 func (s *Service) handleCreatePrivateDnat(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req createPrivateDnatRequest
 	if err := decode(r, &req); err != nil {
+		if denied := s.checkPrivateRule(r, t, "nat:privateNatDnatRules:create", "privateDnatRule", "*", "", false, nil, false); denied != nil {
+			return denied
+		}
 		return err
 	}
-	if req.DnatRule == nil {
+	if req.DnatRule != nil {
+		if denied := s.checkPrivateRule(r, t, "nat:privateNatDnatRules:create", "privateDnatRule", "*", req.DnatRule.GatewayID, true, []string{req.DnatRule.TransitIPID}, true); denied != nil {
+			return denied
+		}
+	} else {
+		if denied := s.checkPrivateRule(r, t, "nat:privateNatDnatRules:create", "privateDnatRule", "*", "", false, nil, false); denied != nil {
+			return denied
+		}
 		return errBadJSON("dnat_rule is required")
 	}
 	view, err := s.createPrivateDnat(r.Context(), t, createPrivateDnatInput{
@@ -414,6 +516,19 @@ func (s *Service) handleListPrivateDnats(w http.ResponseWriter, r *http.Request,
 
 func (s *Service) handleShowPrivateDnat(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	id := chi.URLParam(r, "dnat_rule_id")
+	gwID := ""
+	if id != "" {
+		rule, err := s.privateDnats(t).Get(r.Context(), id)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if err == nil {
+			gwID = rule.GatewayID
+		}
+	}
+	if denied := s.checkPrivateRule(r, t, "nat:privateNatDnatRules:get", "privateDnatRule", id, gwID, true, nil, false); denied != nil {
+		return denied
+	}
 	view, err := s.getPrivateDnat(r.Context(), t, id)
 	if err != nil {
 		return err
@@ -425,14 +540,37 @@ func (s *Service) handleShowPrivateDnat(w http.ResponseWriter, r *http.Request, 
 }
 
 func (s *Service) handleUpdatePrivateDnat(w http.ResponseWriter, r *http.Request, t Tenant) error {
+	id := chi.URLParam(r, "dnat_rule_id")
 	var req updatePrivateDnatRequest
 	if err := decode(r, &req); err != nil {
+		if denied := s.checkPrivateRule(r, t, "nat:privateNatDnatRules:update", "privateDnatRule", id, "", false, nil, false); denied != nil {
+			return denied
+		}
 		return err
+	}
+	gwID := ""
+	var tipIDs []string
+	if id != "" {
+		rule, err := s.privateDnats(t).Get(r.Context(), id)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if err == nil {
+			gwID = rule.GatewayID
+			if rule.TransitIPID != "" {
+				tipIDs = append(tipIDs, rule.TransitIPID)
+			}
+		}
+	}
+	if req.DnatRule != nil && req.DnatRule.TransitIPID != nil && *req.DnatRule.TransitIPID != "" {
+		tipIDs = append(tipIDs, *req.DnatRule.TransitIPID)
+	}
+	if denied := s.checkPrivateRule(r, t, "nat:privateNatDnatRules:update", "privateDnatRule", id, gwID, true, uniqueNonEmpty(tipIDs), true); denied != nil {
+		return denied
 	}
 	if req.DnatRule == nil {
 		return errBadJSON("dnat_rule is required")
 	}
-	id := chi.URLParam(r, "dnat_rule_id")
 	view, err := s.updatePrivateDnat(r.Context(), t, id, updatePrivateDnatInput{
 		Description:         req.DnatRule.Description,
 		TransitIPID:         req.DnatRule.TransitIPID,
@@ -453,6 +591,19 @@ func (s *Service) handleUpdatePrivateDnat(w http.ResponseWriter, r *http.Request
 
 func (s *Service) handleDeletePrivateDnat(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	id := chi.URLParam(r, "dnat_rule_id")
+	gwID := ""
+	if id != "" {
+		rule, err := s.privateDnats(t).Get(r.Context(), id)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if err == nil {
+			gwID = rule.GatewayID
+		}
+	}
+	if denied := s.checkPrivateRule(r, t, "nat:privateNatDnatRules:delete", "privateDnatRule", id, gwID, true, nil, false); denied != nil {
+		return denied
+	}
 	if err := s.deletePrivateDnat(r.Context(), t, id); err != nil {
 		return err
 	}

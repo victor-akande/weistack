@@ -92,21 +92,6 @@ func matchesTagFilters(tags []tag, filters []tagFilter) bool {
 	return true
 }
 
-func (s *Service) createPublicIPTag(ctx context.Context, t Tenant, id string, tg tag) error {
-	if err := validateTag(tg); err != nil {
-		return err
-	}
-	_, err := s.publicips(t).Update(ctx, id, func(pip *publicIP) error {
-		upsertTags(pip, []tag{tg})
-		pip.UpdatedAt = s.nowUTC()
-		return nil
-	})
-	if errors.Is(err, store.ErrNotFound) {
-		return errPublicIPNotFound()
-	}
-	return err
-}
-
 func (s *Service) showPublicIPTags(ctx context.Context, t Tenant, id string) ([]tag, error) {
 	pip, err := s.publicips(t).Get(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
@@ -119,48 +104,6 @@ func (s *Service) showPublicIPTags(ctx context.Context, t Tenant, id string) ([]
 		return []tag{}, nil
 	}
 	return slices.Clone(pip.Tags), nil
-}
-
-func (s *Service) deletePublicIPTag(ctx context.Context, t Tenant, id, key string) error {
-	_, err := s.publicips(t).Update(ctx, id, func(pip *publicIP) error {
-		pip.Tags = slices.DeleteFunc(pip.Tags, func(existing tag) bool {
-			return existing.Key == key
-		})
-		pip.UpdatedAt = s.nowUTC()
-		return nil
-	})
-	if errors.Is(err, store.ErrNotFound) {
-		return errPublicIPNotFound()
-	}
-	return err
-}
-
-func (s *Service) batchPublicIPTags(ctx context.Context, t Tenant, id, action string, tags []tag) error {
-	if len(tags) == 0 {
-		return errInvalidPublicIP("tags must not be empty")
-	}
-	for _, tg := range tags {
-		if err := validateTag(tg); err != nil {
-			return err
-		}
-	}
-	_, err := s.publicips(t).Update(ctx, id, func(pip *publicIP) error {
-		if action == "create" {
-			upsertTags(pip, tags)
-		} else {
-			pip.Tags = slices.DeleteFunc(pip.Tags, func(existing tag) bool {
-				return slices.ContainsFunc(tags, func(d tag) bool {
-					return d.Key == existing.Key
-				})
-			})
-		}
-		pip.UpdatedAt = s.nowUTC()
-		return nil
-	})
-	if errors.Is(err, store.ErrNotFound) {
-		return errPublicIPNotFound()
-	}
-	return err
 }
 
 func (s *Service) listPublicIPsByTags(ctx context.Context, t Tenant, filters []tagFilter) ([]publicIP, error) {

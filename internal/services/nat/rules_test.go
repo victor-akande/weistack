@@ -248,17 +248,17 @@ func newRulesEnvWithDelay(t *testing.T, delay time.Duration) *rulesEnv {
 	netStub := &fakeNetwork{
 		vpcs: map[string]vpc.VPC{
 			rulesVPC1ID: {ID: rulesVPC1ID, Name: "vpc-1", CIDR: "10.0.0.0/16"},
-			rulesVPC2ID: {ID: rulesVPC2ID, Name: "vpc-2", CIDR: "10.1.0.0/16"},
+			rulesVPC2ID: {ID: rulesVPC2ID, Name: "vpc-2", CIDR: "10.21.0.0/16"},
 		},
 		subnets: map[string]vpc.Subnet{
 			rulesSub1ID:     {ID: rulesSub1ID, VPCID: rulesVPC1ID, CIDR: "10.0.1.0/24"},
 			rulesSub2ID:     {ID: rulesSub2ID, VPCID: rulesVPC1ID, CIDR: "10.0.2.0/24"},
-			rulesSubOtherID: {ID: rulesSubOtherID, VPCID: rulesVPC2ID, CIDR: "10.1.1.0/24"},
+			rulesSubOtherID: {ID: rulesSubOtherID, VPCID: rulesVPC2ID, CIDR: "10.21.1.0/24"},
 		},
 		ports: map[string]vpc.Port{
 			rulesPort1ID:   {ID: rulesPort1ID, SubnetID: rulesSub1ID, IP: "10.0.1.10"},
 			rulesPort2ID:   {ID: rulesPort2ID, SubnetID: rulesSub2ID, IP: "10.0.2.10"},
-			rulesPortOther: {ID: rulesPortOther, SubnetID: rulesSubOtherID, IP: "10.1.1.10"},
+			rulesPortOther: {ID: rulesPortOther, SubnetID: rulesSubOtherID, IP: "10.21.1.10"},
 		},
 	}
 	eipsStub := newFakePublicIPs()
@@ -286,7 +286,7 @@ func newRulesEnvWithDelay(t *testing.T, delay time.Duration) *rulesEnv {
 		},
 		{
 			ID: rulesGW2ID, Name: "gw-2", Spec: "1", Status: StatusActive,
-			RouterID: rulesVPC2ID, InternalNetworkID: rulesSubOtherID, NgportIP: "10.1.1.5",
+			RouterID: rulesVPC2ID, InternalNetworkID: rulesSubOtherID, NgportIP: "10.21.1.5",
 			EnterpriseProjectID: defaultEnterpriseProjectID, Session: defaultSessionConf, CreatedAt: rulesTestEpoch,
 		},
 		{

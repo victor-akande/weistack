@@ -271,6 +271,12 @@ func toListenerWire(t Tenant, l listener) listenerWire {
 func (s *Service) handleCreateListener(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req createListenerRequest
 	if err := decode(r, &req); err != nil {
+		if denied := s.checkListenerCreate(r, t, nil); denied != nil {
+			return denied
+		}
+		return err
+	}
+	if err := s.checkListenerCreate(r, t, req.Listener); err != nil {
 		return err
 	}
 	if req.Listener == nil {

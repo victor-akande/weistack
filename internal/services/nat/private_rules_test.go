@@ -72,20 +72,20 @@ func newPRFakeNetwork() *prFakeNetwork {
 	return &prFakeNetwork{
 		vpcs: map[string]vpc.VPC{
 			prVPC1ID:       {ID: prVPC1ID, Name: "vpc-1", CIDR: "10.0.0.0/16"},
-			prVPC2ID:       {ID: prVPC2ID, Name: "vpc-2", CIDR: "10.1.0.0/16"},
+			prVPC2ID:       {ID: prVPC2ID, Name: "vpc-2", CIDR: "10.21.0.0/16"},
 			prTransitVPCID: {ID: prTransitVPCID, Name: "vpc-transit", CIDR: "172.16.0.0/16"},
 		},
 		subnets: map[string]vpc.Subnet{
 			prSub1ID:        {ID: prSub1ID, VPCID: prVPC1ID, CIDR: "10.0.1.0/24", GatewayIP: "10.0.1.1"},
 			prSub2ID:        {ID: prSub2ID, VPCID: prVPC1ID, CIDR: "10.0.2.0/24", GatewayIP: "10.0.2.1"},
-			prSubOtherID:    {ID: prSubOtherID, VPCID: prVPC2ID, CIDR: "10.1.1.0/24", GatewayIP: "10.1.1.1"},
+			prSubOtherID:    {ID: prSubOtherID, VPCID: prVPC2ID, CIDR: "10.21.1.0/24", GatewayIP: "10.21.1.1"},
 			prTransitVirID:  {ID: prTransitVirID, VPCID: prTransitVPCID, CIDR: "172.16.1.0/24", GatewayIP: "172.16.1.1"},
 			prTransitVir2ID: {ID: prTransitVir2ID, VPCID: prTransitVPCID, CIDR: "172.16.2.0/24", GatewayIP: "172.16.2.1"},
 		},
 		ports: map[string]vpc.Port{
 			prPort1ID:     {ID: prPort1ID, SubnetID: prSub1ID, IP: "10.0.1.10"},
 			prPort2ID:     {ID: prPort2ID, SubnetID: prSub2ID, IP: "10.0.2.10"},
-			prPortOtherID: {ID: prPortOtherID, SubnetID: prSubOtherID, IP: "10.1.1.10"},
+			prPortOtherID: {ID: prPortOtherID, SubnetID: prSubOtherID, IP: "10.21.1.10"},
 		},
 		allocs:  make(map[string]map[string]string),
 		fullSub: make(map[string]bool),
@@ -247,7 +247,7 @@ func newPREnv(t *testing.T) *prEnv {
 		},
 		{
 			ID: prGW2ID, Name: "pgw-2", Spec: "Small",
-			VPCID: prVPC2ID, SubnetID: prSubOtherID, NgportIP: "10.1.1.5",
+			VPCID: prVPC2ID, SubnetID: prSubOtherID, NgportIP: "10.21.1.5",
 			EnterpriseProjectID: prCustomEP, CreatedAt: prTestEpoch, UpdatedAt: prTestEpoch,
 		},
 	} {
@@ -595,7 +595,7 @@ func TestPrivateDnatValidationAndAllConflictRules(t *testing.T) {
 		t.Fatalf("seed snat: %v", err)
 	}
 	if _, err := e.svc.createPrivateSnat(ctx, prTestTenant, createPrivateSnatInput{
-		GatewayID: prGW2ID, CIDR: "10.1.80.0/24", TransitIPIDs: []string{tiGW2.ID},
+		GatewayID: prGW2ID, CIDR: "10.21.80.0/24", TransitIPIDs: []string{tiGW2.ID},
 	}); err != nil {
 		t.Fatalf("seed gw2 snat: %v", err)
 	}
