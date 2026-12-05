@@ -176,13 +176,31 @@ type lookupResult struct {
 
 // resourceTags fills req's per-resource keys for the action: tags of the
 // listed types, and the resources of other types out of play when the
-// action lists some type. It returns an error that refuses the request.
-func (g *Gate) resourceTags(ctx context.Context, o *ServiceOptions, a actions.Action, tk actions.TagKeys, res []Resource, urns []string, req *policy.Request) error {
+// action lists some type and the request presents one of it. scope is
+// the request's: a resource in its region is looked up in its project
+// (the path's), whether the gate or the handler named it; a resource in
+// another region, or any resource when the scope has no project (a
+// dependency check), is looked up in the project the account uses in its
+// region. It returns an error that refuses the request.
+func (g *Gate) resourceTags(ctx context.Context, o *ServiceOptions, a actions.Action, tk actions.TagKeys, res []Resource, urns []string, scope Scope, req *policy.Request) error {
 	if len(tk.ResourceTag) == 0 {
 		// The action supplies no g:ResourceTag: the key is absent for
 		// every resource (R3-1).
 		return nil
 	}
+	// Out of play needs a resource of a listed type beside it: when the
+	// request presents none (an optional parent left out), the keys are
+	// absent instead, so a tag-conditioned Allow fails (R5-8).
+	anyListed := false
+	for i, x := range res {
+		if u, ok := ParseURN(urns[i]); ok && len(x.URIs) == 0 && tk.Lists(u.Type) {
+			anyListed = true
+			break
+		}
+	}
+	// The cache lives for one check only, so a check that runs again
+	// inside a store update sees the version it then reads (R5-4).
+	cache := map[string]lookupResult{}
 	lookups := 0
 	for i, x := range res {
 		if len(x.URIs) > 0 {
@@ -193,6 +211,9 @@ func (g *Gate) resourceTags(ctx context.Context, o *ServiceOptions, a actions.Ac
 			continue
 		}
 		if !tk.Lists(u.Type) {
+			if !anyListed {
+				continue
+			}
 			if req.OutOfPlay == nil {
 				req.OutOfPlay = map[string]bool{}
 			}
@@ -216,14 +237,20 @@ func (g *Gate) resourceTags(ctx context.Context, o *ServiceOptions, a actions.Ac
 			if u.Account == "" {
 				u.Account = g.account
 			}
-			if g.projectOf != nil && u.Region != "" {
+			switch {
+			case scope.ProjectID != "" && u.Region == scope.Region:
+				// The handler acts in the path's project, which need not
+				// be the account's own one in the region, and so do the
+				// parents it names in that region (R5-1).
+				u.ProjectID = scope.ProjectID
+			case g.projectOf != nil && u.Region != "":
 				u.ProjectID = g.projectOf(u.Account, u.Region)
 			}
 			lookups++
 			if lookups > MaxTagLookups {
 				return g.deny(ctx, o, a, urns, policy.Decision{}, audit.ByRefusal, "too many resources to authorize at once")
 			}
-			lr, err := g.lookupTags(ctx, u, urns[i])
+			lr, err := g.lookupTags(ctx, cache, u)
 			if err != nil {
 				return apierr.Internal(fmt.Errorf("authz: tags of %s: %w", urns[i], err))
 			}
@@ -241,13 +268,12 @@ func (g *Gate) resourceTags(ctx context.Context, o *ServiceOptions, a actions.Ac
 	return nil
 }
 
-// lookupTags runs the lookup registered for u's source, once per URN for
-// the request. A source with no lookup has no tags in WeiStack.
-func (g *Gate) lookupTags(ctx context.Context, u URN, raw string) (lookupResult, error) {
-	g.mu.Lock()
-	lr, ok := g.tagCache[raw]
-	g.mu.Unlock()
-	if ok {
+// lookupTags runs the lookup registered for u's source, once per
+// resource and project for the check. A source with no lookup has no
+// tags in WeiStack.
+func (g *Gate) lookupTags(ctx context.Context, cache map[string]lookupResult, u URN) (lookupResult, error) {
+	key := strings.Join([]string{u.Service, u.Region, u.Account, u.ProjectID, u.Type, u.Path}, ":")
+	if lr, ok := cache[key]; ok {
 		return lr, nil
 	}
 	f := g.tagLookups[SourceOf(u)]
@@ -258,12 +284,7 @@ func (g *Gate) lookupTags(ctx context.Context, u URN, raw string) (lookupResult,
 	if err != nil {
 		return lookupResult{}, err
 	}
-	lr = lookupResult{tags: tags, found: found}
-	g.mu.Lock()
-	if g.tagCache == nil {
-		g.tagCache = map[string]lookupResult{}
-	}
-	g.tagCache[raw] = lr
-	g.mu.Unlock()
+	lr := lookupResult{tags: tags, found: found}
+	cache[key] = lr
 	return lr, nil
 }

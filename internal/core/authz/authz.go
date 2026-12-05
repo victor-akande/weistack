@@ -95,7 +95,6 @@ type Gate struct {
 
 	mu        sync.Mutex
 	grants    map[Scope]Grants
-	tagCache  map[string]lookupResult
 	consulted bool
 	checked   []string
 }
@@ -474,7 +473,7 @@ func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope, tags 
 					named = append(named, x)
 				}
 			}
-			if err := g.resourceTags(ctx, o, a, tk, named, urns, &req); err != nil {
+			if err := g.resourceTags(ctx, o, a, tk, named, urns, scope, &req); err != nil {
 				return err
 			}
 		}

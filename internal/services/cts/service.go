@@ -161,12 +161,11 @@ func (s *Service) Routes(r chi.Router) {
 	r.With(reqctx.Op("ListNotifications"), act("cts:notification:list")).Get("/v3/{project_id}/notifications/{notification_type}", s.handle(s.handleListNotifications))
 
 	// Tracker tags; cts-tracker is the only resource type CTS documents.
-	tracker := authz.Param("tracker", "resource_id")
 	const tags = "/v3/{project_id}/" + tagResourceType
-	r.With(reqctx.Op("BatchCreateResourceTags"), act("cts:tag:create", tracker)).Post(tags+"/{resource_id}/tags/create", s.handle(s.handleBatchCreateTags))
-	r.With(reqctx.Op("BatchDeleteResourceTags"), act("cts:tag:delete", tracker)).Delete(tags+"/{resource_id}/tags/delete", s.handle(s.handleBatchDeleteTags))
-	r.With(reqctx.Op("AddResourceTag"), act("cts:resourceTag:create", tracker)).Post(tags+"/{resource_id}/tags", s.handle(s.handleAddTag))
-	r.With(reqctx.Op("DeleteResourceTag"), act("cts:resourceTag:delete", tracker)).Delete(tags+"/{resource_id}/tags/{key}", s.handle(s.handleDeleteTag))
+	r.With(reqctx.Op("BatchCreateResourceTags"), authz.DeferAction("cts:tag:create")).Post(tags+"/{resource_id}/tags/create", s.handle(s.handleBatchCreateTags))
+	r.With(reqctx.Op("BatchDeleteResourceTags"), authz.DeferAction("cts:tag:delete")).Delete(tags+"/{resource_id}/tags/delete", s.handle(s.handleBatchDeleteTags))
+	r.With(reqctx.Op("AddResourceTag"), authz.DeferAction("cts:resourceTag:create")).Post(tags+"/{resource_id}/tags", s.handle(s.handleAddTag))
+	r.With(reqctx.Op("DeleteResourceTag"), authz.DeferAction("cts:resourceTag:delete")).Delete(tags+"/{resource_id}/tags/{key}", s.handle(s.handleDeleteTag))
 	r.With(reqctx.Op("ListResourcesTag"), act("cts:tag:listForResource")).Get(tags+"/{resource_id}/tags", s.handle(s.handleListResourceTags))
 	r.With(reqctx.Op("ListProjectsTag"), act("cts:tag:listForProject")).Get(tags+"/tags", s.handle(s.handleListProjectTags))
 	r.With(reqctx.Op("ListFilterResources"), act("cts:resource:filter")).Post(tags+"/resource-instances/filter", s.handle(s.handleFilterResources))

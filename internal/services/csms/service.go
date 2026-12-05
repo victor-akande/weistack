@@ -8,11 +8,8 @@
 package csms
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -106,8 +103,15 @@ func (e kmsExtension) Routes(r chi.Router) {
 	e.s.routes(r)
 }
 
+// TagLookups passes CSMS's secret lookups to KMS, which registers its
+// extensions' lookups with its own (#178).
+func (e kmsExtension) TagLookups() map[authz.TagSource]authz.TagLookup {
+	return e.s.TagLookups()
+}
+
 func (s *Service) routes(r chi.Router) {
 	act := authz.Action
+	deferAct := authz.DeferAction
 	secName := authz.Param("secretName", "secret_name")
 	anySecret := authz.Fixed("secretName", "*")
 	secByID := s.secretByIDResource
@@ -116,9 +120,9 @@ func (s *Service) routes(r chi.Router) {
 		r.Use(authz.Service(authz.ServiceOptions{Name: "csms", Style: apierr.StyleFlat, Deny: denied}))
 
 		// Secrets
-		r.With(reqctx.Op("CreateSecret"), act("csms:secret:create", s.createSecretResource)).Post("/secrets", s.handle(s.handleCreateSecret))
+		r.With(reqctx.Op("CreateSecret"), deferAct("csms:secret:create")).Post("/secrets", s.handle(s.handleCreateSecret))
 		r.With(reqctx.Op("ListSecrets"), act("csms:secret:list", anySecret)).Get("/secrets", s.handle(s.handleListSecrets))
-		r.With(reqctx.Op("UploadSecretBlob"), act("csms:secret:create", s.restoreSecretResource)).Post("/secrets/restore", s.handle(s.handleUploadSecretBlob))
+		r.With(reqctx.Op("UploadSecretBlob"), deferAct("csms:secret:create")).Post("/secrets/restore", s.handle(s.handleUploadSecretBlob))
 		r.With(reqctx.Op("ShowSecret"), s.reportSecret, act("csms:secret:get", secName)).Get("/secrets/{secret_name}", s.handle(s.handleShowSecret))
 		r.With(reqctx.Op("UpdateSecret"), s.reportSecret, act("csms:secret:update", secName)).Put("/secrets/{secret_name}", s.handle(s.handleUpdateSecret))
 		r.With(reqctx.Op("DeleteSecret"), s.reportSecret, act("csms:secret:delete", secName)).Delete("/secrets/{secret_name}", s.handle(s.handleDeleteSecret))
@@ -143,10 +147,10 @@ func (s *Service) routes(r chi.Router) {
 		r.With(reqctx.Op("GenerateRandomPassword"), authz.Public()).Post("/csms/generate-password", s.handle(s.handleGenerateRandomPassword))
 		r.With(reqctx.Op("ListProjectSecretsTags"), act("csms::listProjectTags")).Get("/csms/tags", s.handle(s.handleListProjectSecretsTags))
 		r.With(reqctx.Op("ListResourceInstances"), act("csms:secret:getSecretsByTag", anySecret)).Post("/csms/resource_instances/action", s.handle(s.handleListResourceInstances))
-		r.With(reqctx.Op("CreateSecretTag"), s.reportSecret, act("csms:secret:createTag", secByID)).Post("/csms/{secret_id}/tags", s.handle(s.handleCreateSecretTag))
+		r.With(reqctx.Op("CreateSecretTag"), s.reportSecret, deferAct("csms:secret:createTag")).Post("/csms/{secret_id}/tags", s.handle(s.handleCreateSecretTag))
 		r.With(reqctx.Op("ListSecretTags"), s.reportSecret, act("csms:secret:listTags", secByID)).Get("/csms/{secret_id}/tags", s.handle(s.handleListSecretTags))
-		r.With(reqctx.Op("BatchCreateOrDeleteTags"), s.reportSecret, act("csms:secret:batchCreateOrDeleteTags", secByID)).Post("/csms/{secret_id}/tags/action", s.handle(s.handleBatchCreateOrDeleteTags))
-		r.With(reqctx.Op("DeleteSecretTag"), s.reportSecret, act("csms:secret:deleteTag", secByID)).Delete("/csms/{secret_id}/tags/{key}", s.handle(s.handleDeleteSecretTag))
+		r.With(reqctx.Op("BatchCreateOrDeleteTags"), s.reportSecret, deferAct("csms:secret:batchCreateOrDeleteTags")).Post("/csms/{secret_id}/tags/action", s.handle(s.handleBatchCreateOrDeleteTags))
+		r.With(reqctx.Op("DeleteSecretTag"), s.reportSecret, deferAct("csms:secret:deleteTag")).Delete("/csms/{secret_id}/tags/{key}", s.handle(s.handleDeleteSecretTag))
 	})
 }
 
@@ -182,46 +186,6 @@ func (s *Service) reportSecret(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-// createSecretResource extracts the target secret name from a CreateSecret body
-// without consuming r.Body, falling back to "*" when absent or malformed.
-func (s *Service) createSecretResource(r *http.Request) (authz.Resource, bool) {
-	if r.Body == nil {
-		return authz.Resource{Type: "secretName", Path: "*"}, true
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-	r.Body = io.NopCloser(bytes.NewReader(raw))
-	if err == nil {
-		var b struct {
-			Name string `json:"name"`
-		}
-		if json.Unmarshal(raw, &b) == nil && b.Name != "" {
-			return authz.Resource{Type: "secretName", Path: b.Name}, true
-		}
-	}
-	return authz.Resource{Type: "secretName", Path: "*"}, true
-}
-
-// restoreSecretResource extracts the secret name from an UploadSecretBlob body
-// if the backup envelope can be opened, falling back to "*".
-func (s *Service) restoreSecretResource(r *http.Request) (authz.Resource, bool) {
-	if r.Body == nil {
-		return authz.Resource{Type: "secretName", Path: "*"}, true
-	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 6<<20))
-	r.Body = io.NopCloser(bytes.NewReader(raw))
-	if err == nil {
-		var b struct {
-			SecretBlob string `json:"secret_blob"`
-		}
-		if json.Unmarshal(raw, &b) == nil && b.SecretBlob != "" {
-			if name := s.peekBackupSecretName(b.SecretBlob); name != "" {
-				return authz.Resource{Type: "secretName", Path: name}, true
-			}
-		}
-	}
-	return authz.Resource{Type: "secretName", Path: "*"}, true
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, t Tenant) error

@@ -350,3 +350,79 @@ func TestTagAuthorization(t *testing.T) {
 		}
 	}
 }
+
+// TestManagedTagConditions exercises the RDS actions that expose tag keys.
+// The routes are intentionally used through the service router so a future
+// change that bypasses Rule H cannot be hidden by a unit-only lookup test.
+func TestManagedTagConditions(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	id := e.active(t, "name", `"db-managed-tags"`)
+	if _, err := e.svc.instances(testTenant).Update(t.Context(), id, func(inst *Instance) error {
+		inst.Tags = []Tag{{Key: "env", Value: "prod"}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	send := func(t *testing.T, doc, method, path, body string) int {
+		t.Helper()
+		log := slog.New(slog.NewTextHandler(io.Discard, nil))
+		acct, err := identity.NewAccount()
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, err := vault.NewKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		vlt, err := vault.New(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed, err := policy.Parse([]byte(doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		gate := authz.NewGate(authz.GateOptions{Principal: identity.Principal{AccountID: acct.ID, UserID: "u", UserName: "tester"}, Account: acct.ID,
+			Provider: staticGrants{grants: authz.Grants{Sources: []policy.Source{{Name: "managed-tags", Policy: parsed}}}}, ResourceTags: e.svc.TagLookups(), Sealer: vlt, Log: log})
+		req := httptest.NewRequest(method, "/v3/"+testProject+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		info := &reqctx.Info{RequestID: "managed-tags", Service: "rds", Region: testRegion}
+		ctx := authz.WithGate(reqctx.With(req.Context(), info), gate)
+		w := httptest.NewRecorder()
+		r := chi.NewRouter()
+		e.svc.Routes(r)
+		r.ServeHTTP(w, req.WithContext(ctx))
+		return w.Code
+	}
+
+	allow := func(action, value string) string {
+		return fmt.Sprintf(`{"Version":"5.0","Statement":[{"Effect":"Allow","Action":[%q],"Resource":["*"],"Condition":{"StringEquals":{"g:ResourceTag/env":%q}}}]}`, action, value)
+	}
+	for _, tc := range []struct {
+		name, action, method, path, body string
+		want                             int
+	}{
+		{"restart matching", "rds:instance:restart", http.MethodPost, "/instances/" + id + "/action", `{"restart":{}}`, http.StatusAccepted},
+		{"restart nonmatching", "rds:instance:restart", http.MethodPost, "/instances/" + id + "/action", `{"restart":{}}`, http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			value := "prod"
+			if strings.Contains(tc.name, "nonmatching") {
+				value = "staging"
+			}
+			if got := send(t, allow(tc.action, value), tc.method, tc.path, tc.body); got != tc.want {
+				t.Fatalf("status = %d, want %d", got, tc.want)
+			}
+		})
+	}
+
+	// R3-2: an overwrite presents the old and new values to authorization.
+	if got := send(t, allow("rds:instance:createTag", "prod"), http.MethodPost, "/instances/"+id+"/tags/action", `{"action":"create","tags":[{"key":"env","value":"staging"}]}`); got != http.StatusOK {
+		t.Fatalf("overwrite = %d, want %d", got, http.StatusOK)
+	}
+	if got := send(t, allow("rds:instance:deleteTag", "prod"), http.MethodPost, "/instances/"+id+"/tags/action", `{"action":"delete","tags":[{"key":"env","value":"decoy"}]}`); got != http.StatusForbidden {
+		t.Fatalf("delete with decoy = %d, want %d", got, http.StatusForbidden)
+	}
+}

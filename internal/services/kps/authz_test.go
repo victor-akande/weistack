@@ -17,6 +17,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/auth"
 	"github.com/victor-akande/weistack/internal/core/authz"
+	"github.com/victor-akande/weistack/internal/core/cmk"
 	"github.com/victor-akande/weistack/internal/core/identity"
 	policydoc "github.com/victor-akande/weistack/internal/core/policy"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
@@ -350,6 +351,11 @@ func TestKMSDependencyPermissions(t *testing.T) {
 		if msg.Context.Action != "kms:cmk:createDataKey" || len(msg.Context.Resources) != 1 ||
 			!strings.HasPrefix(msg.Context.Resources[0], wantPrefix) || len(msg.Context.Resources[0]) <= len(wantPrefix) {
 			t.Fatalf("kps/default denial = %+v, want action=kms:cmk:createDataKey and resource prefix %q", msg.Context, wantPrefix)
+		}
+		// C-1 (#178): the refusal comes before any data key, so it creates
+		// no default key.
+		if _, err := e.kms.ResolveAlias(context.Background(), testRegion, "kps/default"); !errors.Is(err, cmk.ErrNotFound) {
+			t.Fatalf("refused kps/default request created the default key: %v", err)
 		}
 
 		// ImportPrivateKey(kms) -> 403 naming kms:cmk:createDataKey and key1URN.

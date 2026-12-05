@@ -174,10 +174,10 @@ func (s *Service) Routes(r chi.Router) {
 
 		// Topic tags (without /notifications).
 		r.With(reqctx.Op("ListProjectTags"), act("smn:tag:list", anyTopic)).Get("/{resource_type}/tags", s.handle(s.handleListProjectTags))
-		r.With(reqctx.Op("CreateResourceTag"), s.reportTagTopic, act("smn:tag:create", s.tagTopicResource)).Post("/{resource_type}/{resource_id}/tags", s.handle(s.handleCreateResourceTag))
-		r.With(reqctx.Op("DeleteResourceTag"), s.reportTagTopic, act("smn:tag:delete", s.tagTopicResource)).Delete("/{resource_type}/{resource_id}/tags/{key}", s.handle(s.handleDeleteResourceTag))
+		r.With(reqctx.Op("CreateResourceTag"), s.reportTagTopic, authz.DeferAction("smn:tag:create")).Post("/{resource_type}/{resource_id}/tags", s.handle(s.handleCreateResourceTag))
+		r.With(reqctx.Op("DeleteResourceTag"), s.reportTagTopic, authz.DeferAction("smn:tag:delete")).Delete("/{resource_type}/{resource_id}/tags/{key}", s.handle(s.handleDeleteResourceTag))
 		r.With(reqctx.Op("ListResourceTags"), s.reportTagTopic, act("smn:tag:list", s.tagTopicResource)).Get("/{resource_type}/{resource_id}/tags", s.handle(s.handleListResourceTags))
-		r.With(reqctx.Op("BatchCreateOrDeleteResourceTags"), s.reportTagTopic, act("smn:tag:batchModify", s.tagTopicResource)).Post("/{resource_type}/{resource_id}/tags/action", s.handle(s.handleBatchCreateOrDeleteResourceTags))
+		r.With(reqctx.Op("BatchCreateOrDeleteResourceTags"), s.reportTagTopic, authz.DeferAction("smn:tag:batchModify")).Post("/{resource_type}/{resource_id}/tags/action", s.handle(s.handleBatchCreateOrDeleteResourceTags))
 	})
 }
 
