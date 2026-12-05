@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/victor-akande/weistack/internal/core/authz"
+	"github.com/victor-akande/weistack/internal/core/cmk"
 	"github.com/victor-akande/weistack/internal/core/identity"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 )
@@ -218,10 +219,31 @@ func TestCSMSLookupErrorRefuses(t *testing.T) {
 	lookups := e.kms.TagLookups()
 	for src := range lookups {
 		if src.Service == "csms" {
-			lookups[src] = func(context.Context, authz.URN) ([]authz.Tag, bool, error) { return nil, false, errors.New("store down") }
+			lookups[src] = func(context.Context, authz.URN) ([]authz.Tag, bool, error) {
+				return nil, false, errors.New("store down")
+			}
 		}
 	}
 	if code, out, _ := csmsTagDo(t, e, lookups, tagCond("g:ResourceTag/", "team", "x", "csms:secret:get"), http.MethodGet, "/v1/{project}/secrets/s", ""); code != http.StatusInternalServerError {
 		t.Errorf("lookup error = %d %s, want 500", code, out)
+	}
+}
+
+// C-1 (#178): CreateSecret checks kms:cmk:createDataKey on the resolved
+// key before making a data key, so a refusal creates neither the secret
+// nor CSMS's default key.
+func TestCSMSRefusedCreateMakesNoDefaultKey(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	doc := `{"Version":"5.0","Statement":[{"Effect":"Allow","Action":["csms:secret:create"],"Resource":["*"]}]}`
+	code, out, _ := csmsTagDo(t, e, nil, doc, http.MethodPost, "/v1/{project}/secrets", `{"name":"refused","secret_string":"v"}`)
+	if code != http.StatusForbidden {
+		t.Fatalf("create without kms:cmk:createDataKey = %d %s", code, out)
+	}
+	if _, err := e.kms.ResolveAlias(t.Context(), testRegion, "csms/default"); !errors.Is(err, cmk.ErrNotFound) {
+		t.Errorf("refused create made the default key: %v", err)
+	}
+	if status, _ := e.call(t, http.MethodGet, "/v1/{project}/secrets/refused", ""); status != http.StatusNotFound {
+		t.Errorf("refused create left a secret: %d", status)
 	}
 }
