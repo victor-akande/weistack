@@ -287,7 +287,7 @@ func TestTagConditionsAllNATActions(t *testing.T) {
 	g := newTagAuthRig(t, store.NewMemory())
 
 	v1, s1 := g.mustVPCAndSubnet(t, "v1", "10.0.0.0/16", "10.0.1.0/24", "10.0.1.1", "team*x")
-	v2, s2 := g.mustVPCAndSubnet(t, "v2", "10.1.0.0/16", "10.1.1.0/24", "10.1.1.1", "team*y")
+	v2, s2 := g.mustVPCAndSubnet(t, "v2", "10.21.0.0/16", "10.21.1.0/24", "10.21.1.1", "team*y")
 	_, s1b := func() (vpc.VPC, vpc.Subnet) {
 		sn, err := g.vpcSvc.CreateSubnet(t.Context(), tagAuthTenant, vpc.CreateSubnetOption{
 			Name: "s1b", CIDR: "10.0.2.0/24", GatewayIP: "10.0.2.1", VPCID: v1.ID,
@@ -300,7 +300,7 @@ func TestTagConditionsAllNATActions(t *testing.T) {
 	}()
 	_, s2b := func() (vpc.VPC, vpc.Subnet) {
 		sn, err := g.vpcSvc.CreateSubnet(t.Context(), tagAuthTenant, vpc.CreateSubnetOption{
-			Name: "s2b", CIDR: "10.1.2.0/24", GatewayIP: "10.1.2.1", VPCID: v2.ID,
+			Name: "s2b", CIDR: "10.21.2.0/24", GatewayIP: "10.21.2.1", VPCID: v2.ID,
 		})
 		if err != nil {
 			t.Fatalf("CreateSubnet s2b: %v", err)
@@ -332,7 +332,7 @@ func TestTagConditionsAllNATActions(t *testing.T) {
 	p80 := 80
 	p8080 := 8080
 	ip1 := "10.0.1.10"
-	ip2 := "10.1.1.10"
+	ip2 := "10.21.1.10"
 	dnatX, _, err := g.svc.createDnatRule(t.Context(), tagAuthTenant, createDnatRuleOption{
 		NatGatewayID: gwX.ID, PrivateIP: &ip1, InternalServicePort: &p80, ExternalServicePort: &p8080,
 		Protocol: "tcp", FloatingIPID: "11111111-1111-4111-8111-111111111101",
@@ -439,7 +439,7 @@ func TestTagConditionsAllNATActions(t *testing.T) {
 
 	_, s5 := g.mustVPCAndSubnet(t, "v5", "10.8.0.0/16", "10.8.1.0/24", "10.8.1.1")
 	_, s6 := g.mustVPCAndSubnet(t, "v6", "10.9.0.0/16", "10.9.1.0/24", "10.9.1.1")
-	_, s7 := g.mustVPCAndSubnet(t, "v7", "10.10.0.0/16", "10.10.1.0/24", "10.10.1.1")
+	_, s7 := g.mustVPCAndSubnet(t, "v7", "10.10.0.0/16", "10.10.21.0/24", "10.10.21.1")
 
 	cases := []tc{
 		// Public NAT Gateways
@@ -481,7 +481,7 @@ func TestTagConditionsAllNATActions(t *testing.T) {
 		{"nat:dnatRules:create", "StringEquals", "g:ResourceTag/team", "x", http.MethodPost,
 			natV2("/dnat_rules"), natV2("/dnat_rules"),
 			fmt.Sprintf(`{"dnat_rule":{"nat_gateway_id":%q,"private_ip":"10.0.1.11","internal_service_port":81,"external_service_port":8081,"protocol":"tcp","floating_ip_id":"11111111-1111-4111-8111-111111111101"}}`, gwX.ID),
-			fmt.Sprintf(`{"dnat_rule":{"nat_gateway_id":%q,"private_ip":"10.1.1.11","internal_service_port":81,"external_service_port":8081,"protocol":"tcp","floating_ip_id":"11111111-1111-4111-8111-111111111102"}}`, gwY.ID),
+			fmt.Sprintf(`{"dnat_rule":{"nat_gateway_id":%q,"private_ip":"10.21.1.11","internal_service_port":81,"external_service_port":8081,"protocol":"tcp","floating_ip_id":"11111111-1111-4111-8111-111111111102"}}`, gwY.ID),
 			http.StatusCreated},
 		{"nat:dnatRules:get", "StringEquals", "g:ResourceTag/team", "x", http.MethodGet,
 			natV2("/dnat_rules/" + dnatX.ID), natV2("/dnat_rules/" + dnatY.ID), "", "", http.StatusOK},
@@ -806,7 +806,7 @@ func TestNATTagWriteRequestTagAllow(t *testing.T) {
 	v1, s1 := g.mustVPCAndSubnet(t, "v1", "10.0.0.0/16", "10.0.1.0/24", "10.0.1.1")
 	gw := g.mustPublicGW(t, "gw", v1.ID, s1.ID)
 	pgw := g.mustPrivateGW(t, "pgw", s1.ID)
-	_, s2 := g.mustVPCAndSubnet(t, "v2", "10.1.0.0/16", "10.1.1.0/24", "10.1.1.1")
+	_, s2 := g.mustVPCAndSubnet(t, "v2", "10.21.0.0/16", "10.21.1.0/24", "10.21.1.1")
 	ts := g.mustTransitSubnet(t, "ts", s2.ID)
 	tip := g.mustTransitIP(t, ts.SubnetID)
 
