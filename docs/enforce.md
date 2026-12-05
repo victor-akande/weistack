@@ -193,10 +193,11 @@ IAM 5.0 policies can use `g:ResourceTag/<key>`, `g:RequestTag/<key>` and
   tagged `team=x`" both work. For an action that lists `g:ResourceTag`
   for no type (ECS's tag writes, for example), the key is absent, so an
   Allow conditioned on `g:ResourceTag` does not grant it.
-- `g:RequestTag` covers every tag a request stores, adds or removes. A
-  delete presents the stored value, whatever the request sends; an
-  overwrite presents both the stored value and the new one, so an Allow
-  must hold for both, and a Deny fires on either.
+- `g:RequestTag` covers every tag a request stores, adds or removes. For
+  the actions that supply it on deletes, a delete presents the stored
+  value, whatever the request sends (VPC's tag deletes supply only
+  `g:TagKeys`). An overwrite presents both the stored value and the new
+  one, so an Allow must hold for both, and a Deny fires on either.
 - If a resource or request has one key in two cases (`env` and `ENV`),
   an Allow's condition must hold for both values and a Deny's for either,
   and a `${...}` variable on that key makes an Allow inapplicable and a
@@ -207,13 +208,17 @@ IAM 5.0 policies can use `g:ResourceTag/<key>`, `g:RequestTag/<key>` and
 - Classic policies (versions 1.0 and 1.1) do not see these keys.
 - Tags come from the resource's own service. A request is refused if a
   tag lookup fails, or names another account's resource.
-- Services covered so far: VPC (VPCs, subnets, security groups). The
-  others supply no tag keys yet, so their tag-conditioned Allows grant
-  nothing. IAM users and agencies, and OBS buckets, have no tags in
-  WeiStack.
-- A tag change on another service's resource between the check and the
-  operation (a VPC retagged while a NAT rule is created in it) is not
-  re-checked.
+- A service supplies these keys once its tag support ships (the release
+  notes say which); until then its tag-conditioned Allows grant nothing.
+  IAM users and agencies, and OBS buckets, have no tags in WeiStack.
+- A tag change on a parent between the check and the operation is not
+  re-checked: on another service's resource (a VPC retagged while a NAT
+  rule is created in it), or on the parent of a resource being created
+  (a VPC retagged while a subnet is created in it). A tag write on the
+  resource itself is checked on the version it writes.
+- ECS, EVS and RDS use KMS keys for encryption without checking any KMS
+  action, so KMS conditions, tag conditions included, do not apply to
+  them.
 
 ### Denials
 

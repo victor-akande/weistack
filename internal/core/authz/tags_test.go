@@ -46,6 +46,7 @@ func newTagWorld(t *testing.T, doc string) *tagWorld {
 		ResourceTags: map[TagSource]TagLookup{
 			{"vpc", "vpc"}: lookup, {"vpc", "subnet"}: lookup, {"vpc", "publicip"}: lookup, {"kms", "keyid"}: lookup,
 		},
+		ProjectOf: func(account, region string) string { return account + "-" + region },
 	})
 	return w
 }
@@ -146,6 +147,15 @@ func TestGateRefusesAnotherAccountsResource(t *testing.T) {
 	if c != http.StatusForbidden || len(w.calls) != 0 {
 		t.Errorf("C-2: another account's key = %d, lookups %v", c, w.calls)
 	}
+	// A parent the handler names by URN, in the request's region and
+	// path project but another account: refused before the path's
+	// project could be borrowed for it.
+	c = w.do("vpc", func(r *http.Request) error {
+		return CheckRequest(r, "vpc:subnets:create", Request{Resources: []Resource{{URN: "vpc:ap-southeast-1:other:vpc:v9"}, {Type: "subnet", Path: "*"}}})
+	})
+	if c != http.StatusForbidden || len(w.calls) != 0 {
+		t.Errorf("C-2: another account's parent = %d, lookups %v", c, w.calls)
+	}
 }
 
 // Review 2 #7: a lookup error refuses; it never reads as untagged.
@@ -212,5 +222,88 @@ func TestGateRequestTags(t *testing.T) {
 	}
 	if c := w.do("vpc", tags()); c != http.StatusForbidden {
 		t.Errorf("no tags = %d (the key is absent)", c)
+	}
+}
+
+// R5-2 (R3-1 at the gate): an action that lists no type for
+// g:ResourceTag leaves the key absent for every resource, so a
+// tag-confined Allow does not grant it.
+func TestGateActionWithoutResourceTagKeys(t *testing.T) {
+	t.Parallel()
+	w := newTagWorld(t, allowTeamX)
+	for _, name := range []string{"vpc:vpcs:create", "vpc:securityGroups:create"} {
+		c := w.do("vpc", func(r *http.Request) error {
+			return CheckRequest(r, name, Request{Resources: []Resource{{Type: "vpc", Path: "*"}, {Type: "securitygroup", Path: "*"}}})
+		})
+		if c != http.StatusForbidden {
+			t.Errorf("R3-1: %s under a team=x Allow = %d", name, c)
+		}
+	}
+	if len(w.calls) != 0 {
+		t.Errorf("looked up tags for an action without g:ResourceTag: %v", w.calls)
+	}
+}
+
+// R5-1: a resource the gate names from the request is looked up in the
+// path's project, which need not be the account's own one in the
+// region; a resource named by URN uses the account's.
+func TestGateLooksUpInThePathsProject(t *testing.T) {
+	t.Parallel()
+	w := newTagWorld(t, allowTeamX)
+	w.do("vpc", func(r *http.Request) error { return Check(r, "vpc:vpcs:get", Resource{Type: "vpc", Path: "v1"}) })
+	w.do("obs", func(r *http.Request) error {
+		return CheckDependency(r, "kms", "kms:cmk:createDataKey", Resource{URN: "kms:ap-southeast-1:acct:KeyId:k1"})
+	})
+	// A parent the handler names by URN, in the request's region: the
+	// path's project too (a NAT rule's subnet).
+	w.do("vpc", func(r *http.Request) error {
+		return CheckRequest(r, "vpc:subnets:create", Request{Resources: []Resource{{URN: "vpc:ap-southeast-1:acct:vpc:v9"}, {Type: "subnet", Path: "*"}}})
+	})
+	// The same in another region: the account's project there.
+	w.do("vpc", func(r *http.Request) error {
+		return CheckRequest(r, "vpc:subnets:create", Request{Resources: []Resource{{URN: "vpc:eu-west-0:acct:vpc:v9"}, {Type: "subnet", Path: "*"}}})
+	})
+	want := []string{"proj", "acct-ap-southeast-1", "proj", "acct-eu-west-0"}
+	if len(w.calls) != len(want) {
+		t.Fatalf("R5-1: lookups = %+v", w.calls)
+	}
+	for i, p := range want {
+		if w.calls[i].ProjectID != p {
+			t.Errorf("R5-1: lookup %d (%s) in project %q, want %q", i, w.calls[i].Path, w.calls[i].ProjectID, p)
+		}
+	}
+}
+
+// R5-4: lookups are cached for one check only, so a check that runs
+// again in the same request (inside a store update) sees new tags.
+func TestGateRecheckSeesNewTags(t *testing.T) {
+	t.Parallel()
+	w := newTagWorld(t, `{"Version":"5.0","Statement":[{"Effect":"Allow","Action":["vpc:*:*"]},
+		{"Effect":"Deny","Action":["vpc:vpcs:delete"],"Condition":{"StringEquals":{"g:ResourceTag/keep":["true"]}}}]}`)
+	urn := "vpc:ap-southeast-1:acct:vpc:v1"
+	c := w.do("vpc", func(r *http.Request) error {
+		if err := Check(r, "vpc:vpcs:delete", Resource{Type: "vpc", Path: "v1"}); err != nil {
+			return err
+		}
+		w.tags[urn] = []Tag{{"keep", "true"}}
+		return Check(r, "vpc:vpcs:delete", Resource{Type: "vpc", Path: "v1"})
+	})
+	if c != http.StatusForbidden || len(w.calls) != 2 {
+		t.Errorf("R5-4: re-check after a retag = %d after %d lookups", c, len(w.calls))
+	}
+}
+
+// R5-8: when the request presents no resource of a type the action
+// lists (an optional parent left out), the keys are absent, not out of
+// play, so a tag-conditioned Allow fails.
+func TestGateNoListedResourceIsAbsent(t *testing.T) {
+	t.Parallel()
+	w := newTagWorld(t, `{"Version":"5.0","Statement":[{"Effect":"Allow","Action":["elb:*:*"],"Resource":["*"],
+		"Condition":{"StringEquals":{"g:ResourceTag/team":["x"]}}}]}`)
+	c := w.do("elb", func(r *http.Request) error {
+		return CheckRequest(r, "elb:pools:create", Request{Resources: []Resource{{Type: "pool", Path: "*"}}})
+	})
+	if c != http.StatusForbidden {
+		t.Errorf("R5-8: pool with no listener or load balancer = %d", c)
 	}
 }

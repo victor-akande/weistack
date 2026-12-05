@@ -54,3 +54,16 @@ func TestTagKeysLists(t *testing.T) {
 		t.Error("an action with no keys supplies some")
 	}
 }
+
+// The conflicts between Huawei's pages, and between the table and the
+// catalogue, are settled as tagKeyConflicts says.
+func TestTagKeyConflicts(t *testing.T) {
+	for name, c := range tagKeyConflicts {
+		if _, ok := Lookup(name); !ok {
+			t.Errorf("%s: not in the catalogue", name)
+		}
+		if _, ok := tagKeys[name]; ok != c.inTable {
+			t.Errorf("%s: in the table = %v, want %v (%s)", name, ok, c.inTable, c.why)
+		}
+	}
+}
