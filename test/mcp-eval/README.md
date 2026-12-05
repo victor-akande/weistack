@@ -50,6 +50,30 @@ the model, and question numbers to run only those. The output directory
 keeps each session's stream and `summary.json`: each answer, whether it
 is right, the tool calls, and the agent's feedback on the tools.
 
+### With Codex
+
+[`run-codex.py`](run-codex.py) runs the same questions with OpenAI's
+Codex CLI (`codex`), signed in with a ChatGPT account or
+`OPENAI_API_KEY`, and writes the same `summary.json`:
+
+```bash
+test/mcp-eval/run-codex.py -agent eval
+```
+
+Each question is its own `codex exec` session with `weistack mcp` as its
+only MCP server; your `~/.codex/config.toml` is not read. The weistack
+tools run without asking, since nobody is there to approve them: the
+agent's policy is what bounds them. Codex cannot turn its shell off, so
+the session runs in a read-only sandbox, which has no network, and an
+answer that used any other tool (a shell command, a file change, a web
+search) is counted wrong. The flags are `run-claude-code.py`'s.
+
+The parser of Codex's event stream has tests that need no model:
+
+```bash
+python3 -m unittest discover -s test/mcp-eval -p 'test_*.py'
+```
+
 ### With an API key
 
 mcp-builder's
@@ -73,3 +97,12 @@ From runs with Claude Code and `claude-opus-5-5`, across two machines
 - With that fixed, 10 of 10. The agent made 22 calls to WeiStack, all
   reads and all allowed, and the audit log has each one under the
   agent's session.
+
+From runs with Codex (`codex-cli` 0.174.0, its default model), with
+WeiStack and the agent on one machine:
+
+- The first run's agent answered all ten, but wrote one answer as
+  `<response>: 10.20.1.1`, outside the tags, so it was scored wrong. The
+  prompt now shows the form it wants.
+- With that, 10 of 10. The agent made 55 calls, all through the weistack
+  tools: no shell command, file change or web search.
