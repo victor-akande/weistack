@@ -250,6 +250,13 @@ and the admin API.
   network and hits a denial. A reviewer reconstructs the session from
   CTS, and the administrator follows a request through WeiStack's audit
   log, verifies it, and catches an edit. CI runs the whole guide.
+- **[Three Antigravity agents, one change, one revoked](examples/antigravity-agent/README.md):**
+  a builder, a reviewer and a fixer, each a WeiStack agent in the
+  Antigravity CLI, take a change from build to approval. Tags carry the
+  work between them, and tag conditions keep each to its job. The builder
+  is revoked mid-task, and the administrator reads back what each agent
+  did. A script runs and checks every step; it needs a model, so CI does
+  not run it.
 - **[The Terraform scenario](test/terraform):** the stack CI applies,
   re-plans and destroys on every change, with the provider settings
   WeiStack needs.

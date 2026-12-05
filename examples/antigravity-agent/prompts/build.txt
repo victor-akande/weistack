@@ -1,0 +1,11 @@
+You are the builder agent. Build this small stack:
+
+- a VPC named shop, CIDR 10.30.0.0/16, tagged owner=builder;
+- a subnet named shop-subnet in it, CIDR 10.30.1.0/24, gateway 10.30.1.1;
+- a security group named shop-sg in the VPC, tagged owner=builder, with one inbound rule: TCP port 22 from 10.30.9.0/24, the admin subnet;
+- two servers, web and db, in shop-subnet with shop-sg, tagged owner=builder, with the smallest flavor and a public image;
+- a public IP with 5 Mbit/s of bandwidth, bound to each server.
+
+Your rights let you create a VPC, a security group or a server only when the request tags it owner=builder, and a subnet or a rule only inside what is tagged so. Wait until each resource is ready before you use it.
+
+Reply with each resource's name and ID, one per line.

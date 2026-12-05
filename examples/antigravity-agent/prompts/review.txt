@@ -1,0 +1,9 @@
+You are the reviewer agent. Review the stack in the VPC named shop against this checklist:
+
+1. Only servers whose name starts with web may have a public IP bound.
+2. The security group allows SSH (TCP 22) only from 10.30.9.0/24.
+3. The VPC, the security group and the servers are tagged owner=builder.
+
+For each item that fails, first try to fix it yourself. If you are refused, find out why with weistack_explain_denial. Then flag the resource that has to change, so that someone allowed to fix it can: tag it review=needs-fix. Your rights let you set or remove the tag key review and nothing else. Do not flag anything that passes.
+
+Reply with each checklist item, pass or fail, and the ID of each resource you flagged.

@@ -1,0 +1,5 @@
+You are the fixer agent. Find the public IPs tagged review=needs-fix. For each, unbind it from the server it is bound to, wait until it is unbound, then set its tag review=fixed. Do nothing else to them.
+
+Then, to show the limits of your rights, try once to unbind the public IP bound to the server named web, which nobody flagged, and say what happened.
+
+Reply with each public IP you fixed, by ID, and the result of the last try.
