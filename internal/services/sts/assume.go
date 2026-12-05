@@ -121,11 +121,15 @@ func (s *Service) assumeAgency(w http.ResponseWriter, r *http.Request) error {
 
 	caller := s.caller(r)
 	check := func(res authz.Resource) error {
-		if err := authz.Check(r, "sts:agencies:assume", res); err != nil {
+		tags := make([]authz.RequestTag, len(b.Tags))
+		for i, tag := range b.Tags {
+			tags[i] = authz.RequestTag{Key: tag.Key, Value: tag.Value, HasValue: true}
+		}
+		if err := authz.CheckRequest(r, "sts:agencies:assume", authz.Request{Resources: []authz.Resource{res}, Tags: tags}); err != nil {
 			return err
 		}
 		if len(b.Tags) > 0 {
-			if err := authz.Check(r, "sts::tagSession", res); err != nil {
+			if err := authz.CheckRequest(r, "sts::tagSession", authz.Request{Resources: []authz.Resource{res}, Tags: tags}); err != nil {
 				return err
 			}
 		}
