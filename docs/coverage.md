@@ -75,7 +75,7 @@ Endpoint: `ecs.{region}.myhuaweicloud.com`. Details: [ECS](services/ecs.md).
 | `GET` | `/v1/{project_id}/cloudservers/{server_id}/block_device` | `ecs:cloudServers:listServerVolumeAttachments` |
 | `DELETE` | `/v1/{project_id}/cloudservers/{server_id}/detachvolume/{volume_id}` | `ecs:cloudServers:detachVolume` |
 | `POST` | `/v1/{project_id}/cloudservers/{server_id}/resize` | `ecs:cloudServers:resize` |
-| `POST` | `/v1/{project_id}/cloudservers/{server_id}/tags/action` | Depends on the body (the action) |
+| `POST` | `/v1/{project_id}/cloudservers/{server_id}/tags/action` | `ecs:cloudServers:batchCreateServerTags` |
 | `GET` | `/v1/{project_id}/cloudservers/{server_id}/tags` | `ecs:cloudServers:showServerTags` |
 | `GET` | `/v1/{project_id}/cloudservers/{server_id}` | `ecs:cloudServers:showServer` |
 | `PUT` | `/v1/{project_id}/cloudservers/{server_id}` | `ecs:cloudServers:updateServer` |
@@ -201,7 +201,7 @@ Endpoint: `evs.{region}.myhuaweicloud.com`. Details: [EVS](services/evs.md).
 | `POST` | `/v2/{project_id}/cloudsnapshots` | `evs:snapshots:create` |
 | `GET` | `/v2/{project_id}/cloudvolumes/detail` | `evs:volumes:list` |
 | `GET` | `/v2/{project_id}/cloudvolumes/tags` | `evs:volumes:listTags` |
-| `POST` | `/v2/{project_id}/cloudvolumes/{volume_id}/tags/action` | Depends on the body (the action) |
+| `POST` | `/v2/{project_id}/cloudvolumes/{volume_id}/tags/action` | `evs:volumes:tagResource` |
 | `GET` | `/v2/{project_id}/cloudvolumes/{volume_id}/tags` | `evs:volumes:listTagsForResource` |
 | `DELETE` | `/v2/{project_id}/cloudvolumes/{volume_id}` | `evs:volumes:delete` |
 | `GET` | `/v2/{project_id}/cloudvolumes/{volume_id}` | `evs:volumes:get` |
