@@ -68,11 +68,34 @@ the session runs in a read-only sandbox, which has no network, and an
 answer that used any other tool (a shell command, a file change, a web
 search) is counted wrong. The flags are `run-claude-code.py`'s.
 
-The parser of Codex's event stream has tests that need no model:
+The parsers of Codex's and Antigravity's event streams have tests that
+need no model:
 
 ```bash
 python3 -m unittest discover -s test/mcp-eval -p 'test_*.py'
 ```
+
+### With Antigravity
+
+[`run-antigravity.py`](run-antigravity.py) runs the same questions with
+the Antigravity CLI (`agy`), signed in, and writes the same
+`summary.json`:
+
+```bash
+test/mcp-eval/run-antigravity.py -agent eval
+```
+
+Each question is its own `agy -p` session. `agy` reads MCP servers only
+from your `mcp_config.json`, so the runner adds `weistack mcp` there under
+a name unique to the run (`weistack-eval-<pid>`), and removes it, with
+the tool descriptions `agy` keeps for it, when the run ends. Other `agy`
+sessions on the machine see the server while the run lasts. Each
+session's permission rules, set for that session only, allow the
+server's tools and deny shell commands, file writes and URL reads. The
+agent reads the tools' descriptions from files `agy` writes, so file
+reads cannot be refused; an answer that read any other file, or used any
+other tool (a browser, a web search, a subagent), is counted wrong. The
+flags are `run-claude-code.py`'s.
 
 ### With an API key
 
@@ -106,3 +129,10 @@ WeiStack and the agent on one machine:
   prompt now shows the form it wants.
 - With that, 10 of 10. The agent made 55 calls, all through the weistack
   tools: no shell command, file change or web search.
+
+From a run with Antigravity (`agy` 1.5.22, its default model), with
+WeiStack and the agent on one machine: 10 of 10, in 127 calls, all
+through the weistack tools. Besides the tools' descriptions, the agent
+read only a long tool result `agy` had saved to a file for it; the first
+scoring counted that read as another tool, and the runner now accepts
+it. Each question took about a minute, against Codex's half minute.
