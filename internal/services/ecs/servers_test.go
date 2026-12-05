@@ -1211,12 +1211,12 @@ func TestCreateServerWithoutEIPServiceIgnoresPublicIP(t *testing.T) {
 		t.Fatal(err)
 	}
 	evsSvc.SetServers(ecsSvc)
-	v, err := vpcSvc.CreateVPC(t.Context(), testTenant.vpc(), vpc.CreateVPCOption{CIDR: ptr("10.1.0.0/16")})
+	v, err := vpcSvc.CreateVPC(t.Context(), testTenant.vpc(), vpc.CreateVPCOption{CIDR: ptr("10.21.0.0/16")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	sn, err := vpcSvc.CreateSubnet(t.Context(), testTenant.vpc(), vpc.CreateSubnetOption{
-		Name: "s1", CIDR: "10.1.1.0/24", GatewayIP: "10.1.1.1", VPCID: v.ID,
+		Name: "s1", CIDR: "10.21.1.0/24", GatewayIP: "10.21.1.1", VPCID: v.ID,
 	})
 	if err != nil {
 		t.Fatal(err)
