@@ -87,13 +87,19 @@ puts it elsewhere; give the same to `revoke`, which removes it.
 | `ca` | The local CA's certificate, as PEM, to trust over HTTPS |
 
 The bootstrap key can start sessions as the agent: keep the file as
-private as the administrator's keys.
+private as the administrator's keys. Every agent's file is readable by
+you, so an agent whose client can read your files can read the others'
+too: see [the threat model](threat-model.md#what-weistack-does-not-protect-against).
 
 ## Connect an MCP client
 
 `weistack mcp NAME` serves the [Model Context Protocol](https://modelcontextprotocol.io)
 on stdin and stdout as the agent `NAME`, so that an MCP client (Claude
 Code, Cursor, any other) works in WeiStack as that agent and nothing more.
+That covers what the client does through the server. A client that can
+also run commands or read your files, or that holds two agents' servers,
+is not bound by one agent's policy: give it WeiStack's tools only, one
+agent per client (see [the threat model](threat-model.md#what-weistack-does-not-protect-against)).
 In Claude Code, for one:
 
 ```sh
