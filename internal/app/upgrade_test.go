@@ -448,8 +448,12 @@ func checkV06Resources(t *testing.T, inst *instance, p string, ids fixtureIDs) {
 			}
 		}
 	}
-	expect("/_weistack/agents/"+ids.Agent, `"name":"`+ids.Agent+`"`)
-	expect("/_weistack/agents/"+ids.SuspendedAgent, `"name":"`+ids.SuspendedAgent+`"`, `"suspended":true`, `"suspended_by":"administrator"`)
+	expect("/_weistack/agents/"+ids.Agent, `"name":"`+ids.Agent+`"`, `"agency_id":"`+ids.AgentAgency+`"`, `"policy":"readonly"`)
+	if _, body := inst.get(t, "/_weistack/agents/"+ids.Agent); strings.Contains(body, `"suspended"`) {
+		t.Errorf("the active agent came back suspended: %s", body)
+	}
+	expect("/_weistack/agents/"+ids.SuspendedAgent, `"name":"`+ids.SuspendedAgent+`"`, `"agency_id":"`+ids.SuspendedAgentAgency+`"`,
+		`"suspended":true`, `"suspended_by":"administrator"`)
 	expect("/smn/v2/"+p+"/notifications/topics/"+ids.SMNTopic, `"name":"fixture-topic"`)
 	expect("/smn/v2/"+p+"/notifications/topics/"+ids.SMNTopic+"/attributes", `"introduction":"fixture introduction"`)
 	expect("/smn/v2/"+p+"/smn_topic/"+ids.SMNTopicID+"/tags", `"key":"fixture"`, `"value":"v0.6"`)
