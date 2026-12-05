@@ -33,8 +33,17 @@ type agentEnv struct {
 
 func newAgentEnv(t *testing.T) agentEnv {
 	t.Helper()
+	return newAgentEnvWith(t, nil)
+}
+
+// newAgentEnvWith is newAgentEnv with extra WEISTACK_* settings.
+func newAgentEnvWith(t *testing.T, extra map[string]string) agentEnv {
+	t.Helper()
 	tls := t.TempDir()
 	vars := map[string]string{"WEISTACK_IAM": "enforce", "WEISTACK_TLS_DIR": tls}
+	for k, v := range extra {
+		vars[k] = v
+	}
 	inst := startInstance(t, vars)
 	_, port, _ := net.SplitHostPort(inst.addr)
 	admin, err := adminFromDir(tls)
@@ -68,6 +77,12 @@ func (e agentEnv) mustRun(t *testing.T, args ...string) string {
 // session), and returns the status and body.
 func (e agentEnv) do(t *testing.T, creds identity.Credentials, token, method, path, body string) (int, string) {
 	t.Helper()
+	return e.doWith(t, creds, token, method, path, body, nil)
+}
+
+// doWith is do, passing the response headers to headers when it is set.
+func (e agentEnv) doWith(t *testing.T, creds identity.Credentials, token, method, path, body string, headers func(http.Header)) (int, string) {
+	t.Helper()
 	req, err := http.NewRequest(method, "http://"+e.inst.addr+path, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -85,6 +100,9 @@ func (e agentEnv) do(t *testing.T, creds identity.Credentials, token, method, pa
 	}
 	defer res.Body.Close()
 	out, _ := io.ReadAll(res.Body)
+	if headers != nil {
+		headers(res.Header)
+	}
 	return res.StatusCode, string(out)
 }
 

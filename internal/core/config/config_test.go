@@ -52,6 +52,7 @@ func TestLoadDefaults(t *testing.T) {
 		AuditRetention:   DefaultAuditRetention,
 		AgentTrip:        DefaultAgentTrip,
 		AgentTripWindow:  DefaultAgentTripWindow,
+		AgentRate:        DefaultAgentRate,
 		ShutdownTimeout:  10 * time.Second,
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -231,6 +232,24 @@ func TestAgentTripFlag(t *testing.T) {
 	for _, bad := range []string{"20", "x/5m", "0/5m", "20/x", "20/-1m", "20/0s"} {
 		if _, err := Load([]string{"-agent-trip", bad}, env(nil), io.Discard); err == nil {
 			t.Errorf("-agent-trip %s: no error", bad)
+		}
+	}
+}
+
+func TestAgentRateFlag(t *testing.T) {
+	t.Parallel()
+	rate := DefaultAgentRate + 1
+	got, err := Load([]string{"-agent-rate", fmt.Sprint(rate)}, env(nil), io.Discard)
+	if err != nil || got.AgentRate != rate {
+		t.Fatalf("-agent-rate %d: %d, %v", rate, got.AgentRate, err)
+	}
+	got, err = Load(nil, env(map[string]string{"WEISTACK_AGENT_RATE": "0"}), io.Discard)
+	if err != nil || got.AgentRate != 0 {
+		t.Fatalf("WEISTACK_AGENT_RATE=0: %d, %v", got.AgentRate, err)
+	}
+	for _, bad := range []string{"-1", "x", "1.5"} {
+		if _, err := Load([]string{"-agent-rate", bad}, env(nil), io.Discard); err == nil {
+			t.Errorf("-agent-rate %s: no error", bad)
 		}
 	}
 }

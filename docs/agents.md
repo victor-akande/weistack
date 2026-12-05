@@ -166,6 +166,18 @@ own signatures: an agent reaches OBS with an SDK, not through `weistack mcp`.
 Request body fields are on each service's page; full schemas are not in
 the catalogue yet.
 
+## Rate limit
+
+Each agent may make `-agent-rate` requests per second, 10 by default,
+with a burst of twice that. All of an agent's sessions share one limit,
+so starting more sessions does not raise it. Over the limit, a request
+gets API Gateway's throttling error, `429` with `APIGW.0308` ("The
+throttling threshold has been reached."), or OBS's `503 SlowDown`, and a
+`Retry-After` header with the seconds to wait. The audit log records it
+as `refused` by `rate`. Throttling does not count toward the breaker.
+People, CI and other callers are not limited; `-agent-rate 0` turns the
+limit off.
+
 ## Stopping an agent
 
 - **`weistack agent suspend NAME`** is a circuit breaker: every session of
@@ -188,4 +200,5 @@ when it was made. Each change is an `agent.*` event in the
 [audit log](audit.md).
 
 Suspension has no Huawei Cloud equivalent: it is a WeiStack difference,
-for agent sessions only.
+for agent sessions only. So is the rate limit's `Retry-After` header:
+Huawei documents `APIGW.0308` without one.

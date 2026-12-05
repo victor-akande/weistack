@@ -46,8 +46,11 @@ const (
 	DefaultAuditRetention = 720 * time.Hour
 	// DefaultAgentTrip suspends an AI agent after this many denials of its
 	// sessions within DefaultAgentTripWindow (#156).
-	DefaultAgentTrip        = 20
-	DefaultAgentTripWindow  = 5 * time.Minute
+	DefaultAgentTrip       = 20
+	DefaultAgentTripWindow = 5 * time.Minute
+	// DefaultAgentRate is how many requests per second each AI agent may
+	// make, with a burst of twice that (#202).
+	DefaultAgentRate        = 10
 	MinAuditRetention       = 168 * time.Hour
 	DefaultECSMaxServers    = 20
 	DefaultECSMaxVCPUs      = 80
@@ -179,6 +182,9 @@ type Config struct {
 	// sessions within AgentTripWindow; 0 never does.
 	AgentTrip       int
 	AgentTripWindow time.Duration
+	// AgentRate is how many requests per second each AI agent's sessions
+	// may make together, with a burst of twice that; 0 is no limit.
+	AgentRate int
 	// ShutdownTimeout bounds how long in-flight requests may drain.
 	ShutdownTimeout time.Duration
 }
@@ -265,6 +271,7 @@ func LoadArgs(args []string, getenv func(string) string, stderr io.Writer) (Conf
 	fs.DurationVar(&cfg.AuditRetention, "audit-retention", env.duration("AUDIT_RETENTION", DefaultAuditRetention), "how long the audit log keeps events, as a Go duration such as 720h (30d does not parse); at least 168h")
 	fs.BoolVar(&cfg.AuditAcceptLoss, "audit-accept-loss", env.bool("AUDIT_ACCEPT_LOSS"), "start even though the audit log was deleted or cut since the last run, recording the loss in the log (for one start, not to keep on)")
 	fs.StringVar(&agentTrip, "agent-trip", env.str("AGENT_TRIP", fmt.Sprintf("%d/%s", DefaultAgentTrip, DefaultAgentTripWindow)), "suspend an AI agent after this many denials within this time, as COUNT/DURATION such as 20/5m (0: never)")
+	fs.IntVar(&cfg.AgentRate, "agent-rate", env.int("AGENT_RATE", DefaultAgentRate), "requests per second each AI agent may make, with a burst of twice that; over it, 429 APIGW.0308 (0: no limit)")
 	fs.DurationVar(&cfg.ShutdownTimeout, "shutdown-timeout", env.duration("SHUTDOWN_TIMEOUT", DefaultShutdownTimeout), "time allowed for in-flight requests to finish on shutdown")
 
 	rest, err := parseInterspersed(fs, args)
@@ -297,6 +304,9 @@ func LoadArgs(args []string, getenv func(string) string, stderr io.Writer) (Conf
 	}
 	if cfg.AgentTrip, cfg.AgentTripWindow, err = parseAgentTrip(agentTrip); err != nil {
 		return Config{}, nil, err
+	}
+	if cfg.AgentRate < 0 {
+		return Config{}, nil, fmt.Errorf("invalid -agent-rate %d: want 0 or more requests per second", cfg.AgentRate)
 	}
 
 	if err := cfg.Validate(); err != nil {

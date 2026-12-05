@@ -294,6 +294,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		Permissions:     permissions(services),
 		Accounts:        accounts(services),
 		Agents:          agentsOf(services),
+		AgentRate:       cfg.AgentRate,
 		Temporary:       temporary(services),
 		Faults:          injected,
 		Backups:         backups,
