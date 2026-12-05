@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
@@ -184,6 +185,45 @@ func tagViews(tags []Tag) []tagView {
 	return out
 }
 
+func secretAuthzResource(sec *Secret) authz.Resource {
+	tags := make([]authz.Tag, len(sec.Tags))
+	for i, tag := range sec.Tags {
+		tags[i] = authz.Tag{Key: tag.Key, Value: tag.Value}
+	}
+	return authz.Resource{Type: "secretName", Path: sec.Name, Tags: tags, HasTags: true}
+}
+
+func requestTags(tags []Tag, deletes bool) []authz.RequestTag {
+	out := make([]authz.RequestTag, len(tags))
+	for i, tag := range tags {
+		out[i] = authz.RequestTag{Key: tag.Key, Value: tag.Value, HasValue: !deletes}
+	}
+	return out
+}
+
+// writeTags presents the tags a write changes on sec (#178 Rule H): a
+// create presents the new value and, when it overwrites a different one,
+// the stored value too; a delete presents the stored value, if any.
+func writeTags(sec *Secret, tags []Tag, deletes bool) []authz.RequestTag {
+	out := make([]authz.RequestTag, 0, len(tags))
+	for _, tg := range tags {
+		i := slices.IndexFunc(sec.Tags, func(o Tag) bool { return o.Key == tg.Key })
+		if deletes {
+			rt := authz.RequestTag{Key: tg.Key}
+			if i >= 0 {
+				rt.Value, rt.HasValue = sec.Tags[i].Value, true
+			}
+			out = append(out, rt)
+			continue
+		}
+		out = append(out, authz.RequestTag{Key: tg.Key, Value: tg.Value, HasValue: true})
+		if i >= 0 && sec.Tags[i].Value != tg.Value {
+			out = append(out, authz.RequestTag{Key: tg.Key, Value: sec.Tags[i].Value, HasValue: true})
+		}
+	}
+	return out
+}
+
 func (s *Service) updateSecretByID(ctx context.Context, t Tenant, secretID string, fn func(*Secret) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -210,6 +250,9 @@ func (s *Service) handleCreateSecretTag(w http.ResponseWriter, r *http.Request, 
 		return err
 	}
 	if b.Tag == nil {
+		if denied := authz.CheckRequest(r, "csms:secret:createTag", authz.Request{Resources: []authz.Resource{{Type: "secretName", Path: "*"}}}); denied != nil {
+			return denied
+		}
 		return errParam
 	}
 	v, err := checkTagItem(*b.Tag)
@@ -217,6 +260,9 @@ func (s *Service) handleCreateSecretTag(w http.ResponseWriter, r *http.Request, 
 		return err
 	}
 	if err := s.updateSecretByID(r.Context(), t, chi.URLParam(r, "secret_id"), func(sec *Secret) error {
+		if err := authz.CheckRequest(r, "csms:secret:createTag", authz.Request{Resources: []authz.Resource{secretAuthzResource(sec)}, Tags: writeTags(sec, []Tag{{Key: b.Tag.Key, Value: v}}, false)}); err != nil {
+			return err
+		}
 		return setSecretTags(sec, []Tag{{Key: b.Tag.Key, Value: v}})
 	}); err != nil {
 		return err
@@ -249,6 +295,9 @@ func (s *Service) handleBatchCreateOrDeleteTags(w http.ResponseWriter, r *http.R
 		return err
 	}
 	if b.Action != "create" && b.Action != "delete" {
+		if denied := authz.CheckRequest(r, "csms:secret:batchCreateOrDeleteTags", authz.Request{Resources: []authz.Resource{{Type: "secretName", Path: "*"}}}); denied != nil {
+			return denied
+		}
 		return errParam
 	}
 	if len(b.Tags) == 0 {
@@ -280,6 +329,9 @@ func (s *Service) handleBatchCreateOrDeleteTags(w http.ResponseWriter, r *http.R
 	}
 
 	if err := s.updateSecretByID(r.Context(), t, chi.URLParam(r, "secret_id"), func(sec *Secret) error {
+		if err := authz.CheckRequest(r, "csms:secret:batchCreateOrDeleteTags", authz.Request{Resources: []authz.Resource{secretAuthzResource(sec)}, Tags: writeTags(sec, tags, b.Action == "delete")}); err != nil {
+			return err
+		}
 		if b.Action == "create" {
 			return setSecretTags(sec, tags)
 		}
@@ -303,13 +355,26 @@ func (s *Service) handleDeleteSecretTag(w http.ResponseWriter, r *http.Request, 
 		return errParam
 	}
 	if err := s.updateSecretByID(r.Context(), t, chi.URLParam(r, "secret_id"), func(sec *Secret) error {
-		i := slices.IndexFunc(sec.Tags, func(o Tag) bool { return o.Key == key })
+		stored := slices.IndexFunc(sec.Tags, func(o Tag) bool { return o.Key == key })
+		var value string
+		if stored >= 0 {
+			value = sec.Tags[stored].Value
+		}
+		if err := authz.CheckRequest(r, "csms:secret:deleteTag", authz.Request{Resources: []authz.Resource{secretAuthzResource(sec)}, Tags: []authz.RequestTag{{Key: key, Value: value, HasValue: stored >= 0}}}); err != nil {
+			return err
+		}
+		i := stored
 		if i < 0 {
 			return errNotFound
 		}
 		sec.Tags = slices.Delete(sec.Tags, i, i+1)
 		return nil
 	}); err != nil {
+		if errors.Is(err, errNotFound) {
+			if denied := authz.CheckRequest(r, "csms:secret:deleteTag", authz.Request{Resources: []authz.Resource{{Type: "secretName", Path: chi.URLParam(r, "secret_id"), Missing: true}}, Tags: []authz.RequestTag{{Key: key}}}); denied != nil {
+				return denied
+			}
+		}
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

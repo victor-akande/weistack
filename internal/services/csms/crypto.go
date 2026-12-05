@@ -87,6 +87,20 @@ func (s *Service) newVersionDataKey(r *http.Request, region, keyID string) (reso
 	if keyID != "" && !kmsKeyIDRE.MatchString(keyID) {
 		return "", nil, nil, errParamKMSKeyID
 	}
+	resolvedFirst := false
+	if resolver, ok := s.keys.(cmk.Resolver); ok {
+		resolved, resolveErr := resolver.Resolve(r.Context(), region, keyID, kmsServiceName)
+		if resolveErr != nil {
+			if errors.Is(resolveErr, cmk.ErrNotFound) || errors.Is(resolveErr, cmk.ErrDisabled) {
+				return "", nil, nil, errParamKMSKeyID
+			}
+			return "", nil, nil, resolveErr
+		}
+		if err := authz.CheckDependency(r, "kms", "kms:cmk:createDataKey", authz.Resource{URN: resolved}); err != nil {
+			return "", nil, nil, err
+		}
+		resolvedFirst = true
+	}
 	dk, err := s.keys.NewDataKey(r.Context(), region, keyID, kmsServiceName)
 	if err != nil {
 		if errors.Is(err, cmk.ErrNotFound) || errors.Is(err, cmk.ErrDisabled) {
@@ -94,8 +108,10 @@ func (s *Service) newVersionDataKey(r *http.Request, region, keyID string) (reso
 		}
 		return "", nil, nil, err
 	}
-	if err := authz.CheckDependency(r, "kms", "kms:cmk:createDataKey", kmsKeyResource(dk.KeyURN)); err != nil {
-		return "", nil, nil, err
+	if !resolvedFirst {
+		if err := authz.CheckDependency(r, "kms", "kms:cmk:createDataKey", kmsKeyResource(dk.KeyURN)); err != nil {
+			return "", nil, nil, err
+		}
 	}
 	return kmsKeyIDFromURN(dk.KeyURN), dk.Plain, dk.Sealed, nil
 }

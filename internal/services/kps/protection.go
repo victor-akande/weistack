@@ -20,6 +20,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/authz"
+	"github.com/victor-akande/weistack/internal/core/cmk"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
@@ -95,6 +96,19 @@ func (s *Service) sealPrivateKey(ctx context.Context, r *http.Request, t Tenant,
 		if err != nil {
 			return err
 		}
+		resolvedFirst := false
+		if resolver, ok := s.keys.(cmk.Resolver); ok {
+			resolved, resolveErr := resolver.Resolve(ctx, t.Region, keyID, "kps")
+			if resolveErr != nil {
+				return errEncryptFailed
+			}
+			if r != nil {
+				if err := authz.CheckDependency(r, "kms", "kms:cmk:createDataKey", authz.Resource{URN: resolved}); err != nil {
+					return err
+				}
+			}
+			resolvedFirst = true
+		}
 		dk, err := s.keys.NewDataKey(ctx, t.Region, keyID, "kps")
 		if err != nil {
 			return errEncryptFailed
@@ -102,8 +116,10 @@ func (s *Service) sealPrivateKey(ctx context.Context, r *http.Request, t Tenant,
 		defer clear(dk.Plain)
 
 		if r != nil {
-			if err := authz.CheckDependency(r, "kms", "kms:cmk:createDataKey", kmsKeyResource(dk.KeyURN)); err != nil {
-				return err
+			if !resolvedFirst {
+				if err := authz.CheckDependency(r, "kms", "kms:cmk:createDataKey", kmsKeyResource(dk.KeyURN)); err != nil {
+					return err
+				}
 			}
 			if err := authz.CheckDependency(r, "kms", "kms:cmk:list"); err != nil {
 				return err
@@ -349,13 +365,26 @@ func (s *Service) checkBatchImportKMS(ctx context.Context, r *http.Request, t Te
 		if err != nil {
 			continue
 		}
+		resolvedFirst := false
+		if resolver, ok := s.keys.(cmk.Resolver); ok {
+			resolved, resolveErr := resolver.Resolve(ctx, t.Region, keyID, "kps")
+			if resolveErr != nil {
+				continue
+			}
+			if err := authz.CheckDependency(r, "kms", "kms:cmk:createDataKey", authz.Resource{URN: resolved}); err != nil {
+				return err
+			}
+			resolvedFirst = true
+		}
 		dk, err := s.keys.NewDataKey(ctx, t.Region, keyID, "kps")
 		if err != nil {
 			continue
 		}
 		clear(dk.Plain)
-		if err := authz.CheckDependency(r, "kms", "kms:cmk:createDataKey", kmsKeyResource(dk.KeyURN)); err != nil {
-			return err
+		if !resolvedFirst {
+			if err := authz.CheckDependency(r, "kms", "kms:cmk:createDataKey", kmsKeyResource(dk.KeyURN)); err != nil {
+				return err
+			}
 		}
 		if err := authz.CheckDependency(r, "kms", "kms:cmk:list"); err != nil {
 			return err

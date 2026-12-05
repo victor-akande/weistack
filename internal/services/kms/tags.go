@@ -1,6 +1,7 @@
 package kms
 
 import (
+	"errors"
 	"net/http"
 	"slices"
 	"sort"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/quota"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 )
@@ -79,6 +81,9 @@ func (s *Service) handleKeyTags(w http.ResponseWriter, r *http.Request, t tenant
 	if err != nil {
 		return err
 	}
+	if err := authz.CheckRequest(r, "kms:cmk:getTags", authz.Request{Resources: []authz.Resource{{Type: "KeyId", Path: k.ID, Tags: keyAuthzTags(k.Tags), HasTags: true}}}); err != nil {
+		return err
+	}
 	return write(w, struct {
 		Tags         []tagView `json:"tags"`
 		ExistTagsNum int       `json:"existTagsNum"`
@@ -93,15 +98,29 @@ func (s *Service) handleCreateTag(w http.ResponseWriter, r *http.Request, t tena
 		return err
 	}
 	if b.Tag == nil {
+		if denied := authz.CheckRequest(r, "kms:cmk:createTag", authz.Request{Resources: []authz.Resource{{Type: "KeyId", Path: chi.URLParam(r, "key_id"), Missing: true}}}); denied != nil {
+			return denied
+		}
 		return errMissing
 	}
-	v, err := checkTag(*b.Tag)
-	if err != nil {
-		return err
+	v := ""
+	if b.Tag.Value != nil {
+		v = *b.Tag.Value
 	}
 	if _, err := s.update(r.Context(), t, chi.URLParam(r, "key_id"), func(k *key) error {
+		if err := authz.CheckRequest(r, "kms:cmk:createTag", authz.Request{Resources: []authz.Resource{{Type: "KeyId", Path: k.ID, Tags: keyAuthzTags(k.Tags), HasTags: true}}, Tags: overwriteTags(k.Tags, []authz.RequestTag{{Key: b.Tag.Key, Value: v, HasValue: true}})}); err != nil {
+			return err
+		}
+		if _, err := checkTag(*b.Tag); err != nil {
+			return err
+		}
 		return setTags(k, []tag{{Key: b.Tag.Key, Value: v}})
 	}); err != nil {
+		if errors.Is(err, errNoKey) || errors.Is(err, errKeyID) {
+			if denied := authz.CheckRequest(r, "kms:cmk:createTag", authz.Request{Resources: []authz.Resource{{Type: "KeyId", Path: chi.URLParam(r, "key_id"), Missing: true}}, Tags: []authz.RequestTag{{Key: b.Tag.Key, Value: v, HasValue: true}}}); denied != nil {
+				return denied
+			}
+		}
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -111,6 +130,14 @@ func (s *Service) handleCreateTag(w http.ResponseWriter, r *http.Request, t tena
 func (s *Service) handleDeleteTag(w http.ResponseWriter, r *http.Request, t tenant) error {
 	name := chi.URLParam(r, "key")
 	if _, err := s.update(r.Context(), t, chi.URLParam(r, "key_id"), func(k *key) error {
+		v, ok := keyTagValue(k.Tags, name)
+		tags := []authz.RequestTag{{Key: name}}
+		if ok {
+			tags[0].Value, tags[0].HasValue = v, true
+		}
+		if err := authz.CheckRequest(r, "kms:cmk:deleteTag", authz.Request{Resources: []authz.Resource{{Type: "KeyId", Path: k.ID, Tags: keyAuthzTags(k.Tags), HasTags: true}}, Tags: tags}); err != nil {
+			return err
+		}
 		i := slices.IndexFunc(k.Tags, func(o tag) bool { return o.Key == name })
 		if i < 0 {
 			return errNoTag
@@ -118,6 +145,11 @@ func (s *Service) handleDeleteTag(w http.ResponseWriter, r *http.Request, t tena
 		k.Tags = slices.Delete(k.Tags, i, i+1)
 		return nil
 	}); err != nil {
+		if errors.Is(err, errNoKey) || errors.Is(err, errKeyID) {
+			if denied := authz.CheckRequest(r, "kms:cmk:deleteTag", authz.Request{Resources: []authz.Resource{{Type: "KeyId", Path: chi.URLParam(r, "key_id"), Missing: true}}, Tags: []authz.RequestTag{{Key: name}}}); denied != nil {
+				return denied
+			}
+		}
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -133,6 +165,9 @@ func (s *Service) handleBatchTags(w http.ResponseWriter, r *http.Request, t tena
 		return err
 	}
 	if b.Action != "create" && b.Action != "delete" {
+		if denied := authz.CheckRequest(r, "kms:cmk:createTags", authz.Request{Resources: []authz.Resource{{Type: "KeyId", Path: chi.URLParam(r, "key_id"), Missing: true}}}); denied != nil {
+			return denied
+		}
 		return errAction
 	}
 	if b.Action == "delete" {
@@ -143,12 +178,14 @@ func (s *Service) handleBatchTags(w http.ResponseWriter, r *http.Request, t tena
 		return errTagList
 	}
 	tags := make([]tag, 0, len(b.Tags))
+	requestTags := make([]authz.RequestTag, 0, len(b.Tags))
 	for _, it := range b.Tags {
 		if b.Action == "delete" {
 			if !validTagText(it.Key, maxTagKey, false) {
 				return errTagKey
 			}
 			tags = append(tags, tag{Key: it.Key})
+			requestTags = append(requestTags, authz.RequestTag{Key: it.Key})
 			continue
 		}
 		v, err := checkTag(it)
@@ -156,8 +193,26 @@ func (s *Service) handleBatchTags(w http.ResponseWriter, r *http.Request, t tena
 			return err
 		}
 		tags = append(tags, tag{Key: it.Key, Value: v})
+		requestTags = append(requestTags, authz.RequestTag{Key: it.Key, Value: v, HasValue: true})
 	}
 	if _, err := s.update(r.Context(), t, chi.URLParam(r, "key_id"), func(k *key) error {
+		act := "kms:cmk:createTags"
+		if b.Action == "delete" {
+			act = "kms:cmk:deleteTag"
+		}
+		stored := overwriteTags(k.Tags, requestTags)
+		if b.Action == "delete" {
+			stored = make([]authz.RequestTag, 0, len(requestTags))
+			for _, rt := range requestTags {
+				if v, ok := keyTagValue(k.Tags, rt.Key); ok {
+					rt.Value, rt.HasValue = v, true
+				}
+				stored = append(stored, rt)
+			}
+		}
+		if err := authz.CheckRequest(r, act, authz.Request{Resources: []authz.Resource{{Type: "KeyId", Path: k.ID, Tags: keyAuthzTags(k.Tags), HasTags: true}}, Tags: stored}); err != nil {
+			return err
+		}
 		if b.Action == "create" {
 			return setTags(k, tags)
 		}
@@ -167,10 +222,49 @@ func (s *Service) handleBatchTags(w http.ResponseWriter, r *http.Request, t tena
 		})
 		return nil
 	}); err != nil {
+		if errors.Is(err, errNoKey) || errors.Is(err, errKeyID) {
+			act := "kms:cmk:createTags"
+			if b.Action == "delete" {
+				act = "kms:cmk:deleteTag"
+			}
+			if denied := authz.CheckRequest(r, act, authz.Request{Resources: []authz.Resource{{Type: "KeyId", Path: chi.URLParam(r, "key_id"), Missing: true}}, Tags: requestTags}); denied != nil {
+				return denied
+			}
+		}
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+func keyAuthzTags(tags []tag) []authz.Tag {
+	out := make([]authz.Tag, len(tags))
+	for i, t := range tags {
+		out[i] = authz.Tag{Key: t.Key, Value: t.Value}
+	}
+	return out
+}
+
+// overwriteTags presents the new values and, for each tag they overwrite
+// with a different value, the stored value too (#178 Rule H).
+func overwriteTags(stored []tag, add []authz.RequestTag) []authz.RequestTag {
+	out := make([]authz.RequestTag, 0, len(add))
+	for _, rt := range add {
+		out = append(out, rt)
+		if v, ok := keyTagValue(stored, rt.Key); ok && v != rt.Value {
+			out = append(out, authz.RequestTag{Key: rt.Key, Value: v, HasValue: true})
+		}
+	}
+	return out
+}
+
+func keyTagValue(tags []tag, key string) (string, bool) {
+	for _, t := range tags {
+		if t.Key == key {
+			return t.Value, true
+		}
+	}
+	return "", false
 }
 
 func (s *Service) handleListAllTags(w http.ResponseWriter, r *http.Request, t tenant) error {
