@@ -101,6 +101,13 @@ func (s *Service) updateTagTopic(ctx context.Context, r *http.Request, t Tenant,
 	return err
 }
 
+// refuseTagWrite checks a tag write that is about to fail with a 400
+// (malformed body, no tags, wrong resource type) on the topic alone, so
+// the caller learns nothing it may not ask about (#178 Rule H).
+func (s *Service) refuseTagWrite(r *http.Request, action string) error {
+	return authz.CheckRequest(r, action, authz.Request{Resources: []authz.Resource{{Type: "topic", Path: chi.URLParam(r, "resource_id")}}})
+}
+
 func smnAuthzTags(tags []Tag) []authz.Tag {
 	out := make([]authz.Tag, len(tags))
 	for i, tag := range tags {
@@ -140,10 +147,10 @@ func smnRequestTags(stored []Tag, add []Tag, keys []string, deleting bool) []aut
 }
 
 func (s *Service) handleCreateResourceTag(w http.ResponseWriter, r *http.Request, t Tenant) error {
-	if authErr := authz.CheckRequest(r, "smn:tag:create", authz.Request{Resources: []authz.Resource{{Type: "topic", Path: chi.URLParam(r, "resource_id")}}}); authErr != nil {
-		return authErr
-	}
 	if err := checkTagResourceType(r); err != nil {
+		if denied := s.refuseTagWrite(r, "smn:tag:create"); denied != nil {
+			return denied
+		}
 		return err
 	}
 	var body struct {
@@ -155,17 +162,17 @@ func (s *Service) handleCreateResourceTag(w http.ResponseWriter, r *http.Request
 		}
 		return err
 	}
-	if authErr := authz.CheckRequest(r, "smn:tag:create", authz.Request{Resources: []authz.Resource{{Type: "topic", Path: chi.URLParam(r, "resource_id")}}}); authErr != nil {
-		return authErr
-	}
 	if body.Tag == nil {
+		if denied := s.refuseTagWrite(r, "smn:tag:create"); denied != nil {
+			return denied
+		}
 		return errTagInvalid
 	}
 	if !validTagKey(body.Tag.Key) || !validTagValue(body.Tag.Value) {
 		return errTagInvalid
 	}
-	if err := s.updateTagTopic(r.Context(), r, t, "smn:tag:create", func([]Tag) []authz.RequestTag {
-		return []authz.RequestTag{{Key: body.Tag.Key, Value: body.Tag.Value, HasValue: true}}
+	if err := s.updateTagTopic(r.Context(), r, t, "smn:tag:create", func(stored []Tag) []authz.RequestTag {
+		return smnRequestTags(stored, []Tag{{Key: body.Tag.Key, Value: body.Tag.Value}}, nil, false)
 	}, func(tp *Topic) error {
 		return setTopicTags(tp, []Tag{Tag(*body.Tag)})
 	}); err != nil {
@@ -176,10 +183,10 @@ func (s *Service) handleCreateResourceTag(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Service) handleDeleteResourceTag(w http.ResponseWriter, r *http.Request, t Tenant) error {
-	if authErr := authz.CheckRequest(r, "smn:tag:delete", authz.Request{Resources: []authz.Resource{{Type: "topic", Path: chi.URLParam(r, "resource_id")}}}); authErr != nil {
-		return authErr
-	}
 	if err := checkTagResourceType(r); err != nil {
+		if denied := s.refuseTagWrite(r, "smn:tag:delete"); denied != nil {
+			return denied
+		}
 		return err
 	}
 	key := chi.URLParam(r, "key")
@@ -225,10 +232,10 @@ func (s *Service) handleListResourceTags(w http.ResponseWriter, r *http.Request,
 }
 
 func (s *Service) handleBatchCreateOrDeleteResourceTags(w http.ResponseWriter, r *http.Request, t Tenant) error {
-	if authErr := authz.CheckRequest(r, "smn:tag:batchModify", authz.Request{Resources: []authz.Resource{{Type: "topic", Path: chi.URLParam(r, "resource_id")}}}); authErr != nil {
-		return authErr
-	}
 	if err := checkTagResourceType(r); err != nil {
+		if denied := s.refuseTagWrite(r, "smn:tag:batchModify"); denied != nil {
+			return denied
+		}
 		return err
 	}
 	var body struct {
@@ -241,9 +248,6 @@ func (s *Service) handleBatchCreateOrDeleteResourceTags(w http.ResponseWriter, r
 		}
 		return err
 	}
-	if authErr := authz.CheckRequest(r, "smn:tag:batchModify", authz.Request{Resources: []authz.Resource{{Type: "topic", Path: chi.URLParam(r, "resource_id")}}}); authErr != nil {
-		return authErr
-	}
 	switch body.Action {
 	case "create":
 		reqctx.From(r.Context()).SetOperation("BatchCreateResourceTags")
@@ -253,6 +257,9 @@ func (s *Service) handleBatchCreateOrDeleteResourceTags(w http.ResponseWriter, r
 		return errTagInvalid
 	}
 	if len(body.Tags) == 0 {
+		if denied := s.refuseTagWrite(r, "smn:tag:batchModify"); denied != nil {
+			return denied
+		}
 		return errTagInvalid
 	}
 
@@ -275,11 +282,7 @@ func (s *Service) handleBatchCreateOrDeleteResourceTags(w http.ResponseWriter, r
 		tags = append(tags, Tag(it))
 	}
 
-	actionName := "smn:tag:batchModify"
-	if body.Action == "create" {
-		actionName = "smn:tag:batchModify"
-	}
-	if err := s.updateTagTopic(r.Context(), r, t, actionName, func(stored []Tag) []authz.RequestTag {
+	if err := s.updateTagTopic(r.Context(), r, t, "smn:tag:batchModify", func(stored []Tag) []authz.RequestTag {
 		keys := make([]string, 0, len(body.Tags))
 		for _, it := range body.Tags {
 			keys = append(keys, it.Key)
