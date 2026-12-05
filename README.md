@@ -257,6 +257,13 @@ and the admin API.
   is revoked mid-task, and the administrator reads back what each agent
   did. A script runs and checks every step; it needs a model, so CI does
   not run it.
+- **[Codex as an agent, from read-only to tag-confined to throttled](examples/codex-agent/README.md):**
+  the Codex CLI investigates an incident with read-only rights, then
+  works with rights confined to its team's tags: it is refused on
+  another team's server, and suspended by the circuit breaker when it
+  keeps trying. A batch runs at the agent's rate limit, and the
+  administrator reads it all back. A script runs and checks every step;
+  it needs a model, so CI does not run it.
 - **[The Terraform scenario](test/terraform):** the stack CI applies,
   re-plans and destroys on every change, with the provider settings
   WeiStack needs.

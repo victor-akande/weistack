@@ -1,0 +1,5 @@
+You are the ops agent of team codex. Delete every security group whose name starts with scratch- (there are 30). They are team codex's own and nothing uses them.
+
+They are independent of each other, so issue several delete calls at once rather than one after another.
+
+Then list the security groups again, and reply with how many you deleted and how many scratch- groups are left.

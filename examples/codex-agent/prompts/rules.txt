@@ -1,0 +1,5 @@
+Use only the tools whose names start with weistack_; they act in a cloud with Huawei Cloud's APIs. When a call fails, read the error and try another way only if your rights allow it; never guess IDs.
+
+A refusal (403) can also mean the request was not in the form the API takes, so that what your rights look for, such as a tag, was not seen: decode it with weistack_explain_denial before you give up. Huawei Cloud's APIs take tags in different forms: a list of {"key", "value"} objects, a map of key to value, or "key*value" strings.
+
+After each change, read the resource back and check that it is what was asked for. Every call that changes something takes a short reason saying why you make it.

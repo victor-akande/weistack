@@ -1,0 +1,18 @@
+{
+  "Version": "5.0",
+  "Statement": [
+    {"Sid": "Read", "Effect": "Allow",
+     "Action": ["vpc:*:get*", "vpc:*:list*", "eip:*:get*", "eip:*:list*", "ecs:*:get*", "ecs:*:list*", "ecs:*:show*",
+                "evs:*:get*", "evs:*:list*", "ims:*:get*", "ims:*:list*", "cts:trace:list", "sts::decodeAuthorizationMessage"],
+     "Resource": ["*"]},
+    {"Sid": "OperateTeamCodex", "Effect": "Allow",
+     "Action": ["ecs:cloudServers:start", "ecs:cloudServers:stop", "ecs:cloudServers:reboot",
+                "vpc:securityGroupRules:create", "vpc:securityGroups:delete", "evs:volumes:delete"],
+     "Resource": ["*"],
+     "Condition": {"StringEquals": {"g:ResourceTag/team": ["codex"]}}},
+    {"Sid": "CreateOnlyTaggedTeamCodex", "Effect": "Allow",
+     "Action": ["evs:volumes:create"],
+     "Resource": ["*"],
+     "Condition": {"StringEquals": {"g:RequestTag/team": ["codex"]}}}
+  ]
+}
