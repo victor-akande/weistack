@@ -622,6 +622,9 @@ func TestTagConditionsRuleHChecksBeforeRefusing(t *testing.T) {
 		"rollback undecodable":         {v2Path("/cloudsnapshots/" + sid + "/rollback"), `[`},
 		"rollback empty":               {v2Path("/cloudsnapshots/" + sid + "/rollback"), `{}`},
 		"batch tags empty tags":        {v2Path("/cloudvolumes/" + vid + "/tags/action"), `{"action":"create","tags":[]}`},
+		"batch tags undecodable":       {v2Path("/cloudvolumes/" + vid + "/tags/action"), `[`},
+		"batch tags empty object":      {v2Path("/cloudvolumes/" + vid + "/tags/action"), `{}`},
+		"batch tags unknown action":    {v2Path("/cloudvolumes/" + vid + "/tags/action"), `{"action":"bogus","tags":[]}`},
 	} {
 		c, _, gate := g.do(t, "", http.MethodPost, tc.path, tc.body)
 		if c != http.StatusForbidden || len(gate.Checked()) == 0 {

@@ -94,6 +94,9 @@ func (s *Service) handleBatchVolumeTags(w http.ResponseWriter, r *http.Request, 
 	}
 
 	if decErr != nil || (req.Action != "create" && req.Action != "delete") {
+		if denied := checkPathOnly(r, "volume", id, action); denied != nil {
+			return denied
+		}
 		return errInvalidRequest
 	}
 
