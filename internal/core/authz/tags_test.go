@@ -147,6 +147,15 @@ func TestGateRefusesAnotherAccountsResource(t *testing.T) {
 	if c != http.StatusForbidden || len(w.calls) != 0 {
 		t.Errorf("C-2: another account's key = %d, lookups %v", c, w.calls)
 	}
+	// A parent the handler names by URN, in the request's region and
+	// path project but another account: refused before the path's
+	// project could be borrowed for it.
+	c = w.do("vpc", func(r *http.Request) error {
+		return CheckRequest(r, "vpc:subnets:create", Request{Resources: []Resource{{URN: "vpc:ap-southeast-1:other:vpc:v9"}, {Type: "subnet", Path: "*"}}})
+	})
+	if c != http.StatusForbidden || len(w.calls) != 0 {
+		t.Errorf("C-2: another account's parent = %d, lookups %v", c, w.calls)
+	}
 }
 
 // Review 2 #7: a lookup error refuses; it never reads as untagged.
