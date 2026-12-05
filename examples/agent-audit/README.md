@@ -73,7 +73,7 @@ with this release, or upgrade a running service as the
 shows:
 
 ```bash
-VERSION=0.5.1
+VERSION=0.6.0
 ```
 
 From v0.5.0, WeiStack records every request and every change it makes on
