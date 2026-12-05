@@ -55,7 +55,7 @@ body:
     attributes:
       label: WeiStack version
       description: The output of `weistack version` (it includes the commit).
-      placeholder: "weistack v0.5.1 (commit 31ecfd8, built 2026-12-04)"
+      placeholder: "weistack v0.6.0 (commit bb81a33, built 2026-12-05)"
     validations:
       required: true
 
