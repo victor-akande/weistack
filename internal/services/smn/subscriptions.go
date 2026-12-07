@@ -131,7 +131,7 @@ func (s *Service) validateSubEndpoint(ctx context.Context, protocol, endpoint st
 	if err != nil || u.Scheme != protocol || u.Host == "" || u.Hostname() == "" || u.User != nil {
 		return errEndpointInvalid
 	}
-	if ruleErr := s.guard.checkEndpointStatic(u); ruleErr != nil {
+	if ruleErr := s.guard.checkEndpoint(ctx, s.resolver, u); ruleErr != nil {
 		reqctx.From(ctx).SetDecision(audit.Decision{
 			Outcome: audit.OutcomeRefused,
 			By:      audit.ByEndpointGuard,

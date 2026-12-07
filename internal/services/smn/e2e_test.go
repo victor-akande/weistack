@@ -127,6 +127,20 @@ func TestE2EDeliveryLifecycle(t *testing.T) {
 		t.Fatalf("public AddSubscription code = %q, want SMN.0069", pubErr.Code)
 	}
 
+	// 2b. A disguised metadata endpoint (decimal form of 169.254.169.254)
+	// is refused at subscribe, not only at delivery (GHSA-qr96).
+	st, out = httpCallJSON(t, client, http.MethodPost,
+		baseURL+"/v2/"+testProject+"/notifications/topics/"+tpResp.TopicURN+"/subscriptions",
+		`{"protocol":"http","endpoint":"http://2852039166/latest/meta-data"}`)
+	if st != http.StatusForbidden {
+		t.Fatalf("decimal-metadata AddSubscription = %d %s, want 403", st, out)
+	}
+	if numErr := decodeInto[struct {
+		Code string `json:"code"`
+	}](t, out); numErr.Code != "SMN.0069" {
+		t.Fatalf("decimal-metadata AddSubscription code = %q, want SMN.0069", numErr.Code)
+	}
+
 	// 3. WeiStack's own listen port is refused.
 	st, out = httpCallJSON(t, client, http.MethodPost,
 		baseURL+"/v2/"+testProject+"/notifications/topics/"+tpResp.TopicURN+"/subscriptions",

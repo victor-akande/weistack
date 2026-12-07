@@ -3,6 +3,7 @@ package smn
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -277,6 +278,90 @@ func TestGuardCheckEndpointStatic(t *testing.T) {
 			}
 			assertNoIPLeak(t, got, u.Hostname())
 		} else if got != nil {
+			t.Errorf("%s (%s): got %v, want nil", tc.name, tc.rawURL, got)
+		}
+	}
+}
+
+func TestInetAtonToIP(t *testing.T) {
+	t.Parallel()
+	meta := "169.254.169.254"
+	for _, tc := range []struct {
+		host string
+		want string // "" means not a numeric IP
+	}{
+		{"2852039166", meta},          // decimal, the metadata IP
+		{"0xa9fea9fe", meta},          // hex, one part
+		{"0251.0376.0251.0376", meta}, // dotted octal
+		{"0xA9.0xFE.0xA9.0xFE", meta}, // dotted hex
+		{"2130706433", "127.0.0.1"},   // decimal loopback
+		{"0177.0.0.1", "127.0.0.1"},   // octal first part
+		{"example.com", ""},           // a name, not numeric
+		{"169.254.169.254.nip.io", ""},
+		{"1.2.3.4.5", ""},    // too many parts
+		{"999999999999", ""}, // past 32 bits
+		{"256.1.1.1", ""},    // part past a byte
+		{"", ""},             // empty
+		{"08", ""},           // invalid octal
+	} {
+		got, ok := inetAtonToIP(tc.host)
+		if tc.want == "" {
+			if ok {
+				t.Errorf("inetAtonToIP(%q) = %v, want not ok", tc.host, got)
+			}
+			continue
+		}
+		if !ok || got.String() != tc.want {
+			t.Errorf("inetAtonToIP(%q) = %v ok %v, want %s", tc.host, got, ok, tc.want)
+		}
+	}
+}
+
+// TestGuardCheckEndpoint is the GHSA-qr96 fix: at subscribe time the guard
+// now refuses a disguised metadata endpoint — a non-canonical numeric IP
+// form (decimal/octal/hex) or a DNS name that resolves into an
+// always-refused range — instead of only failing later at delivery. A
+// legitimate public domain still subscribes (the -smn-allow policy stays
+// a delivery-time decision), and an unresolvable name is left for delivery.
+func TestGuardCheckEndpoint(t *testing.T) {
+	t.Parallel()
+	g := newGuard([]*hostpattern.Pattern{mustCompilePattern(t, "203.0.113.10")},
+		[]netip.AddrPort{netip.MustParseAddrPort("127.0.0.1:8780")}, nil)
+	res := &fakeResolver{fn: func(_ context.Context, _, host string) ([]netip.Addr, error) {
+		switch host {
+		case "metadata.nip.io":
+			return []netip.Addr{netip.MustParseAddr("169.254.169.254")}, nil
+		case "hooks.example.com":
+			return []netip.Addr{netip.MustParseAddr("198.51.100.9")}, nil
+		default:
+			return nil, errors.New("no such host")
+		}
+	}}
+	for _, tc := range []struct {
+		name    string
+		rawURL  string
+		wantErr bool
+	}{
+		{"decimal_metadata_refused", "http://2852039166/latest", true},
+		{"hex_metadata_refused", "http://0xa9fea9fe/latest", true},
+		{"octal_metadata_refused", "http://0251.0376.0251.0376/latest", true},
+		{"decimal_loopback_allowed", "http://2130706433:9000/hook", false}, // 127.0.0.1, non-own port
+		{"dns_metadata_refused", "http://metadata.nip.io/latest", true},
+		{"dns_public_allowed", "http://hooks.example.com/hook", false},
+		{"dns_unresolvable_allowed", "http://nope.example/hook", false},
+		{"canonical_metadata_refused", "http://169.254.169.254/latest", true},
+	} {
+		u, err := url.Parse(tc.rawURL)
+		if err != nil {
+			t.Fatalf("url.Parse(%q): %v", tc.rawURL, err)
+		}
+		got := g.checkEndpoint(context.Background(), res, u)
+		switch {
+		case tc.wantErr && got == nil:
+			t.Errorf("%s (%s): got nil, want error", tc.name, tc.rawURL)
+		case tc.wantErr && got != nil:
+			assertNoIPLeak(t, got, u.Hostname())
+		case !tc.wantErr && got != nil:
 			t.Errorf("%s (%s): got %v, want nil", tc.name, tc.rawURL, got)
 		}
 	}
