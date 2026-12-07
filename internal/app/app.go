@@ -984,7 +984,7 @@ func resolveProjectID(cfg config.Config, gen *ids.Generator) (string, error) {
 	}
 
 	id := gen.Hex32()
-	if err := os.MkdirAll(cfg.DataDir, 0o750); err != nil {
+	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return "", fmt.Errorf("creating data directory: %w", err)
 	}
 	if err := os.WriteFile(path, []byte(id+"\n"), 0o600); err != nil {

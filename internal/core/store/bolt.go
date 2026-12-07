@@ -40,7 +40,7 @@ func OpenBolt(path string) (*Bolt, error) {
 }
 
 func openBolt(path string, current uint64, steps map[uint64]migration) (*Bolt, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("store: creating data directory: %w", err)
 	}
 	db, err := bolt.Open(path, 0o600, &bolt.Options{

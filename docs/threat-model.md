@@ -37,7 +37,9 @@ cloud.
 - WeiStack listens on loopback by default, and outside a container it
   refuses `-host` addresses beyond it.
 - Its files are readable only by you: the data, the vault key, the CA
-  key and the administrator's keys.
+  key and the administrator's keys. The data directory and the
+  subdirectories under it are mode `0700`, so another user cannot even
+  list the file names.
 - It refuses a data directory other users can write to.
 
 **Clients on your network (`-lan`).** Off by default.

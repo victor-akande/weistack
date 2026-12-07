@@ -32,7 +32,7 @@ const blobTempDir = TempDir
 const TempDir = "tmp"
 
 func newBlobStore(dir string, b *budget.Budget) (*blobStore, error) {
-	if err := os.MkdirAll(filepath.Join(dir, blobTempDir), 0o750); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, blobTempDir), 0o700); err != nil {
 		return nil, fmt.Errorf("obs: creating data directory: %w", err)
 	}
 	bs := &blobStore{dir: dir, budget: b}
@@ -107,7 +107,7 @@ func (b *blobStore) putThrough(id string, body io.Reader, wrap func(io.Writer) i
 // install moves a finished temporary file into place as blob id.
 func (b *blobStore) install(tmpName, id string) error {
 	dst := b.path(id)
-	if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return fmt.Errorf("obs: creating blob directory: %w", err)
 	}
 	info, err := os.Stat(tmpName)
@@ -125,7 +125,7 @@ func (b *blobStore) install(tmpName, id string) error {
 // immutable, so a hard link is a safe, instant copy; if the filesystem
 // refuses, the bytes are copied.
 func (b *blobStore) link(src, dst string) error {
-	if err := os.MkdirAll(filepath.Dir(b.path(dst)), 0o750); err != nil {
+	if err := os.MkdirAll(filepath.Dir(b.path(dst)), 0o700); err != nil {
 		return fmt.Errorf("obs: creating blob directory: %w", err)
 	}
 	if err := os.Link(b.path(src), b.path(dst)); err == nil {
@@ -179,7 +179,7 @@ func (b *blobStore) reset() error {
 			return fmt.Errorf("obs: clearing data directory: %w", err)
 		}
 	}
-	if err := os.MkdirAll(filepath.Join(b.dir, blobTempDir), 0o750); err != nil {
+	if err := os.MkdirAll(filepath.Join(b.dir, blobTempDir), 0o700); err != nil {
 		return fmt.Errorf("obs: recreating data directory: %w", err)
 	}
 	b.used.Store(0)

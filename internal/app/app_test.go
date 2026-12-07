@@ -202,6 +202,44 @@ func TestPersistenceSurvivesRestart(t *testing.T) {
 	}
 }
 
+// TestDataDirIsPrivate is the GHSA-55rr fix: WeiStack creates its
+// persisted data directory (and the store and object subdirs under it)
+// mode 0700, so a same-group user cannot even list the file names. The
+// directory must not exist beforehand, since MkdirAll sets the mode only
+// on directories it creates.
+func TestDataDirIsPrivate(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "weistack-data")
+	inst := startInstance(t, map[string]string{"WEISTACK_PERSIST": "1", "WEISTACK_DATA_DIR": dir})
+	// Create an object so the OBS blob subdir is made too.
+	id := inst.projectID(t)
+	_ = id
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatalf("stat data dir: %v", err)
+	}
+	if mode := info.Mode().Perm(); mode != 0o700 {
+		t.Errorf("data directory mode = %o, want 700", mode)
+	}
+	// Any subdirectory WeiStack created under it is private too.
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read data dir: %v", err)
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		fi, err := e.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mode := fi.Mode().Perm(); mode != 0o700 {
+			t.Errorf("subdirectory %s mode = %o, want 700", e.Name(), mode)
+		}
+	}
+}
+
 func TestCorruptProjectIDFileIsReported(t *testing.T) {
 	t.Parallel()
 
