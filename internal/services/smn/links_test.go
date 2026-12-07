@@ -21,6 +21,8 @@ type linkAuditCapture struct {
 	events []audit.Event
 }
 
+func (c *linkAuditCapture) Failed() bool { return false }
+
 func (c *linkAuditCapture) Record(_ context.Context, ev audit.Event) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()

@@ -44,6 +44,14 @@ func (c *capture) Record(_ context.Context, e audit.Event) error {
 	return c.err
 }
 
+// Failed reports the sink as unwritable while its err is set, so a test
+// can exercise the server's fail-closed gate.
+func (c *capture) Failed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err != nil
+}
+
 // last returns the last event, failing the test without one.
 func (c *capture) last(t *testing.T) audit.Event {
 	t.Helper()
@@ -154,6 +162,44 @@ func (e *auditEnv) send(t *testing.T, method, target, ak, sk string, mutate ...f
 }
 
 const auditThings = "http://vpc.localhost/v1/" + testProject + "/things"
+
+// TestAuditGateFailsClosed is the GHSA-jqhr fix: once the audit log can
+// no longer be written, the server fails closed. A mutating request is
+// refused with 503 WeiStack.0503 before it can commit; reads still serve;
+// the admin API still works so an operator can recover; and health
+// reports unhealthy. Before the fix the server kept serving unaudited
+// 2xx mutations while health stayed 200.
+func TestAuditGateFailsClosed(t *testing.T) {
+	t.Parallel()
+	reg := faults.New(nil)
+	e := newAuditEnv(t, config.IAMAccept, func(o *Options) { o.Faults = reg })
+	// The log can no longer be written (a full disk, a write error).
+	e.sink.err = errors.New("write /audit: no space left on device")
+
+	// A mutating request is refused, as the audit-unavailable refusal.
+	code, ev := e.send(t, http.MethodDelete, auditThings+"/t1", userKey, userSecret)
+	if code != http.StatusServiceUnavailable || ev.Result.Code != apierr.CodeAuditUnavailable {
+		t.Errorf("DELETE under a failed log = %d code %q, want 503 %q", code, ev.Result.Code, apierr.CodeAuditUnavailable)
+	}
+	if ev.Decision.Outcome != audit.OutcomeRefused || ev.Decision.By != audit.ByAuditUnavailable {
+		t.Errorf("decision = %+v, want refused by %q", ev.Decision, audit.ByAuditUnavailable)
+	}
+	// A read still serves.
+	if code, _ := e.send(t, http.MethodGet, auditThings, userKey, userSecret); code != http.StatusOK {
+		t.Errorf("GET under a failed log = %d, want 200", code)
+	}
+	// The admin API still works, so the operator can act (free space, etc.).
+	code, _ = e.send(t, http.MethodPost, "http://localhost/_weistack/faults", "", "", func(r *http.Request) {
+		r.Body = io.NopCloser(strings.NewReader(`{"type":"request","service":"vpc","status":429,"times":1}`))
+	})
+	if code == http.StatusServiceUnavailable {
+		t.Error("admin POST was gated 503; the admin API must stay available under a failed log")
+	}
+	// Health reports unhealthy.
+	if code, _ := e.send(t, http.MethodGet, "http://localhost/_weistack/health", "", ""); code != http.StatusServiceUnavailable {
+		t.Errorf("health under a failed log = %d, want 503", code)
+	}
+}
 
 func TestAuditAcceptModeRecordsTheClaimedActor(t *testing.T) {
 	t.Parallel()

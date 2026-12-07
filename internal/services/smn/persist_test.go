@@ -430,6 +430,8 @@ type memoryAuditSink struct {
 	events []audit.Event
 }
 
+func (s *memoryAuditSink) Failed() bool { return false }
+
 func (s *memoryAuditSink) Record(_ context.Context, e audit.Event) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -45,10 +45,20 @@ const (
 // emulated service. They are deliberately not Huawei codes, so a user can
 // tell an emulator gap from real service behaviour.
 const (
-	CodeInternal       = "WeiStack.0500"
-	CodeNotImplemented = "WeiStack.0501"
-	CodeDataFull       = "WeiStack.0507"
+	CodeInternal         = "WeiStack.0500"
+	CodeNotImplemented   = "WeiStack.0501"
+	CodeAuditUnavailable = "WeiStack.0503"
+	CodeDataFull         = "WeiStack.0507"
 )
+
+// ErrAuditUnavailable refuses a mutating request when the audit log can no
+// longer be written (the disk is full, or a write failed). WeiStack fails
+// closed rather than serving a state change it cannot account for; reads
+// still work, so the operator can see the state and free space. The 503
+// matches the WeiStack.0503 convention (status 503 -> code 0503).
+var ErrAuditUnavailable = New(http.StatusServiceUnavailable, CodeAuditUnavailable,
+	"WeiStack cannot record to the audit log, so it is refusing changes to stay accountable: free disk space, then restart WeiStack").
+	WithHint("the audit log is unwritable (the disk is full or a write failed); reads still work; free space, then restart WeiStack")
 
 // ErrDataFull refuses a write once WeiStack's data has reached
 // -max-data-bytes (internal/core/budget). Internal passes it through, so

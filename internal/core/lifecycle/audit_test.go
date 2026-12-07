@@ -17,6 +17,8 @@ type sink struct {
 	got []audit.Event
 }
 
+func (s *sink) Failed() bool { return false }
+
 func (s *sink) Record(_ context.Context, e audit.Event) error {
 	s.mu.Lock()
 	s.got = append(s.got, e)

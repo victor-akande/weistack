@@ -19,6 +19,8 @@ type guardAuditSink struct {
 	events []audit.Event
 }
 
+func (s *guardAuditSink) Failed() bool { return false }
+
 func (s *guardAuditSink) Record(_ context.Context, ev audit.Event) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

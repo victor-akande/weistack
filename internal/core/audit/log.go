@@ -395,6 +395,13 @@ func (l *Log) failure() error {
 	return nil
 }
 
+// Failed reports whether the log has stopped recording: a write failed
+// (the disk is full) or the log reached its data limit. Once this is
+// true, nothing more is recorded until WeiStack restarts, so the server
+// fails closed (refuses mutating requests, reports unhealthy) rather than
+// serving changes it cannot account for.
+func (l *Log) Failed() bool { return l.err.Load() != nil }
+
 func (l *Log) setErr(err error) { l.err.CompareAndSwap(nil, &err) }
 
 // Close flushes, writes a checkpoint and closes the files. A second Close

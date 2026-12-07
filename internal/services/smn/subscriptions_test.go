@@ -21,6 +21,8 @@ type captureAuditSink struct {
 	events []audit.Event
 }
 
+func (c *captureAuditSink) Failed() bool { return false }
+
 func (c *captureAuditSink) Record(_ context.Context, e audit.Event) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()

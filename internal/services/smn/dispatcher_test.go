@@ -28,6 +28,8 @@ func newRecordingAuditSink() *recordingAuditSink {
 	return &recordingAuditSink{ch: make(chan audit.Event, 64)}
 }
 
+func (s *recordingAuditSink) Failed() bool { return false }
+
 func (s *recordingAuditSink) Record(_ context.Context, ev audit.Event) error {
 	s.mu.Lock()
 	s.events = append(s.events, ev)

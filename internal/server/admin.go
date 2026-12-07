@@ -83,14 +83,25 @@ type healthResponse struct {
 	Status        string  `json:"status"`
 	Version       string  `json:"version"`
 	UptimeSeconds float64 `json:"uptime_seconds"`
+	// Reason is set only when Status is not "ok", so monitoring and
+	// orchestration see why the instance is unhealthy.
+	Reason string `json:"reason,omitempty"`
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) error {
-	return httpx.WriteJSON(w, http.StatusOK, healthResponse{
+	resp := healthResponse{
 		Status:        "ok",
 		Version:       version.Version,
 		UptimeSeconds: time.Since(s.started).Round(time.Millisecond).Seconds(),
-	})
+	}
+	status := http.StatusOK
+	// When the audit log can no longer be written, WeiStack is failing
+	// closed (refusing mutating requests), so it reports unhealthy rather
+	// than letting orchestration believe it is serving normally.
+	if s.audit.Failed() {
+		resp.Status, resp.Reason, status = "unavailable", "the audit log cannot be written; changes are refused", http.StatusServiceUnavailable
+	}
+	return httpx.WriteJSON(w, status, resp)
 }
 
 type servicesResponse struct {

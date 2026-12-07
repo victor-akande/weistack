@@ -217,7 +217,7 @@ Every header can be read by pages in a browser (CORS).
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /_weistack/health` | Liveness and version |
+| `GET /_weistack/health` | Liveness and version. `503` with `status: unavailable` when the [audit log](audit.md) cannot be written, since WeiStack then refuses changes |
 | `GET /_weistack/services` | Enabled services, default region, project ID and account |
 | `GET /_weistack/inventory` | Every resource, with its tags and relationships, in the shape of Huawei Cloud's Config (see [Inventory](inventory.md)) |
 | `GET /_weistack/state` | Dump of every stored resource as JSON |

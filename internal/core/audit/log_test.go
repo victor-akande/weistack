@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -619,6 +620,29 @@ func TestWriteErrorIsReported(t *testing.T) {
 	defer logMu.Unlock()
 	if !strings.Contains(logged.String(), "writing the log failed") {
 		t.Fatalf("log = %q", logged.String())
+	}
+}
+
+func TestFailedReportsAWriteFailure(t *testing.T) {
+	t.Parallel()
+	opts := testOptions(t, newClock())
+	opts.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	var l *Log
+	var once sync.Once
+	opts.beforeHandle = func() {
+		once.Do(func() { _ = l.w.f.Close() }) // break the file under the writer
+	}
+	l = open(t, opts)
+	if l.Failed() {
+		t.Fatal("Failed before any write failure")
+	}
+	ctx := context.Background()
+	queue(t, l, 1)
+	if err := l.Flush(ctx); err == nil {
+		t.Fatal("Flush succeeded on a closed file")
+	}
+	if !l.Failed() {
+		t.Fatal("Failed is false after a write failure")
 	}
 }
 

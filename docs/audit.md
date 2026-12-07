@@ -104,8 +104,19 @@ before the request finishes, at the cost of an fsync per request. The
 event is written once the response is complete, so a client can have
 read a large response a moment before its event is on disk; what
 `-audit-sync` guarantees is that the connection does not move on to its
-next request until it is. A
-request waits while the writer catches up: no event is ever dropped.
+next request until it is. A request waits while the writer catches up: no
+event is dropped while the log can be written.
+
+If the log can no longer be written — the disk is full, or a write fails
+— WeiStack fails closed rather than serving changes it cannot account
+for: every mutating request (`POST`/`PUT`/`PATCH`/`DELETE`) is refused
+with `503 WeiStack.0503` before it commits, and `GET /_weistack/health`
+reports `503` with `status: unavailable`. Reads still serve, and the
+admin API still works, so an operator can see the state, free space and
+restart. The failure is sticky: recording resumes only after a restart.
+At most the single request whose write first fails may have committed
+unaudited; every later change is refused until recovery.
+
 Reads through `GET /_weistack/audit` and CTS first wait for every event
 already recorded to be written (not fsynced), so a client that sends its
 next request on the same connection sees the previous one's event.

@@ -18,6 +18,8 @@ type auditSink struct {
 	events []audit.Event
 }
 
+func (s *auditSink) Failed() bool { return false }
+
 func (s *auditSink) Record(_ context.Context, e audit.Event) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

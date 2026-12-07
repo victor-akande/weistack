@@ -41,6 +41,36 @@ func (s *Server) recordAudit(next http.Handler) http.Handler {
 	})
 }
 
+// auditGate fails closed when the audit log can no longer be written: a
+// mutating request is refused with 503 (WeiStack.0503) before its handler
+// can commit a change the log would not account for. Reads still serve,
+// so an operator can see the state and free space, and the admin API
+// still works, so they can act. It sits just inside recordAudit, so the
+// refusal is still offered to the log (where it is counted lost, like
+// every event after the failure). The common cause is the disk filling or
+// the log reaching -max-data-bytes; recovery needs a restart.
+func (s *Server) auditGate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if mutating(r.Method) && !isAdminPath(r.URL.Path) && s.audit.Failed() {
+			refusedBy(r, audit.ByAuditUnavailable, "the audit log cannot be written")
+			apierr.Write(w, r, apierr.StyleFlat, apierr.ErrAuditUnavailable)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// mutating reports whether a method may change state, so a request with
+// it must be audited. GET/HEAD/OPTIONS/TRACE do not.
+func mutating(method string) bool {
+	switch method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *Server) recordEvent(r *http.Request, sw *statusWriter, req *bodyCapture, arrived time.Time, latency time.Duration) {
 	info := reqctx.From(r.Context())
 	d := info.Draft()

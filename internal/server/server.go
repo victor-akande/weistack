@@ -342,7 +342,7 @@ func (s *Server) ServiceHandler(name string) (http.Handler, bool) {
 
 // wrap applies the middleware every request goes through.
 func (s *Server) wrap(h http.Handler) http.Handler {
-	return chain(h, s.requestContext, s.recordAudit, s.observe, s.recoverPanics, s.guard, cors, auth.Middleware(s.log, s.resolver()))
+	return chain(h, s.requestContext, s.recordAudit, s.auditGate, s.observe, s.recoverPanics, s.guard, cors, auth.Middleware(s.log, s.resolver()))
 }
 
 // ServiceNames returns the enabled services in alphabetical order.

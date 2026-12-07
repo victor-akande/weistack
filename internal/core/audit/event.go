@@ -38,22 +38,23 @@ const (
 
 // Decision sources, for Decision.By.
 const (
-	ByAdministrator  = "administrator"
-	ByAllPermissions = "all_permissions"
-	ByPolicy         = "policy"
-	ByGrant          = "grant"
-	ByPublic         = "public"
-	BySelf           = "self"
-	BySessionPolicy  = "session_policy"
-	ByForeignProject = "foreign_project"
-	ByRefusal        = "refused" // authz.Refuse: a trust policy or similar
-	ByAuthentication = "authentication"
-	ByHostGuard      = "host_guard"     // the Host-header guard, and admin operations over -lan
-	ByEndpointGuard  = "endpoint_guard" // an outbound endpoint WeiStack will not send to (SMN)
-	ByQuota          = "quota"
-	ByDataBudget     = "data_budget"
-	ByFault          = "fault"
-	ByRate           = "rate" // an AI agent over -agent-rate
+	ByAdministrator    = "administrator"
+	ByAllPermissions   = "all_permissions"
+	ByPolicy           = "policy"
+	ByGrant            = "grant"
+	ByPublic           = "public"
+	BySelf             = "self"
+	BySessionPolicy    = "session_policy"
+	ByForeignProject   = "foreign_project"
+	ByRefusal          = "refused" // authz.Refuse: a trust policy or similar
+	ByAuthentication   = "authentication"
+	ByHostGuard        = "host_guard"     // the Host-header guard, and admin operations over -lan
+	ByEndpointGuard    = "endpoint_guard" // an outbound endpoint WeiStack will not send to (SMN)
+	ByQuota            = "quota"
+	ByDataBudget       = "data_budget"
+	ByFault            = "fault"
+	ByRate             = "rate"              // an AI agent over -agent-rate
+	ByAuditUnavailable = "audit_unavailable" // the audit log cannot be written, so a change is refused
 )
 
 // Ratings, as CTS's trace_rating.
@@ -183,6 +184,10 @@ type AgentContext struct {
 // disk. It must be safe for concurrent use.
 type Sink interface {
 	Record(ctx context.Context, e Event) error
+	// Failed reports whether the sink has stopped recording, so the
+	// server can fail closed rather than serve changes it cannot account
+	// for. A sink that cannot fail (Discard) always returns false.
+	Failed() bool
 }
 
 // Discard is a Sink that keeps nothing, for tests that don't look at the log.
@@ -191,6 +196,7 @@ var Discard Sink = discard{}
 type discard struct{}
 
 func (discard) Record(context.Context, Event) error { return nil }
+func (discard) Failed() bool                        { return false }
 
 // RatingFor returns the rating of an HTTP status.
 func RatingFor(status int) string {

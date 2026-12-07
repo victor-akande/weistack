@@ -250,7 +250,8 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 	directory := identity.NewDirectory(account, admin)
 	// Services write through the data budget; the server's own uses
 	// (reset, dumps, backups) bypass it. The audit log counts toward it
-	// but is never refused: a full budget refuses service writes first.
+	// but is never refused: a full budget refuses service writes first,
+	// and deletes still work so space can be freed.
 	data := budget.New(cfg.MaxDataBytes)
 	if sized, ok := st.(interface{ Size() int64 }); ok {
 		data.Track(sized.Size)
