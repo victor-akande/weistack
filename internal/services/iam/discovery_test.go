@@ -165,6 +165,36 @@ func TestProjectDiscovery(t *testing.T) {
 	}
 }
 
+// TestProjectOwner checks the resolver that authz.foreignProject relies on
+// after the GHSA-fgh5 fix: an account's own project (in any region)
+// resolves to that account, and a project ID that is nobody's resolves to
+// no account (so the gate now refuses it rather than treating it as the
+// caller's own). It also pins the region-awareness the fix depends on: a
+// project ID is owned only for the region it was derived for.
+func TestProjectOwner(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+
+	// The primary account's own project, default region: owned.
+	if owner, ok := e.svc.ProjectOwner(testProject, testRegion); !ok || owner != testAccount.ID {
+		t.Errorf("own default-region project: owner %q ok %v, want %q true", owner, ok, testAccount.ID)
+	}
+	// The primary account's own project, a non-default region: owned.
+	other := testAccount.ProjectID("cn-north-4", testRegion, testProject)
+	if owner, ok := e.svc.ProjectOwner(other, "cn-north-4"); !ok || owner != testAccount.ID {
+		t.Errorf("own cn-north-4 project: owner %q ok %v, want %q true", owner, ok, testAccount.ID)
+	}
+	// A project ID no account owns: resolves to nobody (the GHSA-fgh5 case).
+	if owner, ok := e.svc.ProjectOwner("ffffffffffffffffffffffffffffffff", testRegion); ok {
+		t.Errorf("unowned project: owner %q ok %v, want \"\" false", owner, ok)
+	}
+	// Region-awareness: the own project ID presented for the wrong region
+	// resolves to nobody, so it is correctly treated as foreign.
+	if owner, ok := e.svc.ProjectOwner(other, testRegion); ok {
+		t.Errorf("own id, wrong region: owner %q ok %v, want \"\" false", owner, ok)
+	}
+}
+
 func TestDiscoveryErrors(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)

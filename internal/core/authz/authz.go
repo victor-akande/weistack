@@ -565,13 +565,16 @@ func notChecked(r *http.Request, action string) {
 func Enforced(r *http.Request) bool { return GateFrom(r.Context()) != nil }
 
 // foreignProject reports whether scope is a project of an account other
-// than the caller's.
+// than the caller's. A project that resolves to no account is foreign
+// too: a caller may act only within its own account's projects, so a
+// project ID that is nobody's (an unowned or guessed ID) is refused, not
+// silently treated as the caller's own.
 func (g *Gate) foreignProject(scope Scope) bool {
 	if scope.Global || scope.ProjectID == "" || g.projectOwner == nil {
 		return false
 	}
 	owner, ok := g.projectOwner(scope.ProjectID, scope.Region)
-	return ok && owner != g.principal.AccountID
+	return !ok || owner != g.principal.AccountID
 }
 
 // deny logs a denial and returns the service's error for it.

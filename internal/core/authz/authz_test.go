@@ -294,7 +294,11 @@ func TestAnotherAccountsProject(t *testing.T) {
 		{"own project", identity.Principal{AccountID: "acct-a", UserID: "root"}, "/v1/pa/vpcs", http.StatusOK},
 		{"another account's", identity.Principal{AccountID: "acct-a", UserID: "root"}, "/v1/pb/vpcs", http.StatusForbidden},
 		{"the administrator, another account's", identity.Principal{AccountID: "acct-a", Admin: true}, "/v1/pb/vpcs", http.StatusForbidden},
-		{"a project no account has", identity.Principal{AccountID: "acct-a", UserID: "root"}, "/v1/pz/vpcs", http.StatusOK},
+		// A project ID that no account owns is foreign too (GHSA-fgh5):
+		// before the fix this fell through to allowed, letting any tenant
+		// read and delete in an unowned project.
+		{"a project no account has", identity.Principal{AccountID: "acct-a", UserID: "root"}, "/v1/pz/vpcs", http.StatusForbidden},
+		{"the administrator, a project no account has", identity.Principal{AccountID: "acct-a", Admin: true}, "/v1/pz/vpcs", http.StatusForbidden},
 	} {
 		g := NewGate(GateOptions{
 			Principal: c.principal, Provider: &fakeProvider{grants: Grants{All: true}}, Sealer: v, ProjectOwner: owner,
@@ -321,6 +325,76 @@ func TestAnotherAccountsProject(t *testing.T) {
 		hint := w.Header().Get(apierr.HintHeader)
 		if !strings.Contains(hint, "DecodeAuthorizationMessage") || strings.Contains(hint, "vpc:") || strings.Contains(hint, "another account") {
 			t.Errorf("%s: hint %q", c.name, hint)
+		}
+	}
+}
+
+// serveRegion is serve with the request's region set, so a region-aware
+// ProjectOwner (as the real one in internal/services/iam is) is exercised.
+func serveRegion(h http.Handler, g *Gate, method, region, path string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, nil)
+	ctx := reqctx.With(req.Context(), &reqctx.Info{RequestID: "rid", Service: "vpc", Region: region})
+	if g != nil {
+		ctx = WithGate(ctx, g)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req.WithContext(ctx))
+	return w
+}
+
+// TestOwnProjectEveryRegion is the breaking-change guard for the GHSA-fgh5
+// fix (foreignProject now refuses an unowned project). The real
+// ProjectOwner recomputes each account's project ID for the request's
+// region, so a legitimate caller must still get 2xx in its own project in
+// any region; only a project that is another account's, or no account's,
+// is refused. If this ever fails, the fix has become over-broad and is
+// denying legitimate own-project requests.
+func TestOwnProjectEveryRegion(t *testing.T) {
+	t.Parallel()
+	h := router(ServiceOptions{Name: "vpc", Deny: Forbidden})
+	// Each account owns "<acct>-<region>"; mimics DerivedProjectID being
+	// region-specific. A project ID resolves only for the region it names.
+	owner := func(projectID, region string) (string, bool) {
+		for _, a := range []string{"acct-a", "acct-b"} {
+			if projectID == a+"-"+region {
+				return a, true
+			}
+		}
+		return "", false
+	}
+	gate := func(acct string) *Gate {
+		return NewGate(GateOptions{
+			Principal:    identity.Principal{AccountID: acct, UserID: "root"},
+			Provider:     &fakeProvider{grants: Grants{All: true}},
+			Sealer:       testVault(t),
+			ProjectOwner: owner,
+		})
+	}
+	for _, c := range []struct {
+		name   string
+		acct   string
+		method string
+		region string
+		path   string
+		want   int
+	}{
+		// Own project, default and non-default region, both accounts: 2xx.
+		{"a, default region, own", "acct-a", http.MethodGet, "ap-southeast-1", "/v1/acct-a-ap-southeast-1/vpcs", http.StatusOK},
+		{"a, other region, own", "acct-a", http.MethodGet, "eu-west-101", "/v1/acct-a-eu-west-101/vpcs", http.StatusOK},
+		{"b, default region, own", "acct-b", http.MethodGet, "ap-southeast-1", "/v1/acct-b-ap-southeast-1/vpcs", http.StatusOK},
+		{"b, other region, own", "acct-b", http.MethodGet, "eu-west-101", "/v1/acct-b-eu-west-101/vpcs", http.StatusOK},
+		// Own project, mutating route (Defer + Check), still allowed.
+		{"a, mutating, own", "acct-a", http.MethodPost, "eu-west-101", "/v1/acct-a-eu-west-101/vpcs/action", http.StatusOK},
+		// Another account's project in the same region: refused.
+		{"a, other region, b's", "acct-a", http.MethodGet, "eu-west-101", "/v1/acct-b-eu-west-101/vpcs", http.StatusForbidden},
+		// A project ID no account owns: refused (the GHSA-fgh5 case).
+		{"a, unowned id", "acct-a", http.MethodGet, "ap-southeast-1", "/v1/nobody/vpcs", http.StatusForbidden},
+		// Own ID but for another region, so it resolves to nobody here: refused.
+		{"a, own id wrong region", "acct-a", http.MethodGet, "eu-west-101", "/v1/acct-a-ap-southeast-1/vpcs", http.StatusForbidden},
+	} {
+		w := serveRegion(h, gate(c.acct), c.method, c.region, c.path)
+		if w.Code != c.want {
+			t.Errorf("%s: %d %s, want %d", c.name, w.Code, w.Body, c.want)
 		}
 	}
 }
