@@ -80,7 +80,7 @@ docker: ## Build the Docker image as weistack:dev
 fuzz: ## Run every fuzz target for FUZZTIME each (default 10s)
 	scripts/fuzz.sh
 
-check: fmt-check vet lint test ## Everything CI runs, locally
+check: fmt-check vet lint test ## Local baseline: formatting, vet, lint, and race/coverage tests
 
 .PHONY: clean
 clean: ## Remove build output

@@ -192,5 +192,7 @@ server and an emulated Config read the same inventory.
 | Performance | `test/perf` | cold start under 1 s, idle memory under 50 MB, p99 under 10 ms |
 | Upgrades | `internal/app/testdata/upgrade` | data from every release still opens |
 
-`make check` runs what CI's test job runs. Tests always use temporary data
-and TLS directories, never the user's.
+`make check` runs formatting, vet, lint, and the race/coverage unit test
+suite as a local baseline. The full CI matrix also runs vulnerability,
+fuzz, SDK, Terraform, performance, release and image jobs. Tests always use
+temporary data and TLS directories, never the user's.
