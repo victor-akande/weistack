@@ -566,8 +566,12 @@ func (a *agentMaker) steps(ctx context.Context, cfg config.Config) (agents.Recor
 		}
 	}
 	if dir := tlsDir(cfg); dir != "" {
-		if pem, err := os.ReadFile(filepath.Join(dir, tlsca.CertFile)); err == nil { //nolint:gosec // the configured TLS directory
-			file.CA = string(pem)
+		// The proxy CA, and the LAN CA that signs the LAN endpoint's
+		// certificate.
+		for _, name := range []string{tlsca.CertFile, tlsca.LANCertFile} {
+			if pem, err := os.ReadFile(filepath.Join(dir, name)); err == nil { //nolint:gosec // the configured TLS directory
+				file.CA += string(pem)
+			}
 		}
 	}
 	return rec, file, nil

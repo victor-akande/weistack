@@ -25,17 +25,23 @@ func TestNewCAIsConstrained(t *testing.T) {
 	if !a.Constrained() || !a.cert.PermittedDNSDomainsCritical {
 		t.Fatalf("constrained %v, critical %v", a.Constrained(), a.cert.PermittedDNSDomainsCritical)
 	}
+	if a.Broad("example.test") {
+		t.Error("a new proxy CA is reported broad")
+	}
 	for _, h := range []string{
 		"vpc.ap-southeast-1.myhuaweicloud.com", "myhuaweicloud.com", "api.example.test",
-		"localhost", "ecs.localhost", "mypc.local", "nas.home.arpa", "box.lan", "svc.internal",
-		"127.0.0.1", "192.168.1.5", "10.0.0.1", "172.16.4.4", "100.64.1.1", "::1", "fd12::1",
+		"localhost", "ecs.localhost", "127.0.0.1", "127.8.9.10", "::1",
 	} {
 		if !a.Permits(h) {
 			t.Errorf("Permits(%s) = false", h)
 		}
 		verify(t, a, h)
 	}
-	for _, h := range []string{"example.com", "myhuaweicloud.com.evil.example", "evilmyhuaweicloud.com", "victor-pc", "8.8.8.8", "2001:db8::1"} {
+	// Since v0.7, local names and private addresses are the LAN CA's.
+	for _, h := range []string{
+		"example.com", "myhuaweicloud.com.evil.example", "evilmyhuaweicloud.com", "victor-pc", "8.8.8.8", "2001:db8::1",
+		"mypc.local", "nas.home.arpa", "box.lan", "svc.internal", "192.168.1.5", "10.0.0.1", "172.16.4.4", "100.64.1.1", "169.254.1.1", "fd12::1", "fe80::1",
+	} {
 		if a.Permits(h) {
 			t.Errorf("Permits(%s) = true", h)
 		}
@@ -151,16 +157,27 @@ func TestLeafVerifiesWithOpenSSL(t *testing.T) {
 	if err != nil {
 		t.Skip("no openssl command")
 	}
-	a, err := Load("")
+	proxyCA, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lanCA, err := LoadLAN("", []string{"10.0.0.5", "192.168.1.0/24", "fd00::1", "nas.lan", "nas"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	ca := filepath.Join(dir, "ca.pem")
-	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: a.cert.Raw}), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, host := range []string{"10.0.0.5", "192.168.1.20", "fd00::1", "nas.lan", "vpc.ap-southeast-1.myhuaweicloud.com"} {
+	for _, tc := range []struct {
+		a    *Authority
+		host string
+	}{
+		{lanCA, "10.0.0.5"}, {lanCA, "192.168.1.20"}, {lanCA, "fd00::1"}, {lanCA, "nas.lan"}, {lanCA, "nas"},
+		{lanCA, "localhost"}, {proxyCA, "vpc.ap-southeast-1.myhuaweicloud.com"}, {proxyCA, "127.0.0.1"},
+	} {
+		a, host := tc.a, tc.host
+		ca := filepath.Join(dir, "ca.pem")
+		if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: a.cert.Raw}), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		c, err := a.Certificate(host)
 		if err != nil {
 			t.Fatalf("%s: %v", host, err)

@@ -554,6 +554,41 @@ func TestCACommand(t *testing.T) {
 	if _, _, err := run("-no-such-flag"); err == nil {
 		t.Fatal("ca accepted an invalid flag")
 	}
+
+	// -lan prints the LAN CA, a CA of its own, for the names given.
+	lan, note, err := run("-lan", "-lan-names", "nas,10.9.8.7")
+	if err != nil || lan == first || !strings.Contains(note, filepath.Join(dir, "lan-ca.pem")) {
+		t.Fatalf("ca -lan = %q, %q, %v", lan, note, err)
+	}
+	if again, _, err := run("-lan"); err != nil || again != lan {
+		t.Fatalf("second ca -lan printed a different certificate (%v)", err)
+	}
+
+	// rotate lan replaces only the LAN CA; rotate replaces both.
+	if _, _, err := run("rotate", "lan"); err != nil {
+		t.Fatalf("ca rotate lan: %v", err)
+	}
+	if p, _, _ := run(); p != first {
+		t.Fatal("ca rotate lan changed the proxy CA")
+	}
+	lan2, _, _ := run("-lan")
+	if lan2 == lan {
+		t.Fatal("ca rotate lan kept the LAN CA")
+	}
+	if _, _, err := run("rotate"); err != nil {
+		t.Fatalf("ca rotate: %v", err)
+	}
+	if p, _, _ := run(); p == first {
+		t.Fatal("ca rotate kept the proxy CA")
+	}
+	if l, _, _ := run("-lan"); l == lan2 {
+		t.Fatal("ca rotate kept the LAN CA")
+	}
+	for _, args := range [][]string{{"rotate", "both"}, {"rotate", "lan", "proxy"}, {"print"}} {
+		if _, _, err := run(args...); err == nil {
+			t.Errorf("ca %q succeeded", args)
+		}
+	}
 }
 
 func TestBannerAndLogFormat(t *testing.T) {

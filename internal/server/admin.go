@@ -33,6 +33,9 @@ func (s *Server) newAdmin() http.Handler {
 		if s.ca != nil {
 			r.With(reqctx.Op("GetCACertificate")).Get("/ca", s.adminOp(s.handleCA))
 		}
+		if s.lanCA != nil {
+			r.With(reqctx.Op("GetLANCACertificate")).Get("/lan-ca", s.adminOp(s.handleLANCA))
+		}
 		// The rest need the administrator. Each route names its operation
 		// before adminAuth runs, so a refused request has a name too.
 		admin := func(op string, mw ...func(http.Handler) http.Handler) chi.Router {
@@ -230,6 +233,15 @@ func (s *Server) handleCA(w http.ResponseWriter, _ *http.Request) error {
 	w.Header().Set("Content-Type", "application/x-pem-file")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(s.ca.CertPEM())
+	return nil
+}
+
+// handleLANCA serves the certificate of the CA that -lan's listener
+// presents, for other machines to trust for WeiStack alone.
+func (s *Server) handleLANCA(w http.ResponseWriter, _ *http.Request) error {
+	w.Header().Set("Content-Type", "application/x-pem-file")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(s.lanCA.CertPEM())
 	return nil
 }
 

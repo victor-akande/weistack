@@ -94,6 +94,10 @@ type Config struct {
 	LANPort int
 	// LANClients are the client addresses -lan admits.
 	LANClients []netip.Prefix
+	// LANNames are the names and addresses -lan's CA may sign for, fixed
+	// when that CA is created: host names, addresses or address ranges.
+	// Empty means this machine's host name and interface addresses.
+	LANNames []string
 	// Port is the TCP port of the single shared listener. 0 picks a free port.
 	Port int
 	// Region is used when a request does not carry one.
@@ -225,6 +229,7 @@ func LoadArgs(args []string, getenv func(string) string, stderr io.Writer) (Conf
 		allowedHosts string
 		smnAllow     string
 		lanClients   string
+		lanNames     string
 	)
 
 	fs := flag.NewFlagSet("weistack", flag.ContinueOnError)
@@ -234,6 +239,7 @@ func LoadArgs(args []string, getenv func(string) string, stderr io.Writer) (Conf
 	fs.BoolVar(&cfg.LAN, "lan", env.bool("LAN"), "serve other machines on -lan-port, over HTTPS, always checking credentials")
 	fs.IntVar(&cfg.LANPort, "lan-port", env.int("LAN_PORT", DefaultLANPort), "the HTTPS port -lan opens on every interface (0 picks a free port)")
 	fs.StringVar(&lanClients, "lan-clients", env.str("LAN_CLIENTS", ""), "comma-separated address ranges -lan admits, for example 192.168.1.0/24 (default: private and loopback ranges)")
+	fs.StringVar(&lanNames, "lan-names", env.str("LAN_NAMES", ""), "comma-separated host names, addresses or ranges -lan's CA may sign for, fixed when it is created (default: this machine's host name and addresses)")
 	fs.StringVar(&cfg.Region, "region", env.str("REGION", DefaultRegion), "default region")
 	fs.StringVar(&cfg.ProjectID, "project-id", env.str("PROJECT_ID", ""), "default project ID, 32 hex characters (generated when empty)")
 	fs.BoolVar(&cfg.Persist, "persist", env.bool("PERSIST"), "persist state under the data directory")
@@ -296,6 +302,9 @@ func LoadArgs(args []string, getenv func(string) string, stderr io.Writer) (Conf
 	cfg.AllowedHosts = splitList(allowedHosts)
 	cfg.SMNAllow = splitList(smnAllow)
 	cfg.InContainer = env.bool("IN_CONTAINER")
+	if cfg.LANNames, err = parseLANNames(lanNames); err != nil {
+		return Config{}, nil, err
+	}
 	if cfg.LANClients, err = parseLANClients(lanClients); err != nil {
 		return Config{}, nil, err
 	}
@@ -671,6 +680,48 @@ func parseLANClients(spec string) ([]netip.Prefix, error) {
 		out = append(out, netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()))
 	}
 	return out, nil
+}
+
+// parseLANNames reads -lan-names: host names, addresses or address
+// ranges, lower case.
+func parseLANNames(spec string) ([]string, error) {
+	var out []string
+	items := splitList(spec)
+	for _, item := range items {
+		item = strings.ToLower(strings.Trim(item, "[]"))
+		if _, err := netip.ParsePrefix(item); err == nil {
+			out = append(out, item)
+			continue
+		}
+		if _, err := netip.ParseAddr(item); err == nil {
+			out = append(out, item)
+			continue
+		}
+		if !hostName(strings.TrimSuffix(item, ".")) {
+			return nil, fmt.Errorf("LAN name %q is not a host name, an address or a range like 192.168.1.0/24", item)
+		}
+		out = append(out, strings.TrimSuffix(item, "."))
+	}
+	return out, nil
+}
+
+// hostName reports whether s is a DNS host name: labels of letters,
+// digits and inner hyphens, at most 63 characters each.
+func hostName(s string) bool {
+	if s == "" || len(s) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(s, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, c := range label {
+			if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // LANClientAllowed reports whether -lan admits a client at addr.

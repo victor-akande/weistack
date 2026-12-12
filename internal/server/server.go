@@ -117,6 +117,9 @@ type Options struct {
 	// its resources must not be listed here too: the inventory refuses a
 	// resource reported twice.
 	HostedReporters map[string][]inventory.Reporter
+	// LANCA is the CA of -lan's listener, served at /_weistack/lan-ca;
+	// nil without -lan.
+	LANCA *tlsca.Authority
 }
 
 // addTagLookups registers the tag lookups of a service that has tagged
@@ -171,6 +174,7 @@ type Server struct {
 	handler   http.Handler
 	proxy     *proxy
 	ca        *tlsca.Authority
+	lanCA     *tlsca.Authority
 	dir       *identity.Directory
 	tokens    auth.TokenChecker
 	perms     authz.Provider
@@ -257,6 +261,7 @@ func New(opts Options) (*Server, error) {
 	}
 
 	s.ca = opts.Proxy.CA
+	s.lanCA = opts.LANCA
 	s.dir = opts.Directory
 	s.tokens = opts.Tokens
 	s.perms, s.sealer = opts.Permissions, opts.Sealer

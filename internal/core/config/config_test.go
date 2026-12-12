@@ -504,7 +504,17 @@ func TestLANClients(t *testing.T) {
 			t.Errorf("LANClientAllowed(%s) = %v, want %v", addr, got, want)
 		}
 	}
+	cfg, err = Load([]string{"-lan", "-lan-names", "NAS, nas.lan., 10.0.0.7, [fd00::1], 192.168.1.0/24"}, env(nil), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(cfg.LANNames, ","), "nas,nas.lan,10.0.0.7,fd00::1,192.168.1.0/24"; got != want {
+		t.Errorf("LANNames = %s, want %s", got, want)
+	}
 	for _, args := range [][]string{
+		{"-lan", "-lan-names", "nas_box"},
+		{"-lan", "-lan-names", "-nas"},
+		{"-lan", "-lan-names", "a..b"},
 		{"-lan", "-lan-clients", "everyone"},
 		{"-lan", "-lan-port", "8780"},
 		{"-lan", "-lan-port", "70000"},

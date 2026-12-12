@@ -14,9 +14,12 @@ on loopback stays as it was, at `http://127.0.0.1:8780`.
 ## What `-lan` changes
 
 - **A second listener, over HTTPS.** `-lan` opens `-lan-port` (8781 by
-  default) on every interface. Its certificate is issued by WeiStack's
-  local CA for the name or address the client used, so clients trust the
-  CA once (see below) and no certificate warning appears.
+  default) on every interface. Its certificate comes from a CA of its
+  own, the LAN CA, for the name or address the client used; a client
+  that calls a Huawei Cloud host name on the port directly (the OBS SDK
+  does, as it cannot use an HTTPS proxy) gets one from the proxy CA. Other
+  machines trust it once (see below), for WeiStack only, and no
+  certificate warning appears.
 - **Credentials are always checked there.** Every request on the `-lan`
   port needs a valid signature or IAM token, and is allowed only what the
   caller's permissions allow, exactly as under
@@ -28,7 +31,7 @@ on loopback stays as it was, at `http://127.0.0.1:8780`.
   `-lan-clients 192.168.1.0/24,10.0.0.7` admits only those.
 - **The admin API needs the administrator.** Over `-lan`, `/_weistack/*`
   answers only the administrator's credentials (`weistack credentials`
-  prints them), except `health` and `ca`. Dumping (`/_weistack/state`)
+  prints them), except `health`, `ca` and `lan-ca`. Dumping (`/_weistack/state`)
   and wiping (`/_weistack/reset`) the data are only possible from
   WeiStack's own machine.
 - **No passing through.** As a proxy, WeiStack answers the emulated
@@ -40,14 +43,22 @@ and every refused client; the banner shows the addresses too.
 
 ## On the other machine
 
-Fetch the CA once, and use the administrator's keys or an IAM user's:
+Fetch both CAs once, and use the administrator's keys or an IAM user's.
+The LAN CA signs the `-lan` port's own certificate. The proxy CA signs
+the Huawei Cloud names WeiStack answers, through it or directly on the
+port:
 
 ```bash
+curl -k -o weistack-lan-ca.pem https://192.168.1.20:8781/_weistack/lan-ca
 curl -k -o weistack-ca.pem https://192.168.1.20:8781/_weistack/ca
-# compare it with `weistack ca` on the server before trusting it
-export SSL_CERT_FILE=$PWD/weistack-ca.pem
+# compare them with `weistack ca -lan` and `weistack ca` on the server before trusting them
+cat weistack-lan-ca.pem weistack-ca.pem > weistack-cas.pem
+export SSL_CERT_FILE=$PWD/weistack-cas.pem
 export HW_ACCESS_KEY=... HW_SECRET_KEY=...
 ```
+
+Each CA signs only its own names, so you can also trust them system-wide,
+as the [web-app example](../examples/web-app/README.md) does.
 
 Then either point the SDK or Terraform at WeiStack as a proxy, keeping
 Huawei Cloud's endpoints:
@@ -59,9 +70,33 @@ export HTTPS_PROXY=https://192.168.1.20:8781
 or address services directly, as on loopback:
 `https://192.168.1.20:8781/vpc/v1/{project_id}/vpcs`.
 
-Use this machine's IP address, or a name under `.local`, `.lan`,
-`.internal` or `.home.arpa`: since v0.3 the local CA cannot sign for a
-bare machine name such as `nas`, so clients would refuse it.
+## The LAN CA's names
+
+The LAN CA can sign only for `localhost`, loopback addresses, and the
+names it was created with: by default this machine's host name (`nas`,
+and `nas.local` for mDNS) and its addresses at that moment. Other
+machines must use one of those. Choose them yourself with `-lan-names`:
+
+```bash
+weistack -lan -persist -lan-names nas.example.lan,192.168.1.20
+```
+
+The names are fixed when the CA is created. WeiStack warns at start when
+this machine's address, or a `-lan-names` name, is outside them, for
+example after a new DHCP lease. To apply new names:
+
+```bash
+weistack ca rotate lan -lan-names nas.example.lan,192.168.1.0/24
+```
+
+Then restart WeiStack, and trust the new LAN CA on the other machines. An
+address range covers a changing lease, but lets the CA's key also sign
+for every other address in it.
+
+**Upgrading from v0.6 or earlier.** Until you rotate, `-lan` keeps
+presenting the old CA that other machines already trust, and WeiStack
+warns at start. That CA can sign for every local name and private
+address. `weistack ca rotate` replaces it with the two narrower CAs.
 
 Prefer an IAM user with only the permissions the other machine needs to
 the administrator's keys (see [IAM: access keys](services/iam.md#access-keys)).

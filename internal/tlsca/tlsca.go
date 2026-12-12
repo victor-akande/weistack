@@ -7,9 +7,18 @@
 // Clients trust the CA as much as any public one, so a CA that could sign
 // for any name would let whoever holds its key impersonate any site to
 // them. A new CA is therefore limited by name constraints (RFC 5280
-// 4.2.1.10) to the names WeiStack answers: the emulated domains, local
-// names and private addresses. CAs created before v0.3 have none and are
-// reported by Constrained.
+// 4.2.1.10) to the names WeiStack answers. There are two:
+//
+//   - The proxy CA, which clients may trust system-wide, signs only for
+//     the emulated domains, localhost and loopback addresses.
+//   - The LAN CA, which -lan's listener presents, signs only for the
+//     names and addresses other machines reach this one by, fixed when it
+//     is created. Clients trust it for WeiStack only.
+//
+// Whoever obtains the proxy CA's key can then impersonate nothing beyond
+// the emulated domains and this machine. CAs created before v0.3 have no
+// constraints, and proxy CAs created before v0.7 also permit every local
+// name and private address: Broad reports both.
 package tlsca
 
 import (
@@ -34,29 +43,89 @@ import (
 
 // File names in the CA directory.
 const (
-	CertFile = "ca.pem"
-	KeyFile  = "ca-key.pem"
+	CertFile    = "ca.pem"
+	KeyFile     = "ca-key.pem"
+	LANCertFile = "lan-ca.pem"
+	LANKeyFile  = "lan-ca-key.pem"
 )
 
 // DefaultDomain is Huawei Cloud's, which every new CA may sign for.
 const DefaultDomain = "myhuaweicloud.com"
 
-// localDomains are names that resolve only on a machine or a local
-// network: a CA may sign for them and their subdomains.
-var localDomains = []string{"localhost", "local", "lan", "internal", "home.arpa"}
+// loopbackDomain and loopbackRanges are this machine's own name and
+// addresses, which every CA may sign for.
+const loopbackDomain = "localhost"
 
-// localRanges are the addresses a CA may sign for: loopback, private,
-// shared (carrier-grade NAT, as VPN meshes use) and link-local.
-var localRanges = []string{
-	"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16",
-	"::1/128", "fc00::/7", "fe80::/10",
-}
+var loopbackRanges = []string{"127.0.0.0/8", "::1/128"}
 
 const (
-	caValidity   = 10 * 365 * 24 * time.Hour
-	leafValidity = 397 * 24 * time.Hour // the longest browsers accept
-	commonName   = "WeiStack local CA"
+	caValidity    = 10 * 365 * 24 * time.Hour
+	leafValidity  = 397 * 24 * time.Hour // the longest browsers accept
+	commonName    = "WeiStack local CA"
+	lanCommonName = "WeiStack LAN CA"
 )
+
+// spec is what a CA is: its files and the names it may sign for.
+type spec struct {
+	certFile, keyFile string
+	commonName        string
+	domains           []string
+	ranges            []*net.IPNet
+}
+
+// proxySpec is the proxy CA's: the emulated domains and loopback.
+func proxySpec(domains []string) spec {
+	return spec{
+		certFile: CertFile, keyFile: KeyFile, commonName: commonName,
+		domains: permittedDomains(append([]string{DefaultDomain}, append(domains, loopbackDomain)...)),
+		ranges:  mustRanges(loopbackRanges),
+	}
+}
+
+// lanSpec is the LAN CA's: localhost, loopback and names, each a host
+// name (with its subdomains), an address or an address range.
+func lanSpec(names []string) (spec, error) {
+	sp := spec{
+		certFile: LANCertFile, keyFile: LANKeyFile, commonName: lanCommonName,
+		ranges: mustRanges(loopbackRanges),
+	}
+	domains := []string{loopbackDomain}
+	for _, n := range names {
+		n = strings.ToLower(strings.Trim(strings.TrimSpace(n), "[]"))
+		switch {
+		case n == "":
+		case strings.Contains(n, "/"):
+			_, r, err := net.ParseCIDR(n)
+			if err != nil {
+				return spec{}, fmt.Errorf("tlsca: %q is not an address range", n)
+			}
+			sp.ranges = append(sp.ranges, r)
+		case net.ParseIP(n) != nil:
+			ip := net.ParseIP(n)
+			bits := 128
+			if ip4 := ip.To4(); ip4 != nil {
+				ip, bits = ip4, 32
+			}
+			sp.ranges = append(sp.ranges, &net.IPNet{IP: ip, Mask: net.CIDRMask(bits, bits)})
+		default:
+			domains = append(domains, n)
+		}
+	}
+	sp.domains = permittedDomains(domains)
+	return sp, nil
+}
+
+func mustRanges(cidrs []string) []*net.IPNet {
+	out := make([]*net.IPNet, 0, len(cidrs))
+	for _, c := range cidrs {
+		_, n, err := net.ParseCIDR(c)
+		if err != nil {
+			panic(err)
+		}
+		out = append(out, n)
+	}
+	return out
+}
 
 // Authority issues certificates for host names. It is safe for
 // concurrent use.
@@ -80,24 +149,67 @@ const createWait = 5 * time.Second
 // errClaimed means another process created the CA key first.
 var errClaimed = errors.New("tlsca: another process is creating the CA")
 
-// Load reads the CA from dir, creating it (and dir) on first use. An
-// empty dir gives an in-memory CA that lasts as long as the process. A new
-// CA may sign for DefaultDomain, domains, local names and private
+// Load reads the proxy CA from dir, creating it (and dir) on first use.
+// An empty dir gives an in-memory CA that lasts as long as the process. A
+// new proxy CA may sign for DefaultDomain, domains, localhost and loopback
 // addresses, and nothing else.
 //
 // Several processes may start on the same new directory at once: the one
 // that creates the key file creates the CA, and the others wait for its
 // certificate, which is written last (see create).
 func Load(dir string, domains ...string) (*Authority, error) {
-	if dir == "" {
-		return generate(domains)
-	}
-	return load(dir, domains, createWait)
+	return loadSpec(dir, proxySpec(domains))
 }
 
-func load(dir string, domains []string, wait time.Duration) (*Authority, error) {
-	certPath, keyPath := filepath.Join(dir, CertFile), filepath.Join(dir, KeyFile)
-	half := fmt.Errorf("tlsca: %s holds only half of a CA (%s or %s is missing); delete the directory to create a new one", dir, CertFile, KeyFile)
+// LoadLAN reads the LAN CA from dir, creating it on first use, as Load
+// does. A new LAN CA may sign for localhost, loopback addresses and names:
+// host names (with their subdomains), addresses and address ranges. The
+// names of an existing LAN CA stay as they were when it was created.
+func LoadLAN(dir string, names []string) (*Authority, error) {
+	sp, err := lanSpec(names)
+	if err != nil {
+		return nil, err
+	}
+	return loadSpec(dir, sp)
+}
+
+// Exists reports whether dir holds the LAN CA's certificate (lan true)
+// or the proxy CA's.
+func Exists(dir string, lan bool) bool {
+	name := CertFile
+	if lan {
+		name = LANCertFile
+	}
+	_, err := os.Stat(filepath.Join(dir, name))
+	return err == nil
+}
+
+// Remove deletes the LAN CA (lan true) or the proxy CA from dir, so that
+// the next Load or LoadLAN creates a new one. The certificate goes first,
+// so that a half-removed CA is reported as one, never used.
+func Remove(dir string, lan bool) error {
+	certFile, keyFile := CertFile, KeyFile
+	if lan {
+		certFile, keyFile = LANCertFile, LANKeyFile
+	}
+	for _, f := range []string{certFile, keyFile} {
+		if err := os.Remove(filepath.Join(dir, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("tlsca: %w", err)
+		}
+	}
+	return nil
+}
+
+func loadSpec(dir string, sp spec) (*Authority, error) {
+	if dir == "" {
+		return generate(sp)
+	}
+	return load(dir, sp, createWait)
+}
+
+func load(dir string, sp spec, wait time.Duration) (*Authority, error) {
+	certPath, keyPath := filepath.Join(dir, sp.certFile), filepath.Join(dir, sp.keyFile)
+	half := fmt.Errorf("tlsca: %s holds only half of a CA (%s or %s is missing); delete both to create a new one", dir, sp.certFile, sp.keyFile)
 	deadline := time.Now().Add(wait)
 	for {
 		// The certificate first: once it exists, the key is complete.
@@ -114,7 +226,7 @@ func load(dir string, domains []string, wait time.Duration) (*Authority, error) 
 		case !certMissing: // a certificate without its key
 			return nil, half
 		case keyMissing:
-			a, err := create(dir, domains)
+			a, err := create(dir, sp)
 			if !errors.Is(err, errClaimed) {
 				return a, err
 			}
@@ -140,7 +252,7 @@ func serial() (*big.Int, error) {
 	return rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 }
 
-func generate(domains []string) (*Authority, error) {
+func generate(sp spec) (*Authority, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, fmt.Errorf("tlsca: generating CA key: %w", err)
@@ -152,7 +264,7 @@ func generate(domains []string) (*Authority, error) {
 	now := time.Now()
 	tmpl := &x509.Certificate{
 		SerialNumber:          sn,
-		Subject:               pkix.Name{CommonName: commonName, Organization: []string{"WeiStack"}},
+		Subject:               pkix.Name{CommonName: sp.commonName, Organization: []string{"WeiStack"}},
 		NotBefore:             now.Add(-time.Hour),
 		NotAfter:              now.Add(caValidity),
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign | x509.KeyUsageDigitalSignature,
@@ -162,14 +274,8 @@ func generate(domains []string) (*Authority, error) {
 		// RFC 5280 says name constraints MUST be critical, so a client
 		// that cannot check them refuses the CA rather than ignores them.
 		PermittedDNSDomainsCritical: true,
-		PermittedDNSDomains:         permittedDomains(domains),
-	}
-	for _, r := range localRanges {
-		_, n, err := net.ParseCIDR(r)
-		if err != nil {
-			return nil, err
-		}
-		tmpl.PermittedIPRanges = append(tmpl.PermittedIPRanges, n)
+		PermittedDNSDomains:         sp.domains,
+		PermittedIPRanges:           sp.ranges,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
@@ -210,11 +316,11 @@ func parse(certPEM, keyPEM []byte) (*Authority, error) {
 // of several processes starting at once only one creates the CA; the
 // others get errClaimed. The certificate is renamed into place last, so a
 // reader that finds it also finds the whole key.
-func create(dir string, domains []string) (*Authority, error) {
+func create(dir string, sp spec) (*Authority, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("tlsca: creating %s: %w", dir, err)
 	}
-	a, err := generate(domains)
+	a, err := generate(sp)
 	if err != nil {
 		return nil, err
 	}
@@ -222,7 +328,7 @@ func create(dir string, domains []string) (*Authority, error) {
 	if err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(filepath.Join(dir, KeyFile), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // operator-chosen directory
+	f, err := os.OpenFile(filepath.Join(dir, sp.keyFile), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // operator-chosen directory
 	if errors.Is(err, os.ErrExist) {
 		return nil, errClaimed
 	}
@@ -244,7 +350,7 @@ func create(dir string, domains []string) (*Authority, error) {
 	if err := os.Chmod(tmp.Name(), 0o644); err != nil { //nolint:gosec // a public certificate
 		return nil, fmt.Errorf("tlsca: saving certificate: %w", err)
 	}
-	if err := os.Rename(tmp.Name(), filepath.Join(dir, CertFile)); err != nil {
+	if err := os.Rename(tmp.Name(), filepath.Join(dir, sp.certFile)); err != nil {
 		return nil, fmt.Errorf("tlsca: saving certificate: %w", err)
 	}
 	return a, nil
@@ -275,8 +381,7 @@ func (a *Authority) Certificate(host string) (*tls.Certificate, error) {
 		return nil, errors.New("tlsca: no host name")
 	}
 	if !a.Permits(host) {
-		return nil, fmt.Errorf("tlsca: the CA does not sign for %s (it signs for %s, local names and private addresses)",
-			host, strings.Join(a.cert.PermittedDNSDomains, ", "))
+		return nil, fmt.Errorf("tlsca: the CA does not sign for %s (it signs for %s)", host, strings.Join(a.Names(), ", "))
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -340,12 +445,11 @@ func (a *Authority) ServerConfig(fallback string) *tls.Config {
 	}
 }
 
-// permittedDomains are the DNS names a new CA may sign for, without
-// duplicates.
+// permittedDomains are domains, lower case, without duplicates.
 func permittedDomains(domains []string) []string {
-	out := []string{DefaultDomain}
-	seen := map[string]bool{DefaultDomain: true}
-	for _, d := range append(append([]string(nil), domains...), localDomains...) {
+	var out []string
+	seen := map[string]bool{}
+	for _, d := range domains {
 		d = strings.ToLower(strings.Trim(d, "."))
 		if d != "" && !seen[d] {
 			seen[d] = true
@@ -353,6 +457,49 @@ func permittedDomains(domains []string) []string {
 		}
 	}
 	return out
+}
+
+// Names are the names and address ranges the CA may sign for, or "any
+// name" for an unconstrained CA.
+func (a *Authority) Names() []string {
+	if !a.Constrained() {
+		return []string{"any name"}
+	}
+	out := append([]string(nil), a.cert.PermittedDNSDomains...)
+	for _, r := range a.cert.PermittedIPRanges {
+		out = append(out, r.String())
+	}
+	return out
+}
+
+// Broad reports whether a proxy CA may sign for more than a new one for
+// domains would: a CA created before v0.3, which has no constraints, or
+// before v0.7, which also permits local names (.local, .lan, .internal,
+// home.arpa) and private address ranges.
+func (a *Authority) Broad(domains ...string) bool {
+	if !a.Constrained() {
+		return true
+	}
+	want := proxySpec(domains)
+	allowed := map[string]bool{}
+	for _, d := range want.domains {
+		allowed[d] = true
+	}
+	for _, d := range a.cert.PermittedDNSDomains {
+		if !allowed[strings.ToLower(strings.Trim(d, "."))] {
+			return true
+		}
+	}
+	ranges := map[string]bool{}
+	for _, r := range want.ranges {
+		ranges[r.String()] = true
+	}
+	for _, r := range a.cert.PermittedIPRanges {
+		if !ranges[r.String()] {
+			return true
+		}
+	}
+	return false
 }
 
 // Constrained reports whether the CA is limited by name constraints, as
