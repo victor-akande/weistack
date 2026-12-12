@@ -38,10 +38,13 @@ var operators = map[string]operator{
 	"StringNotEqualsIgnoreCase": {opString, true, strings.EqualFold},
 	"StringMatch":               {opString, false, func(r, p string) bool { return glob(p, r) }},
 	"StringNotMatch":            {opString, true, func(r, p string) bool { return glob(p, r) }},
-	// StringLike is documented as "not recommended" in favour of
-	// StringMatch; it is given StringMatch's wildcard semantics.
-	"StringLike":         {opString, false, func(r, p string) bool { return glob(p, r) }},
-	"StringNotLike":      {opString, true, func(r, p string) bool { return glob(p, r) }},
+	// StringLike and StringNotLike, "not recommended", are documented as
+	// case-insensitive tests of whether a condition value appears as a
+	// consecutive substring of the request value, without wildcards: a *
+	// or ? in the value is a literal character (usermanual-iam5
+	// iam_01_1289, Table 1 String operators).
+	"StringLike":         {opString, false, containsFold},
+	"StringNotLike":      {opString, true, containsFold},
 	"StringStartWith":    {opString, false, hasPrefixFold},
 	"StringNotStartWith": {opString, true, hasPrefixFold},
 	"StringEndWith":      {opString, false, hasSuffixFold},
@@ -336,6 +339,10 @@ func (c condition) evalValues(reqVals []string, present bool, keys map[string][]
 		}
 	}
 	return false
+}
+
+func containsFold(r, p string) bool {
+	return strings.Contains(strings.ToLower(r), strings.ToLower(p))
 }
 
 func hasPrefixFold(r, p string) bool {
