@@ -317,7 +317,9 @@ their user, or as an assumed agency, until they expire.
 - **Classic.** `duration_seconds` is 900 to 86,400, 900 by default
   (`IAM.0073` otherwise); the answer (201) is
   `{"credential": {"access", "secret", "securitytoken", "expires_at"}}`.
-  Getting one's own needs no permission. Assuming an agency needs
+  Getting one's own needs no permission. Credentials requested by a
+  temporary session, such as an agent's, never outlast it: a longer
+  `duration_seconds` is cut to the time the session has left. Assuming an agency needs
   `iam:tokens:assume`, which classic policies grant on agencies by URI:
   `"Resource": {"uri": ["/iam/agencies/<agency ID>"]}`. The session is
   named after `session_user.name`, or the caller. An agency that does not

@@ -141,6 +141,10 @@ type Principal struct {
 
 	// Temporary marks temporary credentials (a security token's).
 	Temporary bool
+	// ExpiresAt is when temporary credentials stop working; it is zero for
+	// anything else. Credentials issued on behalf of a temporary caller
+	// never outlast it.
+	ExpiresAt time.Time
 	// AgencyID, AgencyName and SessionName name the agency an assumed
 	// agency's credentials act as, in AccountID, and the session. UserID
 	// and UserName are then empty.

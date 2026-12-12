@@ -58,6 +58,12 @@ func (s *Service) IssueTemporary(_ context.Context, p identity.Principal, d time
 		AgencyID: p.AgencyID, AgencyName: p.AgencyName, Session: p.SessionName,
 		ExpiresAt: s.now().UTC().Add(d).Truncate(time.Millisecond),
 	}
+	// Credentials issued from a temporary session end with it. Without
+	// this, a session could ask for a fresh day-long one, again and again,
+	// and its lifetime would bound nothing.
+	if p.Temporary && !p.ExpiresAt.IsZero() && c.ExpiresAt.After(p.ExpiresAt) {
+		c.ExpiresAt = p.ExpiresAt
+	}
 	if p.Session != nil {
 		c.Policy, c.PolicyIDs, c.OBSPolicy = p.Session.Policy, p.Session.PolicyIDs, p.Session.OBSPolicy
 	}
@@ -115,7 +121,8 @@ func (s *Service) Temporary(ctx context.Context, accessKey, securityToken string
 	}
 	p := identity.Principal{
 		AccountID: c.AccountID, UserID: c.UserID, UserName: c.UserName, Admin: c.Admin,
-		Temporary: true, AgencyID: c.AgencyID, AgencyName: c.AgencyName, SessionName: c.Session,
+		Temporary: true, ExpiresAt: c.ExpiresAt,
+		AgencyID: c.AgencyID, AgencyName: c.AgencyName, SessionName: c.Session,
 	}
 	if c.Policy != "" || len(c.PolicyIDs) > 0 || c.OBSPolicy != "" {
 		p.Session = &identity.Session{Policy: c.Policy, PolicyIDs: c.PolicyIDs, OBSPolicy: c.OBSPolicy}
