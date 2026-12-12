@@ -219,6 +219,12 @@ func (st *statement) matchesResource(r *urn, uris []string, keys map[string][]st
 				return false
 			}
 		}
+		if p.never && st.notRes {
+			// NotResource with a pattern Huawei does not support: an
+			// Allow does not apply, a Deny does, so that a pattern that
+			// matches nothing cannot widen what an Allow grants.
+			return st.deny
+		}
 		if p.matches(r) {
 			m = true
 			break

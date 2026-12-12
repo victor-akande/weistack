@@ -153,7 +153,7 @@ func classicSessionPolicy(raw json.RawMessage) (string, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return "", nil
 	}
-	pol, err := policydoc.Parse(raw)
+	pol, err := policydoc.ParseNew(raw)
 	if err != nil || pol.Version() != policydoc.VersionFine {
 		return "", errInvalidField("policy", "")
 	}

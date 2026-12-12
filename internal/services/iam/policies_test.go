@@ -55,6 +55,7 @@ func TestPoliciesV5(t *testing.T) {
 		"bad condition": {400, "PAP5.0011", `{"policy_name":"x","policy_document":` + docJSON(`{"Version":"5.0","Statement":[{"Effect":"Allow","Action":["*"],"Condition":{"StringEquals":{"k":1}}}]}`) + `}`},
 		"operator":      {400, "PAP5.0011", `{"policy_name":"x","policy_document":` + docJSON(`{"Version":"5.0","Statement":[{"Effect":"Allow","Action":["*"],"Condition":{"StringSortOf":{"g:UserName":["x"]}}}]}`) + `}`},
 		"resource urn":  {400, "PAP5.0011", `{"policy_name":"x","policy_document":` + docJSON(`{"Version":"5.0","Statement":[{"Effect":"Allow","Action":["*"],"Resource":["vpc:x"]}]}`) + `}`},
+		"service glob":  {400, "PAP5.0011", `{"policy_name":"x","policy_document":` + docJSON(`{"Version":"5.0","Statement":[{"Effect":"Allow","Action":["*"],"Resource":["*:*:*:vpc:*"]}]}`) + `}`},
 		"too large": {409, "PAP5.0027", `{"policy_name":"x","policy_document":` + docJSON(`{"Version":"5.0","Statement":[{"Effect":"Allow","Action":["`+
 			strings.Repeat("a", 6200)+`"]}]}`) + `}`},
 	} {

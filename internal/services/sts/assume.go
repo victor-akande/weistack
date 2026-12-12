@@ -108,7 +108,7 @@ func (s *Service) assumeAgency(w http.ResponseWriter, r *http.Request) error {
 		return errInput("at most %d tags", maxTags)
 	}
 	if b.Policy != nil {
-		pol, err := policy.Parse([]byte(*b.Policy))
+		pol, err := policy.ParseNew([]byte(*b.Policy))
 		if err != nil || pol.Version() != policy.Version5 {
 			return errInput("policy must be an IAM 5.0 identity policy")
 		}
