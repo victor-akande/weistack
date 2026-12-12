@@ -266,6 +266,12 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 	if err != nil {
 		return err
 	}
+	var lanCA *tlsca.Authority
+	if cfg.LAN {
+		if lanCA, err = loadLANCA(cfg, log, ca); err != nil {
+			return err
+		}
+	}
 
 	// Validated with the configuration, so compiling cannot fail here.
 	bypass := make([]*hostpattern.Pattern, 0, len(cfg.ProxyBypass))
@@ -301,6 +307,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		Backups:         backups,
 		Sealer:          vlt,
 		Audit:           auditLog,
+		LANCA:           lanCA,
 		Proxy: server.ProxyOptions{
 			CA: ca, Domains: cfg.ProxyDomains, Bypass: bypass, Passthrough: cfg.ProxyPassthrough,
 		},
@@ -342,7 +349,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 
 	var lanAddr string
 	if cfg.LAN {
-		lan, err := listenLAN(ctx, cfg, ca, log)
+		lan, err := listenLAN(ctx, cfg, lanCA, log)
 		if err != nil {
 			return err
 		}
@@ -398,7 +405,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 	defer func() { stopAgents(); <-agentsDone }()
 
 	if smnSvc := smnOf(services); smnSvc != nil {
-		stopSMN := smnSvc.Start(ctx, smnRuntime(ln.Addr(), lanAddr, cfg.LAN, bound, ca, auditLog, injected))
+		stopSMN := smnSvc.Start(ctx, smnRuntime(ln.Addr(), lanAddr, cfg.LAN, bound, []*tlsca.Authority{ca, lanCA}, auditLog, injected))
 		defer stopSMN()
 	}
 
@@ -483,7 +490,7 @@ func smnOf(services []server.Service) *smn.Service {
 	return nil
 }
 
-func smnRuntime(mainAddr net.Addr, lanAddr string, lan bool, bound [][]net.Listener, ca *tlsca.Authority, auditLog audit.Sink, faults lifecycle.FaultInjector) smn.Runtime {
+func smnRuntime(mainAddr net.Addr, lanAddr string, lan bool, bound [][]net.Listener, cas []*tlsca.Authority, auditLog audit.Sink, faults lifecycle.FaultInjector) smn.Runtime {
 	baseURL := "http://127.0.0.1/smn"
 	if host, port, err := net.SplitHostPort(mainAddr.String()); err == nil {
 		if host == "" || host == "0.0.0.0" || host == "::" {
@@ -514,8 +521,10 @@ func smnRuntime(mainAddr net.Addr, lanAddr string, lan bool, bound [][]net.Liste
 	if err != nil || pool == nil {
 		pool = x509.NewCertPool()
 	}
-	if ca != nil {
-		pool.AppendCertsFromPEM(ca.CertPEM())
+	for _, ca := range cas {
+		if ca != nil {
+			pool.AppendCertsFromPEM(ca.CertPEM())
+		}
 	}
 	return smn.Runtime{
 		BaseURL: baseURL,
@@ -774,16 +783,23 @@ func loadCA(cfg config.Config, log *slog.Logger) (*tlsca.Authority, error) {
 	return tlsca.Load("", cfg.ProxyDomains...)
 }
 
+// rotateFix is the fix for a CA that must be replaced.
+const rotateFix = "run weistack ca rotate, restart WeiStack, and trust the new CA (weistack ca) in place of the old one"
+
 // checkCA warns about a CA that can sign for any name, created before
-// v0.3, and about proxy domains the CA cannot sign for, which were added
-// after it was created.
+// v0.3, or for intranet names and private addresses, created before v0.7,
+// and about proxy domains the CA cannot sign for, which were added after
+// it was created.
 func checkCA(log *slog.Logger, cfg config.Config, ca *tlsca.Authority, dir string) {
-	rotate := "delete " + filepath.Join(dir, tlsca.CertFile) + " and " + filepath.Join(dir, tlsca.KeyFile) +
-		", restart WeiStack, and trust the new CA (weistack ca) in place of the old one"
+	rotate := rotateFix
 	if !ca.Constrained() {
 		log.Warn("the local CA was created before v0.3 and can sign for any name: whoever obtains its key could impersonate any site to clients that trust it",
 			"ca", filepath.Join(dir, tlsca.CertFile), "fix", rotate)
 		return
+	}
+	if ca.Broad(cfg.ProxyDomains...) {
+		log.Warn("the local CA was created before v0.7 and can sign for local names and private addresses: whoever obtains its key could impersonate intranet services to clients that trust it",
+			"ca", filepath.Join(dir, tlsca.CertFile), "fix", rotate)
 	}
 	for _, d := range cfg.ProxyDomains {
 		if !ca.Permits(d) {
@@ -799,14 +815,21 @@ type caOutput struct {
 }
 
 // printCA writes the local CA certificate to stdout, for clients that
-// verify TLS.
+// verify TLS: the proxy CA's, or with -lan the certificate other machines
+// trust for -lan's listener. "weistack ca rotate" replaces the CAs.
 func printCA(env Env) error {
-	cfg, help, err := loadConfig(env.Args[1:], env)
+	cfg, rest, help, err := loadConfigArgs(env.Args[1:], env)
 	if help {
 		return nil
 	}
 	if err != nil {
 		return err
+	}
+	if len(rest) > 0 && rest[0] == "rotate" {
+		return rotateCA(env, cfg, rest[1:])
+	}
+	if len(rest) > 0 {
+		return usageError(fmt.Errorf("usage: weistack ca [-lan] | weistack ca rotate [proxy|lan]; unexpected argument %q", rest[0]))
 	}
 	dir := tlsDir(cfg)
 	if dir == "" {
@@ -816,15 +839,76 @@ func printCA(env Env) error {
 	if err != nil {
 		return dataError(err)
 	}
-	if cfg.Output == config.OutputJSON {
-		return writeJSON(env.Stdout, caOutput{
-			Path:           filepath.Join(dir, tlsca.CertFile),
-			CertificatePEM: string(ca.CertPEM()),
-		})
+	path := filepath.Join(dir, tlsca.CertFile)
+	if cfg.LAN {
+		// The same CA the server presents on -lan.
+		if ca, err = loadLANCA(cfg, slog.New(slog.DiscardHandler), ca); err != nil {
+			return err
+		}
+		if tlsca.Exists(dir, true) {
+			path = filepath.Join(dir, tlsca.LANCertFile)
+		}
 	}
-	fmt.Fprintf(env.Stderr, "WeiStack CA certificate, from %s\n", filepath.Join(dir, tlsca.CertFile))
+	if cfg.Output == config.OutputJSON {
+		return writeJSON(env.Stdout, caOutput{Path: path, CertificatePEM: string(ca.CertPEM())})
+	}
+	fmt.Fprintf(env.Stderr, "WeiStack CA certificate, from %s\n", path)
 	_, err = env.Stdout.Write(ca.CertPEM())
 	return err
+}
+
+type rotateOutput struct {
+	Rotated []caOutput `json:"rotated"`
+}
+
+// rotateCA replaces the proxy CA, the LAN CA or both (the default) with
+// new ones, for the names a new CA has today. The old keys are deleted:
+// clients must trust the new certificates in place of the old ones, and a
+// running WeiStack keeps the old CAs until it restarts.
+func rotateCA(env Env, cfg config.Config, args []string) error {
+	which := "all"
+	if len(args) > 1 {
+		return usageError(fmt.Errorf("usage: weistack ca rotate [proxy|lan]; unexpected argument %q", args[1]))
+	}
+	if len(args) == 1 {
+		which = args[0]
+	}
+	if which != "all" && which != "proxy" && which != "lan" {
+		return usageError(fmt.Errorf("usage: weistack ca rotate [proxy|lan]; %q is neither", which))
+	}
+	dir := tlsDir(cfg)
+	if dir == "" {
+		return dataError(errors.New("no directory for the CA: set -tls-dir"))
+	}
+	var out rotateOutput
+	if which != "lan" {
+		if err := tlsca.Remove(dir, false); err != nil {
+			return dataError(err)
+		}
+		ca, err := tlsca.Load(dir, cfg.ProxyDomains...)
+		if err != nil {
+			return dataError(err)
+		}
+		out.Rotated = append(out.Rotated, caOutput{Path: filepath.Join(dir, tlsca.CertFile), CertificatePEM: string(ca.CertPEM())})
+	}
+	if which != "proxy" {
+		if err := tlsca.Remove(dir, true); err != nil {
+			return dataError(err)
+		}
+		ca, err := tlsca.LoadLAN(dir, lanNames(cfg))
+		if err != nil {
+			return dataError(err)
+		}
+		out.Rotated = append(out.Rotated, caOutput{Path: filepath.Join(dir, tlsca.LANCertFile), CertificatePEM: string(ca.CertPEM())})
+	}
+	if cfg.Output == config.OutputJSON {
+		return writeJSON(env.Stdout, out)
+	}
+	for _, r := range out.Rotated {
+		fmt.Fprintf(env.Stdout, "New CA: %s\n", r.Path)
+	}
+	fmt.Fprintln(env.Stdout, "Restart WeiStack, then trust the new certificates in place of the old ones: weistack ca for this machine, weistack ca -lan for other machines.")
+	return nil
 }
 
 func newHTTPServer(h http.Handler, log *slog.Logger) *http.Server {

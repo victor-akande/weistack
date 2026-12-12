@@ -86,11 +86,16 @@ with their own credentials.
 - It refuses archives of a newer format.
 - A failed restore leaves nothing behind.
 
-**Whoever obtains the CA key.** A CA created since v0.3 can sign only
-for `myhuaweicloud.com` and the proxy domains it was created with,
-`localhost`, `.local`, `.lan`, `.internal` and `.home.arpa` names, and
-loopback and private addresses. Clients refuse any other certificate it
-signs.
+**Whoever obtains a CA key.** There are two CAs, and clients refuse any
+certificate outside a CA's names:
+- **The proxy CA**, created since v0.7, can sign only for
+  `myhuaweicloud.com` and the proxy domains it was created with,
+  `localhost`, and loopback addresses. Its key reaches no intranet
+  service.
+- **The `-lan` CA** can sign only for `localhost`, loopback addresses, and
+  the names and addresses given when it was created (`-lan-names`, or by
+  default this machine's host name and addresses). Other machines trust
+  it for WeiStack alone.
 
 **Tampered releases.**
 
@@ -131,8 +136,10 @@ signs.
   with no shell or file tools, and one agent per client. Or run the
   client as another user, or in a container, that holds only that
   agent's file.
-- **A CA created before v0.3**, which has no name constraints. WeiStack
-  warns at start; replace it as the README says.
+- **A CA created before v0.7.** One created before v0.3 has no name
+  constraints. One created from v0.3 to v0.6 can also sign for every
+  local name and private address, so its key could impersonate intranet
+  services. WeiStack warns at start; replace it with `weistack ca rotate`.
 - **Gaps in emulated authentication.** WeiStack checks only the
   signature algorithms listed in [Checking credentials](enforce.md). For
   uploads signed with trailing headers it checks the request's signature,

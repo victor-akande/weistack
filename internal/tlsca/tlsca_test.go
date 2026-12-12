@@ -116,7 +116,7 @@ func TestBrokenCADirectories(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(keyOnly, KeyFile), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := load(keyOnly, nil, 50*time.Millisecond); err == nil || !strings.Contains(err.Error(), "half") {
+	if _, err := load(keyOnly, proxySpec(nil), 50*time.Millisecond); err == nil || !strings.Contains(err.Error(), "half") {
 		t.Errorf("a key without its certificate: %v", err)
 	}
 

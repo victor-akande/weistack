@@ -20,6 +20,7 @@ WEISTACK_PERSIST=1 WEISTACK_IAM=enforce weistack   # the same, from the environm
 | `-lan` | `WEISTACK_LAN` | off | Serve other machines over HTTPS on `-lan-port`, always checking credentials (see [Other machines](lan.md)) |
 | `-lan-port` | `WEISTACK_LAN_PORT` | `8781` | The HTTPS port `-lan` opens on every interface |
 | `-lan-clients` | `WEISTACK_LAN_CLIENTS` | private and loopback ranges | Address ranges `-lan` admits, for example `192.168.1.0/24` |
+| `-lan-names` | `WEISTACK_LAN_NAMES` | this machine's host name and addresses | Host names, addresses or ranges `-lan`'s CA may sign for, for example `nas,192.168.1.20`. Fixed when that CA is created: `weistack ca rotate lan` applies a change |
 | `-service-ports` | `WEISTACK_SERVICE_PORTS` | none | Extra listeners that each serve one service, for example `obs=9000` |
 | `-allowed-hosts` | `WEISTACK_ALLOWED_HOSTS` | none | Extra host names a loopback-bound WeiStack answers; `localhost`, IP addresses and the proxy domains always work, others are refused against DNS rebinding. `*` is one label |
 | `-smn-allow` | `WEISTACK_SMN_ALLOW` | none | Comma-separated host patterns (`*` matches one label, `{region}` supported) that [SMN](services/smn.md#allowed-endpoints) HTTP/HTTPS subscriptions may deliver to in addition to loopback and private addresses; link-local and cloud metadata addresses and WeiStack's own listen ports are always refused |
@@ -88,7 +89,8 @@ WEISTACK_PERSIST=1 WEISTACK_IAM=enforce weistack   # the same, from the environm
 | `weistack version` | Print the version |
 | `weistack healthcheck` | Exit 0 if a running emulator is healthy, for container health checks |
 | `weistack credentials [-create]` | Print the administrator's keys as `export` lines for the SDKs and Terraform: `eval "$(weistack credentials)"`. Refuses with exit `5` when no keys exist; `-create` makes keys before first start |
-| `weistack ca` | Print the local CA's certificate, and where it is kept |
+| `weistack ca [-lan]` | Print the proxy CA's certificate, or with `-lan` the certificate other machines trust for `-lan`, and where it is kept |
+| `weistack ca rotate [proxy\|lan]` | Replace both CAs, or one, with new ones; restart WeiStack and trust the new certificates in place of the old |
 | `weistack admin METHOD PATH [BODY]` | Call the admin API, signed with the administrator's keys, for example `weistack admin GET services` |
 | `weistack backup [FILE]` | Archive the data directory, whether WeiStack is running on it or not; `-` writes to stdout |
 | `weistack restore FILE` | Unpack an archive into an empty data directory |
@@ -224,6 +226,7 @@ Every header can be read by pages in a browser (CORS).
 | `POST /_weistack/reset` | Wipe all state, pending transitions and injected faults; with `-persist`, after keeping a backup in `backups/` in the data directory |
 | `GET /_weistack/backup` | A backup of the persisted data, as `.tar.gz` (only with `-persist`; `weistack backup` fetches it, and `weistack restore` restores it) |
 | `GET /_weistack/ca` | The proxy's CA certificate, as PEM |
+| `GET /_weistack/lan-ca` | With `-lan`, the certificate of the CA that `-lan`'s listener presents, as PEM |
 | `GET /_weistack/operations` | The catalogue of operations: service, name, method, path, IAM actions, trace name, read-only |
 | `POST /_weistack/permissions` | What the caller's own policies say of some IAM actions, `{"actions": ["vpc:vpcs:create"], "project_id": "..."}`: `allowed`, `denied`, `depends` (on the resource or the request's conditions) or `unknown`. WeiStack's own; Huawei has no such API |
 | `GET /_weistack/accounts` | Every account: the primary one and those added |

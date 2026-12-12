@@ -36,14 +36,20 @@ changes it; `/data/tls` in the image), with or without `-persist`, so you
 only fetch it once. `weistack ca` prints it too. Its key never leaves that
 directory and is readable only by you.
 
-Since v0.3 a new CA can sign only for the names WeiStack answers:
+A new CA can sign only for the names WeiStack answers:
 `myhuaweicloud.com` and the other `-proxy-domains` it was created with,
-`localhost`, names under `.local`, `.lan`, `.internal` and `.home.arpa`,
-and loopback and private addresses. Clients refuse its certificates for
-any other site, so even its key could not be used to impersonate one. A CA
-created by an earlier release has no such limit and still works; WeiStack
-warns about it at start. To replace it, delete `ca.pem` and `ca-key.pem`
-from that directory, restart, and trust the new CA in place of the old
+`localhost`, and loopback addresses. Clients refuse its certificates for
+any other site or intranet service, so even its key could not be used to
+impersonate one. [`-lan`](lan.md) has a CA of its own, for this machine's
+names and addresses only.
+
+A CA created by an earlier release can sign for more and still works:
+- before v0.3, for any name;
+- from v0.3 to v0.6, also for every `.local`, `.lan`, `.internal` and
+  `.home.arpa` name and every private address.
+
+WeiStack warns about such a CA at start. To replace it, run
+`weistack ca rotate`, restart, and trust the new CA in place of the old
 one. Do the same after adding a `-proxy-domains` domain the CA was not
 created with.
 
