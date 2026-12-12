@@ -102,19 +102,21 @@ func (f *clientFilter) refused(addr netip.Addr, remote string) {
 // lanURLs are the addresses other machines can use: one per interface
 // address that is neither loopback nor link-local.
 func lanURLs(port int) []string {
+	addrs, _ := lanAddrs()
 	var out []string
-	for _, ip := range lanAddrs() {
+	for _, ip := range addrs {
 		out = append(out, "https://"+net.JoinHostPort(ip, strconv.Itoa(port)))
 	}
 	return out
 }
 
 // lanAddrs are this machine's interface addresses that are neither
-// loopback nor link-local.
-func lanAddrs() []string {
+// loopback nor link-local. Listing them fails where netlink sockets are
+// refused, as a systemd unit without AF_NETLINK does.
+func lanAddrs() ([]string, error) {
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var out []string
 	for _, a := range addrs {
@@ -128,7 +130,7 @@ func lanAddrs() []string {
 		}
 		out = append(out, ip.String())
 	}
-	return out
+	return out, nil
 }
 
 // lanNames are the names a new LAN CA may sign for: -lan-names, or this
@@ -148,7 +150,8 @@ func lanNames(cfg config.Config) []string {
 			}
 		}
 	}
-	return append(out, lanAddrs()...)
+	addrs, _ := lanAddrs()
+	return append(out, addrs...)
 }
 
 // hostLabels matches a host name a certificate can carry.
@@ -164,6 +167,11 @@ func loadLANCA(cfg config.Config, log *slog.Logger, proxy *tlsca.Authority) (*tl
 			"fix", "run weistack ca rotate, restart WeiStack, then trust the new CAs (weistack ca, and weistack ca -lan on other machines) in place of the old one")
 		return proxy, nil
 	}
+	addrs, addrErr := lanAddrs()
+	if addrErr != nil && len(cfg.LANNames) == 0 {
+		log.Warn("-lan cannot list this machine's addresses, so a new LAN CA signs only for its host name and loopback",
+			"error", addrErr, "fix", "set -lan-names, or allow netlink sockets (systemd: add AF_NETLINK to RestrictAddressFamilies)")
+	}
 	ca, err := tlsca.LoadLAN(dir, lanNames(cfg))
 	if err != nil {
 		if cfg.TLSDir != "" {
@@ -174,7 +182,7 @@ func loadLANCA(cfg config.Config, log *slog.Logger, proxy *tlsca.Authority) (*tl
 			return nil, err
 		}
 	}
-	for _, name := range append(lanAddrs(), cfg.LANNames...) {
+	for _, name := range append(addrs, cfg.LANNames...) {
 		if !strings.Contains(name, "/") && !ca.Permits(name) {
 			log.Warn("-lan's CA cannot sign for a name this machine is reached by, so other machines will refuse it there",
 				"name", name, "ca_names", strings.Join(ca.Names(), ","),
