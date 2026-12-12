@@ -63,7 +63,7 @@ outputs:
     description: The administrator's secret key (masked in logs).
     value: ${{ steps.ready.outputs.secret-key }}
   ca-file:
-    description: The local CA's certificate (PEM), for clients that verify TLS through the proxy.
+    description: The certificates (PEM) clients need to verify TLS through the proxy, and with -lan the LAN CA's as well.
     value: ${{ steps.ready.outputs.ca-file }}
   log-file:
     description: WeiStack's log.
@@ -238,6 +238,11 @@ runs:
         sk="$(sed -n 's/.*HW_SECRET_KEY=\([^ ]*\).*/\1/p' <<<"$exports")"
         echo "::add-mask::$sk"
         curl -fsS -o "$HOME_DIR/ca.pem" "$endpoint/_weistack/ca"
+        # With -lan, the -lan port presents the LAN CA's certificates:
+        # clients need both CAs (404 without -lan).
+        if lan_ca="$(curl -fsS "$endpoint/_weistack/lan-ca" 2>/dev/null)"; then
+          printf '%s\n' "$lan_ca" >>"$HOME_DIR/ca.pem"
+        fi
         {
           echo "WEISTACK_ENDPOINT=$endpoint"
           echo "WEISTACK_CA_FILE=$HOME_DIR/ca.pem"

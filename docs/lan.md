@@ -54,8 +54,8 @@ export SSL_CERT_FILE=$PWD/weistack-cas.pem
 export HW_ACCESS_KEY=... HW_SECRET_KEY=...
 ```
 
-Trust them through `SSL_CERT_FILE`, `--cacert` or the tool's own setting,
-not system-wide.
+Each CA signs only its own names, so you can also trust them system-wide,
+as the [web-app example](../examples/web-app/README.md) does.
 
 Then either point the SDK or Terraform at WeiStack as a proxy, keeping
 Huawei Cloud's endpoints:

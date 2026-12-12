@@ -117,9 +117,12 @@ first start. Print the keys; the administrator needs them in step 3:
 sudo -u weistack weistack credentials -tls-dir /var/lib/weistack/tls
 ```
 
-Print the CA's fingerprint, to check the copy the workstation downloads:
+Print the fingerprints of its two CAs, to check the copies the workstation
+downloads. The LAN CA signs the `-lan` port's own certificate, and the
+proxy CA the Huawei Cloud names WeiStack answers:
 
 ```bash
+sudo -u weistack weistack ca -lan -tls-dir /var/lib/weistack/tls | openssl x509 -noout -fingerprint -sha256
 sudo -u weistack weistack ca -tls-dir /var/lib/weistack/tls | openssl x509 -noout -fingerprint -sha256
 ```
 
@@ -130,21 +133,25 @@ If a firewall runs, open port 8781 to the workstation only, for example
 
 ### Trust WeiStack's CA
 
-Download the CA and compare its fingerprint with the one the cloud machine
-printed. Only then trust it:
+Download both CAs and compare their fingerprints with the ones the cloud
+machine printed. Only then trust them:
 
 ```bash
+curl -fsSk -o ~/weistack-lan-ca.pem "https://$CLOUD:8781/_weistack/lan-ca"
 curl -fsSk -o ~/weistack-ca.pem "https://$CLOUD:8781/_weistack/ca"
+openssl x509 -noout -fingerprint -sha256 -in ~/weistack-lan-ca.pem
 openssl x509 -noout -fingerprint -sha256 -in ~/weistack-ca.pem
+sudo cp ~/weistack-lan-ca.pem /usr/local/share/ca-certificates/weistack-lan.crt
 sudo cp ~/weistack-ca.pem /usr/local/share/ca-certificates/weistack.crt
 sudo update-ca-certificates
 curl -fsS "https://$CLOUD:8781/_weistack/health"
 ```
 
 The last command verifies WeiStack's certificate with the system's CAs.
-Since v0.3 a WeiStack CA can sign only the names WeiStack answers (Huawei
-Cloud's domains, private addresses, `.local`, `.lan`, `.internal`,
-`.home.arpa`), so trusting it does not let it impersonate other sites.
+Each WeiStack CA can sign only the names WeiStack answers. The proxy CA
+signs Huawei Cloud's domains and loopback, and the LAN CA the cloud
+machine's own names and addresses. So trusting them does not let them
+impersonate other sites or intranet services.
 
 ### Install the tools
 

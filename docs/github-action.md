@@ -26,7 +26,7 @@ From a branch it runs the latest release, unless `version` says otherwise.
 | `HTTPS_PROXY`, `HTTP_PROXY` | WeiStack's proxy, unless `proxy: false` |
 | `NO_PROXY` | With the proxy: `127.0.0.1,localhost` added, so WeiStack's own address is reached directly |
 | `WEISTACK_ENDPOINT` | WeiStack's address, `http://127.0.0.1:8780` |
-| `WEISTACK_CA_FILE` | The local CA's certificate, to verify TLS through the proxy |
+| `WEISTACK_CA_FILE` | The local CA's certificate, to verify TLS through the proxy, followed with `-lan` by the LAN CA's |
 
 With the proxy set, clients keep Huawei Cloud's real endpoints and WeiStack
 answers them; requests to other hosts are relayed unchanged. Clients either
