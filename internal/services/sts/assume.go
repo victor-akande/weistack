@@ -192,6 +192,11 @@ func (s *Service) assumeAgency(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return s.refuse(r, "the agency does not exist", res)
 	}
+	// A session assumed by a temporary session (role chaining) ends with it
+	// and fails when it would.
+	if p, ok = p.DerivedFrom(caller); !ok {
+		return s.refuse(r, "the chain of sessions is too long", res)
+	}
 	if b.Policy != nil || len(b.PolicyIDs) > 0 {
 		p.Session = &identity.Session{PolicyIDs: b.PolicyIDs}
 		if b.Policy != nil {

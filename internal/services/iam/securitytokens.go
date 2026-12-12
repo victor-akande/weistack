@@ -234,7 +234,10 @@ func (s *Service) assumeClassic(r *http.Request, name string, domain nameID, su 
 		return identity.Principal{}, errForbidden()
 	}
 	if s.AgentSuspended(ctx, acct.ID, a.Name) {
-		return identity.Principal{}, authz.Refuse(r, "iam:tokens:assume", "the agent is suspended", res)
+		if err := authz.Refuse(r, "iam:tokens:assume", "the agent is suspended", res); err != nil {
+			return identity.Principal{}, err
+		}
+		return identity.Principal{}, errForbidden()
 	}
 	if authz.Enforced(r) && !s.Trusts(ctx, acct.ID, a.ID, caller) {
 		return identity.Principal{}, authz.Refuse(r, "iam:tokens:assume", "the agency does not trust the caller's account", res)
@@ -246,5 +249,14 @@ func (s *Service) assumeClassic(r *http.Request, name string, domain nameID, su 
 	case caller.Agency():
 		session = caller.SessionName
 	}
-	return identity.Principal{AccountID: acct.ID, AgencyID: a.ID, AgencyName: a.Name, SessionName: session}, nil
+	// Credentials of an agency assumed by a temporary session end with that
+	// session and fail when it would.
+	p, ok := identity.Principal{AccountID: acct.ID, AgencyID: a.ID, AgencyName: a.Name, SessionName: session}.DerivedFrom(caller)
+	if !ok {
+		if err := authz.Refuse(r, "iam:tokens:assume", "the chain of sessions is too long", res); err != nil {
+			return identity.Principal{}, err
+		}
+		return identity.Principal{}, errForbidden()
+	}
+	return p, nil
 }

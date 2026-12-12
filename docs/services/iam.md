@@ -345,6 +345,12 @@ their user, or as an assumed agency, until they expire.
   `-iam=enforce`) does not trust the caller, is `STS5.1001` (403) with an
   encoded message; more than 20 `policy_ids` is `STS5.1905`. Other invalid
   input is `WeiStack.0400`: STS documents no code for it.
+- **Chained sessions.** When temporary credentials assume an agency, by
+  either method, the new credentials end no later than the credentials
+  that asked for them, and they stop working as soon as any session in the
+  chain would: when its agent is suspended or revoked, its agency deleted
+  or its user disabled. A chain of more than 16 sessions is refused
+  (`STS5.1001` or `IAM.0002`, 403).
 - **Trust** is checked under `-iam=enforce`: a classic agency trusts the
   account it names, a trust agency's policy must allow
   `sts:agencies:assume` to the caller's account or URN. Under

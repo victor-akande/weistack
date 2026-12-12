@@ -44,6 +44,8 @@ type claims struct {
 	PolicyIDs  []string  `json:"policy_ids,omitempty"`
 	OBSPolicy  string    `json:"obs_policy,omitempty"`
 	ExpiresAt  time.Time `json:"expires_at"`
+	// Via is the lineage of a chained session (identity.Principal.Via).
+	Via []identity.Link `json:"via,omitempty"`
 }
 
 // IssueTemporary returns temporary credentials that act as p for d.
@@ -66,6 +68,9 @@ func (s *Service) IssueTemporary(_ context.Context, p identity.Principal, d time
 	}
 	if p.Session != nil {
 		c.Policy, c.PolicyIDs, c.OBSPolicy = p.Session.Policy, p.Session.PolicyIDs, p.Session.OBSPolicy
+	}
+	if p.Via != nil {
+		c.Via = p.Via.Links
 	}
 	plain, err := json.Marshal(c) //nolint:gosec // sealed by the vault before it leaves
 	if err != nil {
@@ -119,6 +124,12 @@ func (s *Service) Temporary(ctx context.Context, accessKey, securityToken string
 			return identity.Principal{}, "", false
 		}
 	}
+	// A chained session ends with any session it came from.
+	for _, l := range c.Via {
+		if !s.linkValid(ctx, l) {
+			return identity.Principal{}, "", false
+		}
+	}
 	p := identity.Principal{
 		AccountID: c.AccountID, UserID: c.UserID, UserName: c.UserName, Admin: c.Admin,
 		Temporary: true, ExpiresAt: c.ExpiresAt,
@@ -127,7 +138,33 @@ func (s *Service) Temporary(ctx context.Context, accessKey, securityToken string
 	if c.Policy != "" || len(c.PolicyIDs) > 0 || c.OBSPolicy != "" {
 		p.Session = &identity.Session{Policy: c.Policy, PolicyIDs: c.PolicyIDs, OBSPolicy: c.OBSPolicy}
 	}
+	if len(c.Via) > 0 {
+		p.Via = &identity.Lineage{Links: c.Via}
+	}
 	return p, c.SecretKey, true
+}
+
+// linkValid reports whether a session a chained session came from could
+// still act: its agency exists and its agent is not suspended, or its user
+// exists and is enabled.
+func (s *Service) linkValid(ctx context.Context, l identity.Link) bool {
+	acct, ok := s.dir.AccountByID(l.AccountID)
+	if !ok {
+		return false
+	}
+	ctx = withAccount(ctx, acct)
+	switch {
+	case l.AgencyID != "":
+		if _, ok := s.liveAgency(ctx, l.AgencyID); !ok {
+			return false
+		}
+		return !s.AgentSuspended(ctx, l.AccountID, l.AgencyName)
+	case l.Admin:
+		return true
+	default:
+		u, err := s.users(ctx).Get(ctx, l.UserID)
+		return err == nil && u.Enabled
+	}
 }
 
 // liveAgency returns an agency of ctx's account that can be assumed: it

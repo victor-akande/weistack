@@ -152,6 +152,54 @@ type Principal struct {
 	// Session holds the policies temporary credentials were issued with,
 	// if any. A pointer keeps Principal comparable.
 	Session *Session
+	// Via names the temporary sessions these credentials were derived
+	// from, oldest first, when a session assumed an agency (role
+	// chaining). Each must still be valid for these credentials to work,
+	// so revoking, suspending or deleting any of them ends the chain. A
+	// pointer keeps Principal comparable.
+	Via *Lineage
+}
+
+// Lineage is the chain of sessions temporary credentials came from.
+type Lineage struct {
+	Links []Link
+}
+
+// Link is one session in a lineage: whose it was, by user or agency.
+type Link struct {
+	AccountID  string `json:"account"`
+	UserID     string `json:"user_id,omitempty"`
+	Admin      bool   `json:"admin,omitempty"`
+	AgencyID   string `json:"agency_id,omitempty"`
+	AgencyName string `json:"agency_name,omitempty"`
+}
+
+// maxLineage bounds a lineage, so that a security token stays small; a
+// longer chain is refused rather than truncated.
+const maxLineage = 16
+
+// DerivedFrom returns p, an agency's principal about to be issued
+// credentials, bounded by caller when caller is itself temporary: the new
+// credentials end no later than caller's and record caller in their
+// lineage. It reports false when the lineage would grow too long.
+func (p Principal) DerivedFrom(caller Principal) (Principal, bool) {
+	if !caller.Temporary {
+		return p, true
+	}
+	p.Temporary, p.ExpiresAt = true, caller.ExpiresAt
+	var links []Link
+	if caller.Via != nil {
+		links = append(links, caller.Via.Links...)
+	}
+	links = append(links, Link{
+		AccountID: caller.AccountID, UserID: caller.UserID, Admin: caller.Admin,
+		AgencyID: caller.AgencyID, AgencyName: caller.AgencyName,
+	})
+	if len(links) > maxLineage {
+		return Principal{}, false
+	}
+	p.Via = &Lineage{Links: links}
+	return p, true
 }
 
 // Session is what narrows temporary credentials: an IAM 5.0 document and

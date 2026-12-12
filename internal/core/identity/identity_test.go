@@ -284,3 +284,31 @@ func mustCreds(t *testing.T) Credentials {
 	}
 	return c
 }
+
+func TestDerivedFrom(t *testing.T) {
+	t.Parallel()
+	agency := Principal{AccountID: "a", AgencyID: "g", AgencyName: "hop", SessionName: "s"}
+	user := Principal{AccountID: "a", UserID: "u", UserName: "dev"}
+	if p, ok := agency.DerivedFrom(user); !ok || p != agency {
+		t.Errorf("from permanent credentials = %+v, %v; want the agency unchanged", p, ok)
+	}
+	end := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	caller := Principal{AccountID: "a", AgencyID: "agent", AgencyName: "agent-x", Temporary: true, ExpiresAt: end}
+	p, ok := agency.DerivedFrom(caller)
+	if !ok || !p.Temporary || !p.ExpiresAt.Equal(end) || p.Via == nil || len(p.Via.Links) != 1 ||
+		p.Via.Links[0] != (Link{AccountID: "a", AgencyID: "agent", AgencyName: "agent-x"}) {
+		t.Fatalf("from a session = %+v, %v", p, ok)
+	}
+	// Each hop appends; the chain is bounded.
+	for i := 1; i < maxLineage; i++ {
+		if p, ok = agency.DerivedFrom(p); !ok {
+			t.Fatalf("hop %d refused", i)
+		}
+	}
+	if len(p.Via.Links) != maxLineage {
+		t.Errorf("lineage = %d links, want %d", len(p.Via.Links), maxLineage)
+	}
+	if _, ok = agency.DerivedFrom(p); ok {
+		t.Errorf("a chain of %d sessions was allowed", maxLineage+1)
+	}
+}
