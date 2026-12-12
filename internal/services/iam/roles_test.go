@@ -142,6 +142,7 @@ func TestCustomRoles(t *testing.T) {
 		"action urn":      {"IAM.1035", body("x", "AX", `{"Version":"1.1","Statement":[{"Effect":"Allow","Action":["not an action"]}]}`)},
 		"resources":       {"IAM.1037", body("x", "AX", `{"Version":"1.1","Statement":[{"Effect":"Allow","Action":["a:b:c"],"Resource":[]}]}`)},
 		"resource urn":    {"IAM.1045", body("x", "AX", `{"Version":"1.1","Statement":[{"Effect":"Allow","Action":["a:b:c"],"Resource":["obs:bucket"]}]}`)},
+		"service glob":    {"IAM.1045", body("x", "AX", `{"Version":"1.1","Statement":[{"Effect":"Allow","Action":["a:b:c"],"Resource":["v?c:*:*:vpc:*"]}]}`)},
 		"operator":        {"IAM.1059", body("x", "AX", `{"Version":"1.1","Statement":[{"Effect":"Allow","Action":["a:b:c"],"Condition":{"StringSortOf":{"g:UserName":["x"]}}}]}`)},
 		"attribute":       {"IAM.1052", body("x", "AX", `{"Version":"1.1","Statement":[{"Effect":"Allow","Action":["a:b:c"],"Condition":{"StringEquals":{"UserName":["x"]}}}]}`)},
 		"attribute array": {"IAM.1053", body("x", "AX", `{"Version":"1.1","Statement":[{"Effect":"Allow","Action":["a:b:c"],"Condition":{"StringEquals":{"g:UserName":"x"}}}]}`)},

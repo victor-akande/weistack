@@ -162,7 +162,7 @@ func checkDocument(doc string) error {
 	if compact.Len() > maxPolicyBytes {
 		return errV5PolicySize
 	}
-	p, err := policydoc.Parse(compact.Bytes())
+	p, err := policydoc.ParseNew(compact.Bytes())
 	if err != nil || p.Version() != policydoc.Version5 {
 		return errV5Malformed
 	}

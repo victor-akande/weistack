@@ -74,6 +74,10 @@ type Policy struct {
 	statements []statement
 	// tags is which tag keys any statement refers to.
 	tags tagUse
+	// unsupported is the first construct Huawei does not support but
+	// that a stored document may hold: Parse accepts it, ParseNew refuses
+	// it.
+	unsupported *Error
 }
 
 // Version returns the document's language version.
@@ -144,6 +148,27 @@ func Parse(doc []byte) (*Policy, error) {
 		p.tags.resource = p.tags.resource || st.tags.resource
 		p.tags.request = p.tags.request || st.tags.request
 		p.statements = append(p.statements, st)
+		for _, r := range st.res {
+			if r.never && p.unsupported == nil {
+				p.unsupported = errorf(ErrResource, "statement %d: resource %q: wildcards are not supported in the service segment", i, r.raw)
+				p.unsupported.Item = r.raw
+			}
+		}
+	}
+	return p, nil
+}
+
+// ParseNew parses a document that is being created or updated: as Parse,
+// but it also refuses what Huawei does not support and Parse accepts so
+// that stored documents still load (a wildcard in a resource's service
+// segment).
+func ParseNew(doc []byte) (*Policy, error) {
+	p, err := Parse(doc)
+	if err != nil {
+		return nil, err
+	}
+	if p.unsupported != nil {
+		return nil, p.unsupported
 	}
 	return p, nil
 }

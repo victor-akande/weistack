@@ -244,7 +244,11 @@ agencies.
   `PAP5.0011`. `StringLike` and `StringNotLike` follow their documented meaning:
   a case-insensitive test of whether a value appears as a substring, with
   `*` and `?` taken literally; `StringMatch` and `StringNotMatch` are the
-  operators with wildcards. A document is at most 6,144 bytes once
+  operators with wildcards. A URN with a wildcard in its service segment
+  (`*:*:<account>:vpc:*`) is also `PAP5.0011`; Huawei does not support it,
+  and classic policies refuse it with `IAM.1045`. A stored document holding
+  one still loads, and the pattern matches nothing. A document is at most
+  6,144 bytes once
   compacted.
 - **Names** have 1 to 128 letters, digits and `_+=.@-`, and are unique in
   the account. A path is empty or segments that each end with `/`. The URN

@@ -594,7 +594,7 @@ func checkPolicy(raw json.RawMessage) (json.RawMessage, error) {
 	}
 	// The document must also be one the evaluator understands: its
 	// resources and conditions are checked here.
-	if _, err := policydoc.Parse(compact.Bytes()); err != nil {
+	if _, err := policydoc.ParseNew(compact.Bytes()); err != nil {
 		return nil, classicPolicyError(err)
 	}
 	return json.RawMessage(compact.Bytes()), nil

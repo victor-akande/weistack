@@ -75,6 +75,12 @@ type resourcePattern struct {
 	raw string
 	any bool
 	u   urn
+	// never is a pattern with a wildcard in its service segment, which
+	// Huawei does not support ("Wildcards are not supported in service
+	// segments", usermanual-iam5 iam_01_1289): it matches no resource.
+	// New documents are refused with one (ParseNew); stored ones still
+	// load, and grant or deny nothing through it.
+	never bool
 }
 
 func parseResourcePattern(s string) (resourcePattern, bool) {
@@ -85,7 +91,7 @@ func parseResourcePattern(s string) (resourcePattern, bool) {
 	if !ok || u.service == "" {
 		return resourcePattern{}, false
 	}
-	return resourcePattern{raw: s, u: u}, true
+	return resourcePattern{raw: s, u: u, never: strings.ContainsAny(u.service, "*?")}, true
 }
 
 // matches reports whether the pattern covers the resource r. A nil r is
@@ -95,7 +101,7 @@ func (p resourcePattern) matches(r *urn) bool {
 	if p.any {
 		return true
 	}
-	if r == nil {
+	if r == nil || p.never {
 		return false
 	}
 	return glob(p.u.service, r.service) && glob(p.u.region, r.region) &&
