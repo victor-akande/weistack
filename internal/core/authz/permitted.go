@@ -51,9 +51,18 @@ func permission(req policy.Request, sources []policy.Source) Permission {
 	d := policy.Evaluate(req, sources)
 	switch {
 	case d.Allowed:
+		if policy.DenyPossible(req, sources) {
+			// A Deny that names resources or conditions may refuse the
+			// action on some resources or in some requests.
+			return Depends
+		}
 		return Allowed
 	case d.Explicit && d.OnTags:
-		// The Deny depends on tags, which differ by resource and request.
+		// The Deny depends on tags, which differ by resource and request,
+		// unless no Allow could apply or another Deny surely does.
+		if !policy.Possible(req, sources) || policy.EvaluateUntagged(req, sources).Explicit {
+			return Denied
+		}
 		return Depends
 	case !d.Explicit && policy.Possible(req, sources):
 		return Depends

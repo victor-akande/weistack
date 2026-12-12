@@ -77,6 +77,17 @@ func (d Decision) Failure() string {
 // applicable Deny anywhere denies; otherwise every resource of the
 // request needs an applicable Allow; otherwise the request is denied.
 func Evaluate(req Request, sources []Source) Decision {
+	return evaluate(req, sources, false)
+}
+
+// EvaluateUntagged is Evaluate with the Deny statements that refer to tag
+// keys left out: it tells whether a Deny that does not depend on tags
+// would still decide.
+func EvaluateUntagged(req Request, sources []Source) Decision {
+	return evaluate(req, sources, true)
+}
+
+func evaluate(req Request, sources []Source, untagged bool) Decision {
 	action := strings.ToLower(req.Action)
 	aliases := make([]string, len(req.Aliases))
 	for i, a := range req.Aliases {
@@ -114,6 +125,9 @@ func Evaluate(req Request, sources []Source) Decision {
 		classic := src.Policy.classic()
 		for i := range src.Policy.statements {
 			st := &src.Policy.statements[i]
+			if untagged && st.deny && st.tags.any() {
+				continue
+			}
 			if !st.matchesAction(action, aliases, classic) || !st.matchesCaller(req.Caller) {
 				continue
 			}
@@ -247,6 +261,20 @@ func (st *statement) conditionsHold(keys map[string][]string, outOfPlay bool) bo
 // action may be allowed on some resource, or under some conditions, even
 // when Evaluate of a request on no particular resource denies it.
 func Possible(req Request, sources []Source) bool {
+	return anyMatching(req, sources, false)
+}
+
+// DenyPossible reports whether some Deny statement of sources matches the
+// request's action and caller, whatever its resources and conditions: the
+// action may be denied on some resource, or under some conditions, even
+// when Evaluate of a request on no particular resource allows it.
+func DenyPossible(req Request, sources []Source) bool {
+	return anyMatching(req, sources, true)
+}
+
+// anyMatching reports whether a statement of the given effect matches the
+// request's action and caller.
+func anyMatching(req Request, sources []Source, deny bool) bool {
 	action := strings.ToLower(req.Action)
 	aliases := make([]string, len(req.Aliases))
 	for i, a := range req.Aliases {
@@ -259,7 +287,7 @@ func Possible(req Request, sources []Source) bool {
 		classic := src.Policy.classic()
 		for i := range src.Policy.statements {
 			st := &src.Policy.statements[i]
-			if !st.deny && st.matchesAction(action, aliases, classic) && st.matchesCaller(req.Caller) {
+			if st.deny == deny && st.matchesAction(action, aliases, classic) && st.matchesCaller(req.Caller) {
 				return true
 			}
 		}
