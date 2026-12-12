@@ -241,7 +241,10 @@ agencies.
   `Allow` or `Deny`, exactly one of `Action` and `NotAction`, at most one
   of `Resource` and `NotResource` (`*` or URNs), and an optional
   `Condition` map of the documented operators. Anything else is
-  `PAP5.0011`. A document is at most 6,144 bytes once
+  `PAP5.0011`. `StringLike` and `StringNotLike` follow their documented meaning:
+  a case-insensitive test of whether a value appears as a substring, with
+  `*` and `?` taken literally; `StringMatch` and `StringNotMatch` are the
+  operators with wildcards. A document is at most 6,144 bytes once
   compacted.
 - **Names** have 1 to 128 letters, digits and `_+=.@-`, and are unique in
   the account. A path is empty or segments that each end with `/`. The URN
