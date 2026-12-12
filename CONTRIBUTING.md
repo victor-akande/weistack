@@ -36,10 +36,16 @@ Requirements: Go (version in `go.mod`), `make`, and optionally
 [golangci-lint](https://golangci-lint.run/) v2 and Docker.
 
 ```bash
-make check   # gofmt, vet, lint and tests with the race detector: what CI runs
+make check   # gofmt, vet, lint and race/coverage tests: local baseline
 make build   # binary in ./bin
 make help    # every target
 ```
+
+`make check` is not the complete CI matrix. CI also runs `make vuln`,
+`make fuzz FUZZTIME=10s`, `make perf`, and the SDK and Terraform scenarios
+(including runs with `-iam=enforce`). Use `make test-sdk`,
+`make test-terraform`, `make perf`, and `make vuln` locally when changing
+the code they cover.
 
 Code that parses what clients or files send (signatures, request
 bodies, stored records, archives) has fuzz targets (`func FuzzX` in a
