@@ -349,7 +349,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 
 	var lanAddr string
 	if cfg.LAN {
-		lan, err := listenLAN(ctx, cfg, lanCA, log)
+		lan, err := listenLAN(ctx, cfg, lanCA, ca, log)
 		if err != nil {
 			return err
 		}

@@ -15,7 +15,9 @@ on loopback stays as it was, at `http://127.0.0.1:8780`.
 
 - **A second listener, over HTTPS.** `-lan` opens `-lan-port` (8781 by
   default) on every interface. Its certificate comes from a CA of its
-  own, the LAN CA, for the name or address the client used. Other
+  own, the LAN CA, for the name or address the client used; a client
+  that calls a Huawei Cloud host name on the port directly (the OBS SDK
+  does, as it cannot use an HTTPS proxy) gets one from the proxy CA. Other
   machines trust it once (see below), for WeiStack only, and no
   certificate warning appears.
 - **Credentials are always checked there.** Every request on the `-lan`
@@ -43,7 +45,8 @@ and every refused client; the banner shows the addresses too.
 
 Fetch both CAs once, and use the administrator's keys or an IAM user's.
 The LAN CA signs the `-lan` port's own certificate. The proxy CA signs
-the Huawei Cloud names WeiStack answers through it:
+the Huawei Cloud names WeiStack answers, through it or directly on the
+port:
 
 ```bash
 curl -k -o weistack-lan-ca.pem https://192.168.1.20:8781/_weistack/lan-ca

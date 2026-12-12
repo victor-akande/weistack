@@ -24,26 +24,33 @@ import (
 // credentials of every request it carries (server.NetworkHandler).
 
 // listenLAN opens the -lan listener.
-func listenLAN(ctx context.Context, cfg config.Config, ca *tlsca.Authority, log *slog.Logger) (net.Listener, error) {
+func listenLAN(ctx context.Context, cfg config.Config, lan, proxy *tlsca.Authority, log *slog.Logger) (net.Listener, error) {
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", net.JoinHostPort("", strconv.Itoa(cfg.LANPort)))
 	if err != nil {
 		return nil, fmt.Errorf("-lan: listening: %w", err)
 	}
 	admitted := &clientFilter{Listener: ln, cfg: cfg, log: log, logged: map[netip.Addr]time.Time{}}
-	return tls.NewListener(admitted, lanTLS(ca)), nil
+	return tls.NewListener(admitted, lanTLS(lan, proxy)), nil
 }
 
 // lanTLS presents a certificate for the name the client asks for, or,
 // as clients that address WeiStack by IP send no name, for the address
-// the client connected to.
-func lanTLS(ca *tlsca.Authority) *tls.Config {
+// the client connected to. The LAN CA signs this machine's names and
+// addresses; a client that calls an emulated host name on the -lan port
+// directly, as the OBS SDK must (it cannot use an HTTPS proxy), gets a
+// certificate from the proxy CA, which already signs those names for
+// every request -lan proxies.
+func lanTLS(lan, proxy *tlsca.Authority) *tls.Config {
 	return &tls.Config{
 		MinVersion: tls.VersionTLS12,
 		NextProtos: []string{"http/1.1"},
 		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
-			if hello.ServerName != "" {
-				return ca.Certificate(hello.ServerName)
+			if name := hello.ServerName; name != "" {
+				if !lan.Permits(name) && proxy.Permits(name) {
+					return proxy.Certificate(name)
+				}
+				return lan.Certificate(name)
 			}
 			host, _, err := net.SplitHostPort(hello.Conn.LocalAddr().String())
 			if err != nil {
@@ -52,7 +59,7 @@ func lanTLS(ca *tlsca.Authority) *tls.Config {
 			if a, err := netip.ParseAddr(host); err == nil {
 				host = a.Unmap().WithZone("").String()
 			}
-			return ca.Certificate(host)
+			return lan.Certificate(host)
 		},
 	}
 }

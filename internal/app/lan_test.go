@@ -205,6 +205,46 @@ func TestLANHasItsOwnCA(t *testing.T) {
 	}
 }
 
+// TestLANSignsEmulatedHostsWithTheProxyCA: a client that calls an
+// emulated host name on the -lan port directly, as the OBS SDK does, gets
+// the proxy CA's certificate; a name neither CA signs gets none.
+func TestLANSignsEmulatedHostsWithTheProxyCA(t *testing.T) {
+	t.Parallel()
+	inst := startLAN(t, nil)
+	handshake := func(name string, roots *x509.CertPool) error {
+		conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", inst.lan,
+			&tls.Config{ServerName: name, RootCAs: roots})
+		if err == nil {
+			_ = conn.Close()
+		}
+		return err
+	}
+	const obs = "obs.ap-southeast-1.myhuaweicloud.com"
+	if err := handshake(obs, inst.proxyPool); err != nil {
+		t.Fatalf("%s trusting the proxy CA: %v", obs, err)
+	}
+	if err := handshake(obs, inst.lanPool); err == nil {
+		t.Fatalf("the LAN CA signed %s", obs)
+	}
+	if err := handshake("localhost", inst.lanPool); err != nil {
+		t.Fatalf("localhost trusting the LAN CA: %v", err)
+	}
+	both := x509.NewCertPool()
+	both.AppendCertsFromPEM(append(readFile(t, filepath.Join(inst.tlsDir, "ca.pem")), readFile(t, filepath.Join(inst.tlsDir, "lan-ca.pem"))...))
+	if err := handshake("example.com", both); err == nil {
+		t.Fatal("-lan presented a certificate for example.com")
+	}
+}
+
+func readFile(t *testing.T, path string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
 // TestLANKeepsAPreV07CA: after an upgrade, -lan keeps presenting the CA
 // that other machines already trust, until it is rotated.
 func TestLANKeepsAPreV07CA(t *testing.T) {
