@@ -325,6 +325,17 @@ func TestBannerConditions(t *testing.T) {
 			wantNoColor: true,
 		},
 		{
+			// Per https://no-color.org/, NO_COLOR disables colour only when
+			// present and not an empty string; NO_COLOR="" leaves colour on.
+			name:        "NO_COLOR empty leaves colour on",
+			isTerm:      true,
+			env:         map[string]string{"NO_COLOR": ""},
+			output:      config.OutputText,
+			width:       80,
+			wantPrinted: true,
+			wantNoColor: false,
+		},
+		{
 			name:        "narrow terminal under 60 columns",
 			isTerm:      true,
 			env:         map[string]string{"NO_COLOR": "1"},
@@ -407,6 +418,43 @@ func TestBannerConditions(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Per https://no-color.org/, NO_COLOR disables ANSI colour only when present
+// and not an empty string. Pin that an explicitly empty NO_COLOR="" in the
+// process environment leaves banner colour enabled.
+func TestBannerEmptyNoColorLeavesColorOn(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("CI", "")
+	t.Setenv("TERM", "xterm-256color")
+	t.Setenv("WEISTACK_NO_BANNER", "")
+	t.Setenv("WEISTACK_OUTPUT", "")
+	if val, ok := os.LookupEnv("NO_COLOR"); !ok || val != "" {
+		t.Fatalf("LookupEnv(NO_COLOR) = (%q, %v), want (\"\", true)", val, ok)
+	}
+	if !bannerColorEnabled(os.Getenv) {
+		t.Fatal("bannerColorEnabled(os.Getenv) = false with NO_COLOR=\"\", want true")
+	}
+
+	spec := bannerSpec{
+		Version:    "0.7.0",
+		StatusLine: "ready on http://127.0.0.1:8780",
+		DetailLine: isolationBannerLine(server.IsolationView{ServerView: server.IsolationOpen}),
+	}
+	var stderr bytes.Buffer
+	showStartupBanner(context.Background(), Env{
+		Getenv: os.Getenv,
+		Stderr: &stderr,
+		banner: &bannerHooks{
+			isTerminal: func(io.Writer) bool { return true },
+			termWidth:  func(io.Writer, func(string) string) int { return 80 },
+		},
+	}, config.OutputText, spec, false)
+
+	want := renderBannerStatic(spec, true)
+	if stderr.String() != want {
+		t.Errorf("banner with NO_COLOR=\"\" =\n%q\nwant coloured banner:\n%q", stderr.String(), want)
 	}
 }
 
