@@ -2,8 +2,9 @@ name: CI
 
 on:
   pull_request:
-  schedule:
-    - cron: "23 2 * * *"
+  push:
+    branches: [main]
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -17,145 +18,43 @@ env:
   GO_VERSION: "1.27.5"
 
 jobs:
-  changes:
-    name: changes
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      code: ${{ steps.detect.outputs.code }}
-    steps:
-      - name: Checkout for diff
-        if: github.event_name == 'pull_request'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - name: Detect changes
-        id: detect
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-
-          if [ "$EVENT_NAME" = "schedule" ]; then
-            last_sha=$(gh run list \
-              --repo "$GITHUB_REPOSITORY" \
-              --workflow ci.yml \
-              --event schedule \
-              --status success \
-              --limit 1 \
-              --json headSha \
-              --jq '.[0].headSha // ""')
-            if [ -n "$last_sha" ] && [ "$last_sha" = "$GITHUB_SHA" ]; then
-              echo "skipped: main unchanged since last successful scheduled run ($last_sha)"
-              echo "code=false" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            echo "main changed (last successful scheduled run: ${last_sha:-none}, current: $GITHUB_SHA)"
-            echo "code=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          if [ "$EVENT_NAME" != "pull_request" ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          if [ -z "$PR_BASE_SHA" ] || [ -z "$PR_HEAD_SHA" ]; then
-            echo "::error::missing pull request base or head SHA"
-            exit 1
-          fi
-
-          if ! git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
-            git fetch --no-tags origin "$PR_BASE_SHA"
-          fi
-          if ! git cat-file -e "${PR_HEAD_SHA}^{commit}" 2>/dev/null; then
-            git fetch --no-tags origin "refs/pull/${PR_NUMBER}/head"
-          fi
-          merge_base=$(git merge-base "$PR_BASE_SHA" "$PR_HEAD_SHA")
-
-          diff_file=$(mktemp)
-          trap 'rm -f "$diff_file"' EXIT
-          git -c core.quotePath=false diff --no-renames --name-only -z "$merge_base" "$PR_HEAD_SHA" -- > "$diff_file"
-
-          code=false
-          while IFS= read -r -d '' file; do
-            case "$file" in
-              docs/*|*.md|.handoff/*|LICENSE|.github/ISSUE_TEMPLATE/*)
-                ;;
-              *)
-                code=true
-                echo "code change detected: $file"
-                break
-                ;;
-            esac
-          done < "$diff_file"
-
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-
   lint:
     name: lint
-    needs: changes
-    if: github.event_name == 'pull_request' || needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Skip docs-only change
-        if: needs.changes.outputs.code != 'true'
-        run: 'echo "skipped: docs only"'
-      - if: needs.changes.outputs.code == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - if: needs.changes.outputs.code == 'true'
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
       - name: gofmt
-        if: needs.changes.outputs.code == 'true'
         run: make fmt-check
       - name: go vet
-        if: needs.changes.outputs.code == 'true'
         run: make vet
       - name: go mod tidy is clean
-        if: needs.changes.outputs.code == 'true'
         run: |
           go mod tidy
           git diff --exit-code -- go.mod go.sum
       - name: golangci-lint
-        if: needs.changes.outputs.code == 'true'
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.15.0
       - name: govulncheck
-        if: needs.changes.outputs.code == 'true'
         run: make vuln
 
   fuzz:
     name: fuzz
-    needs: changes
-    if: github.event_name == 'pull_request' || needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Skip docs-only change
-        if: needs.changes.outputs.code != 'true'
-        run: 'echo "skipped: docs only"'
-      - if: needs.changes.outputs.code == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - if: needs.changes.outputs.code == 'true'
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
       - name: Every fuzz target, briefly (the nightly run fuzzes longer)
-        if: needs.changes.outputs.code == 'true'
         run: make fuzz FUZZTIME=10s
       - name: Keep failing inputs
-        if: failure() && needs.changes.outputs.code == 'true'
+        if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-failures
@@ -164,30 +63,20 @@ jobs:
 
   test:
     name: test
-    needs: changes
-    if: github.event_name == 'pull_request' || needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Skip docs-only change
-        if: needs.changes.outputs.code != 'true'
-        run: 'echo "skipped: docs only"'
-      - if: needs.changes.outputs.code == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - if: needs.changes.outputs.code == 'true'
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
       - name: Unit and HTTP tests (race, coverage)
-        if: needs.changes.outputs.code == 'true'
         run: make test
       - name: Coverage summary
-        if: needs.changes.outputs.code == 'true'
         run: go tool cover -func=coverage.out | tail -n 1 | tee -a "$GITHUB_STEP_SUMMARY"
-      - if: needs.changes.outputs.code == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage
           path: coverage.out
@@ -195,18 +84,11 @@ jobs:
 
   sdk:
     name: sdk
-    needs: changes
-    if: github.event_name == 'pull_request' || needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Skip docs-only change
-        if: needs.changes.outputs.code != 'true'
-        run: 'echo "skipped: docs only"'
-      - if: needs.changes.outputs.code == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - if: needs.changes.outputs.code == 'true'
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
           # The SDK is a very large module: cache it on its own lock file.
@@ -214,77 +96,56 @@ jobs:
             go.sum
             test/sdk/go.sum
       - name: Tests driven by the official Huawei Cloud Go SDK
-        if: needs.changes.outputs.code == 'true'
         run: make test-sdk
       - name: The same tests with credentials enforced (-iam=enforce)
-        if: needs.changes.outputs.code == 'true'
         run: make test-sdk
         env:
           WEISTACK_SDK_IAM: enforce
 
   terraform:
     name: terraform
-    needs: changes
-    if: github.event_name == 'pull_request' || needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Skip docs-only change
-        if: needs.changes.outputs.code != 'true'
-        run: 'echo "skipped: docs only"'
-      - if: needs.changes.outputs.code == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - if: needs.changes.outputs.code == 'true'
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
-      - if: needs.changes.outputs.code == 'true'
-        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_version: "1.17.2"
           # The wrapper rewrites output and exit codes, which run.sh reads.
           terraform_wrapper: false
       - name: Cache the provider
-        if: needs.changes.outputs.code == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.terraform.d/plugin-cache
           key: terraform-${{ hashFiles('test/terraform/.terraform.lock.hcl') }}
       - name: Apply, re-plan and destroy through the HTTPS proxy
-        if: needs.changes.outputs.code == 'true'
         run: |
           export TF_PLUGIN_CACHE_DIR="$HOME/.terraform.d/plugin-cache"
           mkdir -p "$TF_PLUGIN_CACHE_DIR"
           make test-terraform
       - name: The same with credentials enforced (-iam=enforce)
-        if: needs.changes.outputs.code == 'true'
         run: |
           export TF_PLUGIN_CACHE_DIR="$HOME/.terraform.d/plugin-cache"
           WEISTACK_TF_IAM=enforce make test-terraform
 
   perf:
     name: perf
-    needs: changes
-    if: github.event_name == 'pull_request' || needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Skip docs-only change
-        if: needs.changes.outputs.code != 'true'
-        run: 'echo "skipped: docs only"'
-      - if: needs.changes.outputs.code == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - if: needs.changes.outputs.code == 'true'
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
       - name: Performance budgets
-        if: needs.changes.outputs.code == 'true'
         env:
           WEISTACK_PERF_REPORT: ${{ runner.temp }}/perf.json
         run: make perf
       - name: Report
-        if: always() && needs.changes.outputs.code == 'true'
+        if: always()
         run: |
           {
             echo "### Performance"
@@ -297,55 +158,37 @@ jobs:
 
   release-check:
     name: release-check
-    needs: changes
-    if: github.event_name == 'pull_request' || needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Skip docs-only change
-        if: needs.changes.outputs.code != 'true'
-        run: 'echo "skipped: docs only"'
-      - if: needs.changes.outputs.code == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - if: needs.changes.outputs.code == 'true'
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
       # Every release target must keep compiling, not only Linux.
-      - if: needs.changes.outputs.code == 'true'
-        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
           version: "~> v2"
           args: check
-      - if: needs.changes.outputs.code == 'true'
-        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
           version: "~> v2"
           args: build --snapshot --clean
       - name: Built targets
-        if: needs.changes.outputs.code == 'true'
         run: ls -l dist/*/weistack* | tee -a "$GITHUB_STEP_SUMMARY"
 
   image:
     name: image
-    needs: changes
-    if: github.event_name == 'pull_request' || needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Skip docs-only change
-        if: needs.changes.outputs.code != 'true'
-        run: 'echo "skipped: docs only"'
-      - if: needs.changes.outputs.code == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - if: needs.changes.outputs.code == 'true'
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build image
-        if: needs.changes.outputs.code == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -356,12 +199,10 @@ jobs:
             COMMIT=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - if: needs.changes.outputs.code == 'true'
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
       - name: The image is built with a Go release CI has vetted
-        if: needs.changes.outputs.code == 'true'
         # govulncheck (lint job) vets the code with the newest Go 1.27.x;
         # the image's binary must not be built with an older one, which
         # would ship without its standard library fixes. Dependabot
@@ -379,13 +220,11 @@ jobs:
             exit 1
           fi
       - name: Image size budget (40 MB)
-        if: needs.changes.outputs.code == 'true'
         run: |
           bytes=$(docker image inspect weistack:ci --format '{{.Size}}')
           echo "image size: $((bytes / 1024 / 1024)) MB ($bytes bytes)" | tee -a "$GITHUB_STEP_SUMMARY"
           test "$bytes" -lt $((40 * 1024 * 1024))
       - name: Smoke test
-        if: needs.changes.outputs.code == 'true'
         run: |
           docker run -d --name weistack -p 8780:8780 weistack:ci
           for i in $(seq 1 50); do
@@ -403,7 +242,6 @@ jobs:
           docker stop -t 15 weistack
           test "$(docker inspect weistack --format '{{.State.ExitCode}}')" = 0
       - name: Persistence across a container restart
-        if: needs.changes.outputs.code == 'true'
         run: |
           docker volume create weistack-data
           docker run -d --name persisted -p 8781:8780 -e WEISTACK_PERSIST=1 -v weistack-data:/data weistack:ci
@@ -434,7 +272,7 @@ jobs:
           test "$(curl -fsS http://localhost:8781/_weistack/ca)" = "$ca"
           docker stop -t 15 persisted
       - name: Container logs
-        if: always() && needs.changes.outputs.code == 'true'
+        if: always()
         run: |
           docker logs weistack || true
           docker logs persisted || true
