@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -259,8 +258,10 @@ func agentsDir(cfg config.Config, env Env, flag string) (string, error) {
 // agentClient calls a running WeiStack, signed with the administrator's
 // keys: its admin API and, by the /{service} path prefix, IAM.
 type agentClient struct {
-	creds identity.Credentials
-	base  string
+	creds    identity.Credentials
+	base     string
+	endpoint string
+	client   *http.Client
 }
 
 func newAgentClient(cfg config.Config, env Env) (*agentClient, error) {
@@ -272,7 +273,11 @@ func newAgentClient(cfg config.Config, env Env) (*agentClient, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &agentClient{creds: creds, base: "http://" + net.JoinHostPort(clientHost(cfg), strconv.Itoa(cfg.Port))}, nil
+	client, base, endpoint, err := env.httpTarget(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &agentClient{creds: creds, base: base, endpoint: endpoint, client: client}, nil
 }
 
 // call sends body (none when nil) as JSON and decodes the response into
@@ -293,8 +298,12 @@ func (c *agentClient) call(ctx context.Context, method, path string, body, out a
 		req.Header.Set("Content-Type", "application/json")
 	}
 	sigcheck.SignSDKHMAC(req, c.creds.AccessKey, c.creds.SecretKey, req.URL.Path, raw, time.Now())
-	res, err := http.DefaultClient.Do(req)
+	res, err := c.client.Do(req)
 	if err != nil {
+		var ee *exitError
+		if errors.As(err, &ee) {
+			return ee
+		}
 		return unreachableError(err)
 	}
 	defer res.Body.Close()
@@ -342,7 +351,12 @@ func agentCreate(ctx context.Context, env Env, args []string) error {
 	case policyName != "" && policyFile != "":
 		return usageError(errors.New("give -policy or -policy-file, not both"))
 	case policyFile != "":
-		raw, err := os.ReadFile(policyFile) //nolint:gosec // the administrator's choice
+		var raw []byte
+		if policyFile == "-" {
+			raw, err = io.ReadAll(io.LimitReader(env.stdinReader(), 1<<20))
+		} else {
+			raw, err = os.ReadFile(policyFile) //nolint:gosec // the administrator's choice
+		}
 		if err != nil {
 			return usageError(fmt.Errorf("-policy-file: %w", err))
 		}
@@ -357,13 +371,17 @@ func agentCreate(ctx context.Context, env Env, args []string) error {
 	case agentRoles[policyName] == nil:
 		return usageError(fmt.Errorf("-policy %q must be readonly or operator (or give -policy-file)", policyName))
 	}
-	dir, err := agentsDir(cfg, env, dirFlag)
-	if err != nil {
-		return err
-	}
-	path := filepath.Join(dir, name+".json")
-	if _, err := os.Stat(path); err == nil {
-		return dataError(fmt.Errorf("agent file %s already exists: revoke the agent, or remove the file", path))
+
+	var dir, path string
+	if !env.inService() {
+		dir, err = agentsDir(cfg, env, dirFlag)
+		if err != nil {
+			return err
+		}
+		path = filepath.Join(dir, name+".json")
+		if _, err := os.Stat(path); err == nil {
+			return dataError(fmt.Errorf("agent file %s already exists: revoke the agent, or remove the file", path))
+		}
 	}
 
 	c, err := newAgentClient(cfg, env)
@@ -375,6 +393,25 @@ func agentCreate(ctx context.Context, env Env, args []string) error {
 	if err != nil {
 		return err
 	}
+
+	if env.inService() {
+		raw, err := json.MarshalIndent(file, "", "  ") //nolint:gosec // agent file written to stdout per -service contract
+		if err != nil {
+			a.undo(ctx)
+			return err
+		}
+		if _, err := env.Stdout.Write(append(raw, '\n')); err != nil {
+			a.undo(ctx)
+			return dataError(fmt.Errorf("agent: writing agent file to stdout: %w", err))
+		}
+		if env.Stderr != nil {
+			fmt.Fprintf(env.Stderr, "agent %s created: policy %s, sessions of up to %s\n", rec.Name, rec.Policy, ttl)
+			fmt.Fprintf(env.Stderr, "  user and agency %s, in account %s\n", agents.IdentityName(name), file.AccountID)
+			fmt.Fprintln(env.Stderr, "warning: the agent file holds a key that can start sessions as the agent: keep it private")
+		}
+		return nil
+	}
+
 	if err := writeAgentFile(dir, path, file); err != nil {
 		a.undo(ctx)
 		return dataError(fmt.Errorf("agent: writing %s: %w", path, err))
@@ -556,7 +593,7 @@ func (a *agentMaker) steps(ctx context.Context, cfg config.Config) (agents.Recor
 	a.onUndo(http.MethodPost, adminPrefixPath+"/agents/"+url.PathEscape(a.name)+"/revoke?now=true", nil)
 
 	file := agentFile{
-		Name: a.name, Endpoint: a.c.base, Region: services.Region, ProjectID: services.ProjectID,
+		Name: a.name, Endpoint: a.c.endpoint, Region: services.Region, ProjectID: services.ProjectID,
 		AccountID: services.AccountID, AgencyURN: agency.Agency.URN, AgencyName: identityName,
 		TTLSeconds: ttlSeconds, Policy: a.policy, AccessKey: key.AccessKey.ID, SecretKey: key.AccessKey.Secret,
 	}
@@ -742,7 +779,11 @@ func agentRevoke(ctx context.Context, env Env, args []string) error {
 		return err
 	}
 	removed := ""
-	if dir, err := agentsDir(cfg, env, dirFlag); err == nil {
+	if env.inService() {
+		if env.Stderr != nil {
+			fmt.Fprintln(env.Stderr, "remove the agent file from the agent's OS user")
+		}
+	} else if dir, err := agentsDir(cfg, env, dirFlag); err == nil {
 		file := filepath.Join(dir, name+".json")
 		if err := os.Remove(file); err == nil {
 			removed = file
