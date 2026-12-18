@@ -183,6 +183,10 @@ func TestReportGoldens(t *testing.T) {
 				t.Errorf("text report missing closing paragraph")
 			}
 
+			if rep.RoutesComplete || !strings.Contains(jsonBuf.String(), `"routes_complete":false`) {
+				t.Errorf("JSON report must include \"routes_complete\":false:\n%s", jsonBuf.String())
+			}
+
 			assertGolden(t, tc.name+".txt", textBuf.Bytes())
 			assertGolden(t, tc.name+".json", jsonBuf.Bytes())
 		})

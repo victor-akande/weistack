@@ -27,16 +27,17 @@ type Options struct {
 
 // Report is the structured isolation report produced by weistack doctor.
 type Report struct {
-	User          string   `json:"user"`
-	UID           int      `json:"uid"`
-	CheckedAt     string   `json:"checked_at"`
-	Level         string   `json:"level"`
-	Separated     bool     `json:"separated"`
-	Scope         string   `json:"scope"`
-	RoutesVersion int      `json:"routes_version"`
-	RoutesChecked []string `json:"routes_checked"`
-	Note          string   `json:"note,omitempty"`
-	Checks        []Check  `json:"checks"`
+	User           string   `json:"user"`
+	UID            int      `json:"uid"`
+	CheckedAt      string   `json:"checked_at"`
+	Level          string   `json:"level"`
+	Separated      bool     `json:"separated"`
+	Scope          string   `json:"scope"`
+	RoutesVersion  int      `json:"routes_version"`
+	RoutesChecked  []string `json:"routes_checked"`
+	RoutesComplete bool     `json:"routes_complete"`
+	Note           string   `json:"note,omitempty"`
+	Checks         []Check  `json:"checks"`
 
 	// Reachable reports whether /_weistack/health returned a valid response.
 	Reachable bool `json:"-"`
@@ -69,15 +70,16 @@ func Run(ctx context.Context, opts Options) Report {
 	}
 
 	report := Report{
-		User:          username,
-		UID:           uid,
-		CheckedAt:     checkedAt,
-		Level:         LevelUnknown,
-		Separated:     false,
-		Scope:         Scope,
-		RoutesVersion: RoutesVersion,
-		RoutesChecked: routesChecked,
-		Checks:        []Check{},
+		User:           username,
+		UID:            uid,
+		CheckedAt:      checkedAt,
+		Level:          LevelUnknown,
+		Separated:      false,
+		Scope:          Scope,
+		RoutesVersion:  RoutesVersion,
+		RoutesChecked:  routesChecked,
+		RoutesComplete: RoutesComplete,
+		Checks:         []Check{},
 	}
 
 	if isWindows {

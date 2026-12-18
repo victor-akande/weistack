@@ -361,11 +361,14 @@ func TestDoctorCLIExitCodesAndOutput(t *testing.T) {
 		}
 		assertFieldOrder(t, res.stdout,
 			"user", "uid", "checked_at", "level", "separated",
-			"scope", "routes_version", "routes_checked", "checks",
+			"scope", "routes_version", "routes_checked", "routes_complete", "checks",
 		)
+		if !strings.Contains(res.stdout, `"routes_complete":false`) {
+			t.Fatalf("JSON report missing routes_complete=false:\n%s", res.stdout)
+		}
 		got := decodeOneJSON[doctor.Report](t, res.stdout)
 		if got.User != "alice" || got.UID != 1001 || got.Level != doctor.LevelChecked || got.Separated ||
-			got.RoutesVersion != doctor.RoutesVersion || !slices.Equal(got.RoutesChecked, []string{"server-process"}) {
+			got.RoutesComplete || got.RoutesVersion != doctor.RoutesVersion || !slices.Equal(got.RoutesChecked, []string{"server-process"}) {
 			t.Fatalf("JSON report = %+v", got)
 		}
 	})
