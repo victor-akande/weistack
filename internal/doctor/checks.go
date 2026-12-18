@@ -358,7 +358,7 @@ func parseProcStatusUIDs(data []byte) (procUIDs, error) {
 		}
 		return procUIDs{real: vals[0], effective: vals[1], saved: vals[2], fs: vals[3]}, nil
 	}
-	return procUIDs{}, errors.New("Uid line not found in /proc status")
+	return procUIDs{}, errors.New("missing Uid line in /proc status")
 }
 
 func checkServerPtrace(ctx context.Context, sys System, pid int) Check {
@@ -394,8 +394,8 @@ func checkServerPtrace(ctx context.Context, sys System, pid int) Check {
 		if callerUID == 0 {
 			return failCheck(id, "running as root (uid 0) can ptrace any process", runAsAgentUserFix)
 		}
-		cUID := uint32(callerUID)
-		if cUID == srvUIDs.real || cUID == srvUIDs.effective || cUID == srvUIDs.saved {
+		cUID := int64(callerUID)
+		if cUID == int64(srvUIDs.real) || cUID == int64(srvUIDs.effective) || cUID == int64(srvUIDs.saved) {
 			return failCheck(id, fmt.Sprintf("caller uid %d matches server uid %d", callerUID, srvUIDs.effective), runAsAgentUserFix)
 		}
 		if capEff&capSysPtrace != 0 {
@@ -411,7 +411,7 @@ func checkServerPtrace(ctx context.Context, sys System, pid int) Check {
 		if callerUID == 0 {
 			return failCheck(id, "running as root (uid 0) can call task_for_pid on any process", runAsAgentUserFix)
 		}
-		if uint32(callerUID) == srvUIDs.effective {
+		if int64(callerUID) == int64(srvUIDs.effective) {
 			return failCheck(id, fmt.Sprintf("caller uid %d matches server uid %d", callerUID, srvUIDs.effective), runAsAgentUserFix)
 		}
 		return passCheck(id, fmt.Sprintf("server uid %d != caller uid %d and caller is not root", srvUIDs.effective, callerUID))
@@ -458,7 +458,8 @@ func checkCoreDumpsLinux(ctx context.Context, sys System, marker service.Marker,
 	}
 
 	var coreDir string
-	if strings.HasPrefix(pattern, "|") {
+	switch {
+	case strings.HasPrefix(pattern, "|"):
 		fields := strings.Fields(strings.TrimPrefix(pattern, "|"))
 		if len(fields) == 0 {
 			return cannotRunCheck(id, fmt.Sprintf("%s has empty pipe handler", procCorePatternPath), "")
@@ -468,9 +469,9 @@ func checkCoreDumpsLinux(ctx context.Context, sys System, marker service.Marker,
 			return cannotRunCheck(id, fmt.Sprintf("unsupported core_pattern pipe handler %q", handler), "")
 		}
 		coreDir = systemdCoredumpDir
-	} else if strings.HasPrefix(pattern, "/") {
+	case strings.HasPrefix(pattern, "/"):
 		coreDir = path.Dir(pattern)
-	} else {
+	default:
 		stateDir, errMsg, ok := markerStateDir(marker, markerErr)
 		if !ok {
 			return cannotRunCheck(id, fmt.Sprintf("relative core_pattern %q requires %s", pattern, errMsg), reinstallServiceFix)
@@ -669,7 +670,7 @@ func checkServerProcess(ctx context.Context, sys System, pid int, marker service
 	if callerUID == 0 {
 		return failCheck(id, "running as root (uid 0)", runAsAgentUserFix)
 	}
-	if uint32(callerUID) == srvUIDs.effective {
+	if int64(callerUID) == int64(srvUIDs.effective) {
 		return failCheck(id, fmt.Sprintf("caller uid %d matches server uid %d", callerUID, srvUIDs.effective), runAsAgentUserFix)
 	}
 	return passCheck(id, fmt.Sprintf("server uid %d matches marker uid %d and differs from caller uid %d", srvUIDs.effective, marker.UID, callerUID))
