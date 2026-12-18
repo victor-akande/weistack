@@ -253,33 +253,60 @@ jobs:
 
       - name: Verify WEISTACK_REQUIRE_LOOPBACK refuses partial loopback bind
         run: |
+          lo0_info=$(ifconfig lo0)
+          if ! printf '%s\n' "$lo0_info" | grep -E 'inet6[[:space:]]+::1([[:space:]]|$)' >/dev/null; then
+            echo "IPv6 loopback (::1) is not configured on lo0; cannot test WEISTACK_REQUIRE_LOOPBACK"
+            printf '%s\n' "$lo0_info"
+            exit 1
+          fi
+
+          rm -f squatter.log
+          squatter_pid=""
+          cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ] && [ -f squatter.log ]; then
+              echo "squatter.log:"
+              cat squatter.log || true
+            fi
+            if [ -n "$squatter_pid" ]; then
+              kill "$squatter_pid" 2>/dev/null || true
+              wait "$squatter_pid" 2>/dev/null || true
+            fi
+            rm -f squatter.log
+          }
+          trap cleanup EXIT
+
           sudo launchctl bootout system/com.weistack.weistack
-          port_free=0
+          unloaded=0
           for i in $(seq 1 100); do
-            if [ -z "$(sudo lsof -t -nP -iTCP:8780 -sTCP:LISTEN 2>/dev/null)" ]; then
-              port_free=1
+            if ! sudo launchctl print system/com.weistack.weistack >/dev/null 2>&1 && \
+               [ -z "$(sudo lsof -t -nP -iTCP:8780 -sTCP:LISTEN 2>/dev/null)" ]; then
+              unloaded=1
               break
             fi
             sleep 0.2
           done
-          if [ "$port_free" -ne 1 ]; then
-            echo "port 8780 still occupied after launchctl bootout:"
-            sudo lsof -nP -iTCP:8780 -sTCP:LISTEN || true
+          if [ "$unloaded" -ne 1 ]; then
+            echo "service or port 8780 still active after launchctl bootout:"
+            sudo launchctl print system/com.weistack.weistack || true
+            sudo lsof -nP -iTCP:8780 || true
             sudo cat /Library/Logs/WeiStack/weistack.log || true
             exit 1
           fi
 
-          python3 -m http.server 8780 --bind ::1 >/dev/null 2>&1 &
+          python3 -c 'import socket,time; s=socket.socket(socket.AF_INET6); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.setsockopt(socket.IPPROTO_IPV6,socket.IPV6_V6ONLY,1); s.bind(("::1",8780)); s.listen(); print("listening", flush=True); time.sleep(600)' >squatter.log 2>&1 &
           squatter_pid=$!
-          trap 'kill "$squatter_pid" 2>/dev/null || true' EXIT
           squatter_ready=0
           for i in $(seq 1 50); do
             if ! kill -0 "$squatter_pid" 2>/dev/null; then
-              echo "squatter process exited unexpectedly"
-              sudo lsof -nP -iTCP:8780 -sTCP:LISTEN || true
+              squatter_rc=0
+              wait "$squatter_pid" || squatter_rc=$?
+              squatter_pid=""
+              echo "squatter process exited unexpectedly (exit code $squatter_rc)"
+              sudo lsof -nP -iTCP:8780 || true
               exit 1
             fi
-            if sudo lsof -t -nP -iTCP:8780 -sTCP:LISTEN 2>/dev/null | grep -qx "$squatter_pid"; then
+            if sudo lsof -t -nP -iTCP:8780 -sTCP:LISTEN 2>/dev/null | grep -x "$squatter_pid" >/dev/null; then
               squatter_ready=1
               break
             fi
@@ -287,7 +314,7 @@ jobs:
           done
           if [ "$squatter_ready" -ne 1 ]; then
             echo "squatter (PID $squatter_pid) is not listening on port 8780:"
-            sudo lsof -nP -iTCP:8780 -sTCP:LISTEN || true
+            sudo lsof -nP -iTCP:8780 || true
             exit 1
           fi
 
@@ -295,21 +322,46 @@ jobs:
           sleep 3
           if curl -fsS http://127.0.0.1:8780/_weistack/health >/dev/null 2>&1; then
             echo "daemon served on 127.0.0.1 despite [::1]:8780 being occupied"
-            sudo lsof -nP -iTCP:8780 -sTCP:LISTEN || true
+            sudo lsof -nP -iTCP:8780 || true
             sudo cat /Library/Logs/WeiStack/weistack.log || true
             exit 1
           fi
           kill "$squatter_pid" 2>/dev/null || true
           wait "$squatter_pid" 2>/dev/null || true
-          trap - EXIT
+          squatter_pid=""
           sudo launchctl bootout system/com.weistack.weistack || true
-          for i in $(seq 1 50); do
-            if [ -z "$(sudo lsof -t -nP -iTCP:8780 -sTCP:LISTEN 2>/dev/null)" ]; then
+          unloaded=0
+          for i in $(seq 1 100); do
+            if ! sudo launchctl print system/com.weistack.weistack >/dev/null 2>&1 && \
+               [ -z "$(sudo lsof -t -nP -iTCP:8780 -sTCP:LISTEN 2>/dev/null)" ]; then
+              unloaded=1
               break
             fi
             sleep 0.2
           done
+          if [ "$unloaded" -ne 1 ]; then
+            echo "service or port 8780 still active before restoring daemon:"
+            sudo launchctl print system/com.weistack.weistack || true
+            sudo lsof -nP -iTCP:8780 || true
+            sudo cat /Library/Logs/WeiStack/weistack.log || true
+            exit 1
+          fi
           sudo launchctl bootstrap system /Library/LaunchDaemons/com.weistack.weistack.plist
+          restored=0
+          for i in $(seq 1 75); do
+            if curl -fsS http://127.0.0.1:8780/_weistack/health >/dev/null 2>&1; then
+              restored=1
+              break
+            fi
+            sleep 0.2
+          done
+          if [ "$restored" -ne 1 ]; then
+            echo "daemon did not become healthy after restoring service:"
+            sudo launchctl print system/com.weistack.weistack || true
+            sudo lsof -nP -iTCP:8780 || true
+            sudo cat /Library/Logs/WeiStack/weistack.log || true
+            exit 1
+          fi
 
       - name: Uninstall with -purge -yes
         run: |
