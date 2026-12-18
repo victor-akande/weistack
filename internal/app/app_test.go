@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/victor-akande/weistack/internal/core/config"
+	"github.com/victor-akande/weistack/internal/server"
 )
 
 type safeBuffer struct {
@@ -619,9 +620,11 @@ func TestBannerAndLogFormat(t *testing.T) {
 	}
 
 	buf.Reset()
-	printBanner(&buf, config.Config{}, "127.0.0.1:8780", "", "0123456789abcdef0123456789abcdef", testAccount, testAdmin)
+	printBanner(&buf, config.Config{}, server.IsolationView{ServerView: server.IsolationOpen}, "127.0.0.1:8780", "", "0123456789abcdef0123456789abcdef", testAccount, testAdmin)
 	for _, want := range []string{
-		"ready on http://127.0.0.1:8780", "0123456789abcdef0123456789abcdef", "new on every start",
+		"ready on http://127.0.0.1:8780",
+		"isolation: Open (any request is accepted; see weistack doctor)",
+		"0123456789abcdef0123456789abcdef", "new on every start",
 		"export HTTPS_PROXY=http://127.0.0.1:8780", "http://127.0.0.1:8780/_weistack/ca",
 		"/vpc/v1/0123456789abcdef0123456789abcdef/vpcs", "docs/getting-started.md",
 		"weistack  fedcba9876543210fedcba9876543210", "ADMINKEY000000000000  ADMINSECRET0000000000000000000000000000000  (weistack credentials)",
@@ -631,7 +634,7 @@ func TestBannerAndLogFormat(t *testing.T) {
 		}
 	}
 	buf.Reset()
-	printBanner(&buf, config.Config{Persist: true, DataDir: "/srv/weistack"}, "127.0.0.1:8780", "", "0123456789abcdef0123456789abcdef", testAccount, testAdmin)
+	printBanner(&buf, config.Config{Persist: true, DataDir: "/srv/weistack"}, server.IsolationView{ServerView: server.IsolationOpen}, "127.0.0.1:8780", "", "0123456789abcdef0123456789abcdef", testAccount, testAdmin)
 	if !strings.Contains(buf.String(), "kept in /srv/weistack") {
 		t.Errorf("persistent banner:\n%s", buf.String())
 	}
@@ -639,9 +642,12 @@ func TestBannerAndLogFormat(t *testing.T) {
 		t.Errorf("accept-mode banner:\n%s", buf.String())
 	}
 	buf.Reset()
-	printBanner(&buf, config.Config{IAM: config.IAMEnforce}, "127.0.0.1:8780", "", "0123456789abcdef0123456789abcdef", testAccount, testAdmin)
+	printBanner(&buf, config.Config{IAM: config.IAMEnforce}, server.IsolationView{ServerView: server.IsolationChecked}, "127.0.0.1:8780", "", "0123456789abcdef0123456789abcdef", testAccount, testAdmin)
 	if !strings.Contains(buf.String(), "enforced: every request needs a valid signature or IAM token") {
 		t.Errorf("enforce-mode banner:\n%s", buf.String())
+	}
+	if !strings.Contains(buf.String(), "isolation: Checked, unverified (run weistack doctor as each agent's OS user)") {
+		t.Errorf("enforce-mode banner isolation line:\n%s", buf.String())
 	}
 }
 

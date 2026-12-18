@@ -346,6 +346,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		bypass = append(bypass, compiled)
 	}
 
+	iso := computeIsolationView(cfg, newRealIsolationSource())
 	var backups server.Backups
 	if db, ok := st.(*store.Bolt); ok {
 		backups = &dataBackups{cfg: cfg, db: db, audit: auditLog, log: log, now: time.Now}
@@ -371,6 +372,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		Sealer:          vlt,
 		Audit:           auditLog,
 		LANCA:           lanCA,
+		Isolation:       &iso,
 		Proxy: server.ProxyOptions{
 			CA: ca, Domains: cfg.ProxyDomains, Bypass: bypass, Passthrough: cfg.ProxyPassthrough,
 		},
@@ -477,7 +479,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 			"address", lanAddr, "urls", lanURLs(p), "clients", cfg.LANClients)
 	}
 	if isTerminal(env.Stdout) {
-		printBanner(env.Stdout, cfg, ln.Addr().String(), lanAddr, projectID, account, admin)
+		printBanner(env.Stdout, cfg, iso, ln.Addr().String(), lanAddr, projectID, account, admin)
 	}
 	if env.OnLAN != nil && lanAddr != "" {
 		env.OnLAN(bound[len(bound)-1][0].Addr())
@@ -1084,13 +1086,14 @@ func warnExposure(log *slog.Logger, cfg config.Config) {
 
 // printBanner tells a person at a terminal how to use the emulator that
 // just started. Logs carry the same facts for machines.
-func printBanner(w io.Writer, cfg config.Config, addr, lanAddr, projectID string, account identity.Account, admin identity.Credentials) {
+func printBanner(w io.Writer, cfg config.Config, iso server.IsolationView, addr, lanAddr, projectID string, account identity.Account, admin identity.Credentials) {
 	base := "http://" + addr
 	project := "new on every start; -persist keeps it"
 	if cfg.Persist {
 		project = "kept in " + cfg.DataDir
 	}
-	fmt.Fprintf(w, "\n  WeiStack %s is ready on %s\n\n", version.Version, base)
+	fmt.Fprintf(w, "\n  WeiStack %s is ready on %s\n", version.Version, base)
+	fmt.Fprintf(w, "  %s\n\n", isolationBannerLine(iso))
 	for _, line := range [][2]string{
 		{"Project ID", projectID + "  (" + project + ")"},
 		{"Account", account.Name + "  " + account.ID},

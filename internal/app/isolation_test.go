@@ -1,0 +1,456 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/victor-akande/weistack/internal/core/agents"
+	"github.com/victor-akande/weistack/internal/core/config"
+	"github.com/victor-akande/weistack/internal/core/identity"
+	"github.com/victor-akande/weistack/internal/core/ids"
+	"github.com/victor-akande/weistack/internal/core/lifecycle"
+	"github.com/victor-akande/weistack/internal/core/store"
+	"github.com/victor-akande/weistack/internal/mcp"
+	"github.com/victor-akande/weistack/internal/server"
+	"github.com/victor-akande/weistack/internal/service"
+)
+
+type fakeIsolationSource struct {
+	osName   string
+	marker   service.Marker
+	markerFn func(path string) (service.Marker, error)
+	uid      int
+	symlinks map[string]string
+}
+
+func (f fakeIsolationSource) goos() string {
+	if f.osName != "" {
+		return f.osName
+	}
+	return "linux"
+}
+
+func (f fakeIsolationSource) readMarker(path string) (service.Marker, error) {
+	if f.markerFn != nil {
+		return f.markerFn(path)
+	}
+	return f.marker, nil
+}
+
+func (f fakeIsolationSource) euid() int { return f.uid }
+
+func (f fakeIsolationSource) evalSymlinks(path string) (string, error) {
+	if f.symlinks != nil {
+		if target, ok := f.symlinks[path]; ok {
+			return target, nil
+		}
+	}
+	return filepath.Clean(path), nil
+}
+
+func TestComputeIsolationView(t *testing.T) {
+	t.Parallel()
+
+	validMarker := service.Marker{
+		Format:   service.MarkerFormat,
+		UID:      999,
+		StateDir: "/var/lib/weistack",
+	}
+
+	iamModes := []struct {
+		iam  string
+		want string
+	}{
+		{config.IAMAccept, server.IsolationOpen},
+		{config.IAMEnforce, server.IsolationChecked},
+	}
+
+	cases := []struct {
+		name    string
+		dataDir string
+		src     fakeIsolationSource
+		wantSep bool
+	}{
+		{
+			name:    "marker absent",
+			dataDir: "/var/lib/weistack/data",
+			src: fakeIsolationSource{
+				uid: 999,
+				markerFn: func(string) (service.Marker, error) {
+					return service.Marker{}, os.ErrNotExist
+				},
+			},
+			wantSep: false,
+		},
+		{
+			name:    "marker unparsable JSON",
+			dataDir: "/var/lib/weistack/data",
+			src: fakeIsolationSource{
+				uid: 999,
+				markerFn: func(path string) (service.Marker, error) {
+					return service.ParseMarker([]byte("{not json"), path)
+				},
+			},
+			wantSep: false,
+		},
+		{
+			name:    "marker unsupported format",
+			dataDir: "/var/lib/weistack/data",
+			src: fakeIsolationSource{
+				uid: 999,
+				markerFn: func(path string) (service.Marker, error) {
+					return service.ParseMarker([]byte(`{"format":99,"uid":999,"state_dir":"/var/lib/weistack"}`), path)
+				},
+			},
+			wantSep: false,
+		},
+		{
+			name:    "marker read error",
+			dataDir: "/var/lib/weistack/data",
+			src: fakeIsolationSource{
+				uid: 999,
+				markerFn: func(string) (service.Marker, error) {
+					return service.Marker{}, errors.New("untrusted chain")
+				},
+			},
+			wantSep: false,
+		},
+		{
+			name:    "UID match and data dir under StateDir",
+			dataDir: "/var/lib/weistack/data",
+			src: fakeIsolationSource{
+				marker: validMarker,
+				uid:    999,
+			},
+			wantSep: true,
+		},
+		{
+			name:    "UID match and data dir equals StateDir",
+			dataDir: "/var/lib/weistack",
+			src: fakeIsolationSource{
+				marker: validMarker,
+				uid:    999,
+			},
+			wantSep: true,
+		},
+		{
+			name:    "UID mismatch",
+			dataDir: "/var/lib/weistack/data",
+			src: fakeIsolationSource{
+				marker: validMarker,
+				uid:    1000,
+			},
+			wantSep: false,
+		},
+		{
+			name:    "UID 0 with non-zero marker UID",
+			dataDir: "/var/lib/weistack/data",
+			src: fakeIsolationSource{
+				marker: validMarker,
+				uid:    0,
+			},
+			wantSep: false,
+		},
+		{
+			name:    "UID 0 matching marker UID 0",
+			dataDir: "/var/lib/weistack/data",
+			src: fakeIsolationSource{
+				marker: service.Marker{Format: service.MarkerFormat, UID: 0, StateDir: "/var/lib/weistack"},
+				uid:    0,
+			},
+			wantSep: false,
+		},
+		{
+			name:    "data dir outside StateDir",
+			dataDir: "/tmp/weistack-data",
+			src: fakeIsolationSource{
+				marker: validMarker,
+				uid:    999,
+			},
+			wantSep: false,
+		},
+		{
+			name:    "data dir sibling prefix outside StateDir",
+			dataDir: "/var/lib/weistack-other/data",
+			src: fakeIsolationSource{
+				marker: validMarker,
+				uid:    999,
+			},
+			wantSep: false,
+		},
+		{
+			name:    "data dir symlink escapes StateDir",
+			dataDir: "/var/lib/weistack/data",
+			src: fakeIsolationSource{
+				marker:   validMarker,
+				uid:      999,
+				symlinks: map[string]string{"/var/lib/weistack/data": "/tmp/escaped"},
+			},
+			wantSep: false,
+		},
+		{
+			name:    "data dir empty",
+			dataDir: "",
+			src: fakeIsolationSource{
+				marker: validMarker,
+				uid:    999,
+			},
+			wantSep: false,
+		},
+		{
+			name:    "Windows always false",
+			dataDir: "/var/lib/weistack/data",
+			src: fakeIsolationSource{
+				osName: "windows",
+				marker: validMarker,
+				uid:    999,
+			},
+			wantSep: false,
+		},
+	}
+
+	for _, mode := range iamModes {
+		for _, tc := range cases {
+			t.Run(mode.iam+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				cfg := config.Config{IAM: mode.iam, DataDir: tc.dataDir}
+				got := computeIsolationView(cfg, tc.src)
+				if got.ServerView != mode.want {
+					t.Errorf("ServerView = %q, want %q", got.ServerView, mode.want)
+				}
+				if got.SeparatedUser != tc.wantSep {
+					t.Errorf("SeparatedUser = %v, want %v", got.SeparatedUser, tc.wantSep)
+				}
+			})
+		}
+	}
+}
+
+func TestBannerIsolationLines(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name     string
+		cfg      config.Config
+		iso      server.IsolationView
+		lanAddr  string
+		wantLine string
+	}{
+		{
+			name:     "open not separated",
+			cfg:      config.Config{IAM: config.IAMAccept},
+			iso:      server.IsolationView{ServerView: server.IsolationOpen, SeparatedUser: false},
+			wantLine: "isolation: Open (any request is accepted; see weistack doctor)",
+		},
+		{
+			name:     "open separated",
+			cfg:      config.Config{IAM: config.IAMAccept},
+			iso:      server.IsolationView{ServerView: server.IsolationOpen, SeparatedUser: true},
+			wantLine: "isolation: Open (any request is accepted; see weistack doctor)",
+		},
+		{
+			name:     "checked not separated",
+			cfg:      config.Config{IAM: config.IAMEnforce},
+			iso:      server.IsolationView{ServerView: server.IsolationChecked, SeparatedUser: false},
+			wantLine: "isolation: Checked, unverified (run weistack doctor as each agent's OS user)",
+		},
+		{
+			name:     "checked separated with lan",
+			cfg:      config.Config{IAM: config.IAMEnforce, LAN: true},
+			iso:      server.IsolationView{ServerView: server.IsolationChecked, SeparatedUser: true},
+			lanAddr:  "0.0.0.0:8781",
+			wantLine: "isolation: Checked, unverified (run weistack doctor as each agent's OS user)",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var buf bytes.Buffer
+			printBanner(&buf, tc.cfg, tc.iso, "127.0.0.1:8780", tc.lanAddr, "0123456789abcdef0123456789abcdef", testAccount, testAdmin)
+			lines := strings.Split(buf.String(), "\n")
+			foundReady := -1
+			for i, l := range lines {
+				if strings.Contains(l, "is ready on http://127.0.0.1:8780") {
+					foundReady = i
+					break
+				}
+			}
+			if foundReady < 0 || foundReady+1 >= len(lines) {
+				t.Fatalf("banner missing ready line:\n%s", buf.String())
+			}
+			gotLine := strings.TrimSpace(lines[foundReady+1])
+			if gotLine != tc.wantLine {
+				t.Errorf("banner isolation line = %q, want %q\nfull banner:\n%s", gotLine, tc.wantLine, buf.String())
+			}
+		})
+	}
+}
+
+// TestServerOutputsNeverClaimIsolatedOrSeparated is the §2 guard test: render
+// the banner, health JSON (loopback and remote), and MCP initialize
+// instructions in every state, and fail if "Isolated", or "separated" as a
+// verdict, appears.
+func TestServerOutputsNeverClaimIsolatedOrSeparated(t *testing.T) {
+	t.Parallel()
+
+	states := []struct {
+		name string
+		iam  string
+		iso  server.IsolationView
+	}{
+		{"open_false", config.IAMAccept, server.IsolationView{ServerView: server.IsolationOpen, SeparatedUser: false}},
+		{"open_true", config.IAMAccept, server.IsolationView{ServerView: server.IsolationOpen, SeparatedUser: true}},
+		{"checked_false", config.IAMEnforce, server.IsolationView{ServerView: server.IsolationChecked, SeparatedUser: false}},
+		{"checked_true", config.IAMEnforce, server.IsolationView{ServerView: server.IsolationChecked, SeparatedUser: true}},
+	}
+
+	for _, st := range states {
+		t.Run(st.name, func(t *testing.T) {
+			t.Parallel()
+
+			// 1. Banner
+			cfg, err := config.Load(nil, func(string) string { return "" }, io.Discard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.IAM = st.iam
+			var banner bytes.Buffer
+			printBanner(&banner, cfg, st.iso, "127.0.0.1:8780", "", "0123456789abcdef0123456789abcdef", testAccount, testAdmin)
+			bannerOut := banner.String()
+			assertNoForbiddenWords(t, "banner", bannerOut, false)
+
+			// 2. Health JSON (both loopback and remote)
+			mem := store.NewMemory()
+			t.Cleanup(func() { _ = mem.Close() })
+			opts := server.Options{
+				Config:    cfg,
+				ProjectID: "0123456789abcdef0123456789abcdef",
+				Logger:    slog.New(slog.DiscardHandler),
+				Store:     mem,
+				Engine:    lifecycle.New(lifecycle.Options{Delay: time.Hour}),
+				IDs:       ids.NewSeeded(1),
+				Isolation: &st.iso,
+			}
+			if st.iam == config.IAMEnforce {
+				opts.Directory = identity.NewDirectory(testAccount, testAdmin)
+			}
+			srv, err := server.New(opts)
+			if err != nil {
+				t.Fatalf("server.New: %v", err)
+			}
+
+			var healthLoopbackBody []byte
+			for _, remote := range []string{"127.0.0.1:54321", "192.0.2.1:54321"} {
+				req := httptest.NewRequest(http.MethodGet, "/_weistack/health", nil)
+				req.Host = "localhost"
+				req.RemoteAddr = remote
+				w := httptest.NewRecorder()
+				srv.Handler().ServeHTTP(w, req)
+				res := w.Result()
+				body, err := io.ReadAll(res.Body)
+				res.Body.Close()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if res.StatusCode != http.StatusOK {
+					t.Fatalf("health %s: status %d", remote, res.StatusCode)
+				}
+				if remote == "127.0.0.1:54321" {
+					healthLoopbackBody = body
+				}
+
+				assertNoForbiddenWords(t, "health("+remote+")", string(body), true)
+
+				var parsed struct {
+					Isolation struct {
+						ServerView string `json:"server_view"`
+						Verdict    string `json:"verdict"`
+					} `json:"isolation"`
+				}
+				if err := json.Unmarshal(body, &parsed); err != nil {
+					t.Fatalf("unmarshal health: %v", err)
+				}
+				if parsed.Isolation.Verdict != server.IsolationVerdict {
+					t.Errorf("verdict = %q, want %q", parsed.Isolation.Verdict, server.IsolationVerdict)
+				}
+				if strings.Contains(strings.ToLower(parsed.Isolation.Verdict), "separated") ||
+					strings.Contains(strings.ToLower(parsed.Isolation.ServerView), "separated") {
+					t.Errorf("health claims separated as verdict: %s", body)
+				}
+			}
+
+			// 3. MCP initialize instructions fed from the server's actual health payload
+			mux := http.NewServeMux()
+			mux.HandleFunc("/_weistack/operations", func(w http.ResponseWriter, _ *http.Request) {
+				_ = json.NewEncoder(w).Encode(mcp.Catalogue{IAM: "enforce"})
+			})
+			mux.HandleFunc("/_weistack/health", func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write(healthLoopbackBody)
+			})
+			mux.HandleFunc("/sts/v5/agencies/assume", func(w http.ResponseWriter, _ *http.Request) {
+				_ = json.NewEncoder(w).Encode(map[string]any{"credentials": map[string]string{
+					"access_key_id": "SESSION1", "secret_access_key": "sk",
+					"security_token": "token-1",
+					"expiration":     time.Now().Add(time.Hour).UTC().Format("2006-01-02T15:04:05.000Z"),
+				}})
+			})
+			ts := httptest.NewServer(mux)
+			t.Cleanup(ts.Close)
+
+			af := agents.File{
+				Name: "bot", Policy: "readonly", AgencyURN: "iam::0:agency:weistack-agent-bot",
+				AgencyName: "weistack-agent-bot", AccessKey: "AK", SecretKey: "SK", TTLSeconds: 3600,
+			}
+			caller, err := mcp.NewCaller(af, ts.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mcpSrv, err := mcp.New(t.Context(), af, caller, "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ct, stTrans := sdk.NewInMemoryTransports()
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			go func() { _ = mcpSrv.MCP().Run(ctx, stTrans) }()
+			client := sdk.NewClient(&sdk.Implementation{Name: "guard-test", Version: "1.0"}, nil)
+			cs, err := client.Connect(ctx, ct, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = cs.Close() })
+			mcpOut := cs.InitializeResult().Instructions
+			assertNoForbiddenWords(t, "mcp instructions", mcpOut, false)
+		})
+	}
+}
+
+func assertNoForbiddenWords(t *testing.T, surface, text string, allowSeparatedUserKey bool) {
+	t.Helper()
+	lower := strings.ToLower(text)
+	if strings.Contains(lower, "isolated") {
+		t.Errorf("%s must never mention Isolated:\n%s", surface, text)
+	}
+	check := lower
+	if allowSeparatedUserKey {
+		check = strings.ReplaceAll(check, `"separated_user"`, "")
+	}
+	if strings.Contains(check, "separated") {
+		t.Errorf("%s must never report separated as a verdict:\n%s", surface, text)
+	}
+}
