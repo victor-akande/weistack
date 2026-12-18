@@ -85,6 +85,9 @@ type Env struct {
 	service *serviceRuntime
 	// stdin overrides os.Stdin in tests.
 	stdin io.Reader
+	// banner overrides terminal detection, width, and clock for the
+	// start-up banner in tests.
+	banner *bannerHooks
 }
 
 func (e Env) stdinReader() io.Reader {
@@ -512,6 +515,21 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 			go func() { serveErr <- servers[i].Serve(l) }()
 		}
 	}
+
+	bannerCtx, stopBanner := context.WithCancel(ctx)
+	bannerDone := make(chan struct{})
+	go func() {
+		defer close(bannerDone)
+		showStartupBanner(bannerCtx, env, cfg.Output, bannerSpec{
+			Version:    version.Version,
+			StatusLine: "ready on http://" + ln.Addr().String(),
+			DetailLine: isolationBannerLine(iso),
+		}, true)
+	}()
+	defer func() {
+		stopBanner()
+		<-bannerDone
+	}()
 
 	select {
 	case err := <-serveErr:
