@@ -331,9 +331,9 @@ func (h *PrettyHandler) handleRequest(ctx context.Context, r slog.Record, attrs 
 	}
 
 	ts := formatTime(r.Time, h.state.opts.Location)
-	methodClean := sanitizeSingleLine(method)
+	methodClean := truncateWithEllipsis(sanitizeSingleLine(method), maxMethodCols)
 	methodPadded := padRight(methodClean, methodWidth)
-	opClean := sanitizeSingleLine(op)
+	opClean := truncateWithEllipsis(sanitizeSingleLine(op), maxOperationCols)
 	opCol := max(minOpWidth, utf8.RuneCountInString(opClean))
 	opPadded := padRight(opClean, opCol)
 
@@ -402,7 +402,7 @@ func (h *PrettyHandler) formatOther(r slog.Record, attrs []flatAttr) string {
 	b.WriteString(prefix)
 	col := prefixW
 
-	msg := sanitizeSingleLine(r.Message)
+	msg := audit.HideSecrets(sanitizeSingleLine(r.Message))
 	if msg != "" {
 		col = writeWrappedWords(&b, msg, col, wrapW)
 	}
@@ -492,7 +492,7 @@ func formatFailureLine(errText, reqID string) string {
 	var b strings.Builder
 	b.WriteString(contIndent)
 	b.WriteString("✗ ")
-	b.WriteString(sanitizeSingleLine(errText))
+	b.WriteString(audit.HideSecrets(sanitizeSingleLine(errText)))
 	if reqID != "" {
 		b.WriteString("   (request ")
 		b.WriteString(shortenRequestID(sanitizeSingleLine(reqID)))
@@ -605,7 +605,7 @@ func formatAttrValue(v slog.Value) string {
 	v = v.Resolve()
 	switch v.Kind() {
 	case slog.KindString:
-		return quoteIfNeeded(sanitizeSingleLine(v.String()))
+		return quoteIfNeeded(audit.HideSecrets(sanitizeSingleLine(v.String())))
 	case slog.KindInt64:
 		return strconv.FormatInt(v.Int64(), 10)
 	case slog.KindUint64:
@@ -622,7 +622,7 @@ func formatAttrValue(v slog.Value) string {
 		if v.Any() == nil {
 			return "<nil>"
 		}
-		return quoteIfNeeded(sanitizeSingleLine(fmt.Sprint(v.Any())))
+		return quoteIfNeeded(audit.HideSecrets(sanitizeSingleLine(fmt.Sprint(v.Any()))))
 	}
 }
 
@@ -822,6 +822,14 @@ func padLeft(s string, width int) string {
 	}
 	return strings.Repeat(" ", width-n) + s
 }
+
+// maxMethodCols and maxOperationCols bound the request columns (C-026-2), so
+// an overlong method or operation cannot widen the line; text and JSON logs
+// keep the full values.
+const (
+	maxMethodCols    = 7
+	maxOperationCols = 24
+)
 
 // sanitizeSingleLine strips terminal control characters (ESC, C0, DEL, C1)
 // and collapses line breaks and tabs into single spaces.
