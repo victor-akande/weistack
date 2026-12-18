@@ -121,8 +121,15 @@ func TestJSONOutputCommands(t *testing.T) {
 		Status        string  `json:"status"`
 		Version       string  `json:"version"`
 		UptimeSeconds float64 `json:"uptime_seconds"`
+		Isolation     *struct {
+			ServerView    string `json:"server_view"`
+			SeparatedUser bool   `json:"separated_user"`
+			Verdict       string `json:"verdict"`
+			PID           int    `json:"pid"`
+		} `json:"isolation"`
 	}](t, res.stdout)
-	if hc.Status != "ok" || hc.Version != version.Version {
+	if hc.Status != "ok" || hc.Version != version.Version || hc.Isolation == nil ||
+		hc.Isolation.ServerView != "Checked" || hc.Isolation.Verdict != "unverified: run weistack doctor" || hc.Isolation.PID <= 0 {
 		t.Fatalf("healthcheck JSON = %+v", hc)
 	}
 

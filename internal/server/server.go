@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"regexp"
 	"sort"
 	"strings"
@@ -120,6 +121,10 @@ type Options struct {
 	// LANCA is the CA of -lan's listener, served at /_weistack/lan-ca;
 	// nil without -lan.
 	LANCA *tlsca.Authority
+	// Isolation is the server's start-up isolation view, reported in
+	// GET /_weistack/health. When nil, ServerView is derived from Config.IAM
+	// and SeparatedUser is false.
+	Isolation *IsolationView
 }
 
 // addTagLookups registers the tag lookups of a service that has tagged
@@ -198,6 +203,10 @@ type Server struct {
 	lookupTrace func(service, operation string) (actions.Trace, bool)
 	// catalogue is the operation catalogue (operations.go), built once.
 	catalogue catalogue
+	// isolation is the start-up isolation view reported by /_weistack/health.
+	isolation IsolationView
+	// pid is the server process ID, included in health only for loopback requests.
+	pid int
 }
 
 type mounted struct {
@@ -226,9 +235,9 @@ func New(opts Options) (*Server, error) {
 		engine:    opts.Engine,
 		ids:       opts.IDs,
 		traces:    ids.New(),
-		started:   time.Now(),
 		services:  make(map[string]*mounted),
 		metrics:   newMetrics(),
+		pid:       os.Getpid(),
 	}
 
 	known := make(map[string]bool, len(opts.Services))
@@ -280,6 +289,13 @@ func New(opts Options) (*Server, error) {
 	s.lookupTrace = actions.LookupTrace
 	if s.now == nil {
 		s.now = time.Now
+	}
+	s.started = s.now()
+	if opts.Isolation != nil {
+		s.isolation = *opts.Isolation
+	}
+	if s.isolation.ServerView == "" {
+		s.isolation.ServerView = IsolationViewForIAM(s.cfg.IAM)
 	}
 	var err error
 	if s.hosts, err = s.newHostGuard(); err != nil {

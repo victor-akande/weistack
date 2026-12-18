@@ -133,6 +133,10 @@ func TestMCPActsAsTheAgent(t *testing.T) {
 	for _, version := range []string{"", "2025-11-25"} {
 		t.Run("protocol "+version, func(t *testing.T) {
 			cs := e.mcpClient(t, "bot", version)
+			const wantIsolation = "WeiStack reports isolation Checked, unverified; ask the user to run weistack doctor."
+			if initRes := cs.InitializeResult(); initRes == nil || !strings.HasSuffix(initRes.Instructions, wantIsolation) {
+				t.Errorf("initialize instructions = %+v, want suffix %q", initRes, wantIsolation)
+			}
 			tools, err := cs.ListTools(t.Context(), nil)
 			if err != nil {
 				t.Fatal(err)
