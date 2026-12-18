@@ -508,22 +508,25 @@ func (a *Authority) Constrained() bool {
 	return len(a.cert.PermittedDNSDomains) > 0 || len(a.cert.PermittedIPRanges) > 0
 }
 
-// Permits reports whether the CA may sign for host, a name or an
-// address. An unconstrained CA signs for anything.
-func (a *Authority) Permits(host string) bool {
-	if !a.Constrained() {
+// CertPermits reports whether cert may sign for host, a name or an
+// address. A certificate with no name constraints signs for anything.
+func CertPermits(cert *x509.Certificate, host string) bool {
+	if cert == nil {
+		return false
+	}
+	if len(cert.PermittedDNSDomains) == 0 && len(cert.PermittedIPRanges) == 0 {
 		return true
 	}
 	host = strings.ToLower(strings.TrimSuffix(strings.Trim(host, "[]"), "."))
 	if ip := net.ParseIP(host); ip != nil {
-		for _, n := range a.cert.PermittedIPRanges {
+		for _, n := range cert.PermittedIPRanges {
 			if n.Contains(ip) {
 				return true
 			}
 		}
 		return false
 	}
-	for _, d := range a.cert.PermittedDNSDomains {
+	for _, d := range cert.PermittedDNSDomains {
 		// As RFC 5280 and crypto/x509 read them: "example.com" is the
 		// domain and its subdomains, ".example.com" only its subdomains.
 		if strings.HasPrefix(d, ".") {
@@ -535,4 +538,10 @@ func (a *Authority) Permits(host string) bool {
 		}
 	}
 	return false
+}
+
+// Permits reports whether the CA may sign for host, a name or an
+// address. An unconstrained CA signs for anything.
+func (a *Authority) Permits(host string) bool {
+	return CertPermits(a.cert, host)
 }
