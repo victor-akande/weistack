@@ -17,7 +17,6 @@ import (
 const (
 	defaultLaunchctlPath = "/bin/launchctl"
 	defaultDSCLPath      = "/usr/bin/dscl"
-	defaultDarwinBinary  = "/usr/local/libexec/weistack/weistack"
 )
 
 func installPlatform(
@@ -315,31 +314,19 @@ func installPlatform(
 		return nil, nil, err
 	}
 
-	var fileChanges []FileChange
-	plistChange, err := writeManagedFile(s, DarwinPlistPath, plistBytes, rootUID, rootGID)
-	if err != nil {
-		return nil, nil, err
-	}
-	fileChanges = append(fileChanges, FileChange{Path: DarwinPlistPath, Change: plistChange})
-
-	markerChange, err := writeManagedFile(s, MarkerPath, markerBytes, rootUID, rootGID)
-	if err != nil {
-		return nil, nil, err
-	}
-	fileChanges = append(fileChanges, FileChange{Path: MarkerPath, Change: markerChange})
-
-	// On upgrade, bootout first; ignore error when the job is not loaded.
-	if hasExistingMarker || plistExisted {
-		_, _, _ = s.Run(ctx, launchctlPath, "bootout", jobTarget)
-	}
-	if err := runTool(ctx, s, launchctlPath, "enable", jobTarget); err != nil {
-		return nil, nil, err
-	}
-	if err := runTool(ctx, s, launchctlPath, "bootstrap", "system", DarwinPlistPath); err != nil {
-		return nil, nil, err
-	}
-
-	res, err := proveAndCollectResult(ctx, s, finalMarker, cfg, fileChanges, "", nil, nil)
+	res, err := applyLaunchdInstall(
+		ctx,
+		s,
+		launchctlPath,
+		cfg,
+		existingMarker,
+		hasExistingMarker,
+		finalMarker,
+		plistBytes,
+		markerBytes,
+		rootUID,
+		rootGID,
+	)
 	if err != nil {
 		return nil, nil, err
 	}

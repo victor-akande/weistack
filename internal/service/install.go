@@ -19,9 +19,15 @@ import (
 )
 
 const (
-	installProofTimeout             = 60 * time.Second
-	managedDirMode      fs.FileMode = 0o755
-	managedFileMode     fs.FileMode = 0o644
+	installProofTimeout                    = 60 * time.Second
+	launchdBootoutTimeout                  = 10 * time.Second
+	launchdBootoutPollInterval             = 100 * time.Millisecond
+	defaultDarwinBinary                    = "/usr/local/libexec/weistack/weistack"
+	darwinJobTarget                        = "system/" + DarwinLabel
+	darwinLogPath                          = DarwinLogDir + "/weistack.log"
+	darwinLogHint                          = "check " + darwinLogPath + " for details"
+	managedDirMode             fs.FileMode = 0o755
+	managedFileMode            fs.FileMode = 0o644
 )
 
 type serviceUser struct {
@@ -304,6 +310,119 @@ func runTool(ctx context.Context, s *System, cmd ...string) error {
 		}
 		return &Error{
 			Kind: KindData,
+			Err:  fmt.Errorf("%s failed: %w", strings.Join(cmd, " "), err),
+		}
+	}
+	return nil
+}
+
+// applyLaunchdInstall writes the launchd plist and marker, synchronizes the
+// launchd job idempotently, and proves the service. It lives in install.go so
+// fake-System tests exercise the launchd idempotence and bootout-wait logic on
+// non-macOS hosts as well as macOS.
+func applyLaunchdInstall(
+	ctx context.Context,
+	s *System,
+	launchctlPath string,
+	cfg config.Config,
+	existingMarker Marker,
+	hasExistingMarker bool,
+	finalMarker Marker,
+	plistBytes []byte,
+	markerBytes []byte,
+	rootUID, rootGID int,
+) (*InstallResult, error) {
+	var fileChanges []FileChange
+	plistChange, err := writeManagedFile(s, DarwinPlistPath, plistBytes, rootUID, rootGID)
+	if err != nil {
+		return nil, err
+	}
+	fileChanges = append(fileChanges, FileChange{Path: DarwinPlistPath, Change: plistChange})
+
+	markerChange, err := writeManagedFile(s, MarkerPath, markerBytes, rootUID, rootGID)
+	if err != nil {
+		return nil, err
+	}
+	fileChanges = append(fileChanges, FileChange{Path: MarkerPath, Change: markerChange})
+
+	_, _, printErr := s.Run(ctx, launchctlPath, "print", darwinJobTarget)
+	loaded := printErr == nil
+
+	binaryUnchanged := hasExistingMarker &&
+		existingMarker.Binary == finalMarker.Binary &&
+		existingMarker.BinarySHA256 == finalMarker.BinarySHA256
+	unchanged := plistChange == "unchanged" && binaryUnchanged
+
+	if !loaded || !unchanged {
+		if loaded {
+			_, _, _ = s.Run(ctx, launchctlPath, "bootout", darwinJobTarget)
+			if err := waitForLaunchdUnload(ctx, s, launchctlPath); err != nil {
+				return nil, err
+			}
+		}
+		if err := runTool(ctx, s, launchctlPath, "enable", darwinJobTarget); err != nil {
+			return nil, err
+		}
+		if err := runLaunchdBootstrap(ctx, s, launchctlPath); err != nil {
+			return nil, err
+		}
+	}
+
+	return proveAndCollectResult(ctx, s, finalMarker, cfg, fileChanges, "", nil, nil)
+}
+
+func waitForLaunchdUnload(ctx context.Context, s *System, launchctlPath string) error {
+	waitCtx, cancel := context.WithTimeout(ctx, launchdBootoutTimeout)
+	defer cancel()
+
+	for {
+		_, _, err := s.Run(waitCtx, launchctlPath, "print", darwinJobTarget)
+		if err != nil {
+			if waitCtx.Err() != nil {
+				return &Error{
+					Kind: KindInternal,
+					Hint: darwinLogHint,
+					Err:  fmt.Errorf("timed out waiting for %s to unload after %s bootout %s: %w", darwinJobTarget, launchctlPath, darwinJobTarget, waitCtx.Err()),
+				}
+			}
+			return nil
+		}
+		if waitCtx.Err() != nil {
+			return &Error{
+				Kind: KindInternal,
+				Hint: darwinLogHint,
+				Err:  fmt.Errorf("timed out waiting for %s to unload after %s bootout %s: %w", darwinJobTarget, launchctlPath, darwinJobTarget, waitCtx.Err()),
+			}
+		}
+		timer := time.NewTimer(launchdBootoutPollInterval)
+		select {
+		case <-waitCtx.Done():
+			timer.Stop()
+			return &Error{
+				Kind: KindInternal,
+				Hint: darwinLogHint,
+				Err:  fmt.Errorf("timed out waiting for %s to unload after %s bootout %s: %w", darwinJobTarget, launchctlPath, darwinJobTarget, waitCtx.Err()),
+			}
+		case <-timer.C:
+		}
+	}
+}
+
+func runLaunchdBootstrap(ctx context.Context, s *System, launchctlPath string) error {
+	cmd := []string{launchctlPath, "bootstrap", "system", DarwinPlistPath}
+	_, stderr, err := s.Run(ctx, cmd[0], cmd[1:]...)
+	if err != nil {
+		msg := strings.TrimSpace(string(stderr))
+		if msg != "" {
+			return &Error{
+				Kind: KindInternal,
+				Hint: darwinLogHint,
+				Err:  fmt.Errorf("%s failed: %s: %w", strings.Join(cmd, " "), msg, err),
+			}
+		}
+		return &Error{
+			Kind: KindInternal,
+			Hint: darwinLogHint,
 			Err:  fmt.Errorf("%s failed: %w", strings.Join(cmd, " "), err),
 		}
 	}
