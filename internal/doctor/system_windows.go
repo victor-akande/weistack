@@ -1,0 +1,80 @@
+//go:build windows
+
+package doctor
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/user"
+	"runtime"
+	"time"
+
+	"github.com/victor-akande/weistack/internal/service"
+)
+
+var errWindowsUnsupported = errors.New("not supported on Windows")
+
+type windowsSystem struct{}
+
+func newRealSystem() System { return windowsSystem{} }
+
+func (windowsSystem) GOOS() string { return runtime.GOOS }
+
+func (windowsSystem) OpenReadOnly(path string) error {
+	f, err := os.Open(path) //nolint:gosec // access probe opens then closes immediately
+	if err != nil {
+		return err
+	}
+	_ = f.Close()
+	return nil
+}
+
+func (windowsSystem) OpenDir(path string) ([]string, error) {
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, len(entries))
+	for i, e := range entries {
+		names[i] = e.Name()
+	}
+	return names, nil
+}
+
+func (windowsSystem) AccessWrite(string) error { return errWindowsUnsupported }
+
+func (windowsSystem) ReadFile(path string) ([]byte, error) {
+	return os.ReadFile(path) //nolint:gosec // fixed paths only
+}
+
+func (windowsSystem) Stat(path string) (FileStat, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return FileStat{}, err
+	}
+	return FileStat{
+		Mode:  info.Mode(),
+		IsDir: info.IsDir(),
+	}, nil
+}
+
+func (windowsSystem) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
+	return runWithTimeout(ctx, CommandTimeout, name, args...)
+}
+
+func (windowsSystem) CurrentUser() (int, string, error) {
+	name := "unknown"
+	if u, err := user.Current(); err == nil && u.Username != "" {
+		name = u.Username
+	}
+	return -1, name, nil
+}
+
+func (windowsSystem) EffectiveCaps() (uint64, error) { return 0, nil }
+
+func (windowsSystem) ReadMarker() (service.Marker, error) {
+	return service.Marker{}, errWindowsUnsupported
+}
+
+func (windowsSystem) Now() time.Time { return time.Now() }
