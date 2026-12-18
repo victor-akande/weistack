@@ -276,6 +276,24 @@ jobs:
           }
           trap cleanup EXIT
 
+          wait_tcp_8780_clear() {
+            local cleared=0 i netstat_out
+            for i in $(seq 1 150); do
+              netstat_out=$(netstat -an -p tcp)
+              if ! printf '%s\n' "$netstat_out" | grep -F '.8780 ' >/dev/null; then
+                cleared=1
+                break
+              fi
+              sleep 0.5
+            done
+            if [ "$cleared" -ne 1 ]; then
+              echo "port 8780 still has TCP sockets (including TIME_WAIT) after 75s:"
+              netstat -anv -p tcp | grep -F '.8780 ' || true
+              sudo lsof -nP -iTCP:8780 || true
+              exit 1
+            fi
+          }
+
           sudo launchctl bootout system/com.weistack.weistack
           unloaded=0
           for i in $(seq 1 150); do
@@ -294,6 +312,9 @@ jobs:
             sudo cat /Library/Logs/WeiStack/weistack.log || true
             exit 1
           fi
+
+          sysctl net.inet.tcp.msl || true
+          wait_tcp_8780_clear
 
           python3 -c '
           import errno, socket, time
@@ -368,6 +389,7 @@ jobs:
             sudo cat /Library/Logs/WeiStack/weistack.log || true
             exit 1
           fi
+          wait_tcp_8780_clear
           sudo launchctl bootstrap system /Library/LaunchDaemons/com.weistack.weistack.plist
           restored=0
           for i in $(seq 1 75); do
