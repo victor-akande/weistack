@@ -212,12 +212,14 @@ func TestFindTool(t *testing.T) {
 	t.Run("darwin candidates", func(t *testing.T) {
 		t.Parallel()
 		meta := map[string]FileMeta{
-			"/":              {Mode: fs.ModeDir | 0o755, UID: 0},
-			"/bin":           {Mode: fs.ModeDir | 0o755, UID: 0},
-			"/bin/launchctl": {Mode: 0o755, UID: 0},
-			"/usr":           {Mode: fs.ModeDir | 0o755, UID: 0},
-			"/usr/bin":       {Mode: fs.ModeDir | 0o755, UID: 0},
-			"/usr/bin/dscl":  {Mode: 0o755, UID: 0},
+			"/":                {Mode: fs.ModeDir | 0o755, UID: 0},
+			"/bin":             {Mode: fs.ModeDir | 0o755, UID: 0},
+			"/bin/launchctl":   {Mode: 0o755, UID: 0},
+			"/usr":             {Mode: fs.ModeDir | 0o755, UID: 0},
+			"/usr/bin":         {Mode: fs.ModeDir | 0o755, UID: 0},
+			"/usr/bin/dscl":    {Mode: 0o755, UID: 0},
+			"/usr/bin/sudo":    {Mode: 0o511, UID: 0},
+			"/usr/bin/getconf": {Mode: 0o755, UID: 0},
 		}
 		s := &System{
 			GOOS:    "darwin",
@@ -234,6 +236,8 @@ func TestFindTool(t *testing.T) {
 		for name, want := range map[string]string{
 			"launchctl": "/bin/launchctl",
 			"dscl":      "/usr/bin/dscl",
+			"sudo":      "/usr/bin/sudo",
+			"getconf":   "/usr/bin/getconf",
 		} {
 			got, err := s.FindTool(name)
 			if err != nil || got != want {

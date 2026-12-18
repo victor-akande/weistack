@@ -128,6 +128,9 @@ func Main(ctx context.Context, env Env) int {
 	kind := "internal"
 	var ee *exitError
 	if errors.As(err, &ee) {
+		if ee.reported {
+			return ee.code
+		}
 		kind = ee.kind
 	}
 

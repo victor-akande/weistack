@@ -36,6 +36,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -47,6 +48,12 @@ const (
 	KeyFile     = "ca-key.pem"
 	LANCertFile = "lan-ca.pem"
 	LANKeyFile  = "lan-ca-key.pem"
+
+	// Generation directories used during CA rotation.
+	NextDir    = "ca.next"
+	PrevDir    = "ca.prev"
+	LANNextDir = "lan-ca.next"
+	LANPrevDir = "lan-ca.prev"
 )
 
 // DefaultDomain is Huawei Cloud's, which every new CA may sign for.
@@ -68,6 +75,7 @@ const (
 // spec is what a CA is: its files and the names it may sign for.
 type spec struct {
 	certFile, keyFile string
+	nextDir, prevDir  string
 	commonName        string
 	domains           []string
 	ranges            []*net.IPNet
@@ -76,9 +84,11 @@ type spec struct {
 // proxySpec is the proxy CA's: the emulated domains and loopback.
 func proxySpec(domains []string) spec {
 	return spec{
-		certFile: CertFile, keyFile: KeyFile, commonName: commonName,
-		domains: permittedDomains(append([]string{DefaultDomain}, append(domains, loopbackDomain)...)),
-		ranges:  mustRanges(loopbackRanges),
+		certFile: CertFile, keyFile: KeyFile,
+		nextDir: NextDir, prevDir: PrevDir,
+		commonName: commonName,
+		domains:    permittedDomains(append([]string{DefaultDomain}, append(domains, loopbackDomain)...)),
+		ranges:     mustRanges(loopbackRanges),
 	}
 }
 
@@ -86,8 +96,10 @@ func proxySpec(domains []string) spec {
 // name (with its subdomains), an address or an address range.
 func lanSpec(names []string) (spec, error) {
 	sp := spec{
-		certFile: LANCertFile, keyFile: LANKeyFile, commonName: lanCommonName,
-		ranges: mustRanges(loopbackRanges),
+		certFile: LANCertFile, keyFile: LANKeyFile,
+		nextDir: LANNextDir, prevDir: LANPrevDir,
+		commonName: lanCommonName,
+		ranges:     mustRanges(loopbackRanges),
 	}
 	domains := []string{loopbackDomain}
 	for _, n := range names {
@@ -173,6 +185,24 @@ func LoadLAN(dir string, names []string) (*Authority, error) {
 	return loadSpec(dir, sp)
 }
 
+// Rotate replaces the proxy CA in dir with a freshly generated one using a
+// staged generation switch (ca.next/ and ca.prev/). The previous pair is kept
+// in ca.prev/ until the next rotation.
+func Rotate(dir string, domains ...string) (*Authority, error) {
+	return rotateSpec(dir, proxySpec(domains), nil)
+}
+
+// RotateLAN replaces the LAN CA in dir with a freshly generated one using a
+// staged generation switch (lan-ca.next/ and lan-ca.prev/). The previous pair
+// is kept in lan-ca.prev/ until the next rotation.
+func RotateLAN(dir string, names []string) (*Authority, error) {
+	sp, err := lanSpec(names)
+	if err != nil {
+		return nil, err
+	}
+	return rotateSpec(dir, sp, nil)
+}
+
 // Exists reports whether dir holds the LAN CA's certificate (lan true)
 // or the proxy CA's.
 func Exists(dir string, lan bool) bool {
@@ -209,7 +239,14 @@ func loadSpec(dir string, sp spec) (*Authority, error) {
 
 func load(dir string, sp spec, wait time.Duration) (*Authority, error) {
 	certPath, keyPath := filepath.Join(dir, sp.certFile), filepath.Join(dir, sp.keyFile)
+	nextPath, prevPath := filepath.Join(dir, sp.nextDir), filepath.Join(dir, sp.prevDir)
 	half := fmt.Errorf("tlsca: %s holds only half of a CA (%s or %s is missing); delete both to create a new one", dir, sp.certFile, sp.keyFile)
+
+	// Reconcile interrupted rotations before attempting normal load or create.
+	if hasGenerationState(nextPath, prevPath) {
+		return reconcile(dir, sp)
+	}
+
 	deadline := time.Now().Add(wait)
 	for {
 		// The certificate first: once it exists, the key is complete.
@@ -238,6 +275,359 @@ func load(dir string, sp spec, wait time.Duration) (*Authority, error) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+func hasGenerationState(nextPath, prevPath string) bool {
+	for _, p := range []string{nextPath, prevPath} {
+		if _, err := os.Stat(p); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// loadValidPair reads and validates a CA pair in baseDir. It returns the
+// parsed Authority, raw cert/key PEM bytes, and any validation/read error.
+func loadValidPair(baseDir string, sp spec) (auth *Authority, certPEM, keyPEM []byte, err error) {
+	certPath := filepath.Join(baseDir, sp.certFile)
+	keyPath := filepath.Join(baseDir, sp.keyFile)
+	certPEM, certErr := os.ReadFile(certPath) //nolint:gosec // operator-chosen directory
+	keyPEM, keyErr := os.ReadFile(keyPath)    //nolint:gosec // operator-chosen directory
+	certMissing := errors.Is(certErr, os.ErrNotExist)
+	keyMissing := errors.Is(keyErr, os.ErrNotExist)
+	switch {
+	case certMissing && keyMissing:
+		return nil, nil, nil, os.ErrNotExist
+	case certMissing:
+		return nil, nil, nil, fmt.Errorf("holds only half of a CA (%s is missing)", sp.certFile)
+	case keyMissing:
+		return nil, nil, nil, fmt.Errorf("holds only half of a CA (%s is missing)", sp.keyFile)
+	case certErr != nil:
+		return nil, nil, nil, fmt.Errorf("reading %s: %w", certPath, certErr)
+	case keyErr != nil:
+		return nil, nil, nil, fmt.Errorf("reading %s: %w", keyPath, keyErr)
+	}
+	auth, err = parse(certPEM, keyPEM)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return auth, certPEM, keyPEM, nil
+}
+
+// reconcile recovers from an interrupted CA rotation using pair validity:
+// live pair if valid, else nextDir if valid (finish the switch), else prevDir
+// if valid (restore it), else split nextDir+live if valid, else refuse naming
+// every candidate and why it failed.
+func reconcile(dir string, sp spec) (*Authority, error) {
+	nextPath := filepath.Join(dir, sp.nextDir)
+	prevPath := filepath.Join(dir, sp.prevDir)
+
+	// 1. Live pair.
+	liveAuth, _, _, liveErr := loadValidPair(dir, sp)
+	if liveErr == nil {
+		return liveAuth, nil
+	}
+
+	// 2. ca.next/ pair (finish the switch).
+	nextAuth, nextCert, nextKey, nextErr := loadValidPair(nextPath, sp)
+	if nextErr == nil {
+		// Preserve any remaining half of the old live pair into prevDir if
+		// prevDir exists and is missing that file.
+		if _, statErr := os.Stat(prevPath); statErr == nil {
+			for _, name := range []string{sp.certFile, sp.keyFile} {
+				liveFile := filepath.Join(dir, name)
+				prevFile := filepath.Join(prevPath, name)
+				if _, err := os.Stat(liveFile); err == nil {
+					if _, pErr := os.Stat(prevFile); errors.Is(pErr, os.ErrNotExist) {
+						_ = os.Rename(liveFile, prevFile)
+						_ = syncDir(prevPath)
+						_ = syncDir(dir)
+					}
+				}
+			}
+		}
+		if err := installPairAtomic(dir, sp, nextCert, nextKey); err != nil {
+			return nil, fmt.Errorf("tlsca: finishing switch from %s: %w", sp.nextDir, err)
+		}
+		_ = os.RemoveAll(nextPath)
+		_ = syncDir(dir)
+		return nextAuth, nil
+	}
+
+	// 3. ca.prev/ pair (restore it, keeping ca.prev/ intact).
+	prevAuth, prevCert, prevKey, prevErr := loadValidPair(prevPath, sp)
+	if prevErr == nil {
+		if err := installPairAtomic(dir, sp, prevCert, prevKey); err != nil {
+			return nil, fmt.Errorf("tlsca: restoring from %s: %w", sp.prevDir, err)
+		}
+		_ = os.RemoveAll(nextPath)
+		_ = syncDir(dir)
+		return prevAuth, nil
+	}
+
+	// 4. Split switch with no valid prevDir (e.g. crash between moving key
+	// and cert out of ca.next/ during a first rotation).
+	if splitAuth, splitCert, splitKey, ok := trySplitNextPair(dir, nextPath, sp); ok {
+		if err := installPairAtomic(dir, sp, splitCert, splitKey); err != nil {
+			return nil, fmt.Errorf("tlsca: finishing split switch from %s: %w", sp.nextDir, err)
+		}
+		_ = os.RemoveAll(nextPath)
+		_ = syncDir(dir)
+		return splitAuth, nil
+	}
+
+	return nil, fmt.Errorf(
+		"tlsca: no valid CA pair in %s (live: %w; %s: %w; %s: %w)",
+		dir, liveErr, sp.nextDir, nextErr, sp.prevDir, prevErr,
+	)
+}
+
+func trySplitNextPair(dir, nextPath string, sp spec) (auth *Authority, certPEM, keyPEM []byte, ok bool) {
+	liveCertPath := filepath.Join(dir, sp.certFile)
+	liveKeyPath := filepath.Join(dir, sp.keyFile)
+	nextCertPath := filepath.Join(nextPath, sp.certFile)
+	nextKeyPath := filepath.Join(nextPath, sp.keyFile)
+
+	_, liveCertErr := os.Stat(liveCertPath)
+	_, liveKeyErr := os.Stat(liveKeyPath)
+	_, nextCertErr := os.Stat(nextCertPath)
+	_, nextKeyErr := os.Stat(nextKeyPath)
+
+	// Case A: key already moved to live (live has key only, next has cert only).
+	if errors.Is(liveCertErr, os.ErrNotExist) && liveKeyErr == nil &&
+		nextCertErr == nil && errors.Is(nextKeyErr, os.ErrNotExist) {
+		liveKey, kErr := os.ReadFile(liveKeyPath)   //nolint:gosec // operator-chosen directory
+		nextCert, cErr := os.ReadFile(nextCertPath) //nolint:gosec // operator-chosen directory
+		if kErr == nil && cErr == nil {
+			if a, err := parse(nextCert, liveKey); err == nil {
+				return a, nextCert, liveKey, true
+			}
+		}
+	}
+	// Case B: cert already moved to live (live has cert only, next has key only).
+	if liveCertErr == nil && errors.Is(liveKeyErr, os.ErrNotExist) &&
+		errors.Is(nextCertErr, os.ErrNotExist) && nextKeyErr == nil {
+		liveCert, cErr := os.ReadFile(liveCertPath) //nolint:gosec // operator-chosen directory
+		nextKey, kErr := os.ReadFile(nextKeyPath)   //nolint:gosec // operator-chosen directory
+		if cErr == nil && kErr == nil {
+			if a, err := parse(liveCert, nextKey); err == nil {
+				return a, liveCert, nextKey, true
+			}
+		}
+	}
+	return nil, nil, nil, false
+}
+
+func installPairAtomic(dir string, sp spec, certPEM, keyPEM []byte) error {
+	if err := writeAtomicFile(filepath.Join(dir, sp.keyFile), keyPEM, 0o600); err != nil {
+		return err
+	}
+	if err := syncDir(dir); err != nil {
+		return err
+	}
+	if err := writeAtomicFile(filepath.Join(dir, sp.certFile), certPEM, 0o644); err != nil { //nolint:gosec // public certificate
+		return err
+	}
+	return syncDir(dir)
+}
+
+func writeAtomicFile(dest string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(dest)
+	tmp, err := os.CreateTemp(dir, ".tlsca-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+	if err := writeAndClose(tmp, data); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpName, perm); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, dest)
+}
+
+func writeExactFile(path string, data []byte, perm os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm) //nolint:gosec // operator-chosen directory
+	if err != nil {
+		return err
+	}
+	if err := writeAndClose(f, data); err != nil {
+		return err
+	}
+	return os.Chmod(path, perm)
+}
+
+func syncDir(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	f, err := os.Open(dir) //nolint:gosec // operator-chosen directory
+	if err != nil {
+		return err
+	}
+	serr := f.Sync()
+	cerr := f.Close()
+	if serr != nil {
+		return serr
+	}
+	return cerr
+}
+
+// rotateSpec performs a staged CA rotation into sp.nextDir, moves any existing
+// live pair into sp.prevDir, and renames the new pair into place with directory
+// fsyncs after each step. afterStep is an optional test hook for crash testing.
+func rotateSpec(dir string, sp spec, afterStep func(step string) error) (*Authority, error) {
+	if dir == "" {
+		return generate(sp)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("tlsca: creating %s: %w", dir, err)
+	}
+
+	nextPath := filepath.Join(dir, sp.nextDir)
+	prevPath := filepath.Join(dir, sp.prevDir)
+	liveCert := filepath.Join(dir, sp.certFile)
+	liveKey := filepath.Join(dir, sp.keyFile)
+
+	// Reconcile any interrupted prior rotation first if the live pair is broken.
+	if hasGenerationState(nextPath, prevPath) {
+		if _, _, _, liveErr := loadValidPair(dir, sp); liveErr != nil {
+			if _, err := reconcile(dir, sp); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	a, err := generate(sp)
+	if err != nil {
+		return nil, err
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(a.key)
+	if err != nil {
+		return nil, err
+	}
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
+
+	// Stage new pair in ca.next/.
+	if err := os.RemoveAll(nextPath); err != nil {
+		return nil, fmt.Errorf("tlsca: clearing %s: %w", nextPath, err)
+	}
+	if err := os.MkdirAll(nextPath, 0o700); err != nil {
+		return nil, fmt.Errorf("tlsca: creating %s: %w", nextPath, err)
+	}
+	nextKeyPath := filepath.Join(nextPath, sp.keyFile)
+	nextCertPath := filepath.Join(nextPath, sp.certFile)
+
+	if err := writeExactFile(nextKeyPath, keyPEM, 0o600); err != nil {
+		return nil, fmt.Errorf("tlsca: staging key: %w", err)
+	}
+	if afterStep != nil {
+		if err := afterStep("write-next-key"); err != nil {
+			return nil, err
+		}
+	}
+	if err := writeExactFile(nextCertPath, a.certPEM, 0o644); err != nil { //nolint:gosec // public certificate
+		return nil, fmt.Errorf("tlsca: staging certificate: %w", err)
+	}
+	if afterStep != nil {
+		if err := afterStep("write-next-cert"); err != nil {
+			return nil, err
+		}
+	}
+	if err := syncDir(nextPath); err != nil {
+		return nil, fmt.Errorf("tlsca: syncing %s: %w", nextPath, err)
+	}
+	if afterStep != nil {
+		if err := afterStep("sync-next-dir"); err != nil {
+			return nil, err
+		}
+	}
+
+	// Move existing live pair (if any) into ca.prev/.
+	_, certStatErr := os.Stat(liveCert)
+	_, keyStatErr := os.Stat(liveKey)
+	hasLiveCert := certStatErr == nil
+	hasLiveKey := keyStatErr == nil
+	if hasLiveCert || hasLiveKey {
+		if err := os.RemoveAll(prevPath); err != nil {
+			return nil, fmt.Errorf("tlsca: clearing %s: %w", prevPath, err)
+		}
+		if err := os.MkdirAll(prevPath, 0o700); err != nil {
+			return nil, fmt.Errorf("tlsca: creating %s: %w", prevPath, err)
+		}
+		if hasLiveCert {
+			if err := os.Rename(liveCert, filepath.Join(prevPath, sp.certFile)); err != nil {
+				return nil, fmt.Errorf("tlsca: archiving %s: %w", sp.certFile, err)
+			}
+			if err := syncDir(prevPath); err != nil {
+				return nil, fmt.Errorf("tlsca: syncing %s: %w", prevPath, err)
+			}
+			if err := syncDir(dir); err != nil {
+				return nil, fmt.Errorf("tlsca: syncing %s: %w", dir, err)
+			}
+			if afterStep != nil {
+				if err := afterStep("move-live-cert-to-prev"); err != nil {
+					return nil, err
+				}
+			}
+		}
+		if hasLiveKey {
+			if err := os.Rename(liveKey, filepath.Join(prevPath, sp.keyFile)); err != nil {
+				return nil, fmt.Errorf("tlsca: archiving %s: %w", sp.keyFile, err)
+			}
+			if err := syncDir(prevPath); err != nil {
+				return nil, fmt.Errorf("tlsca: syncing %s: %w", prevPath, err)
+			}
+			if err := syncDir(dir); err != nil {
+				return nil, fmt.Errorf("tlsca: syncing %s: %w", dir, err)
+			}
+			if afterStep != nil {
+				if err := afterStep("move-live-key-to-prev"); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+
+	// Rename new pair from ca.next/ into place, fsyncing dir after each rename.
+	if err := os.Rename(nextKeyPath, liveKey); err != nil {
+		return nil, fmt.Errorf("tlsca: installing key: %w", err)
+	}
+	if err := syncDir(dir); err != nil {
+		return nil, fmt.Errorf("tlsca: syncing %s: %w", dir, err)
+	}
+	if afterStep != nil {
+		if err := afterStep("move-next-key-to-live"); err != nil {
+			return nil, err
+		}
+	}
+	if err := os.Rename(nextCertPath, liveCert); err != nil {
+		return nil, fmt.Errorf("tlsca: installing certificate: %w", err)
+	}
+	if err := syncDir(dir); err != nil {
+		return nil, fmt.Errorf("tlsca: syncing %s: %w", dir, err)
+	}
+	if afterStep != nil {
+		if err := afterStep("move-next-cert-to-live"); err != nil {
+			return nil, err
+		}
+	}
+
+	// Clean up empty ca.next/; keep ca.prev/ until the next rotation.
+	if err := os.Remove(nextPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("tlsca: removing %s: %w", nextPath, err)
+	}
+	if err := syncDir(dir); err != nil {
+		return nil, fmt.Errorf("tlsca: syncing %s: %w", dir, err)
+	}
+	if afterStep != nil {
+		if err := afterStep("remove-next-dir"); err != nil {
+			return nil, err
+		}
+	}
+	return a, nil
 }
 
 func newAuthority(cert *x509.Certificate, certPEM []byte, key crypto.Signer) (*Authority, error) {
@@ -308,6 +698,10 @@ func parse(certPEM, keyPEM []byte) (*Authority, error) {
 	key, ok := parsed.(crypto.Signer)
 	if !ok {
 		return nil, errors.New("tlsca: the CA key cannot sign")
+	}
+	eq, ok := cert.PublicKey.(interface{ Equal(crypto.PublicKey) bool })
+	if !ok || !eq.Equal(key.Public()) {
+		return nil, errors.New("tlsca: the CA certificate and key do not match")
 	}
 	return newAuthority(cert, certPEM, key)
 }

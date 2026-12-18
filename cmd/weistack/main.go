@@ -25,6 +25,8 @@
 //	                              install or upgrade WeiStack as a system service
 //	weistack service uninstall [-purge -yes] [-print] [flags]
 //	                              stop and remove the WeiStack system service
+//	weistack <command> -service   run ca, credentials, admin, backup, restore,
+//	                              audit or agent against the installed service
 //	weistack -h                   list flags
 //
 // Every subcommand accepts -output json (or WEISTACK_OUTPUT=json) for

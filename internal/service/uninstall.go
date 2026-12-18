@@ -13,17 +13,26 @@ import (
 )
 
 const (
-	defaultUserdelPath = "/usr/sbin/userdel"
-	systemdLaunchCtl   = "/bin/launchctl"
-	darwinDSCLDefault  = "/usr/bin/dscl"
-	linuxSystemctlDef  = "/usr/bin/systemctl"
+	defaultUserdelPath   = "/usr/sbin/userdel"
+	systemdLaunchCtl     = "/bin/launchctl"
+	darwinDSCLDefault    = "/usr/bin/dscl"
+	darwinSudoDefault    = "/usr/bin/sudo"
+	darwinGetconfDefault = "/usr/bin/getconf"
+	linuxSystemctlDef    = "/usr/bin/systemctl"
+	darwinDataVolume     = "/System/Volumes/Data"
 )
+
+type fileID struct {
+	dev uint64
+	ino uint64
+}
 
 // UninstallOptions controls service removal.
 type UninstallOptions struct {
-	Purge bool
-	Yes   bool
-	Print bool
+	Purge         bool
+	Yes           bool
+	PurgeUnreadOK bool
+	Print         bool
 }
 
 // UninstallResult is the structured result of a completed uninstall.
@@ -34,6 +43,7 @@ type UninstallResult struct {
 	UserDeleted bool     `json:"user_deleted"`
 	BinaryLeft  string   `json:"binary_left"`
 	Unread      []string `json:"unread"`
+	Unscanned   []string `json:"unscanned"`
 }
 
 // Uninstall stops, disables, and removes the installed WeiStack system service
@@ -125,6 +135,8 @@ func Uninstall(ctx context.Context, s *System, opts UninstallOptions) (*Uninstal
 		userdelPath   string
 		launchctlPath string
 		dsclPath      string
+		sudoPath      string
+		getconfPath   string
 	)
 	recordTool := func(name, fallback string) (string, error) {
 		p, toolErr := s.FindTool(name)
@@ -177,6 +189,14 @@ func Uninstall(ctx context.Context, s *System, opts UninstallOptions) (*Uninstal
 			[]string{launchctlPath, "disable", jobTarget},
 		)
 		if opts.Purge {
+			sudoPath, err = recordTool("sudo", darwinSudoDefault)
+			if err != nil {
+				return nil, nil, err
+			}
+			getconfPath, err = recordTool("getconf", darwinGetconfDefault)
+			if err != nil {
+				return nil, nil, err
+			}
 			dsclPath, err = recordTool("dscl", darwinDSCLDefault)
 			if err != nil {
 				return nil, nil, err
@@ -209,17 +229,80 @@ func Uninstall(ctx context.Context, s *System, opts UninstallOptions) (*Uninstal
 	// Real uninstall: if -purge, run the UID scan FIRST before stopping or
 	// deleting anything so a refused purge changes nothing.
 	unread := []string{}
+	unscanned := []string{}
+	var (
+		darwinUserDir   string
+		darwinUserDirID fileID
+	)
 	if opts.Purge {
-		scanRoots := purgeScanRoots(m)
+		if m.Platform == PlatformLaunchd {
+			darwinUserDir, darwinUserDirID, err = resolveDarwinUserFolder(ctx, s, sudoPath, getconfPath, m)
+			if err != nil {
+				return nil, nil, err
+			}
+		}
+
+		scanRoots, skippedMounts, unscannedMounts, err := purgeMountTargets(s)
+		if err != nil {
+			return nil, nil, err
+		}
+		unscanned = unscannedMounts
 		skipDirs := make(map[string]bool)
-		if m.StateDir != "" {
-			skipDirs[path.Clean(m.StateDir)] = true
+		for _, p := range skippedMounts {
+			skipDirs[p] = true
 		}
-		if m.LogDir != "" {
-			skipDirs[path.Clean(m.LogDir)] = true
+		for _, p := range unscanned {
+			skipDirs[p] = true
 		}
+
+		var extraDevs map[string]map[uint64]bool
+		if s.GOOS == "darwin" {
+			if dataDev, ok := darwinFirmlinkDataDev(s, scanRoots); ok {
+				filtered := make([]string, 0, len(scanRoots))
+				for _, r := range scanRoots {
+					if r == darwinDataVolume {
+						continue
+					}
+					filtered = append(filtered, r)
+				}
+				scanRoots = filtered
+				skipDirs[darwinDataVolume] = true
+				extraDevs = map[string]map[uint64]bool{
+					"/": {dataDev: true},
+				}
+			}
+		}
+
+		skipIDs := make(map[fileID]bool)
+		addSkipID := func(p string) error {
+			if p == "" {
+				return nil
+			}
+			meta, lstatErr := s.Lstat(p)
+			if lstatErr != nil {
+				if errors.Is(lstatErr, os.ErrNotExist) {
+					return nil
+				}
+				return &Error{
+					Kind: KindData,
+					Err:  fmt.Errorf("inspecting %s before purge scan: %w", p, lstatErr),
+				}
+			}
+			skipIDs[fileID{dev: meta.Dev, ino: meta.Ino}] = true
+			return nil
+		}
+		if err := addSkipID(m.StateDir); err != nil {
+			return nil, nil, err
+		}
+		if err := addSkipID(m.LogDir); err != nil {
+			return nil, nil, err
+		}
+		if darwinUserDir != "" {
+			skipIDs[darwinUserDirID] = true
+		}
+
 		var found []string
-		found, unread = scanUIDFiles(s, m.UID, scanRoots, skipDirs)
+		found, unread = scanUIDFiles(s, m.UID, scanRoots, skipDirs, skipIDs, extraDevs)
 		if len(found) > 0 {
 			return nil, nil, &Error{
 				Kind: KindData,
@@ -229,6 +312,20 @@ func Uninstall(ctx context.Context, s *System, opts UninstallOptions) (*Uninstal
 				),
 			}
 		}
+		if (len(unread) > 0 || len(unscanned) > 0) && !opts.PurgeUnreadOK {
+			var parts []string
+			if len(unread) > 0 {
+				parts = append(parts, fmt.Sprintf("unreadable directories:\n  %s", strings.Join(unread, "\n  ")))
+			}
+			if len(unscanned) > 0 {
+				parts = append(parts, fmt.Sprintf("unscanned network filesystems:\n  %s", strings.Join(unscanned, "\n  ")))
+			}
+			return nil, nil, &Error{
+				Kind: KindData,
+				Hint: "pass -purge-unread-ok to proceed despite unreadable directories or unscanned network filesystems",
+				Err:  fmt.Errorf("refusing to purge: scan could not cover every location:\n%s", strings.Join(parts, "\n")),
+			}
+		}
 	}
 
 	res := &UninstallResult{
@@ -236,6 +333,7 @@ func Uninstall(ctx context.Context, s *System, opts UninstallOptions) (*Uninstal
 		Kept:       keptPaths,
 		BinaryLeft: m.Binary,
 		Unread:     unread,
+		Unscanned:  unscanned,
 	}
 
 	// Stop and disable service/sockets or launchd daemon.
@@ -314,6 +412,15 @@ func Uninstall(ctx context.Context, s *System, opts UninstallOptions) (*Uninstal
 			}
 			if existed {
 				res.Removed = append(res.Removed, m.LogDir)
+			}
+		}
+		if darwinUserDir != "" {
+			existed, err := removeVerifiedDirNoFollow(s, darwinUserDir, darwinUserDirID)
+			if err != nil {
+				return nil, nil, err
+			}
+			if existed {
+				res.Removed = append(res.Removed, darwinUserDir)
 			}
 		}
 
@@ -408,32 +515,232 @@ func isSystemdUnitMissing(stderr []byte) bool {
 		strings.Contains(s, "not found")
 }
 
-func purgeScanRoots(m Marker) []string {
-	var raw []string
-	if m.StateDir != "" {
-		raw = append(raw, path.Dir(path.Clean(m.StateDir)))
+func purgeMountTargets(s *System) (scanRoots, skippedMounts, unscanned []string, err error) {
+	if s.ListMounts == nil {
+		return nil, nil, nil, &Error{
+			Kind: KindData,
+			Err:  errors.New("cannot enumerate mounted filesystems for purge scan"),
+		}
 	}
-	switch m.Platform {
-	case PlatformSystemd:
-		raw = append(raw, "/etc", "/tmp", "/var/tmp")
-	case PlatformLaunchd:
-		raw = append(raw, "/private/etc", "/private/tmp", "/private/var/tmp", "/Library")
+	mounts, err := s.ListMounts()
+	if err != nil {
+		return nil, nil, nil, &Error{
+			Kind: KindData,
+			Err:  fmt.Errorf("listing mounted filesystems: %w", err),
+		}
 	}
-	seen := make(map[string]bool, len(raw))
-	out := make([]string, 0, len(raw))
-	for _, r := range raw {
-		c := path.Clean(r)
-		if c == "" || seen[c] {
+
+	seenScan := make(map[string]bool)
+	seenSkipped := make(map[string]bool)
+	seenUnscanned := make(map[string]bool)
+
+	for _, m := range mounts {
+		mp := path.Clean(m.MountPoint)
+		if mp == "" || mp == "." {
 			continue
 		}
-		seen[c] = true
-		out = append(out, c)
+		if isSkippedMount(m) {
+			if !seenSkipped[mp] {
+				seenSkipped[mp] = true
+				skippedMounts = append(skippedMounts, mp)
+			}
+			continue
+		}
+		if !m.Local || isNetworkFSType(m.FSType) {
+			if !seenUnscanned[mp] {
+				seenUnscanned[mp] = true
+				unscanned = append(unscanned, mp)
+			}
+			continue
+		}
+		if !seenScan[mp] {
+			seenScan[mp] = true
+			scanRoots = append(scanRoots, mp)
+		}
 	}
-	return out
+
+	sort.Strings(scanRoots)
+	sort.Strings(skippedMounts)
+	sort.Strings(unscanned)
+	if unscanned == nil {
+		unscanned = []string{}
+	}
+	return scanRoots, skippedMounts, unscanned, nil
 }
 
-func scanUIDFiles(s *System, targetUID uint32, roots []string, skipDirs map[string]bool) (found, unread []string) {
+func resolveDarwinUserFolder(ctx context.Context, s *System, sudoPath, getconfPath string, m Marker) (string, fileID, error) {
+	stdout, stderr, err := s.Run(ctx, sudoPath, "-n", "-u", m.User, "--", getconfPath, "DARWIN_USER_DIR")
+	if err != nil {
+		msg := strings.TrimSpace(string(stderr))
+		if msg != "" {
+			return "", fileID{}, &Error{
+				Kind: KindData,
+				Err:  fmt.Errorf("resolving macOS per-user directory for %s (%s DARWIN_USER_DIR) failed: %s: %w", m.User, getconfPath, msg, err),
+			}
+		}
+		return "", fileID{}, &Error{
+			Kind: KindData,
+			Err:  fmt.Errorf("resolving macOS per-user directory for %s (%s DARWIN_USER_DIR) failed: %w", m.User, getconfPath, err),
+		}
+	}
+
+	raw := strings.TrimSpace(string(stdout))
+	if raw == "" || strings.ContainsAny(raw, "\r\n\x00") || !strings.HasPrefix(raw, "/") {
+		return "", fileID{}, &Error{
+			Kind: KindData,
+			Err:  fmt.Errorf("unexpected %s DARWIN_USER_DIR output for %s: %q", getconfPath, m.User, raw),
+		}
+	}
+	for _, seg := range strings.Split(raw, "/") {
+		if seg == ".." {
+			return "", fileID{}, &Error{
+				Kind: KindData,
+				Err:  fmt.Errorf("unexpected %s DARWIN_USER_DIR output for %s: %q", getconfPath, m.User, raw),
+			}
+		}
+	}
+
+	clean := path.Clean(raw)
+	var rest string
+	switch {
+	case strings.HasPrefix(clean, "/private/var/folders/"):
+		rest = strings.TrimPrefix(clean, "/private/var/folders/")
+	case strings.HasPrefix(clean, "/var/folders/"):
+		rest = strings.TrimPrefix(clean, "/var/folders/")
+	default:
+		return "", fileID{}, &Error{
+			Kind: KindData,
+			Err:  fmt.Errorf("unexpected %s DARWIN_USER_DIR output for %s: %q (must be under /var/folders or /private/var/folders)", getconfPath, m.User, raw),
+		}
+	}
+
+	parts := strings.Split(rest, "/")
+	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] != "0" {
+		return "", fileID{}, &Error{
+			Kind: KindData,
+			Err:  fmt.Errorf("unexpected %s DARWIN_USER_DIR output for %s: %q (expected /var/folders/<bucket>/<hash>/0)", getconfPath, m.User, raw),
+		}
+	}
+
+	parentDir := path.Join("/private/var/folders", parts[0], parts[1])
+	userDir := path.Join(parentDir, parts[2])
+
+	parentMeta, err := s.Lstat(parentDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", fileID{}, nil
+		}
+		return "", fileID{}, &Error{
+			Kind: KindData,
+			Err:  fmt.Errorf("inspecting macOS per-user directory %s: %w", parentDir, err),
+		}
+	}
+
+	bucketDir := path.Dir(parentDir)
+	resolvedBucket, err := s.CheckRootOwnedChain(bucketDir)
+	if err != nil {
+		return "", fileID{}, &Error{
+			Kind: KindData,
+			Err:  fmt.Errorf("verifying macOS per-user directory parent %s: %w", bucketDir, err),
+		}
+	}
+	if resolvedBucket != bucketDir {
+		return "", fileID{}, &Error{
+			Kind: KindData,
+			Err:  fmt.Errorf("refusing macOS per-user directory %s: parent %s resolves to %s", parentDir, bucketDir, resolvedBucket),
+		}
+	}
+
+	if parentMeta.Mode&fs.ModeSymlink != 0 || !parentMeta.Mode.IsDir() {
+		return "", fileID{}, &Error{
+			Kind: KindData,
+			Err:  fmt.Errorf("refusing macOS per-user directory %s: not a directory", parentDir),
+		}
+	}
+	if parentMeta.UID != s.RootUID && parentMeta.UID != m.UID {
+		return "", fileID{}, &Error{
+			Kind: KindData,
+			Err:  fmt.Errorf("refusing macOS per-user directory %s: owned by UID %d", parentDir, parentMeta.UID),
+		}
+	}
+
+	userMeta, err := s.Lstat(userDir)
+	if err != nil {
+		return "", fileID{}, &Error{
+			Kind: KindData,
+			Err:  fmt.Errorf("inspecting macOS DARWIN_USER_DIR %s: %w", userDir, err),
+		}
+	}
+	if userMeta.Mode&fs.ModeSymlink != 0 || !userMeta.Mode.IsDir() {
+		return "", fileID{}, &Error{
+			Kind: KindData,
+			Err:  fmt.Errorf("refusing macOS per-user directory %s: %s is not a directory", parentDir, userDir),
+		}
+	}
+	if userMeta.UID != m.UID {
+		return "", fileID{}, &Error{
+			Kind: KindData,
+			Err:  fmt.Errorf("refusing macOS per-user directory %s: %s is owned by UID %d, want %d", parentDir, userDir, userMeta.UID, m.UID),
+		}
+	}
+
+	return parentDir, fileID{dev: parentMeta.Dev, ino: parentMeta.Ino}, nil
+}
+
+func darwinFirmlinkDataDev(s *System, scanRoots []string) (uint64, bool) {
+	if !slices.Contains(scanRoots, "/") || !slices.Contains(scanRoots, darwinDataVolume) {
+		return 0, false
+	}
+	dataMeta, err := s.Lstat(darwinDataVolume)
+	if err != nil || dataMeta.Mode&fs.ModeSymlink != 0 || !dataMeta.Mode.IsDir() {
+		return 0, false
+	}
+	for _, probe := range []string{"/Library", "/private/var", "/private"} {
+		m1, err1 := s.Lstat(probe)
+		if err1 != nil || m1.Mode&fs.ModeSymlink != 0 || !m1.Mode.IsDir() {
+			continue
+		}
+		m2, err2 := s.Lstat(path.Join(darwinDataVolume, probe))
+		if err2 != nil || m2.Mode&fs.ModeSymlink != 0 || !m2.Mode.IsDir() {
+			continue
+		}
+		if m1.Dev == dataMeta.Dev && m2.Dev == dataMeta.Dev && m1.Ino == m2.Ino {
+			return dataMeta.Dev, true
+		}
+	}
+	return 0, false
+}
+
+func removeVerifiedDirNoFollow(s *System, target string, wantID fileID) (bool, error) {
+	meta, err := s.Lstat(target)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, &Error{
+			Kind: KindData,
+			Err:  fmt.Errorf("inspecting %s: %w", target, err),
+		}
+	}
+	if meta.Mode&fs.ModeSymlink != 0 || !meta.Mode.IsDir() || (fileID{dev: meta.Dev, ino: meta.Ino}) != wantID {
+		return false, &Error{
+			Kind: KindData,
+			Err:  fmt.Errorf("refusing to remove %s: directory identity changed during purge", target),
+		}
+	}
+	return removeTreeNoFollow(s, target)
+}
+
+func scanUIDFiles(
+	s *System,
+	targetUID uint32,
+	roots []string,
+	skipDirs map[string]bool,
+	skipIDs map[fileID]bool,
+	extraDevs map[string]map[uint64]bool,
+) (found, unread []string) {
 	visited := make(map[string]bool)
+	visitedIDs := make(map[fileID]bool)
 	unreadSet := make(map[string]bool)
 	foundSet := make(map[string]bool)
 
@@ -450,13 +757,16 @@ func scanUIDFiles(s *System, targetUID uint32, roots []string, skipDirs map[stri
 		}
 	}
 
-	var walk func(dir string, rootDev uint64)
-	walk = func(dir string, rootDev uint64) {
+	var walk func(dir string, dirID fileID, allowedDevs map[uint64]bool)
+	walk = func(dir string, dirID fileID, allowedDevs map[uint64]bool) {
 		cleanDir := path.Clean(dir)
-		if skipDirs[cleanDir] || visited[cleanDir] {
+		if skipDirs[cleanDir] || skipIDs[dirID] || visited[cleanDir] || (dirID.ino != 0 && visitedIDs[dirID]) {
 			return
 		}
 		visited[cleanDir] = true
+		if dirID.ino != 0 {
+			visitedIDs[dirID] = true
+		}
 
 		entries, err := s.ReadDir(cleanDir)
 		if err != nil {
@@ -477,6 +787,10 @@ func scanUIDFiles(s *System, targetUID uint32, roots []string, skipDirs map[stri
 				}
 				continue
 			}
+			childID := fileID{dev: meta.Dev, ino: meta.Ino}
+			if skipIDs[childID] {
+				continue
+			}
 			if meta.UID == targetUID {
 				addFound(child)
 			}
@@ -485,11 +799,12 @@ func scanUIDFiles(s *System, targetUID uint32, roots []string, skipDirs map[stri
 				continue
 			}
 			if meta.Mode.IsDir() {
-				// Stay on the same filesystem (-xdev semantics).
-				if meta.Dev != rootDev {
+				// Stay on the same filesystem (-xdev semantics), plus any
+				// firmlinked data volume allowed for this root.
+				if !allowedDevs[meta.Dev] {
 					continue
 				}
-				walk(child, rootDev)
+				walk(child, childID, allowedDevs)
 			}
 		}
 	}
@@ -510,13 +825,21 @@ func scanUIDFiles(s *System, targetUID uint32, roots []string, skipDirs map[stri
 		if meta.Mode&fs.ModeSymlink != 0 {
 			continue
 		}
+		rootID := fileID{dev: meta.Dev, ino: meta.Ino}
+		if skipIDs[rootID] || (rootID.ino != 0 && visitedIDs[rootID]) {
+			continue
+		}
 		if meta.UID == targetUID {
 			addFound(cleanRoot)
 		}
 		if !meta.Mode.IsDir() {
 			continue
 		}
-		walk(cleanRoot, meta.Dev)
+		allowedDevs := map[uint64]bool{meta.Dev: true}
+		for dev := range extraDevs[cleanRoot] {
+			allowedDevs[dev] = true
+		}
+		walk(cleanRoot, rootID, allowedDevs)
 	}
 
 	sort.Strings(found)
@@ -588,6 +911,9 @@ func FormatUninstallText(r *UninstallResult) string {
 	}
 	for _, d := range r.Unread {
 		fmt.Fprintf(&b, "unread: %s\n", d)
+	}
+	for _, d := range r.Unscanned {
+		fmt.Fprintf(&b, "unscanned: %s\n", d)
 	}
 	fmt.Fprintf(&b, "the binary %s was left in place\n", r.BinaryLeft)
 	return b.String()

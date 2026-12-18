@@ -78,6 +78,53 @@ type Env struct {
 	// OnLAN, if set, is called with the -lan listener's address before
 	// OnReady.
 	OnLAN func(addr net.Addr)
+
+	// service is set in the -service child process so operator commands
+	// route HTTP requests through the authenticated proxy tunnel and
+	// follow the -service file and output rules.
+	service *serviceRuntime
+	// stdin overrides os.Stdin in tests.
+	stdin io.Reader
+}
+
+func (e Env) stdinReader() io.Reader {
+	if e.stdin != nil {
+		return e.stdin
+	}
+	return os.Stdin
+}
+
+func extractServiceFlag(args []string) (hasService bool, stripped []string, err error) {
+	stripped = make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			stripped = append(stripped, args[i:]...)
+			break
+		}
+		if a == "-service" || a == "--service" {
+			hasService = true
+			continue
+		}
+		if v, ok := strings.CutPrefix(a, "-service="); ok {
+			b, parseErr := strconv.ParseBool(v)
+			if parseErr != nil {
+				return false, nil, fmt.Errorf("invalid value %q for -service", v)
+			}
+			hasService = b
+			continue
+		}
+		if v, ok := strings.CutPrefix(a, "--service="); ok {
+			b, parseErr := strconv.ParseBool(v)
+			if parseErr != nil {
+				return false, nil, fmt.Errorf("invalid value %q for -service", v)
+			}
+			hasService = b
+			continue
+		}
+		stripped = append(stripped, a)
+	}
+	return hasService, stripped, nil
 }
 
 type versionOutput struct {
@@ -135,6 +182,16 @@ func printVersion(env Env) error {
 // returns nil on a clean shutdown (ctx cancelled) or after a one-shot
 // subcommand succeeds.
 func Run(ctx context.Context, env Env) error {
+	if env.service == nil {
+		hasService, stripped, err := extractServiceFlag(env.Args)
+		if err != nil {
+			return usageError(err)
+		}
+		if hasService {
+			return runServiceMode(ctx, env, stripped)
+		}
+	}
+
 	if len(env.Args) > 0 {
 		switch env.Args[0] {
 		case "version":
@@ -150,7 +207,7 @@ func Run(ctx context.Context, env Env) error {
 		case "backup":
 			return backupCommand(ctx, env)
 		case "restore":
-			return restoreCommand(env)
+			return restoreCommand(ctx, env)
 		case "audit":
 			return auditCommand(ctx, env)
 		case "agent":
@@ -176,6 +233,9 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 	log := newLogger(cfg, env.Stdout)
 
 	if cfg.Persist {
+		if err := reconcileDaemonRestore(cfg.DataDir, log); err != nil {
+			return dataError(err)
+		}
 		if err := checkDataDir(cfg, log); err != nil {
 			return dataError(err)
 		}
@@ -917,20 +977,14 @@ func rotateCA(env Env, cfg config.Config, args []string) error {
 	}
 	var out rotateOutput
 	if which != "lan" {
-		if err := tlsca.Remove(dir, false); err != nil {
-			return dataError(err)
-		}
-		ca, err := tlsca.Load(dir, cfg.ProxyDomains...)
+		ca, err := tlsca.Rotate(dir, cfg.ProxyDomains...)
 		if err != nil {
 			return dataError(err)
 		}
 		out.Rotated = append(out.Rotated, caOutput{Path: filepath.Join(dir, tlsca.CertFile), CertificatePEM: string(ca.CertPEM())})
 	}
 	if which != "proxy" {
-		if err := tlsca.Remove(dir, true); err != nil {
-			return dataError(err)
-		}
-		ca, err := tlsca.LoadLAN(dir, lanNames(cfg))
+		ca, err := tlsca.RotateLAN(dir, lanNames(cfg))
 		if err != nil {
 			return dataError(err)
 		}
