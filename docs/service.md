@@ -258,8 +258,12 @@ sudo /usr/local/libexec/weistack/weistack agent create builder -service -policy 
 ## 8. Restore, journal and rollback
 
 ```bash
-sudo /usr/local/bin/weistack restore - -service < backup.tar.gz
+sudo sh -c '/usr/local/bin/weistack restore - -service < "$1"' _ backup.tar.gz
 ```
+
+When a backup was created with `sudo ... backup -service -out`, the archive is
+owned by `root` with mode `0600`, so open it inside `sudo` (as shown above)
+rather than redirecting `< backup.tar.gz` from an unprivileged shell.
 
 `restore - -service` keeps downtime to the directory rename and recovers from
 bad archives or crashes automatically:

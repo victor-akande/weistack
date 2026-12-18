@@ -488,7 +488,7 @@ rehearse restoring from it:
 ```bash
 backup="weistack-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
 sudo /usr/local/bin/weistack backup -service -out "$backup"
-sudo /usr/local/bin/weistack restore - -service < "$backup"
+sudo sh -c '/usr/local/bin/weistack restore - -service < "$1"' _ "$backup"
 ```
 
 `restore - -service` unpacks while WeiStack runs, stops the service only for
