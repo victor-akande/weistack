@@ -277,6 +277,42 @@ func (c *Caller) Operations(ctx context.Context) (Catalogue, error) {
 	return cat, nil
 }
 
+// isolationServerView fetches GET /_weistack/health and returns the server's
+// reported isolation server_view ("Open" or "Checked"). If health is
+// unreachable, returns a non-OK status, omits isolation, or reports an
+// unexpected value, it returns "".
+func (c *Caller) isolationServerView(ctx context.Context) string {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/_weistack/health", http.NoBody)
+	if err != nil {
+		return ""
+	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return ""
+	}
+	var h struct {
+		Isolation *struct {
+			ServerView string `json:"server_view"`
+		} `json:"isolation"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, maxResponse)).Decode(&h); err != nil {
+		return ""
+	}
+	if h.Isolation == nil {
+		return ""
+	}
+	switch h.Isolation.ServerView {
+	case "Open", "Checked":
+		return h.Isolation.ServerView
+	default:
+		return ""
+	}
+}
+
 // Permissions asks WeiStack what the agent's policies say of actions
 // (POST /_weistack/permissions): allowed, denied, depends or unknown.
 func (c *Caller) Permissions(ctx context.Context, actions []string) (map[string]string, error) {

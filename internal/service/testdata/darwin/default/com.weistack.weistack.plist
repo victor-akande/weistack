@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- weistack-service v1: written by weistack service install; changes are overwritten -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.weistack.weistack</string>
+  <key>UserName</key><string>_weistack</string>
+  <key>GroupName</key><string>_weistack</string>
+  <key>ProgramArguments</key><array><string>/usr/local/libexec/weistack/weistack</string><string>-persist</string><string>-iam=enforce</string><string>-log-format=json</string><string>-data-dir=/Library/Application Support/WeiStack/data</string><string>-tls-dir=/Library/Application Support/WeiStack/tls</string><string>-proxy-passthrough=none</string></array>
+  <key>EnvironmentVariables</key><dict><key>WEISTACK_REQUIRE_LOOPBACK</key><string>1</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>Umask</key><integer>63</integer>
+  <key>SoftResourceLimits</key><dict><key>Core</key><integer>0</integer></dict>
+  <key>HardResourceLimits</key><dict><key>Core</key><integer>0</integer></dict>
+  <key>StandardOutPath</key><string>/Library/Logs/WeiStack/weistack.log</string>
+  <key>StandardErrorPath</key><string>/Library/Logs/WeiStack/weistack.log</string>
+</dict>
+</plist>

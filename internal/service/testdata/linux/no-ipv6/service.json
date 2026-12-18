@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "version": "0.7.0",
+  "platform": "systemd",
+  "user": "weistack",
+  "uid": 998,
+  "gid": 998,
+  "state_dir": "/var/lib/weistack",
+  "binary": "/usr/local/bin/weistack",
+  "binary_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "files": [
+    "/etc/systemd/system/weistack.service",
+    "/etc/systemd/system/weistack.socket"
+  ],
+  "port": 8780,
+  "lan": false,
+  "ipv6_loopback": false,
+  "region": "ap-southeast-1",
+  "proxy_domains": [
+    "myhuaweicloud.com"
+  ],
+  "proxy_bypass": [
+    "{region}-hwcloudcli.obs.{region}.myhuaweicloud.com",
+    "apiexplorer.*.myhuaweicloud.com"
+  ],
+  "server_flags": [],
+  "installed": "2026-12-16T10:00:00Z",
+  "updated": "2026-12-16T10:00:00Z"
+}

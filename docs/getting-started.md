@@ -127,6 +127,15 @@ The CA is created once and kept (in `~/.config/weistack/tls`), so the file
 stays valid across restarts. Instead of trusting it, you can add
 `insecure = true` to the provider block.
 
+The Huawei Cloud provider download is large and can take several minutes on a
+slow link. To download it once and reuse it across directories, set a plugin
+cache before `terraform init`:
+
+```bash
+mkdir -p ~/.terraform.d/plugin-cache
+export TF_PLUGIN_CACHE_DIR=~/.terraform.d/plugin-cache
+```
+
 ```bash
 terraform init      # the provider download passes through WeiStack untouched
 terraform apply

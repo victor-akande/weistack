@@ -209,7 +209,7 @@ they combine.
 | Back up and restore the data | `weistack backup`, `weistack restore` | [Getting started](docs/getting-started.md#5-keep-state-across-restarts) |
 | See who did what, and check nobody changed the record | `weistack audit tail`, `weistack audit verify` | [Audit log](docs/audit.md) |
 | Run it in a GitHub Actions job | `uses: victor-akande/weistack@v0.6.0` | [In GitHub Actions](docs/github-action.md) |
-| Run it as a service for a team | the hardened systemd unit | [Web-app example, step 1](examples/web-app/README.md#1-the-cloud-machine-weistack-as-a-service) |
+| Run it as a service for a team | `weistack service install` | [Web-app example, step 1](examples/web-app/README.md#1-the-cloud-machine-weistack-as-a-service) |
 
 In a workflow:
 
@@ -274,6 +274,7 @@ and the admin API.
 | --- | --- |
 | [Getting started](docs/getting-started.md) | From a fresh clone to Terraform creating resources, in ten minutes |
 | [Installing](docs/install.md) | Release binaries, the Docker image, building from source, running as a service |
+| [Running as a service](docs/service.md) | `weistack service install`, `-service` operator commands, restore, CA rotation and uninstall |
 | [Connecting clients](docs/clients.md) | The set-up for each SDK and tool, and trusting WeiStack's CA |
 | [Configuration](docs/configuration.md) | Every flag and environment variable, the commands, routing, and the admin API |
 | [Checking credentials](docs/enforce.md) | `-iam=enforce`: signatures, tokens, permissions, and the errors |

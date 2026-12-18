@@ -1,0 +1,769 @@
+name: Service
+
+on:
+  pull_request:
+    paths:
+      - "internal/service/**"
+      - "internal/app/service*"
+      - "internal/app/activation.go"
+      - "internal/core/config/**"
+      - "internal/tlsca/**"
+      - ".github/workflows/service.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  GO_VERSION: "1.27.5"
+
+jobs:
+  linux:
+    name: linux (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Check runner assumptions
+        run: |
+          systemctl --version
+          ver=$(systemctl --version | head -n 1 | awk '{print $2}' | sed 's/[^0-9].*//')
+          test "$ver" -ge 247
+          sudo -n true
+
+      - name: Harden /usr/local/bin permissions on runner
+        run: |
+          sudo chmod 0755 /usr/local/bin
+          owner=$(stat -c '%u' /usr/local/bin)
+          mode=$(stat -c '%a' /usr/local/bin)
+          test "$owner" = "0"
+          test "$(( 8#$mode & 8#022 ))" -eq 0
+
+      - name: Build and install binary
+        run: |
+          go build -o weistack ./cmd/weistack
+          sudo install -m 0755 weistack /usr/local/bin/weistack
+
+      - name: Dry-run install (-print)
+        run: sudo /usr/local/bin/weistack service install -print
+
+      - name: Install service with -lan
+        run: |
+          sudo /usr/local/bin/weistack service install -- -lan
+          systemctl is-active weistack.service weistack.socket weistack-lan.socket
+
+      - name: Check unit security exposure
+        run: |
+          line=$(systemd-analyze security weistack.service | tail -n 1)
+          echo "$line" | tee -a "$GITHUB_STEP_SUMMARY"
+          score=$(echo "$line" | grep -oE '[0-9]+\.[0-9]+' | head -n 1)
+          test -n "$score"
+          if [ "${{ matrix.os }}" = "ubuntu-22.04" ]; then
+            awk -v s="$score" -v max="2.5" 'BEGIN { exit (s <= max) ? 0 : 1 }'
+          fi
+
+      - name: Verify install idempotence
+        run: |
+          out=$(sudo /usr/local/bin/weistack service install -output json -- -lan)
+          echo "$out"
+          echo "$out" | jq -e '(.files | length) > 0 and all(.files[]; .change == "unchanged")'
+
+      - name: Verify socket prevents port squatting when service stops
+        run: |
+          sudo systemctl stop weistack.service
+          rc=0
+          out=$(timeout 3 python3 -m http.server 8780 --bind 127.0.0.1 2>&1) || rc=$?
+          echo "$out"
+          if [ "$rc" -eq 0 ] || [ "$rc" -eq 124 ]; then
+            echo "unexpectedly bound 127.0.0.1:8780 while weistack.socket is active (rc=$rc)"
+            exit 1
+          fi
+          sudo systemctl start weistack.service
+          systemctl is-active weistack.service
+
+      - name: Verify failing service keeps sockets active
+        run: |
+          sudo mkdir -p /etc/systemd/system/weistack.service.d
+          printf '[Service]\nExecStart=\nExecStart=/bin/false\n' | sudo tee /etc/systemd/system/weistack.service.d/fail.conf >/dev/null
+          sudo systemctl daemon-reload
+          sudo systemctl restart weistack.service || true
+          python3 -c '
+          import socket, time
+          s = socket.create_connection(("127.0.0.1", 8780), timeout=5)
+          time.sleep(10)
+          s.close()
+          ' || true
+          if systemctl is-failed --quiet weistack.socket; then
+            echo "weistack.socket entered failed state"
+            exit 1
+          fi
+          rc=0
+          out=$(timeout 3 python3 -m http.server 8780 --bind 127.0.0.1 2>&1) || rc=$?
+          echo "$out"
+          if [ "$rc" -eq 0 ] || [ "$rc" -eq 124 ]; then
+            echo "unexpectedly bound 127.0.0.1:8780 while service was failing (rc=$rc)"
+            exit 1
+          fi
+          sudo rm -rf /etc/systemd/system/weistack.service.d
+          sudo systemctl daemon-reload
+          sudo systemctl restart weistack.service
+          systemctl is-active weistack.service weistack.socket weistack-lan.socket
+
+      - name: Exercise -service operator commands
+        run: |
+          tmp=$(mktemp -d)
+          runner_user=$(id -un)
+          cleanup() {
+            rm -f "$HOME/.config/weistack/agents/ci.json"
+            sudo rm -rf "$tmp"
+          }
+          trap cleanup EXIT
+
+          creds=$(sudo /usr/local/bin/weistack credentials -service)
+          printf '%s\n' "$creds" | grep -q 'HW_ACCESS_KEY='
+          printf '%s\n' "$creds" | grep -q 'HW_SECRET_KEY='
+
+          proxy_ca_before=$(sudo /usr/local/bin/weistack ca -service)
+          printf '%s\n' "$proxy_ca_before" | grep -q 'BEGIN CERTIFICATE'
+          proxy_fp_before=$(printf '%s\n' "$proxy_ca_before" | openssl x509 -noout -fingerprint -sha256)
+
+          lan_ca_before=$(sudo /usr/local/bin/weistack ca -lan -service)
+          printf '%s\n' "$lan_ca_before" | grep -q 'BEGIN CERTIFICATE'
+          lan_fp_before=$(printf '%s\n' "$lan_ca_before" | openssl x509 -noout -fingerprint -sha256)
+
+          project_id=$(sudo /usr/local/bin/weistack admin GET services -service | jq -er .project_id)
+          test -n "$project_id"
+          sudo /usr/local/bin/weistack audit verify -service
+
+          # agent create -service -out creates mode 0600 file with loopback endpoint
+          sudo /usr/local/bin/weistack agent create ci-out -service -policy readonly -out "$tmp/ci-out.json"
+          test "$(sudo stat -c '%a' "$tmp/ci-out.json")" = "600"
+          sudo jq -e '.endpoint == "http://127.0.0.1:8780"' "$tmp/ci-out.json" >/dev/null
+          sudo /usr/local/bin/weistack agent revoke ci-out -now -service
+          sudo rm -f "$tmp/ci-out.json"
+
+          # agent create -service stdout pipeline to runner user, then verify readonly permissions
+          sudo /usr/local/bin/weistack agent create ci -service -policy readonly |
+            sudo -H -u "$runner_user" sh -c 'umask 077; d="$HOME/.config/weistack/agents"; mkdir -p "$d"; f="$d/ci.json"; cat > "$f.tmp" && [ -s "$f.tmp" ] && python3 -m json.tool "$f.tmp" >/dev/null && mv -f "$f.tmp" "$f" || { rm -f "$f.tmp"; exit 1; }'
+          test "$(stat -c '%a' "$HOME/.config/weistack/agents/ci.json")" = "600"
+          sudo /usr/local/bin/weistack agent list -service | grep -w ci
+
+          python3 -c '
+          import json, os, subprocess
+          env = {k: v for k, v in os.environ.items()
+                 if not k.lower().endswith("_proxy") and not k.startswith(("HW_", "HUAWEICLOUD_")) and k != "XDG_CONFIG_HOME"}
+          p = subprocess.Popen(["/usr/local/bin/weistack", "mcp", "ci"], env=env,
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+          req_id = 0
+          def send(msg):
+              p.stdin.write(json.dumps(msg) + "\n")
+              p.stdin.flush()
+          def rpc(method, params):
+              global req_id
+              req_id += 1
+              send({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
+              while True:
+                  line = p.stdout.readline()
+                  if not line:
+                      raise RuntimeError("weistack mcp ended: " + p.stderr.read().strip())
+                  msg = json.loads(line)
+                  if msg.get("id") == req_id:
+                      return msg
+          try:
+              rpc("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
+                                 "clientInfo": {"name": "ci", "version": "1"}})
+              send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+              def call_status(svc, op):
+                  res = rpc("tools/call", {"name": "weistack_call_operation",
+                                           "arguments": {"service": svc, "operation": op}})["result"]
+                  text = "".join(c.get("text", "") for c in res.get("content", []))
+                  out = json.loads(text)
+                  return out["status"], text
+              vpc_status, vpc_text = call_status("vpc", "ListVpcs")
+              assert vpc_status == 200, f"expected 200 from vpc ListVpcs, got {vpc_status}: {vpc_text}"
+              iam_status, iam_text = call_status("iam", "ListUsersV5")
+              assert iam_status == 403, f"expected 403 from iam ListUsersV5, got {iam_status}: {iam_text}"
+          finally:
+              p.stdin.close()
+              p.wait(timeout=10)
+          '
+
+          # backup -service -out and restore - -service from that backup, then prove
+          sudo /usr/local/bin/weistack backup -service -out "$tmp/backup.tar.gz"
+          test "$(sudo stat -c '%a' "$tmp/backup.tar.gz")" = "600"
+          sudo test -s "$tmp/backup.tar.gz"
+
+          sudo sh -c '/usr/local/bin/weistack restore - -service < "$1"' _ "$tmp/backup.tar.gz"
+          sudo test -f /var/lib/weistack/review-pending.json
+          sudo test ! -e /var/lib/weistack/restore.json
+          after_restore=$(sudo /usr/local/bin/weistack admin GET services -service | jq -er .project_id)
+          test "$after_restore" = "$project_id"
+
+          # truncated archive fails and leaves existing data serving
+          sudo head -c 64 "$tmp/backup.tar.gz" > "$tmp/truncated.tar.gz"
+          rc=0
+          sudo /usr/local/bin/weistack restore - -service < "$tmp/truncated.tar.gz" || rc=$?
+          if [ "$rc" -eq 0 ]; then
+            echo "restore - -service unexpectedly succeeded on truncated archive"
+            exit 1
+          fi
+          after_bad=$(sudo /usr/local/bin/weistack admin GET services -service | jq -er .project_id)
+          test "$after_bad" = "$project_id"
+
+          # ca rotate -service rotates CAs, keeps ca.prev, restarts and proves new CA
+          sudo /usr/local/bin/weistack ca rotate -service
+          sudo test -f /var/lib/weistack/tls/ca.prev/ca.pem
+          sudo test -f /var/lib/weistack/tls/lan-ca.prev/lan-ca.pem
+          proxy_fp_after=$(sudo /usr/local/bin/weistack ca -service | openssl x509 -noout -fingerprint -sha256)
+          lan_fp_after=$(sudo /usr/local/bin/weistack ca -lan -service | openssl x509 -noout -fingerprint -sha256)
+          test "$proxy_fp_after" != "$proxy_fp_before"
+          test "$lan_fp_after" != "$lan_fp_before"
+          after_rotate=$(sudo /usr/local/bin/weistack admin GET services -service | jq -er .project_id)
+          test "$after_rotate" = "$project_id"
+
+          sudo /usr/local/bin/weistack agent revoke ci -now -service
+
+      - name: Uninstall with -purge -yes
+        run: |
+          sudo /usr/local/bin/weistack service uninstall -purge -yes
+          if id weistack >/dev/null 2>&1; then
+            echo "user weistack still exists after purge"
+            exit 1
+          fi
+          test ! -e /var/lib/weistack
+          test ! -e /etc/systemd/system/weistack.service
+          test ! -e /etc/systemd/system/weistack.socket
+          test ! -e /etc/systemd/system/weistack-lan.socket
+          test ! -e /etc/weistack/service.json
+
+  linux-adopt:
+    name: linux-adopt (ubuntu-22.04)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Check runner assumptions
+        run: |
+          systemctl --version
+          ver=$(systemctl --version | head -n 1 | awk '{print $2}' | sed 's/[^0-9].*//')
+          test "$ver" -ge 247
+          sudo -n true
+
+      - name: Harden /usr/local/bin permissions on runner
+        run: |
+          sudo chmod 0755 /usr/local/bin
+          owner=$(stat -c '%u' /usr/local/bin)
+          mode=$(stat -c '%a' /usr/local/bin)
+          test "$owner" = "0"
+          test "$(( 8#$mode & 8#022 ))" -eq 0
+
+      - name: Build and install binary
+        run: |
+          go build -o weistack ./cmd/weistack
+          sudo install -m 0755 weistack /usr/local/bin/weistack
+
+      - name: Install published example unit and verify adoption
+        run: |
+          sudo useradd --system --user-group --home-dir /var/lib/weistack --no-create-home --shell /usr/sbin/nologin weistack
+          git show 5bad5a2:examples/web-app/weistack.service | sudo tee /etc/systemd/system/weistack.service >/dev/null
+          sudo systemctl daemon-reload
+          sudo systemctl enable --now weistack.service
+          ok=0
+          for i in $(seq 1 150); do
+            if curl -fsS http://127.0.0.1:8780/_weistack/health >/dev/null 2>&1; then
+              ok=1
+              break
+            fi
+            sleep 0.2
+          done
+          if [ "$ok" -ne 1 ]; then
+            echo "example weistack.service did not become healthy within 30s"
+            sudo systemctl status weistack.service --no-pager || true
+            sudo journalctl -u weistack.service --no-pager -n 50 || true
+            exit 1
+          fi
+          before=$(sudo -u weistack /usr/local/bin/weistack admin GET services -tls-dir /var/lib/weistack/tls | jq -er .project_id)
+          test -n "$before"
+
+          sudo /usr/local/bin/weistack service install
+          systemctl is-active weistack.service weistack.socket weistack-lan.socket
+          ls /etc/systemd/system/weistack.service.bak.* >/dev/null
+
+          after=$(sudo /usr/local/bin/weistack admin GET services -service | jq -er .project_id)
+          test "$before" = "$after"
+
+      - name: Uninstall with -purge -yes
+        run: |
+          sudo /usr/local/bin/weistack service uninstall -purge -yes
+          if id weistack >/dev/null 2>&1; then
+            echo "user weistack still exists after purge"
+            exit 1
+          fi
+          test ! -e /var/lib/weistack
+          test ! -e /etc/weistack/service.json
+
+  macos:
+    name: macos
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Check runner assumptions and binary directory
+        run: |
+          sw_vers
+          sudo -n true
+          sudo install -d -o root -g wheel -m 0755 /usr/local/libexec/weistack
+          owner=$(stat -f '%u' /usr/local)
+          mode=$(stat -f '%Lp' /usr/local)
+          if [ "$owner" != "0" ]; then
+            echo "/usr/local is owned by UID $owner, not root (0); P3 binary check would refuse it"
+            exit 1
+          fi
+          if [ $(( 8#$mode & 8#022 )) -ne 0 ]; then
+            echo "/usr/local has mode $mode (group- or other-writable); P3 binary check would refuse it"
+            exit 1
+          fi
+
+      - name: Build and install binary
+        run: |
+          go build -o weistack ./cmd/weistack
+          sudo install -o root -g wheel -m 0755 weistack /usr/local/libexec/weistack/weistack
+
+      - name: Dry-run install (-print)
+        run: sudo /usr/local/libexec/weistack/weistack service install -print
+
+      - name: Install service with -lan and lint plist
+        run: |
+          sudo /usr/local/libexec/weistack/weistack service install -- -lan
+          plutil -lint /Library/LaunchDaemons/com.weistack.weistack.plist
+
+      - name: Verify install idempotence
+        run: |
+          out=$(sudo /usr/local/libexec/weistack/weistack service install -output json -- -lan)
+          echo "$out"
+          echo "$out" | jq -e '(.files | length) > 0 and all(.files[]; .change == "unchanged")'
+
+      - name: Exercise -service operator commands
+        run: |
+          tmp=$(mktemp -d)
+          runner_user=$(id -un)
+          state_dir="/Library/Application Support/WeiStack"
+          bin="/usr/local/libexec/weistack/weistack"
+          cleanup() {
+            rm -f "$HOME/Library/Application Support/weistack/agents/ci.json"
+            sudo rm -rf "$tmp"
+          }
+          trap cleanup EXIT
+
+          creds=$(sudo "$bin" credentials -service)
+          printf '%s\n' "$creds" | grep -q 'HW_ACCESS_KEY='
+          printf '%s\n' "$creds" | grep -q 'HW_SECRET_KEY='
+
+          proxy_ca_before=$(sudo "$bin" ca -service)
+          printf '%s\n' "$proxy_ca_before" | grep -q 'BEGIN CERTIFICATE'
+          proxy_fp_before=$(printf '%s\n' "$proxy_ca_before" | openssl x509 -noout -fingerprint -sha256)
+
+          lan_ca_before=$(sudo "$bin" ca -lan -service)
+          printf '%s\n' "$lan_ca_before" | grep -q 'BEGIN CERTIFICATE'
+          lan_fp_before=$(printf '%s\n' "$lan_ca_before" | openssl x509 -noout -fingerprint -sha256)
+
+          project_id=$(sudo "$bin" admin GET services -service | jq -er .project_id)
+          test -n "$project_id"
+          sudo "$bin" audit verify -service
+
+          # agent create -service -out creates mode 0600 file with loopback endpoint
+          sudo "$bin" agent create ci-out -service -policy readonly -out "$tmp/ci-out.json"
+          test "$(sudo stat -f '%Lp' "$tmp/ci-out.json")" = "600"
+          sudo jq -e '.endpoint == "http://127.0.0.1:8780"' "$tmp/ci-out.json" >/dev/null
+          sudo "$bin" agent revoke ci-out -now -service
+          sudo rm -f "$tmp/ci-out.json"
+
+          # agent create -service stdout pipeline to runner user (macOS agents dir), then verify readonly permissions
+          sudo "$bin" agent create ci -service -policy readonly |
+            sudo -H -u "$runner_user" sh -c 'umask 077; d="$HOME/Library/Application Support/weistack/agents"; mkdir -p "$d"; f="$d/ci.json"; cat > "$f.tmp" && [ -s "$f.tmp" ] && python3 -m json.tool "$f.tmp" >/dev/null && mv -f "$f.tmp" "$f" || { rm -f "$f.tmp"; exit 1; }'
+          test "$(stat -f '%Lp' "$HOME/Library/Application Support/weistack/agents/ci.json")" = "600"
+          sudo "$bin" agent list -service | grep -w ci
+
+          python3 -c '
+          import json, os, subprocess
+          env = {k: v for k, v in os.environ.items()
+                 if not k.lower().endswith("_proxy") and not k.startswith(("HW_", "HUAWEICLOUD_"))}
+          p = subprocess.Popen(["/usr/local/libexec/weistack/weistack", "mcp", "ci"], env=env,
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+          req_id = 0
+          def send(msg):
+              p.stdin.write(json.dumps(msg) + "\n")
+              p.stdin.flush()
+          def rpc(method, params):
+              global req_id
+              req_id += 1
+              send({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
+              while True:
+                  line = p.stdout.readline()
+                  if not line:
+                      raise RuntimeError("weistack mcp ended: " + p.stderr.read().strip())
+                  msg = json.loads(line)
+                  if msg.get("id") == req_id:
+                      return msg
+          try:
+              rpc("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
+                                 "clientInfo": {"name": "ci", "version": "1"}})
+              send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+              def call_status(svc, op):
+                  res = rpc("tools/call", {"name": "weistack_call_operation",
+                                           "arguments": {"service": svc, "operation": op}})["result"]
+                  text = "".join(c.get("text", "") for c in res.get("content", []))
+                  out = json.loads(text)
+                  return out["status"], text
+              vpc_status, vpc_text = call_status("vpc", "ListVpcs")
+              assert vpc_status == 200, f"expected 200 from vpc ListVpcs, got {vpc_status}: {vpc_text}"
+              iam_status, iam_text = call_status("iam", "ListUsersV5")
+              assert iam_status == 403, f"expected 403 from iam ListUsersV5, got {iam_status}: {iam_text}"
+          finally:
+              p.stdin.close()
+              p.wait(timeout=10)
+          '
+
+          # backup -service -out and restore - -service from that backup, then prove
+          sudo "$bin" backup -service -out "$tmp/backup.tar.gz"
+          test "$(sudo stat -f '%Lp' "$tmp/backup.tar.gz")" = "600"
+          sudo test -s "$tmp/backup.tar.gz"
+
+          sudo sh -c '/usr/local/libexec/weistack/weistack restore - -service < "$1"' _ "$tmp/backup.tar.gz"
+          sudo test -f "$state_dir/review-pending.json"
+          sudo test ! -e "$state_dir/restore.json"
+          after_restore=$(sudo "$bin" admin GET services -service | jq -er .project_id)
+          test "$after_restore" = "$project_id"
+
+          # truncated archive fails and leaves existing data serving
+          sudo head -c 64 "$tmp/backup.tar.gz" > "$tmp/truncated.tar.gz"
+          rc=0
+          sudo "$bin" restore - -service < "$tmp/truncated.tar.gz" || rc=$?
+          if [ "$rc" -eq 0 ]; then
+            echo "restore - -service unexpectedly succeeded on truncated archive"
+            exit 1
+          fi
+          after_bad=$(sudo "$bin" admin GET services -service | jq -er .project_id)
+          test "$after_bad" = "$project_id"
+
+          # ca rotate -service rotates CAs, keeps ca.prev, restarts and proves new CA
+          sudo "$bin" ca rotate -service
+          sudo test -f "$state_dir/tls/ca.prev/ca.pem"
+          sudo test -f "$state_dir/tls/lan-ca.prev/lan-ca.pem"
+          proxy_fp_after=$(sudo "$bin" ca -service | openssl x509 -noout -fingerprint -sha256)
+          lan_fp_after=$(sudo "$bin" ca -lan -service | openssl x509 -noout -fingerprint -sha256)
+          test "$proxy_fp_after" != "$proxy_fp_before"
+          test "$lan_fp_after" != "$lan_fp_before"
+          after_rotate=$(sudo "$bin" admin GET services -service | jq -er .project_id)
+          test "$after_rotate" = "$project_id"
+
+          sudo "$bin" agent revoke ci -now -service
+
+      - name: Verify WEISTACK_REQUIRE_LOOPBACK refuses partial loopback bind
+        run: |
+          lo0_info=$(ifconfig lo0)
+          if ! printf '%s\n' "$lo0_info" | grep -E 'inet6[[:space:]]+::1([[:space:]]|$)' >/dev/null; then
+            echo "IPv6 loopback (::1) is not configured on lo0; cannot test WEISTACK_REQUIRE_LOOPBACK"
+            printf '%s\n' "$lo0_info"
+            exit 1
+          fi
+
+          rm -f squatter.log
+          squatter_pid=""
+          cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ] && [ -f squatter.log ]; then
+              echo "squatter.log:"
+              cat squatter.log || true
+            fi
+            if [ -n "$squatter_pid" ]; then
+              kill "$squatter_pid" 2>/dev/null || true
+              wait "$squatter_pid" 2>/dev/null || true
+            fi
+            rm -f squatter.log
+          }
+          trap cleanup EXIT
+
+          wait_tcp_8780_clear() {
+            local cleared=0 i netstat_out
+            for i in $(seq 1 150); do
+              netstat_out=$(netstat -an -p tcp)
+              if ! printf '%s\n' "$netstat_out" | grep -F '.8780 ' >/dev/null; then
+                cleared=1
+                break
+              fi
+              sleep 0.5
+            done
+            if [ "$cleared" -ne 1 ]; then
+              echo "port 8780 still has TCP sockets (including TIME_WAIT) after 75s:"
+              netstat -anv -p tcp | grep -F '.8780 ' || true
+              sudo lsof -nP -iTCP:8780 || true
+              exit 1
+            fi
+          }
+
+          sudo launchctl bootout system/com.weistack.weistack
+          unloaded=0
+          for i in $(seq 1 150); do
+            if ! sudo launchctl print system/com.weistack.weistack >/dev/null 2>&1 && \
+               [ -z "$(sudo lsof -nP -iTCP:8780 2>/dev/null)" ]; then
+              unloaded=1
+              break
+            fi
+            sleep 0.2
+          done
+          if [ "$unloaded" -ne 1 ]; then
+            echo "service or port 8780 still active after launchctl bootout:"
+            sudo launchctl print system/com.weistack.weistack || true
+            sudo lsof -nP -iTCP:8780 || true
+            netstat -anv -p tcp | grep 8780 || true
+            sudo cat /Library/Logs/WeiStack/weistack.log || true
+            exit 1
+          fi
+
+          sysctl net.inet.tcp.msl || true
+          wait_tcp_8780_clear
+
+          python3 -c '
+          import errno, socket, time
+          deadline = time.monotonic() + 10
+          while True:
+              s = socket.socket(socket.AF_INET6)
+              s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+              s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+              try:
+                  s.bind(("::1", 8780))
+                  break
+              except OSError as e:
+                  s.close()
+                  if e.errno != errno.EADDRINUSE or time.monotonic() >= deadline:
+                      raise
+                  time.sleep(0.2)
+          s.listen()
+          print("listening", flush=True)
+          time.sleep(600)
+          ' >squatter.log 2>&1 &
+          squatter_pid=$!
+          squatter_ready=0
+          for i in $(seq 1 75); do
+            if ! kill -0 "$squatter_pid" 2>/dev/null; then
+              squatter_rc=0
+              wait "$squatter_pid" || squatter_rc=$?
+              squatter_pid=""
+              echo "squatter process exited unexpectedly (exit code $squatter_rc)"
+              sudo lsof -nP -iTCP:8780 || true
+              netstat -anv -p tcp | grep 8780 || true
+              exit 1
+            fi
+            if sudo lsof -t -nP -iTCP:8780 -sTCP:LISTEN 2>/dev/null | grep -x "$squatter_pid" >/dev/null; then
+              squatter_ready=1
+              break
+            fi
+            sleep 0.2
+          done
+          if [ "$squatter_ready" -ne 1 ]; then
+            echo "squatter (PID $squatter_pid) is not listening on port 8780:"
+            sudo lsof -nP -iTCP:8780 || true
+            netstat -anv -p tcp | grep 8780 || true
+            exit 1
+          fi
+
+          sudo launchctl bootstrap system /Library/LaunchDaemons/com.weistack.weistack.plist
+          sleep 3
+          if curl -fsS http://127.0.0.1:8780/_weistack/health >/dev/null 2>&1; then
+            echo "daemon served on 127.0.0.1 despite [::1]:8780 being occupied"
+            sudo lsof -nP -iTCP:8780 || true
+            sudo cat /Library/Logs/WeiStack/weistack.log || true
+            exit 1
+          fi
+          kill "$squatter_pid" 2>/dev/null || true
+          wait "$squatter_pid" 2>/dev/null || true
+          squatter_pid=""
+          sudo launchctl bootout system/com.weistack.weistack || true
+          unloaded=0
+          for i in $(seq 1 150); do
+            if ! sudo launchctl print system/com.weistack.weistack >/dev/null 2>&1 && \
+               [ -z "$(sudo lsof -nP -iTCP:8780 2>/dev/null)" ]; then
+              unloaded=1
+              break
+            fi
+            sleep 0.2
+          done
+          if [ "$unloaded" -ne 1 ]; then
+            echo "service or port 8780 still active before restoring daemon:"
+            sudo launchctl print system/com.weistack.weistack || true
+            sudo lsof -nP -iTCP:8780 || true
+            netstat -anv -p tcp | grep 8780 || true
+            sudo cat /Library/Logs/WeiStack/weistack.log || true
+            exit 1
+          fi
+          wait_tcp_8780_clear
+          sudo launchctl bootstrap system /Library/LaunchDaemons/com.weistack.weistack.plist
+          restored=0
+          for i in $(seq 1 75); do
+            if curl -fsS http://127.0.0.1:8780/_weistack/health >/dev/null 2>&1; then
+              restored=1
+              break
+            fi
+            sleep 0.2
+          done
+          if [ "$restored" -ne 1 ]; then
+            echo "daemon did not become healthy after restoring service:"
+            sudo launchctl print system/com.weistack.weistack || true
+            sudo lsof -nP -iTCP:8780 || true
+            sudo cat /Library/Logs/WeiStack/weistack.log || true
+            exit 1
+          fi
+
+      - name: Verify -service detects CA-key squatter on loopback
+        run: |
+          rm -f squatter-ca.log
+          squatter_pid=""
+          cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ] && [ -f squatter-ca.log ]; then
+              echo "squatter-ca.log:"
+              cat squatter-ca.log || true
+            fi
+            if [ -n "$squatter_pid" ]; then
+              kill "$squatter_pid" 2>/dev/null || true
+              wait "$squatter_pid" 2>/dev/null || true
+            fi
+            rm -f squatter-ca.log
+          }
+          trap cleanup EXIT
+
+          wait_tcp_8780_clear() {
+            local cleared=0 i netstat_out
+            for i in $(seq 1 150); do
+              netstat_out=$(netstat -an -p tcp)
+              if ! printf '%s\n' "$netstat_out" | grep -F '.8780 ' >/dev/null; then
+                cleared=1
+                break
+              fi
+              sleep 0.5
+            done
+            if [ "$cleared" -ne 1 ]; then
+              echo "port 8780 still has TCP sockets (including TIME_WAIT) after 75s:"
+              netstat -anv -p tcp | grep -F '.8780 ' || true
+              sudo lsof -nP -iTCP:8780 || true
+              exit 1
+            fi
+          }
+
+          sudo launchctl bootout system/com.weistack.weistack
+          unloaded=0
+          for i in $(seq 1 150); do
+            if ! sudo launchctl print system/com.weistack.weistack >/dev/null 2>&1 && \
+               [ -z "$(sudo lsof -nP -iTCP:8780 2>/dev/null)" ]; then
+              unloaded=1
+              break
+            fi
+            sleep 0.2
+          done
+          if [ "$unloaded" -ne 1 ]; then
+            echo "service or port 8780 still active after launchctl bootout:"
+            sudo launchctl print system/com.weistack.weistack || true
+            sudo lsof -nP -iTCP:8780 || true
+            netstat -anv -p tcp | grep 8780 || true
+            sudo cat /Library/Logs/WeiStack/weistack.log || true
+            exit 1
+          fi
+
+          wait_tcp_8780_clear
+
+          python3 -m http.server 8780 --bind 127.0.0.1 >squatter-ca.log 2>&1 &
+          squatter_pid=$!
+          squatter_ready=0
+          for i in $(seq 1 75); do
+            if ! kill -0 "$squatter_pid" 2>/dev/null; then
+              squatter_rc=0
+              wait "$squatter_pid" || squatter_rc=$?
+              squatter_pid=""
+              echo "CA squatter process exited unexpectedly (exit code $squatter_rc)"
+              sudo lsof -nP -iTCP:8780 || true
+              netstat -anv -p tcp | grep 8780 || true
+              exit 1
+            fi
+            if sudo lsof -t -nP -iTCP:8780 -sTCP:LISTEN 2>/dev/null | grep -x "$squatter_pid" >/dev/null; then
+              squatter_ready=1
+              break
+            fi
+            sleep 0.2
+          done
+          if [ "$squatter_ready" -ne 1 ]; then
+            echo "CA squatter (PID $squatter_pid) is not listening on port 8780:"
+            sudo lsof -nP -iTCP:8780 || true
+            netstat -anv -p tcp | grep 8780 || true
+            exit 1
+          fi
+
+          rc=0
+          out=$(sudo /usr/local/libexec/weistack/weistack admin GET services -service 2>&1) || rc=$?
+          echo "$out"
+          if [ "$rc" -ne 5 ]; then
+            echo "expected exit code 5 against loopback squatter, got $rc"
+            exit 1
+          fi
+          printf '%s\n' "$out" | grep -F "is not WeiStack holding its CA key"
+
+          kill "$squatter_pid" 2>/dev/null || true
+          wait "$squatter_pid" 2>/dev/null || true
+          squatter_pid=""
+          wait_tcp_8780_clear
+
+          sudo launchctl bootstrap system /Library/LaunchDaemons/com.weistack.weistack.plist
+          restored=0
+          for i in $(seq 1 75); do
+            if curl -fsS http://127.0.0.1:8780/_weistack/health >/dev/null 2>&1; then
+              restored=1
+              break
+            fi
+            sleep 0.2
+          done
+          if [ "$restored" -ne 1 ]; then
+            echo "daemon did not become healthy after CA squatter check:"
+            sudo launchctl print system/com.weistack.weistack || true
+            sudo lsof -nP -iTCP:8780 || true
+            sudo cat /Library/Logs/WeiStack/weistack.log || true
+            exit 1
+          fi
+          sudo /usr/local/libexec/weistack/weistack admin GET services -service >/dev/null
+
+      - name: Uninstall with -purge -yes
+        run: |
+          sudo /usr/local/libexec/weistack/weistack service uninstall -purge -yes
+          if dscl . -read /Users/_weistack >/dev/null 2>&1; then
+            echo "user _weistack still exists after purge"
+            exit 1
+          fi
+          if dscl . -read /Groups/_weistack >/dev/null 2>&1; then
+            echo "group _weistack still exists after purge"
+            exit 1
+          fi
+          test ! -e /Library/LaunchDaemons/com.weistack.weistack.plist
+          test ! -e "/Library/Application Support/WeiStack"
+          test ! -e /Library/Logs/WeiStack
+          test ! -e /etc/weistack/service.json

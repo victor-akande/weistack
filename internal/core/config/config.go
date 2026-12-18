@@ -211,6 +211,84 @@ func Load(args []string, getenv func(string) string, stderr io.Writer) (Config, 
 	return cfg, err
 }
 
+type rawFlags struct {
+	logLevel     string
+	services     string
+	servicePorts string
+	agentTrip    string
+	proxyDomains string
+	proxyBypass  string
+	quotas       string
+	allowedHosts string
+	smnAllow     string
+	lanClients   string
+	lanNames     string
+}
+
+func defineFlags(fs *flag.FlagSet, env *envReader, cfg *Config, raw *rawFlags) {
+	fs.StringVar(&cfg.Host, "host", env.str("HOST", DefaultHost), "address to bind")
+	fs.IntVar(&cfg.Port, "port", env.int("PORT", DefaultPort), "port to listen on (0 picks a free port)")
+	fs.BoolVar(&cfg.LAN, "lan", env.bool("LAN"), "serve other machines on -lan-port, over HTTPS, always checking credentials")
+	fs.IntVar(&cfg.LANPort, "lan-port", env.int("LAN_PORT", DefaultLANPort), "the HTTPS port -lan opens on every interface (0 picks a free port)")
+	fs.StringVar(&raw.lanClients, "lan-clients", env.str("LAN_CLIENTS", ""), "comma-separated address ranges -lan admits, for example 192.168.1.0/24 (default: private and loopback ranges)")
+	fs.StringVar(&raw.lanNames, "lan-names", env.str("LAN_NAMES", ""), "comma-separated host names, addresses or ranges -lan's CA may sign for, fixed when it is created (default: this machine's host name and addresses)")
+	fs.StringVar(&cfg.Region, "region", env.str("REGION", DefaultRegion), "default region")
+	fs.StringVar(&cfg.ProjectID, "project-id", env.str("PROJECT_ID", ""), "default project ID, 32 hex characters (generated when empty)")
+	fs.BoolVar(&cfg.Persist, "persist", env.bool("PERSIST"), "persist state under the data directory")
+	fs.StringVar(&cfg.DataDir, "data-dir", env.str("DATA_DIR", DefaultDataDir(env.getenv)), "directory for persistent state and object bodies, with -persist")
+	fs.StringVar(&cfg.SeedDir, "seed-dir", env.str("SEED_DIR", ""), "directory of YAML files that extend the built-in seed data")
+	fs.IntVar(&cfg.ECSMaxServers, "ecs-max-servers", env.int("ECS_MAX_SERVERS", DefaultECSMaxServers), "per-project quota of ECS servers")
+	fs.IntVar(&cfg.ECSMaxVCPUs, "ecs-max-vcpus", env.int("ECS_MAX_VCPUS", DefaultECSMaxVCPUs), "per-project quota of ECS vCPUs")
+	fs.IntVar(&cfg.EIPMaxPerProject, "eip-max-per-project", env.int("EIP_MAX_PER_PROJECT", DefaultEIPMaxPerProject), "per-project quota of elastic IPs")
+	fs.IntVar(&cfg.RDSMaxInstances, "rds-max-instances", env.int("RDS_MAX_INSTANCES", DefaultRDSMaxInstances), "per-project quota of RDS instances")
+	fs.StringVar(&raw.quotas, "quotas", env.str("QUOTAS", ""),
+		"per-project limits as key=value,... (-1 is unlimited), for example vpc.vpc=500,elb.loadbalancer=-1; see docs/quotas.md")
+	fs.DurationVar(&cfg.LifecycleDelay, "lifecycle-delay", env.duration("LIFECYCLE_DELAY", DefaultLifecycleDelay), "duration of asynchronous state transitions (0 is instant)")
+	fs.StringVar(&raw.logLevel, "log-level", env.str("LOG_LEVEL", "info"), "log level: debug, info, warn or error")
+	fs.StringVar(&cfg.LogFormat, "log-format", env.str("LOG_FORMAT", DefaultLogFormat), "log format: json, text, or auto for text at a terminal")
+	fs.StringVar(&cfg.Output, "output", env.str("OUTPUT", DefaultOutput), "command output format: text or json")
+	fs.StringVar(&raw.proxyDomains, "proxy-domains", env.str("PROXY_DOMAINS", "myhuaweicloud.com"), "domains answered when WeiStack is used as an HTTPS proxy")
+	fs.StringVar(&raw.proxyBypass, "proxy-bypass", env.str("PROXY_BYPASS", strings.Join(DefaultProxyBypass, ",")),
+		"hosts inside the proxy domains that are passed on, not answered: * is one label, {region} the same label everywhere")
+	fs.StringVar(&cfg.ProxyPassthrough, "proxy-passthrough", env.str("PROXY_PASSTHROUGH", "loopback"), "who may tunnel to other hosts through the proxy: loopback, all or none")
+	fs.StringVar(&raw.allowedHosts, "allowed-hosts", env.str("ALLOWED_HOSTS", ""),
+		"extra host names a loopback-bound WeiStack answers (localhost, IP addresses and the proxy domains always work): * is one label")
+	fs.StringVar(&raw.smnAllow, "smn-allow", env.str("SMN_ALLOW", ""),
+		"comma-separated host patterns SMN HTTP/HTTPS subscriptions may deliver to besides loopback and private addresses: * is one label")
+	fs.StringVar(&cfg.AdminAccessKey, "admin-access-key", env.str("ADMIN_ACCESS_KEY", ""), "the administrator's access key, instead of the generated one")
+	fs.StringVar(&cfg.AdminSecretKey, "admin-secret-key", env.str("ADMIN_SECRET_KEY", ""), "the administrator's secret key (prefer WEISTACK_ADMIN_SECRET_KEY: flags show in process lists)")
+	fs.StringVar(&cfg.IAM, "iam", env.str("IAM", IAMAccept), "credentials: accept (any, as before) or enforce (a valid signature or IAM token on every request)")
+	fs.StringVar(&cfg.TLSDir, "tls-dir", env.str("TLS_DIR", ""), "directory of the local CA (default: weistack/tls in the user config directory)")
+	fs.StringVar(&cfg.VaultKeyFile, "vault-key-file", env.str("VAULT_KEY_FILE", ""), "file of the key that seals stored secrets, kept apart from the data (default: vault-key.json in -data-dir)")
+	fs.StringVar(&raw.servicePorts, "service-ports", env.str("SERVICE_PORTS", ""), "extra per-service listeners, for example obs=9000,ecs=9001")
+	fs.StringVar(&raw.services, "services", env.str("SERVICES", ""), "comma-separated services to enable (default all)")
+	fs.BoolVar(&cfg.Metrics, "metrics", env.bool("METRICS"), "serve Prometheus metrics at /_weistack/metrics")
+	fs.Int64Var(&cfg.MaxBodyBytes, "max-body-bytes", env.int64("MAX_BODY_BYTES", DefaultMaxBodyBytes), "maximum request body size for JSON APIs")
+	fs.Int64Var(&cfg.MaxDataBytes, "max-data-bytes", env.int64("MAX_DATA_BYTES", DefaultMaxDataBytes), "most bytes of records and object data WeiStack keeps (0: no limit)")
+	fs.BoolVar(&cfg.AuditSync, "audit-sync", env.bool("AUDIT_SYNC"), "write each audit event to disk (fsync) before its request finishes, in place of batches every 200 ms")
+	fs.DurationVar(&cfg.AuditRetention, "audit-retention", env.duration("AUDIT_RETENTION", DefaultAuditRetention), "how long the audit log keeps events, as a Go duration such as 720h (30d does not parse); at least 168h")
+	fs.BoolVar(&cfg.AuditAcceptLoss, "audit-accept-loss", env.bool("AUDIT_ACCEPT_LOSS"), "start even though the audit log was deleted or cut since the last run, recording the loss in the log (for one start, not to keep on)")
+	fs.StringVar(&raw.agentTrip, "agent-trip", env.str("AGENT_TRIP", fmt.Sprintf("%d/%s", DefaultAgentTrip, DefaultAgentTripWindow)), "suspend an AI agent after this many denials within this time, as COUNT/DURATION such as 20/5m (0: never)")
+	fs.IntVar(&cfg.AgentRate, "agent-rate", env.int("AGENT_RATE", DefaultAgentRate), "requests per second each AI agent may make, with a burst of twice that; over it, 429 APIGW.0308 (0: no limit)")
+	fs.DurationVar(&cfg.ShutdownTimeout, "shutdown-timeout", env.duration("SHUTDOWN_TIMEOUT", DefaultShutdownTimeout), "time allowed for in-flight requests to finish on shutdown")
+}
+
+// FlagNames returns the names of every flag LoadArgs defines, in sorted order.
+func FlagNames() []string {
+	var (
+		cfg Config
+		raw rawFlags
+	)
+	env := envReader{getenv: func(string) string { return "" }}
+	fs := flag.NewFlagSet("weistack", flag.ContinueOnError)
+	defineFlags(fs, &env, &cfg, &raw)
+	var names []string
+	fs.VisitAll(func(f *flag.Flag) {
+		names = append(names, f.Name)
+	})
+	return names
+}
+
 // LoadArgs is Load for a command that also takes arguments, such as
 // "weistack backup FILE": it returns them in order, wherever they stand
 // among the flags. Everything after "--" is an argument.
@@ -218,67 +296,13 @@ func LoadArgs(args []string, getenv func(string) string, stderr io.Writer) (Conf
 	env := envReader{getenv: getenv}
 
 	var (
-		cfg          Config
-		logLevel     string
-		services     string
-		servicePorts string
-		agentTrip    string
-		proxyDomains string
-		proxyBypass  string
-		quotas       string
-		allowedHosts string
-		smnAllow     string
-		lanClients   string
-		lanNames     string
+		cfg Config
+		raw rawFlags
 	)
 
 	fs := flag.NewFlagSet("weistack", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.StringVar(&cfg.Host, "host", env.str("HOST", DefaultHost), "address to bind")
-	fs.IntVar(&cfg.Port, "port", env.int("PORT", DefaultPort), "port to listen on (0 picks a free port)")
-	fs.BoolVar(&cfg.LAN, "lan", env.bool("LAN"), "serve other machines on -lan-port, over HTTPS, always checking credentials")
-	fs.IntVar(&cfg.LANPort, "lan-port", env.int("LAN_PORT", DefaultLANPort), "the HTTPS port -lan opens on every interface (0 picks a free port)")
-	fs.StringVar(&lanClients, "lan-clients", env.str("LAN_CLIENTS", ""), "comma-separated address ranges -lan admits, for example 192.168.1.0/24 (default: private and loopback ranges)")
-	fs.StringVar(&lanNames, "lan-names", env.str("LAN_NAMES", ""), "comma-separated host names, addresses or ranges -lan's CA may sign for, fixed when it is created (default: this machine's host name and addresses)")
-	fs.StringVar(&cfg.Region, "region", env.str("REGION", DefaultRegion), "default region")
-	fs.StringVar(&cfg.ProjectID, "project-id", env.str("PROJECT_ID", ""), "default project ID, 32 hex characters (generated when empty)")
-	fs.BoolVar(&cfg.Persist, "persist", env.bool("PERSIST"), "persist state under the data directory")
-	fs.StringVar(&cfg.DataDir, "data-dir", env.str("DATA_DIR", DefaultDataDir(getenv)), "directory for persistent state and object bodies, with -persist")
-	fs.StringVar(&cfg.SeedDir, "seed-dir", env.str("SEED_DIR", ""), "directory of YAML files that extend the built-in seed data")
-	fs.IntVar(&cfg.ECSMaxServers, "ecs-max-servers", env.int("ECS_MAX_SERVERS", DefaultECSMaxServers), "per-project quota of ECS servers")
-	fs.IntVar(&cfg.ECSMaxVCPUs, "ecs-max-vcpus", env.int("ECS_MAX_VCPUS", DefaultECSMaxVCPUs), "per-project quota of ECS vCPUs")
-	fs.IntVar(&cfg.EIPMaxPerProject, "eip-max-per-project", env.int("EIP_MAX_PER_PROJECT", DefaultEIPMaxPerProject), "per-project quota of elastic IPs")
-	fs.IntVar(&cfg.RDSMaxInstances, "rds-max-instances", env.int("RDS_MAX_INSTANCES", DefaultRDSMaxInstances), "per-project quota of RDS instances")
-	fs.StringVar(&quotas, "quotas", env.str("QUOTAS", ""),
-		"per-project limits as key=value,... (-1 is unlimited), for example vpc.vpc=500,elb.loadbalancer=-1; see docs/quotas.md")
-	fs.DurationVar(&cfg.LifecycleDelay, "lifecycle-delay", env.duration("LIFECYCLE_DELAY", DefaultLifecycleDelay), "duration of asynchronous state transitions (0 is instant)")
-	fs.StringVar(&logLevel, "log-level", env.str("LOG_LEVEL", "info"), "log level: debug, info, warn or error")
-	fs.StringVar(&cfg.LogFormat, "log-format", env.str("LOG_FORMAT", DefaultLogFormat), "log format: json, text, or auto for text at a terminal")
-	fs.StringVar(&cfg.Output, "output", env.str("OUTPUT", DefaultOutput), "command output format: text or json")
-	fs.StringVar(&proxyDomains, "proxy-domains", env.str("PROXY_DOMAINS", "myhuaweicloud.com"), "domains answered when WeiStack is used as an HTTPS proxy")
-	fs.StringVar(&proxyBypass, "proxy-bypass", env.str("PROXY_BYPASS", strings.Join(DefaultProxyBypass, ",")),
-		"hosts inside the proxy domains that are passed on, not answered: * is one label, {region} the same label everywhere")
-	fs.StringVar(&cfg.ProxyPassthrough, "proxy-passthrough", env.str("PROXY_PASSTHROUGH", "loopback"), "who may tunnel to other hosts through the proxy: loopback, all or none")
-	fs.StringVar(&allowedHosts, "allowed-hosts", env.str("ALLOWED_HOSTS", ""),
-		"extra host names a loopback-bound WeiStack answers (localhost, IP addresses and the proxy domains always work): * is one label")
-	fs.StringVar(&smnAllow, "smn-allow", env.str("SMN_ALLOW", ""),
-		"comma-separated host patterns SMN HTTP/HTTPS subscriptions may deliver to besides loopback and private addresses: * is one label")
-	fs.StringVar(&cfg.AdminAccessKey, "admin-access-key", env.str("ADMIN_ACCESS_KEY", ""), "the administrator's access key, instead of the generated one")
-	fs.StringVar(&cfg.AdminSecretKey, "admin-secret-key", env.str("ADMIN_SECRET_KEY", ""), "the administrator's secret key (prefer WEISTACK_ADMIN_SECRET_KEY: flags show in process lists)")
-	fs.StringVar(&cfg.IAM, "iam", env.str("IAM", IAMAccept), "credentials: accept (any, as before) or enforce (a valid signature or IAM token on every request)")
-	fs.StringVar(&cfg.TLSDir, "tls-dir", env.str("TLS_DIR", ""), "directory of the local CA (default: weistack/tls in the user config directory)")
-	fs.StringVar(&cfg.VaultKeyFile, "vault-key-file", env.str("VAULT_KEY_FILE", ""), "file of the key that seals stored secrets, kept apart from the data (default: vault-key.json in -data-dir)")
-	fs.StringVar(&servicePorts, "service-ports", env.str("SERVICE_PORTS", ""), "extra per-service listeners, for example obs=9000,ecs=9001")
-	fs.StringVar(&services, "services", env.str("SERVICES", ""), "comma-separated services to enable (default all)")
-	fs.BoolVar(&cfg.Metrics, "metrics", env.bool("METRICS"), "serve Prometheus metrics at /_weistack/metrics")
-	fs.Int64Var(&cfg.MaxBodyBytes, "max-body-bytes", env.int64("MAX_BODY_BYTES", DefaultMaxBodyBytes), "maximum request body size for JSON APIs")
-	fs.Int64Var(&cfg.MaxDataBytes, "max-data-bytes", env.int64("MAX_DATA_BYTES", DefaultMaxDataBytes), "most bytes of records and object data WeiStack keeps (0: no limit)")
-	fs.BoolVar(&cfg.AuditSync, "audit-sync", env.bool("AUDIT_SYNC"), "write each audit event to disk (fsync) before its request finishes, in place of batches every 200 ms")
-	fs.DurationVar(&cfg.AuditRetention, "audit-retention", env.duration("AUDIT_RETENTION", DefaultAuditRetention), "how long the audit log keeps events, as a Go duration such as 720h (30d does not parse); at least 168h")
-	fs.BoolVar(&cfg.AuditAcceptLoss, "audit-accept-loss", env.bool("AUDIT_ACCEPT_LOSS"), "start even though the audit log was deleted or cut since the last run, recording the loss in the log (for one start, not to keep on)")
-	fs.StringVar(&agentTrip, "agent-trip", env.str("AGENT_TRIP", fmt.Sprintf("%d/%s", DefaultAgentTrip, DefaultAgentTripWindow)), "suspend an AI agent after this many denials within this time, as COUNT/DURATION such as 20/5m (0: never)")
-	fs.IntVar(&cfg.AgentRate, "agent-rate", env.int("AGENT_RATE", DefaultAgentRate), "requests per second each AI agent may make, with a burst of twice that; over it, 429 APIGW.0308 (0: no limit)")
-	fs.DurationVar(&cfg.ShutdownTimeout, "shutdown-timeout", env.duration("SHUTDOWN_TIMEOUT", DefaultShutdownTimeout), "time allowed for in-flight requests to finish on shutdown")
+	defineFlags(fs, &env, &cfg, &raw)
 
 	rest, err := parseInterspersed(fs, args)
 	if err != nil {
@@ -288,30 +312,30 @@ func LoadArgs(args []string, getenv func(string) string, stderr io.Writer) (Conf
 		return Config{}, nil, env.err
 	}
 
-	if err = cfg.LogLevel.UnmarshalText([]byte(logLevel)); err != nil {
-		return Config{}, nil, fmt.Errorf("invalid log level %q: want debug, info, warn or error", logLevel)
+	if err = cfg.LogLevel.UnmarshalText([]byte(raw.logLevel)); err != nil {
+		return Config{}, nil, fmt.Errorf("invalid log level %q: want debug, info, warn or error", raw.logLevel)
 	}
 	cfg.LogFormat = strings.ToLower(cfg.LogFormat)
 	cfg.Output = strings.ToLower(strings.TrimSpace(cfg.Output))
-	cfg.Services = splitList(services)
-	cfg.ProxyDomains = splitList(proxyDomains)
-	cfg.ProxyBypass = splitList(proxyBypass)
-	if cfg.Quotas, err = loadQuotas(cfg, quotas); err != nil {
+	cfg.Services = splitList(raw.services)
+	cfg.ProxyDomains = splitList(raw.proxyDomains)
+	cfg.ProxyBypass = splitList(raw.proxyBypass)
+	if cfg.Quotas, err = loadQuotas(cfg, raw.quotas); err != nil {
 		return Config{}, nil, err
 	}
-	cfg.AllowedHosts = splitList(allowedHosts)
-	cfg.SMNAllow = splitList(smnAllow)
+	cfg.AllowedHosts = splitList(raw.allowedHosts)
+	cfg.SMNAllow = splitList(raw.smnAllow)
 	cfg.InContainer = env.bool("IN_CONTAINER")
-	if cfg.LANNames, err = parseLANNames(lanNames); err != nil {
+	if cfg.LANNames, err = parseLANNames(raw.lanNames); err != nil {
 		return Config{}, nil, err
 	}
-	if cfg.LANClients, err = parseLANClients(lanClients); err != nil {
+	if cfg.LANClients, err = parseLANClients(raw.lanClients); err != nil {
 		return Config{}, nil, err
 	}
-	if cfg.ServicePorts, err = parseServicePorts(servicePorts); err != nil {
+	if cfg.ServicePorts, err = parseServicePorts(raw.servicePorts); err != nil {
 		return Config{}, nil, err
 	}
-	if cfg.AgentTrip, cfg.AgentTripWindow, err = parseAgentTrip(agentTrip); err != nil {
+	if cfg.AgentTrip, cfg.AgentTripWindow, err = parseAgentTrip(raw.agentTrip); err != nil {
 		return Config{}, nil, err
 	}
 	if cfg.AgentRate < 0 {

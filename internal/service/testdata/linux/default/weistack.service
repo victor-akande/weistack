@@ -1,0 +1,48 @@
+# weistack-service v1: written by weistack service install; changes are overwritten
+[Unit]
+Description=WeiStack, a local Huawei Cloud emulator
+Documentation=https://github.com/victor-akande/weistack/blob/main/docs/service.md
+Requires=weistack.socket
+After=weistack.socket network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=weistack
+Group=weistack
+ExecStart=/usr/local/bin/weistack -persist -iam=enforce -log-format=json -data-dir=/var/lib/weistack/data -tls-dir=/var/lib/weistack/tls -proxy-passthrough=none
+Sockets=weistack.socket
+Environment=WEISTACK_REQUIRE_SOCKETS=1
+Restart=on-failure
+RestartSec=2
+StateDirectory=weistack
+StateDirectoryMode=0700
+UMask=0077
+LimitCORE=0
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RemoveIPC=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

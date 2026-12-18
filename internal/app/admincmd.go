@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -78,12 +77,19 @@ func adminRequest(ctx context.Context, cfg config.Config, env Env, method, path,
 
 // adminRequestAs is adminRequest with a User-Agent ("" for Go's).
 func adminRequestAs(ctx context.Context, cfg config.Config, env Env, agent, method, path, body string) (*http.Response, error) {
-	creds, _, err := loadAdmin(cfg, slog.New(slog.NewTextHandler(env.Stderr, nil)))
+	stderr := env.Stderr
+	if stderr == nil {
+		stderr = io.Discard
+	}
+	creds, _, err := loadAdmin(cfg, slog.New(slog.NewTextHandler(stderr, nil)))
 	if err != nil {
 		return nil, err
 	}
-	url := "http://" + net.JoinHostPort(clientHost(cfg), strconv.Itoa(cfg.Port)) + path
-	req, err := http.NewRequestWithContext(ctx, method, url, strings.NewReader(body))
+	client, base, _, err := env.httpTarget(cfg)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, method, base+path, strings.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -94,8 +100,12 @@ func adminRequestAs(ctx context.Context, cfg config.Config, env Env, agent, meth
 		req.Header.Set("User-Agent", agent)
 	}
 	sigcheck.SignSDKHMAC(req, creds.AccessKey, creds.SecretKey, req.URL.Path, []byte(body), time.Now())
-	res, err := http.DefaultClient.Do(req)
+	res, err := client.Do(req)
 	if err != nil {
+		var ee *exitError
+		if errors.As(err, &ee) {
+			return nil, ee
+		}
 		return nil, unreachableError(err)
 	}
 	return res, nil

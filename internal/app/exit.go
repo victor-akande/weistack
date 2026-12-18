@@ -21,6 +21,9 @@ type exitError struct {
 	// seq is the first audit event that does not verify, for
 	// weistack audit verify's "tampered" errors.
 	seq *uint64
+	// reported is true when a child process already printed the error
+	// to stderr, so Main returns code without writing anything more.
+	reported bool
 }
 
 func (e *exitError) Error() string { return e.err.Error() }
@@ -62,6 +65,18 @@ func apiError(status int, body []byte, hint string, err error) error {
 
 func dataError(err error) error {
 	return wrapExit("data", exitData, err)
+}
+
+func childExit(code int) error {
+	if code == exitOK {
+		return nil
+	}
+	return &exitError{
+		kind:     "child",
+		code:     code,
+		reported: true,
+		err:      errors.New("service child exited with non-zero status"),
+	}
 }
 
 // ExitCode returns the CLI exit status for err: 0 when nil, the

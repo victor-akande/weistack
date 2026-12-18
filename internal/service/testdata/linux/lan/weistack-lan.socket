@@ -1,0 +1,14 @@
+# weistack-service v1: written by weistack service install; changes are overwritten
+[Unit]
+Description=WeiStack LAN port (-lan)
+Documentation=https://github.com/victor-akande/weistack/blob/main/docs/service.md
+
+[Socket]
+ListenStream=8781
+BindIPv6Only=both
+FileDescriptorName=lan
+Service=weistack.service
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=sockets.target

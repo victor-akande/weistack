@@ -1,0 +1,10 @@
+{
+  "status": "ok",
+  "version": "dev",
+  "uptime_seconds": 1.25,
+  "isolation": {
+    "server_view": "Open",
+    "separated_user": false,
+    "verdict": "unverified: run weistack doctor"
+  }
+}

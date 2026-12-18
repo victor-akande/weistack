@@ -35,6 +35,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/ids"
 	"github.com/victor-akande/weistack/internal/core/inventory"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
+	"github.com/victor-akande/weistack/internal/core/netx"
 	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/core/vault"
 	"github.com/victor-akande/weistack/internal/server"
@@ -77,6 +78,63 @@ type Env struct {
 	// OnLAN, if set, is called with the -lan listener's address before
 	// OnReady.
 	OnLAN func(addr net.Addr)
+
+	// service is set in the -service child process so operator commands
+	// route HTTP requests through the authenticated proxy tunnel and
+	// follow the -service file and output rules.
+	service *serviceRuntime
+	// stdin overrides os.Stdin in tests.
+	stdin io.Reader
+	// banner overrides terminal detection, width, and clock for the
+	// start-up banner in tests.
+	banner *bannerHooks
+}
+
+func (e Env) stdinReader() io.Reader {
+	if e.stdin != nil {
+		return e.stdin
+	}
+	return os.Stdin
+}
+
+func (e Env) isTerminal(w io.Writer) bool {
+	if e.banner != nil && e.banner.isTerminal != nil {
+		return e.banner.isTerminal(w)
+	}
+	return isTerminal(w)
+}
+
+func extractServiceFlag(args []string) (hasService bool, stripped []string, err error) {
+	stripped = make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			stripped = append(stripped, args[i:]...)
+			break
+		}
+		if a == "-service" || a == "--service" {
+			hasService = true
+			continue
+		}
+		if v, ok := strings.CutPrefix(a, "-service="); ok {
+			b, parseErr := strconv.ParseBool(v)
+			if parseErr != nil {
+				return false, nil, fmt.Errorf("invalid value %q for -service", v)
+			}
+			hasService = b
+			continue
+		}
+		if v, ok := strings.CutPrefix(a, "--service="); ok {
+			b, parseErr := strconv.ParseBool(v)
+			if parseErr != nil {
+				return false, nil, fmt.Errorf("invalid value %q for -service", v)
+			}
+			hasService = b
+			continue
+		}
+		stripped = append(stripped, a)
+	}
+	return hasService, stripped, nil
 }
 
 type versionOutput struct {
@@ -134,6 +192,16 @@ func printVersion(env Env) error {
 // returns nil on a clean shutdown (ctx cancelled) or after a one-shot
 // subcommand succeeds.
 func Run(ctx context.Context, env Env) error {
+	if env.service == nil {
+		hasService, stripped, err := extractServiceFlag(env.Args)
+		if err != nil {
+			return usageError(err)
+		}
+		if hasService {
+			return runServiceMode(ctx, env, stripped)
+		}
+	}
+
 	if len(env.Args) > 0 {
 		switch env.Args[0] {
 		case "version":
@@ -149,13 +217,15 @@ func Run(ctx context.Context, env Env) error {
 		case "backup":
 			return backupCommand(ctx, env)
 		case "restore":
-			return restoreCommand(env)
+			return restoreCommand(ctx, env)
 		case "audit":
 			return auditCommand(ctx, env)
 		case "agent":
 			return agentCommand(ctx, env)
 		case "mcp":
 			return mcpCommand(ctx, env)
+		case "service":
+			return serviceCommand(ctx, env)
 		}
 	}
 
@@ -173,6 +243,9 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 	log := newLogger(cfg, env.Stdout)
 
 	if cfg.Persist {
+		if err := reconcileDaemonRestore(cfg.DataDir, log); err != nil {
+			return dataError(err)
+		}
 		if err := checkDataDir(cfg, log); err != nil {
 			return dataError(err)
 		}
@@ -283,6 +356,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		bypass = append(bypass, compiled)
 	}
 
+	iso := computeIsolationView(cfg, newRealIsolationSource())
 	var backups server.Backups
 	if db, ok := st.(*store.Bolt); ok {
 		backups = &dataBackups{cfg: cfg, db: db, audit: auditLog, log: log, now: time.Now}
@@ -308,6 +382,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		Sealer:          vlt,
 		Audit:           auditLog,
 		LANCA:           lanCA,
+		Isolation:       &iso,
 		Proxy: server.ProxyOptions{
 			CA: ca, Domains: cfg.ProxyDomains, Bypass: bypass, Passthrough: cfg.ProxyPassthrough,
 		},
@@ -318,9 +393,31 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 
 	// The main listener serves every service; each configured service
 	// port gets a listener that serves only that service.
-	listeners, err := listen(ctx, cfg, cfg.Port, log)
+	requireSockets := env.Getenv != nil && env.Getenv("WEISTACK_REQUIRE_SOCKETS") == "1"
+	requireLoopback := env.Getenv != nil && env.Getenv("WEISTACK_REQUIRE_LOOPBACK") == "1"
+
+	var (
+		listeners    []net.Listener
+		inheritedLAN []net.Listener
+	)
+	inherited, err := inheritedSockets(env.Getenv, os.Getpid())
 	if err != nil {
-		return err
+		return dataError(err)
+	}
+	switch {
+	case inherited != nil:
+		listeners, inheritedLAN, err = validateInheritedSockets(inherited, cfg, netx.HasIPv6Loopback())
+		if err != nil {
+			closeListenerMap(inherited)
+			return dataError(err)
+		}
+	case requireSockets:
+		return dataError(errors.New(errRequireSocketsMessage))
+	default:
+		listeners, err = listen(ctx, cfg, cfg.Port, requireLoopback, log)
+		if err != nil {
+			return err
+		}
 	}
 	ln := listeners[0]
 	servers := []*http.Server{newHTTPServer(srv.Handler(), log)}
@@ -338,7 +435,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		if !ok {
 			return fmt.Errorf("service port given for %q, which is not an enabled service", name)
 		}
-		group, err := listen(ctx, cfg, cfg.ServicePorts[name], log)
+		group, err := listen(ctx, cfg, cfg.ServicePorts[name], requireLoopback, log)
 		if err != nil {
 			return fmt.Errorf("%s port: %w", name, err)
 		}
@@ -349,13 +446,22 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 
 	var lanAddr string
 	if cfg.LAN {
-		lan, err := listenLAN(ctx, cfg, lanCA, ca, log)
-		if err != nil {
-			return err
+		var lanGroup []net.Listener
+		if len(inheritedLAN) > 0 {
+			lanGroup = make([]net.Listener, 0, len(inheritedLAN))
+			for _, l := range inheritedLAN {
+				lanGroup = append(lanGroup, wrapLAN(l, cfg, lanCA, ca, log))
+			}
+		} else {
+			lan, err := listenLAN(ctx, cfg, lanCA, ca, log)
+			if err != nil {
+				return err
+			}
+			lanGroup = []net.Listener{lan}
 		}
 		servers = append(servers, newHTTPServer(srv.NetworkHandler(), log))
-		bound = append(bound, []net.Listener{lan})
-		lanAddr = lan.Addr().String()
+		bound = append(bound, lanGroup)
+		lanAddr = lanGroup[0].Addr().String()
 	}
 
 	log.Info("weistack started",
@@ -382,21 +488,12 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		log.Info("serving other machines over HTTPS (-lan); every request needs valid credentials",
 			"address", lanAddr, "urls", lanURLs(p), "clients", cfg.LANClients)
 	}
-	if isTerminal(env.Stdout) {
-		printBanner(env.Stdout, cfg, ln.Addr().String(), lanAddr, projectID, account, admin)
+	if env.isTerminal(env.Stdout) && cfg.Output != config.OutputJSON {
+		printBanner(env.Stdout, cfg, iso, ln.Addr().String(), lanAddr, projectID, account, admin)
 	}
 	if env.OnLAN != nil && lanAddr != "" {
 		env.OnLAN(bound[len(bound)-1][0].Addr())
 	}
-	// Start-up leaves garbage (parsed catalogues, migrations, compiled
-	// patterns) that Go does not collect while the server idles, so an
-	// idle emulator would hold it for minutes. Return it now: idle memory
-	// is then what WeiStack keeps, and it is the same from run to run.
-	debug.FreeOSMemory()
-	if env.OnReady != nil {
-		env.OnReady(ln.Addr())
-	}
-
 	// Revoked agents are retired once their sessions have expired; the
 	// sweep stops before the audit log closes.
 	agentsCtx, stopAgents := context.WithCancel(ctx)
@@ -409,12 +506,42 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		defer stopSMN()
 	}
 
+	// Start-up leaves garbage (parsed catalogues, migrations, compiled
+	// patterns, system cert pool) that Go does not collect while the
+	// server idles, so an idle emulator would hold it for minutes. Return
+	// it now: idle memory is then what WeiStack keeps, and it is the same
+	// from run to run.
+	debug.FreeOSMemory()
+	if env.OnReady != nil {
+		env.OnReady(ln.Addr())
+	}
+
 	serveErr := make(chan error, 8)
 	for i, group := range bound {
 		for _, l := range group {
 			go func() { serveErr <- servers[i].Serve(l) }()
 		}
 	}
+
+	bannerCtx, stopBanner := context.WithCancel(ctx)
+	bannerDone := make(chan struct{})
+	go func() {
+		defer close(bannerDone)
+		showStartupBanner(bannerCtx, env, cfg.Output, bannerSpec{
+			Version:    version.Version,
+			StatusLine: "ready on http://" + ln.Addr().String(),
+			DetailLine: isolationBannerLine(iso),
+		}, true)
+	}()
+	defer func() {
+		stopBanner()
+		t := time.NewTimer(bannerShutdownWait)
+		defer t.Stop()
+		select {
+		case <-bannerDone:
+		case <-t.C:
+		}
+	}()
 
 	select {
 	case err := <-serveErr:
@@ -882,20 +1009,14 @@ func rotateCA(env Env, cfg config.Config, args []string) error {
 	}
 	var out rotateOutput
 	if which != "lan" {
-		if err := tlsca.Remove(dir, false); err != nil {
-			return dataError(err)
-		}
-		ca, err := tlsca.Load(dir, cfg.ProxyDomains...)
+		ca, err := tlsca.Rotate(dir, cfg.ProxyDomains...)
 		if err != nil {
 			return dataError(err)
 		}
 		out.Rotated = append(out.Rotated, caOutput{Path: filepath.Join(dir, tlsca.CertFile), CertificatePEM: string(ca.CertPEM())})
 	}
 	if which != "proxy" {
-		if err := tlsca.Remove(dir, true); err != nil {
-			return dataError(err)
-		}
-		ca, err := tlsca.LoadLAN(dir, lanNames(cfg))
+		ca, err := tlsca.RotateLAN(dir, lanNames(cfg))
 		if err != nil {
 			return dataError(err)
 		}
@@ -936,8 +1057,13 @@ func sortedKeys(m map[string]int) []string {
 // configured host. When that is the default IPv4 loopback, the IPv6
 // loopback is opened on the same port as well, because many systems
 // resolve "localhost" and "{service}.localhost" to ::1. That second
-// listener is best effort: a machine without IPv6 simply does not get it.
-func listen(ctx context.Context, cfg config.Config, port int, log *slog.Logger) ([]net.Listener, error) {
+// listener is best effort unless requireLoopback is set and the host
+// has an IPv6 loopback address.
+func listen(ctx context.Context, cfg config.Config, port int, requireLoopback bool, log *slog.Logger) ([]net.Listener, error) {
+	return listenWithIPv6(ctx, cfg, port, requireLoopback, netx.HasIPv6Loopback, log)
+}
+
+func listenWithIPv6(ctx context.Context, cfg config.Config, port int, requireLoopback bool, hasIPv6 func() bool, log *slog.Logger) ([]net.Listener, error) {
 	var lc net.ListenConfig
 	primary, err := lc.Listen(ctx, "tcp", net.JoinHostPort(cfg.Host, strconv.Itoa(port)))
 	if err != nil {
@@ -954,6 +1080,10 @@ func listen(ctx context.Context, cfg config.Config, port int, log *slog.Logger) 
 	}
 	v6, err := lc.Listen(ctx, "tcp6", net.JoinHostPort("::1", strconv.Itoa(tcp.Port)))
 	if err != nil {
+		if requireLoopback && hasIPv6() {
+			_ = primary.Close()
+			return nil, fmt.Errorf("listening on [::1]:%d: %w", tcp.Port, err)
+		}
 		log.Debug("not listening on the IPv6 loopback", "error", err)
 		return listeners, nil
 	}
@@ -986,13 +1116,14 @@ func warnExposure(log *slog.Logger, cfg config.Config) {
 
 // printBanner tells a person at a terminal how to use the emulator that
 // just started. Logs carry the same facts for machines.
-func printBanner(w io.Writer, cfg config.Config, addr, lanAddr, projectID string, account identity.Account, admin identity.Credentials) {
+func printBanner(w io.Writer, cfg config.Config, iso server.IsolationView, addr, lanAddr, projectID string, account identity.Account, admin identity.Credentials) {
 	base := "http://" + addr
 	project := "new on every start; -persist keeps it"
 	if cfg.Persist {
 		project = "kept in " + cfg.DataDir
 	}
-	fmt.Fprintf(w, "\n  WeiStack %s is ready on %s\n\n", version.Version, base)
+	fmt.Fprintf(w, "\n  WeiStack %s is ready on %s\n", version.Version, base)
+	fmt.Fprintf(w, "  %s\n\n", isolationBannerLine(iso))
 	for _, line := range [][2]string{
 		{"Project ID", projectID + "  (" + project + ")"},
 		{"Account", account.Name + "  " + account.ID},

@@ -13,8 +13,8 @@ on:
       - action.yml
       - cmd/**
       - internal/**
-  push:
-    branches: [main]
+  schedule:
+    - cron: "37 2 * * *"
   workflow_dispatch:
 
 permissions:
@@ -28,8 +28,41 @@ env:
   GO_VERSION: "1.27.x"
 
 jobs:
+  check:
+    name: check
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - name: Skip if main has not changed since last successful scheduled run
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          last_sha=$(gh run list \
+            --repo "$GITHUB_REPOSITORY" \
+            --workflow examples.yml \
+            --event schedule \
+            --status success \
+            --limit 1 \
+            --json headSha \
+            --jq '.[0].headSha // ""')
+          if [ -n "$last_sha" ] && [ "$last_sha" = "$GITHUB_SHA" ]; then
+            echo "skipped: main unchanged since last successful scheduled run ($last_sha)"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
   web-app:
     name: web-app
+    needs: check
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || (needs.check.result == 'success' && needs.check.outputs.run == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -77,6 +110,8 @@ jobs:
 
   keys-and-secrets:
     name: keys-and-secrets
+    needs: check
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || (needs.check.result == 'success' && needs.check.outputs.run == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -123,6 +158,8 @@ jobs:
 
   agent-audit:
     name: agent-audit
+    needs: check
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || (needs.check.result == 'success' && needs.check.outputs.run == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
