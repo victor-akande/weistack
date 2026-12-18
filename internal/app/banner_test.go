@@ -874,6 +874,175 @@ func TestPrintBannerStdoutByteIdentical(t *testing.T) {
 	}
 }
 
+func TestServeBannerNoDuplicateLines(t *testing.T) {
+	t.Parallel()
+
+	runCase := func(t *testing.T, stdoutTerm, stderrTerm bool, extraEnv map[string]string) (addr string, stdoutStr string, stderrFrames []string) {
+		t.Helper()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		stdout := &safeBuffer{}
+		stderr := &frameRecorder{}
+		ready := make(chan net.Addr, 1)
+		bannerDone := make(chan struct{})
+		runDone := make(chan error, 1)
+
+		envMap := map[string]string{
+			"WEISTACK_PORT":            "0",
+			"WEISTACK_LIFECYCLE_DELAY": "0",
+			"WEISTACK_TLS_DIR":         t.TempDir(),
+			"NO_COLOR":                 "1",
+		}
+		for k, v := range extraEnv {
+			envMap[k] = v
+		}
+
+		go func() {
+			runDone <- Run(ctx, Env{
+				Getenv:  func(k string) string { return envMap[k] },
+				Stdout:  stdout,
+				Stderr:  stderr,
+				OnReady: func(a net.Addr) { ready <- a },
+				banner: &bannerHooks{
+					isTerminal: func(w io.Writer) bool {
+						if w == stdout {
+							return stdoutTerm
+						}
+						if w == stderr {
+							return stderrTerm
+						}
+						return false
+					},
+					termWidth: func(io.Writer, func(string) string) int { return 80 },
+					after: func(time.Duration) <-chan time.Time {
+						ch := make(chan time.Time, 1)
+						ch <- time.Now()
+						return ch
+					},
+					onDone: func() { close(bannerDone) },
+				},
+			})
+		}()
+
+		var boundAddr net.Addr
+		select {
+		case boundAddr = <-ready:
+		case err := <-runDone:
+			t.Fatalf("emulator exited during startup: %v", err)
+		case <-time.After(10 * time.Second):
+			t.Fatal("emulator did not become ready")
+		}
+		select {
+		case <-bannerDone:
+		case <-time.After(5 * time.Second):
+			t.Fatal("banner did not finish")
+		}
+		cancel()
+		select {
+		case err := <-runDone:
+			if err != nil {
+				t.Fatalf("Run returned %v", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("emulator did not shut down")
+		}
+		return boundAddr.String(), stdout.String(), stderr.snapshot()
+	}
+
+	t.Run("both terminals show ready and isolation lines once in banner only", func(t *testing.T) {
+		t.Parallel()
+		addr, stdoutStr, frames := runCase(t, true, true, nil)
+
+		if len(frames) != 3 {
+			t.Fatalf("stderr frame count = %d, want 3", len(frames))
+		}
+		finalFrame := frames[len(frames)-1]
+		readyText := "ready on http://" + addr
+		isoText := "isolation: Open (any request is accepted; see weistack doctor)"
+
+		if !strings.Contains(finalFrame, readyText) {
+			t.Errorf("banner missing ready line %q:\n%s", readyText, finalFrame)
+		}
+		if !strings.Contains(finalFrame, isoText) {
+			t.Errorf("banner missing isolation line %q:\n%s", isoText, finalFrame)
+		}
+		if strings.Contains(stdoutStr, "is ready on") {
+			t.Errorf("stdout plain block duplicated ready line:\n%s", stdoutStr)
+		}
+		if strings.Contains(stdoutStr, "isolation:") {
+			t.Errorf("stdout plain block duplicated isolation line:\n%s", stdoutStr)
+		}
+		for _, want := range []string{"Project ID", "Account", "Admin keys", "Credentials", "As a proxy", "Trust its CA", "Directly", "Guide"} {
+			if !strings.Contains(stdoutStr, want) {
+				t.Errorf("stdout plain block missing %q:\n%s", want, stdoutStr)
+			}
+		}
+		if got := strings.Count(stdoutStr+finalFrame, readyText); got != 1 {
+			t.Errorf("ready line count across stdout+banner = %d, want 1", got)
+		}
+		if got := strings.Count(stdoutStr+finalFrame, isoText); got != 1 {
+			t.Errorf("isolation line count across stdout+banner = %d, want 1", got)
+		}
+	})
+
+	t.Run("stdout piped suppresses banner and leaves stdout unchanged", func(t *testing.T) {
+		t.Parallel()
+		_, stdoutStr, frames := runCase(t, false, true, nil)
+
+		if len(frames) != 0 {
+			t.Fatalf("expected no visual banner when stdout is piped, got %q", strings.Join(frames, ""))
+		}
+		if strings.Contains(stdoutStr, "Project ID") || strings.Contains(stdoutStr, "is ready on") {
+			t.Errorf("unexpected plain block when stdout is piped:\n%s", stdoutStr)
+		}
+		if !strings.Contains(stdoutStr, `"msg":"weistack started"`) {
+			t.Errorf("expected JSON startup log on piped stdout:\n%s", stdoutStr)
+		}
+	})
+
+	t.Run("stderr piped keeps full plain block unchanged", func(t *testing.T) {
+		t.Parallel()
+		addr, stdoutStr, frames := runCase(t, true, false, nil)
+
+		if len(frames) != 0 {
+			t.Fatalf("expected no visual banner when stderr is piped, got %q", strings.Join(frames, ""))
+		}
+		for _, want := range []string{
+			"is ready on http://" + addr,
+			"isolation: Open (any request is accepted; see weistack doctor)",
+			"Project ID",
+			"Account",
+			"Admin keys",
+		} {
+			if !strings.Contains(stdoutStr, want) {
+				t.Errorf("stdout plain block missing %q when stderr is piped:\n%s", want, stdoutStr)
+			}
+		}
+	})
+
+	t.Run("WEISTACK_NO_BANNER=1 keeps full plain block unchanged", func(t *testing.T) {
+		t.Parallel()
+		addr, stdoutStr, frames := runCase(t, true, true, map[string]string{"WEISTACK_NO_BANNER": "1"})
+
+		if len(frames) != 0 {
+			t.Fatalf("expected no visual banner with WEISTACK_NO_BANNER=1, got %q", strings.Join(frames, ""))
+		}
+		for _, want := range []string{
+			"is ready on http://" + addr,
+			"isolation: Open (any request is accepted; see weistack doctor)",
+			"Project ID",
+			"Account",
+			"Admin keys",
+		} {
+			if !strings.Contains(stdoutStr, want) {
+				t.Errorf("stdout plain block missing %q with WEISTACK_NO_BANNER=1:\n%s", want, stdoutStr)
+			}
+		}
+	})
+}
+
 type blockingWriter struct {
 	started chan struct{}
 	unblock chan struct{}

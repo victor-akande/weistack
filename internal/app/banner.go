@@ -299,6 +299,10 @@ func showStartupBanner(ctx context.Context, env Env, outputFormat string, spec b
 	if !shouldShowBanner(env.Stderr, env.Getenv, outputFormat, isTerm) {
 		return
 	}
+	writeStartupBanner(ctx, env, h, spec, animate)
+}
+
+func writeStartupBanner(ctx context.Context, env Env, h bannerHooks, spec bannerSpec, animate bool) {
 	color := bannerColorEnabled(env.Getenv)
 	widthFn := h.termWidth
 	if widthFn == nil {
