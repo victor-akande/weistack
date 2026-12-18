@@ -31,6 +31,8 @@ func (otherSystem) ReadFile(string) ([]byte, error) { return nil, errPlatformUns
 
 func (otherSystem) Stat(string) (FileStat, error) { return FileStat{}, errPlatformUnsupported }
 
+func (otherSystem) Lstat(string) (FileStat, error) { return FileStat{}, errPlatformUnsupported }
+
 func (otherSystem) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
 	return runWithTimeout(ctx, CommandTimeout, name, args...)
 }

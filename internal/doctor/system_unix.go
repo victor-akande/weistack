@@ -3,9 +3,13 @@
 package doctor
 
 import (
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"os/user"
+	"sort"
 	"strconv"
 	"syscall"
 
@@ -15,7 +19,7 @@ import (
 )
 
 func openReadOnlyUnix(path string) error {
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NONBLOCK|unix.O_NOFOLLOW, 0)
 	if err != nil {
 		return &os.PathError{Op: "open", Path: path, Err: err}
 	}
@@ -24,18 +28,51 @@ func openReadOnlyUnix(path string) error {
 }
 
 func openDirUnix(path string) ([]string, error) {
-	entries, err := os.ReadDir(path)
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NONBLOCK|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		if errors.Is(err, syscall.ENOTDIR) {
+			if info, lerr := os.Lstat(path); lerr == nil && info.Mode()&fs.ModeSymlink != 0 {
+				err = syscall.ELOOP
+			}
+		}
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	if fd < 0 {
+		return nil, &os.PathError{Op: "open", Path: path, Err: syscall.EBADF}
+	}
+	f := os.NewFile(uintptr(fd), path)
+	defer func() { _ = f.Close() }()
+
+	names, err := f.Readdirnames(-1)
 	if err != nil {
 		return nil, err
 	}
-	names := make([]string, len(entries))
-	for i, e := range entries {
-		names[i] = e.Name()
-	}
+	sort.Strings(names)
 	return names, nil
 }
 
+func readFileUnix(path string) ([]byte, error) {
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NONBLOCK|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	if fd < 0 {
+		return nil, &os.PathError{Op: "open", Path: path, Err: syscall.EBADF}
+	}
+	f := os.NewFile(uintptr(fd), path)
+	defer func() { _ = f.Close() }()
+
+	return io.ReadAll(f)
+}
+
 func accessWriteUnix(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return &os.PathError{Op: "access", Path: path, Err: syscall.ELOOP}
+	}
 	if err := unix.Access(path, unix.W_OK); err != nil {
 		return &os.PathError{Op: "access", Path: path, Err: err}
 	}
@@ -47,9 +84,21 @@ func statUnix(path string) (FileStat, error) {
 	if err != nil {
 		return FileStat{}, err
 	}
+	return fileStatFromInfo("stat", path, info)
+}
+
+func lstatUnix(path string) (FileStat, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return FileStat{}, err
+	}
+	return fileStatFromInfo("lstat", path, info)
+}
+
+func fileStatFromInfo(op, path string, info fs.FileInfo) (FileStat, error) {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
-		return FileStat{}, fmt.Errorf("stat %s: unexpected file metadata", path)
+		return FileStat{}, fmt.Errorf("%s %s: unexpected file metadata", op, path)
 	}
 	return FileStat{
 		Mode:  info.Mode(),

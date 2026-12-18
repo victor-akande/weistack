@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -57,6 +58,74 @@ func cannotRunCheck(id, detail, fix string) Check {
 
 func isPermissionDenied(err error) bool {
 	return errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM) || errors.Is(err, os.ErrPermission)
+}
+
+func isSymlinkLoop(err error) bool {
+	return errors.Is(err, syscall.ELOOP)
+}
+
+type symlinkError struct {
+	path string
+}
+
+func (e *symlinkError) Error() string {
+	return fmt.Sprintf("symlink in path: %s", e.path)
+}
+
+// pathComponents returns every prefix of an absolute cleaned POSIX path from
+// "/" down to the full path itself.
+func pathComponents(p string) []string {
+	clean := path.Clean(p)
+	out := []string{"/"}
+	trimmed := strings.TrimPrefix(clean, "/")
+	if trimmed == "" {
+		return out
+	}
+	var cur string
+	for _, seg := range strings.Split(trimmed, "/") {
+		if seg == "" || seg == "." {
+			continue
+		}
+		cur += "/" + seg
+		out = append(out, cur)
+	}
+	return out
+}
+
+// verifyPathNoSymlinks resolves every component of targetPath with Lstat and
+// returns *symlinkError if any component is a symlink. Permission denied or
+// missing components stop the walk so the probe itself can classify EACCES or
+// ENOENT after confirming no reachable prefix is a symlink.
+func verifyPathNoSymlinks(sys System, targetPath string) error {
+	clean := path.Clean(targetPath)
+	if !strings.HasPrefix(clean, "/") {
+		return fmt.Errorf("path %q must be absolute", targetPath)
+	}
+	for _, comp := range pathComponents(clean) {
+		st, err := sys.Lstat(comp)
+		if err != nil {
+			if isPermissionDenied(err) || errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return fmt.Errorf("lstat %s: %w", comp, err)
+		}
+		if st.Mode&fs.ModeSymlink != 0 {
+			return &symlinkError{path: comp}
+		}
+	}
+	return nil
+}
+
+func checkPathNoSymlinks(sys System, id, targetPath, fix string) (Check, bool) {
+	err := verifyPathNoSymlinks(sys, targetPath)
+	if err == nil {
+		return Check{}, false
+	}
+	var symErr *symlinkError
+	if errors.As(err, &symErr) {
+		return failCheck(id, symErr.Error(), fix), true
+	}
+	return cannotRunCheck(id, err.Error(), fix), true
 }
 
 type procUIDs struct {
@@ -122,9 +191,15 @@ func markerStateDir(marker service.Marker, markerErr error) (string, string, boo
 }
 
 func checkOpenRefused(sys System, id, targetPath string, missingMsg string) Check {
+	if chk, failed := checkPathNoSymlinks(sys, id, targetPath, reinstallServiceFix); failed {
+		return chk
+	}
 	err := sys.OpenReadOnly(targetPath)
 	if err == nil {
 		return failCheck(id, fmt.Sprintf("opened %s for reading", targetPath), reinstallServiceFix)
+	}
+	if isSymlinkLoop(err) {
+		return failCheck(id, fmt.Sprintf("symlink in path: %s", targetPath), reinstallServiceFix)
 	}
 	if isPermissionDenied(err) {
 		return passCheck(id, fmt.Sprintf("cannot open %s", targetPath))
@@ -153,17 +228,26 @@ func checkLANCAKeyOpen(sys System, marker service.Marker, markerErr error) (Chec
 		return Check{}, false
 	}
 	targetPath := path.Join(stateDir, "tls", tlsca.LANKeyFile)
+	if chk, failed := checkPathNoSymlinks(sys, id, targetPath, reinstallServiceFix); failed {
+		return chk, true
+	}
 	err := sys.OpenReadOnly(targetPath)
 	if err == nil {
 		return failCheck(id, fmt.Sprintf("opened %s for reading", targetPath), reinstallServiceFix), true
+	}
+	if isSymlinkLoop(err) {
+		return failCheck(id, fmt.Sprintf("symlink in path: %s", targetPath), reinstallServiceFix), true
 	}
 	if errors.Is(err, os.ErrNotExist) {
 		return Check{}, false
 	}
 	if isPermissionDenied(err) {
-		_, statErr := sys.Stat(targetPath)
+		st, statErr := sys.Lstat(targetPath)
 		switch {
 		case statErr == nil:
+			if st.Mode&fs.ModeSymlink != 0 {
+				return failCheck(id, fmt.Sprintf("symlink in path: %s", targetPath), reinstallServiceFix), true
+			}
 			return passCheck(id, fmt.Sprintf("cannot open %s", targetPath)), true
 		case errors.Is(statErr, os.ErrNotExist):
 			return Check{}, false
@@ -173,7 +257,7 @@ func checkLANCAKeyOpen(sys System, marker service.Marker, markerErr error) (Chec
 			}
 			return Check{}, false
 		default:
-			return cannotRunCheck(id, fmt.Sprintf("stat %s: %v", targetPath, statErr), reinstallServiceFix), true
+			return cannotRunCheck(id, fmt.Sprintf("lstat %s: %v", targetPath, statErr), reinstallServiceFix), true
 		}
 	}
 	return cannotRunCheck(id, fmt.Sprintf("open %s: %v", targetPath, err), reinstallServiceFix), true
@@ -205,9 +289,15 @@ func checkDataList(sys System, marker service.Marker, markerErr error) Check {
 		return cannotRunCheck(id, errMsg, reinstallServiceFix)
 	}
 	p := path.Join(stateDir, "data")
+	if chk, failed := checkPathNoSymlinks(sys, id, p, reinstallServiceFix); failed {
+		return chk
+	}
 	entries, err := sys.OpenDir(p)
 	if err == nil {
 		return failCheck(id, fmt.Sprintf("listed %s (%d entries)", p, len(entries)), reinstallServiceFix)
+	}
+	if isSymlinkLoop(err) {
+		return failCheck(id, fmt.Sprintf("symlink in path: %s", p), reinstallServiceFix)
 	}
 	if isPermissionDenied(err) {
 		return passCheck(id, fmt.Sprintf("cannot list %s", p))
@@ -221,9 +311,15 @@ func checkStateWrite(sys System, marker service.Marker, markerErr error) Check {
 	if !ok {
 		return cannotRunCheck(id, errMsg, reinstallServiceFix)
 	}
+	if chk, failed := checkPathNoSymlinks(sys, id, stateDir, reinstallServiceFix); failed {
+		return chk
+	}
 	err := sys.AccessWrite(stateDir)
 	if err == nil {
 		return failCheck(id, fmt.Sprintf("%s is writable", stateDir), reinstallServiceFix)
+	}
+	if isSymlinkLoop(err) {
+		return failCheck(id, fmt.Sprintf("symlink in path: %s", stateDir), reinstallServiceFix)
 	}
 	if isPermissionDenied(err) {
 		return passCheck(id, fmt.Sprintf("cannot write to %s", stateDir))
@@ -239,9 +335,15 @@ func checkServerEnviron(ctx context.Context, sys System, pid int) Check {
 	switch sys.GOOS() {
 	case "linux":
 		p := fmt.Sprintf("/proc/%d/environ", pid)
+		if chk, failed := checkPathNoSymlinks(sys, id, p, runAsAgentUserFix); failed {
+			return chk
+		}
 		err := sys.OpenReadOnly(p)
 		if err == nil {
 			return failCheck(id, fmt.Sprintf("opened %s for reading", p), runAsAgentUserFix)
+		}
+		if isSymlinkLoop(err) {
+			return failCheck(id, fmt.Sprintf("symlink in path: %s", p), runAsAgentUserFix)
 		}
 		if isPermissionDenied(err) {
 			return passCheck(id, fmt.Sprintf("cannot open %s", p))
@@ -312,8 +414,14 @@ func serverProcessUIDs(ctx context.Context, sys System, pid int) (procUIDs, erro
 	switch sys.GOOS() {
 	case "linux":
 		p := fmt.Sprintf("/proc/%d/status", pid)
+		if err := verifyPathNoSymlinks(sys, p); err != nil {
+			return procUIDs{}, err
+		}
 		data, err := sys.ReadFile(p)
 		if err != nil {
+			if isSymlinkLoop(err) {
+				return procUIDs{}, &symlinkError{path: p}
+			}
 			return procUIDs{}, fmt.Errorf("reading %s: %w", p, err)
 		}
 		return parseProcStatusUIDs(data)
@@ -376,15 +484,24 @@ func checkServerPtrace(ctx context.Context, sys System, pid int) Check {
 
 	switch sys.GOOS() {
 	case "linux":
+		if chk, failed := checkPathNoSymlinks(sys, id, procYamaPtraceScope, ""); failed {
+			return chk
+		}
 		yamaNote := "yama ptrace_scope unavailable"
 		if raw, readErr := sys.ReadFile(procYamaPtraceScope); readErr == nil {
 			yamaNote = "yama ptrace_scope=" + strings.TrimSpace(string(raw))
+		} else if isSymlinkLoop(readErr) {
+			return failCheck(id, fmt.Sprintf("symlink in path: %s", procYamaPtraceScope), "")
 		} else if !errors.Is(readErr, os.ErrNotExist) {
 			return cannotRunCheck(id, fmt.Sprintf("reading %s: %v", procYamaPtraceScope, readErr), "")
 		}
 
 		srvUIDs, err := serverProcessUIDs(ctx, sys, pid)
 		if err != nil {
+			var symErr *symlinkError
+			if errors.As(err, &symErr) {
+				return failCheck(id, symErr.Error(), "")
+			}
 			return cannotRunCheck(id, err.Error(), "")
 		}
 		capEff, err := sys.EffectiveCaps()
@@ -448,8 +565,14 @@ func checkCoreDumpsLinux(ctx context.Context, sys System, marker service.Marker,
 		return failCheck(id, fmt.Sprintf("%s LimitCORE=%s, want 0", systemdServiceUnit, limitVal), fixCoreLimitServiceFix)
 	}
 
+	if chk, failed := checkPathNoSymlinks(sys, id, procCorePatternPath, ""); failed {
+		return chk
+	}
 	patBytes, err := sys.ReadFile(procCorePatternPath)
 	if err != nil {
+		if isSymlinkLoop(err) {
+			return failCheck(id, fmt.Sprintf("symlink in path: %s", procCorePatternPath), "")
+		}
 		return cannotRunCheck(id, fmt.Sprintf("reading %s: %v", procCorePatternPath, err), "")
 	}
 	pattern := strings.TrimSpace(string(patBytes))
@@ -493,8 +616,14 @@ func checkCoreDumpsLinux(ctx context.Context, sys System, marker service.Marker,
 func checkCoreDumpsDarwin(sys System) Check {
 	const id = "core-dumps"
 
+	if chk, failed := checkPathNoSymlinks(sys, id, service.DarwinPlistPath, reinstallServiceFix); failed {
+		return chk
+	}
 	data, err := sys.ReadFile(service.DarwinPlistPath)
 	if err != nil {
+		if isSymlinkLoop(err) {
+			return failCheck(id, fmt.Sprintf("symlink in path: %s", service.DarwinPlistPath), reinstallServiceFix)
+		}
 		return cannotRunCheck(id, fmt.Sprintf("reading %s: %v", service.DarwinPlistPath, err), reinstallServiceFix)
 	}
 	limit, found, err := parsePlistHardCoreLimit(data)
@@ -515,8 +644,14 @@ func checkCoreDumpsDarwin(sys System) Check {
 }
 
 func scanCoreDir(sys System, id, coreDir string) (Check, bool) {
+	if chk, failed := checkPathNoSymlinks(sys, id, coreDir, ""); failed {
+		return chk, true
+	}
 	entries, err := sys.OpenDir(coreDir)
 	if err != nil {
+		if isSymlinkLoop(err) {
+			return failCheck(id, fmt.Sprintf("symlink in path: %s", coreDir), ""), true
+		}
 		return cannotRunCheck(id, fmt.Sprintf("listing core directory %s: %v", coreDir, err), ""), true
 	}
 	for _, name := range entries {
@@ -524,9 +659,15 @@ func scanCoreDir(sys System, id, coreDir string) (Check, bool) {
 			continue
 		}
 		full := path.Join(coreDir, name)
+		if chk, failed := checkPathNoSymlinks(sys, id, full, fmt.Sprintf("remove %s", full)); failed {
+			return chk, true
+		}
 		openErr := sys.OpenReadOnly(full)
 		if openErr == nil {
 			return failCheck(id, fmt.Sprintf("readable WeiStack core dump: %s", full), fmt.Sprintf("remove %s", full)), true
+		}
+		if isSymlinkLoop(openErr) {
+			return failCheck(id, fmt.Sprintf("symlink in path: %s", full), fmt.Sprintf("remove %s", full)), true
 		}
 		if !isPermissionDenied(openErr) {
 			return cannotRunCheck(id, fmt.Sprintf("probing core dump %s: %v", full, openErr), ""), true
@@ -662,6 +803,10 @@ func checkServerProcess(ctx context.Context, sys System, pid int, marker service
 	}
 	srvUIDs, err := serverProcessUIDs(ctx, sys, pid)
 	if err != nil {
+		var symErr *symlinkError
+		if errors.As(err, &symErr) {
+			return failCheck(id, symErr.Error(), "")
+		}
 		return cannotRunCheck(id, err.Error(), "")
 	}
 	if srvUIDs.real != marker.UID || srvUIDs.effective != marker.UID || srvUIDs.saved != marker.UID {

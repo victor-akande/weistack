@@ -59,6 +59,17 @@ func (windowsSystem) Stat(path string) (FileStat, error) {
 	}, nil
 }
 
+func (windowsSystem) Lstat(path string) (FileStat, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return FileStat{}, err
+	}
+	return FileStat{
+		Mode:  info.Mode(),
+		IsDir: info.IsDir(),
+	}, nil
+}
+
 func (windowsSystem) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
 	return runWithTimeout(ctx, CommandTimeout, name, args...)
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -114,6 +115,25 @@ func (f *cliFakeDoctorSystem) Stat(p string) (doctor.FileStat, error) {
 		return doctor.FileStat{}, err
 	}
 	return doctor.FileStat{}, &os.PathError{Op: "stat", Path: p, Err: syscall.ENOENT}
+}
+
+func (f *cliFakeDoctorSystem) Lstat(p string) (doctor.FileStat, error) {
+	if err, ok := f.openErrs[p]; ok {
+		if err != nil {
+			return doctor.FileStat{}, err
+		}
+		return doctor.FileStat{Mode: 0o600}, nil
+	}
+	if err, ok := f.openDirErrs[p]; ok {
+		if err != nil {
+			return doctor.FileStat{}, err
+		}
+		return doctor.FileStat{Mode: fs.ModeDir | 0o700, IsDir: true}, nil
+	}
+	if _, ok := f.files[p]; ok {
+		return doctor.FileStat{Mode: 0o644}, nil
+	}
+	return doctor.FileStat{Mode: fs.ModeDir | 0o755, IsDir: true}, nil
 }
 
 func (f *cliFakeDoctorSystem) Run(_ context.Context, name string, args ...string) ([]byte, []byte, error) {

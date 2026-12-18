@@ -709,3 +709,125 @@ func TestUnreachableChecks(t *testing.T) {
 	}
 	_ = findCheck(t, checks, "server-process")
 }
+
+func TestDirectProbesRejectSymlinks(t *testing.T) {
+	t.Parallel()
+
+	t.Run("symlinked key fails even when target is unreadable", func(t *testing.T) {
+		t.Parallel()
+		sys := isolatedLinuxFake(true)
+		sys.fs.addDir("/var/lib/weistack", 0o755, 999, 999)
+		sys.fs.addDir("/var/lib/weistack/tls", 0o755, 999, 999)
+		sys.fs.addDir("/var/lib/weistack/data", 0o755, 999, 999)
+		sys.fs.addFile("/etc/unreadable-target", 0o600, 0, 0, []byte("secret"))
+		sys.fs.addSymlink("/var/lib/weistack/tls/ca-key.pem", "/etc/unreadable-target", 999, 999)
+		sys.fs.addSymlink("/var/lib/weistack/tls/lan-ca-key.pem", "/etc/unreadable-target", 999, 999)
+		sys.fs.addSymlink("/var/lib/weistack/data/vault-key.json", "/etc/unreadable-target", 999, 999)
+		sys.fs.addSymlink("/var/lib/weistack/data/weistack.db", "/etc/unreadable-target", 999, 999)
+
+		m, _ := sys.ReadMarker()
+		for _, c := range []Check{
+			checkCAKeyOpen(sys, m, nil),
+			checkVaultKeyOpen(sys, m, nil),
+			checkDBOpen(sys, m, nil),
+		} {
+			if c.Status != StatusFail || !strings.Contains(c.Detail, "symlink in path") {
+				t.Errorf("%s = %+v, want fail with symlink in path", c.ID, c)
+			}
+		}
+		if c, ok := checkLANCAKeyOpen(sys, m, nil); !ok || c.Status != StatusFail || !strings.Contains(c.Detail, "symlink in path") {
+			t.Errorf("lan-ca-key-open = (%+v, %v), want fail with symlink in path", c, ok)
+		}
+	})
+
+	t.Run("symlinked state parent directory fails all state-dir probes even when target is 0700", func(t *testing.T) {
+		t.Parallel()
+		sys := isolatedLinuxFake(true)
+		sys.fs.addDir("/opt/decoy-state", 0o700, 999, 999)
+		sys.fs.addDir("/opt/decoy-state/tls", 0o700, 999, 999)
+		sys.fs.addFile("/opt/decoy-state/tls/ca-key.pem", 0o600, 999, 999, []byte("secret"))
+		sys.fs.addFile("/opt/decoy-state/tls/lan-ca-key.pem", 0o600, 999, 999, []byte("secret"))
+		sys.fs.addDir("/opt/decoy-state/data", 0o700, 999, 999)
+		sys.fs.addFile("/opt/decoy-state/data/vault-key.json", 0o600, 999, 999, []byte("secret"))
+		sys.fs.addFile("/opt/decoy-state/data/weistack.db", 0o600, 999, 999, []byte("secret"))
+		sys.fs.addSymlink("/var/lib/weistack", "/opt/decoy-state", 999, 999)
+
+		m, _ := sys.ReadMarker()
+		for _, c := range []Check{
+			checkCAKeyOpen(sys, m, nil),
+			checkVaultKeyOpen(sys, m, nil),
+			checkDBOpen(sys, m, nil),
+			checkDataList(sys, m, nil),
+			checkStateWrite(sys, m, nil),
+		} {
+			if c.Status != StatusFail || !strings.Contains(c.Detail, "symlink in path: /var/lib/weistack") {
+				t.Errorf("%s = %+v, want fail reporting symlinked parent /var/lib/weistack", c.ID, c)
+			}
+		}
+		if c, ok := checkLANCAKeyOpen(sys, m, nil); !ok || c.Status != StatusFail || !strings.Contains(c.Detail, "symlink in path: /var/lib/weistack") {
+			t.Errorf("lan-ca-key-open = (%+v, %v), want fail reporting symlinked parent", c, ok)
+		}
+	})
+
+	t.Run("symlinked tls and data subdirectories fail probes", func(t *testing.T) {
+		t.Parallel()
+		sys := isolatedLinuxFake(false)
+		sys.fs.addDir("/var/lib/weistack", 0o755, 999, 999)
+		sys.fs.addDir("/opt/real-tls", 0o700, 999, 999)
+		sys.fs.addDir("/opt/real-data", 0o700, 999, 999)
+		sys.fs.addSymlink("/var/lib/weistack/tls", "/opt/real-tls", 999, 999)
+		sys.fs.addSymlink("/var/lib/weistack/data", "/opt/real-data", 999, 999)
+
+		m, _ := sys.ReadMarker()
+		if c := checkCAKeyOpen(sys, m, nil); c.Status != StatusFail || !strings.Contains(c.Detail, "symlink in path: /var/lib/weistack/tls") {
+			t.Errorf("ca-key-open = %+v, want fail on symlinked tls dir", c)
+		}
+		if c := checkDataList(sys, m, nil); c.Status != StatusFail || !strings.Contains(c.Detail, "symlink in path: /var/lib/weistack/data") {
+			t.Errorf("data-list = %+v, want fail on symlinked data dir", c)
+		}
+		if c := checkVaultKeyOpen(sys, m, nil); c.Status != StatusFail || !strings.Contains(c.Detail, "symlink in path: /var/lib/weistack/data") {
+			t.Errorf("vault-key-open = %+v, want fail on symlinked data dir", c)
+		}
+	})
+
+	t.Run("swap-to-symlink race after lstat fails via ELOOP", func(t *testing.T) {
+		t.Parallel()
+		sys := isolatedLinuxFake(false)
+		sys.fs.addDir("/var/lib/weistack", 0o755, 999, 999)
+		sys.fs.addDir("/var/lib/weistack/tls", 0o755, 999, 999)
+		sys.fs.addDir("/var/lib/weistack/data", 0o755, 999, 999)
+		// Lstat sees a normal file/dir, then open returns ELOOP (O_NOFOLLOW race).
+		sys.fs.files["/var/lib/weistack/tls/ca-key.pem"].openErr = &os.PathError{Op: "open", Path: "/var/lib/weistack/tls/ca-key.pem", Err: syscall.ELOOP}
+		sys.fs.files["/var/lib/weistack/data"].openDirErr = &os.PathError{Op: "open", Path: "/var/lib/weistack/data", Err: syscall.ELOOP}
+		sys.fs.files["/var/lib/weistack"].accessErr = &os.PathError{Op: "access", Path: "/var/lib/weistack", Err: syscall.ELOOP}
+
+		m, _ := sys.ReadMarker()
+		for _, c := range []Check{
+			checkCAKeyOpen(sys, m, nil),
+			checkDataList(sys, m, nil),
+			checkStateWrite(sys, m, nil),
+		} {
+			if c.Status != StatusFail || !strings.Contains(c.Detail, "symlink in path") {
+				t.Errorf("%s = %+v, want fail with symlink in path on ELOOP", c.ID, c)
+			}
+		}
+	})
+
+	t.Run("symlinked core dump file and core directory fail core-dumps", func(t *testing.T) {
+		t.Parallel()
+		sysFile := isolatedLinuxFake(false)
+		sysFile.fs.addFile("/etc/unreadable-core", 0o600, 0, 0, []byte("core"))
+		sysFile.fs.addSymlink("/var/lib/systemd/coredump/core.weistack.1", "/etc/unreadable-core", 0, 0)
+		m, _ := sysFile.ReadMarker()
+		if c := checkCoreDumps(context.Background(), sysFile, m, nil); c.Status != StatusFail || !strings.Contains(c.Detail, "symlink in path") {
+			t.Errorf("symlinked core file = %+v, want fail with symlink in path", c)
+		}
+
+		sysDir := isolatedLinuxFake(false)
+		sysDir.fs.addDir("/opt/real-coredump", 0o755, 0, 0)
+		sysDir.fs.addSymlink("/var/lib/systemd/coredump", "/opt/real-coredump", 0, 0)
+		if c := checkCoreDumps(context.Background(), sysDir, m, nil); c.Status != StatusFail || !strings.Contains(c.Detail, "symlink in path: /var/lib/systemd/coredump") {
+			t.Errorf("symlinked core dir = %+v, want fail with symlink in path", c)
+		}
+	})
+}

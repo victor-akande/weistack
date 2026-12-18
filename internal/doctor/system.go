@@ -42,6 +42,7 @@ type System interface {
 	AccessWrite(path string) error
 	ReadFile(path string) ([]byte, error)
 	Stat(path string) (FileStat, error)
+	Lstat(path string) (FileStat, error)
 	Run(ctx context.Context, name string, args ...string) (stdout, stderr []byte, err error)
 	CurrentUser() (uid int, username string, err error)
 	EffectiveCaps() (uint64, error)

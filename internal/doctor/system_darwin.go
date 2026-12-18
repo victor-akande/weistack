@@ -4,7 +4,6 @@ package doctor
 
 import (
 	"context"
-	"os"
 	"runtime"
 	"time"
 
@@ -23,11 +22,11 @@ func (darwinSystem) OpenDir(path string) ([]string, error) { return openDirUnix(
 
 func (darwinSystem) AccessWrite(path string) error { return accessWriteUnix(path) }
 
-func (darwinSystem) ReadFile(path string) ([]byte, error) {
-	return os.ReadFile(path) //nolint:gosec // doctor reads fixed system/plist paths only
-}
+func (darwinSystem) ReadFile(path string) ([]byte, error) { return readFileUnix(path) }
 
 func (darwinSystem) Stat(path string) (FileStat, error) { return statUnix(path) }
+
+func (darwinSystem) Lstat(path string) (FileStat, error) { return lstatUnix(path) }
 
 func (darwinSystem) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
 	return runWithTimeout(ctx, CommandTimeout, name, args...)

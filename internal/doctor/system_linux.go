@@ -23,11 +23,11 @@ func (linuxSystem) OpenDir(path string) ([]string, error) { return openDirUnix(p
 
 func (linuxSystem) AccessWrite(path string) error { return accessWriteUnix(path) }
 
-func (linuxSystem) ReadFile(path string) ([]byte, error) {
-	return os.ReadFile(path) //nolint:gosec // doctor reads fixed system/proc paths only
-}
+func (linuxSystem) ReadFile(path string) ([]byte, error) { return readFileUnix(path) }
 
 func (linuxSystem) Stat(path string) (FileStat, error) { return statUnix(path) }
+
+func (linuxSystem) Lstat(path string) (FileStat, error) { return lstatUnix(path) }
 
 func (linuxSystem) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
 	return runWithTimeout(ctx, CommandTimeout, name, args...)
