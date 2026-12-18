@@ -69,6 +69,9 @@ func seedInstalledLaunchd(t *testing.T, env *fakeLinuxEnv) Marker {
 	env.mkdir("/private/var/tmp", 0o755)
 	env.writeFile("/bin/launchctl", []byte("#!/bin/sh\n"), 0o755)
 	env.writeFile("/usr/bin/dscl", []byte("#!/bin/sh\n"), 0o755)
+	env.writeFile("/usr/bin/sudo", []byte("#!/bin/sh\n"), 0o511)
+	env.writeFile("/usr/bin/getconf", []byte("#!/bin/sh\n"), 0o755)
+	env.darwinUserDir = "/var/folders/zz/weistackuserhash/0/"
 	env.writeFile(DarwinPlistPath, []byte(GeneratedXMLHeader+"\n"), 0o644)
 	env.mkdir(DarwinStateDir+"/data", 0o700)
 	env.writeFile(DarwinStateDir+"/data/weistack.db", []byte("db"), 0o600)
@@ -258,8 +261,15 @@ func TestUninstallLaunchdPurgeAndPrivateScan(t *testing.T) {
 		if !strings.Contains(err.Error(), "/private/tmp/stray-darwin") {
 			t.Errorf("expected /private/tmp/stray-darwin in error: %v", err)
 		}
-		if len(env.cmds) != 0 {
-			t.Errorf("expected zero commands when scan refuses, got: %+v", env.cmds)
+		wantCmds := [][]string{
+			{"/usr/bin/sudo", "-n", "-u", "_weistack", "--", "/usr/bin/getconf", "DARWIN_USER_DIR"},
+		}
+		var gotCmds [][]string
+		for _, c := range env.cmds {
+			gotCmds = append(gotCmds, append([]string{c.Path}, c.Args...))
+		}
+		if !reflect.DeepEqual(gotCmds, wantCmds) {
+			t.Errorf("expected only read-only getconf lookup when scan refuses, got: %v", gotCmds)
 		}
 	})
 
@@ -275,6 +285,7 @@ func TestUninstallLaunchdPurgeAndPrivateScan(t *testing.T) {
 			t.Errorf("unexpected result: %+v", res)
 		}
 		wantCmds := [][]string{
+			{"/usr/bin/sudo", "-n", "-u", "_weistack", "--", "/usr/bin/getconf", "DARWIN_USER_DIR"},
 			{"/bin/launchctl", "bootout", "system/" + DarwinLabel},
 			{"/bin/launchctl", "disable", "system/" + DarwinLabel},
 			{"/usr/bin/dscl", ".", "-delete", "/Users/_weistack"},
@@ -670,6 +681,344 @@ func TestUninstallRefusesUntrustedMarkerFields(t *testing.T) {
 					}
 				}
 			})
+		}
+	})
+}
+
+func setupDarwinFirmlinkLayout(t *testing.T, env *fakeLinuxEnv) {
+	t.Helper()
+	seedInstalledLaunchd(t, env)
+
+	// Simulate macOS APFS split volumes: "/" on Dev 1, "/System/Volumes/Data" on Dev 2,
+	// with "/Library" and "/private/var" firmlinked to the Data volume.
+	env.sys.ListMounts = func() ([]Mount, error) {
+		return []Mount{
+			{MountPoint: "/", FSType: "apfs", Local: true},
+			{MountPoint: "/System/Volumes/Data", FSType: "apfs", Local: true},
+			{MountPoint: "/dev", FSType: "devfs", Local: true},
+		}, nil
+	}
+
+	// Mirror WeiStack's state and log dirs under /System/Volumes/Data as APFS firmlinks do.
+	dataStateDir := "/System/Volumes/Data" + DarwinStateDir
+	dataLogDir := "/System/Volumes/Data" + DarwinLogDir
+	env.mkdir(dataStateDir+"/data", 0o700)
+	env.writeFile(dataStateDir+"/data/weistack.db", []byte("db"), 0o600)
+	env.mkdir(dataLogDir, 0o700)
+	env.writeFile(dataLogDir+"/weistack.log", []byte("log\n"), 0o600)
+
+	env.uidOverride[dataStateDir] = 850
+	env.uidOverride[dataStateDir+"/data"] = 850
+	env.uidOverride[dataStateDir+"/data/weistack.db"] = 850
+	env.uidOverride[dataLogDir] = 850
+	env.uidOverride[dataLogDir+"/weistack.log"] = 850
+
+	// Assign Dev 2 to the Data volume and firmlinked trees, and share inodes
+	// between each firmlinked path and its /System/Volumes/Data counterpart.
+	for _, p := range []string{
+		"/System/Volumes/Data",
+		"/System/Volumes/Data/Library",
+		"/System/Volumes/Data/Library/Application Support",
+		"/System/Volumes/Data/Library/Logs",
+		dataStateDir,
+		dataStateDir + "/data",
+		dataStateDir + "/data/weistack.db",
+		dataLogDir,
+		dataLogDir + "/weistack.log",
+		"/Library",
+		"/Library/Application Support",
+		"/Library/LaunchDaemons",
+		"/Library/Logs",
+		DarwinPlistPath,
+		DarwinStateDir,
+		DarwinStateDir + "/data",
+		DarwinStateDir + "/data/weistack.db",
+		DarwinLogDir,
+		DarwinLogDir + "/weistack.log",
+		"/private/var",
+		"/private/var/tmp",
+		"/private/etc",
+		"/private/tmp",
+	} {
+		env.devOverride[p] = 2
+	}
+
+	env.inoOverride["/Library"] = 5000
+	env.inoOverride["/System/Volumes/Data/Library"] = 5000
+	env.inoOverride[DarwinStateDir] = 5001
+	env.inoOverride[dataStateDir] = 5001
+	env.inoOverride[DarwinLogDir] = 5002
+	env.inoOverride[dataLogDir] = 5002
+}
+
+func TestUninstallDarwinPurgeFirmlinkDuplicate(t *testing.T) {
+	t.Run("firmlink-duplicate-passes-without-walking-data-root", func(t *testing.T) {
+		env := newFakeLinuxEnv(t)
+		setupDarwinFirmlinkLayout(t, env)
+
+		// If the scan tried to walk /System/Volumes/Data as a separate root,
+		// this would mark it unread and refuse the purge.
+		env.unreadDirs["/System/Volumes/Data"] = errors.New("must not walk /System/Volumes/Data separately")
+
+		res, _, err := Uninstall(context.Background(), env.sys, UninstallOptions{Purge: true, Yes: true})
+		if err != nil {
+			t.Fatalf("Uninstall(-purge -yes) with firmlink duplicate failed: %v", err)
+		}
+		if !res.Stopped || !res.UserDeleted {
+			t.Errorf("unexpected result: %+v", res)
+		}
+		if len(res.Unread) != 0 {
+			t.Errorf("expected no unread dirs, got: %v", res.Unread)
+		}
+	})
+
+	t.Run("firmlink-stray-reported-once-under-user-path", func(t *testing.T) {
+		env := newFakeLinuxEnv(t)
+		setupDarwinFirmlinkLayout(t, env)
+
+		env.writeFile("/Library/stray-file", []byte("x"), 0o600)
+		env.writeFile("/System/Volumes/Data/Library/stray-file", []byte("x"), 0o600)
+		env.uidOverride["/Library/stray-file"] = 850
+		env.uidOverride["/System/Volumes/Data/Library/stray-file"] = 850
+		env.devOverride["/Library/stray-file"] = 2
+		env.devOverride["/System/Volumes/Data/Library/stray-file"] = 2
+		env.inoOverride["/Library/stray-file"] = 5099
+		env.inoOverride["/System/Volumes/Data/Library/stray-file"] = 5099
+
+		_, _, err := Uninstall(context.Background(), env.sys, UninstallOptions{Purge: true, Yes: true})
+		if err == nil {
+			t.Fatal("expected purge to refuse on stray file under /Library")
+		}
+		var se *Error
+		if !errors.As(err, &se) || se.Kind != KindData {
+			t.Fatalf("err = %T (%v), want *Error KindData", err, err)
+		}
+		if !strings.Contains(err.Error(), "/Library/stray-file") {
+			t.Errorf("expected /Library/stray-file in error: %v", err)
+		}
+		if strings.Contains(err.Error(), "/System/Volumes/Data/") {
+			t.Errorf("error must report user path, not /System/Volumes/Data: %v", err)
+		}
+	})
+
+	t.Run("skip-by-identity-on-second-mount", func(t *testing.T) {
+		env := newFakeLinuxEnv(t)
+		seedInstalledLaunchd(t, env)
+
+		// Second local mount exposes the same state_dir and log_dir by (dev, ino)
+		// under different paths (not /System/Volumes/Data).
+		env.sys.ListMounts = func() ([]Mount, error) {
+			return []Mount{
+				{MountPoint: "/", FSType: "apfs", Local: true},
+				{MountPoint: "/mnt/mirror", FSType: "apfs", Local: true},
+			}, nil
+		}
+		env.mkdir("/mnt/mirror/state/data", 0o700)
+		env.writeFile("/mnt/mirror/state/data/weistack.db", []byte("db"), 0o600)
+		env.mkdir("/mnt/mirror/logs", 0o700)
+		env.writeFile("/mnt/mirror/logs/weistack.log", []byte("log\n"), 0o600)
+
+		env.uidOverride["/mnt/mirror/state"] = 850
+		env.uidOverride["/mnt/mirror/state/data"] = 850
+		env.uidOverride["/mnt/mirror/state/data/weistack.db"] = 850
+		env.uidOverride["/mnt/mirror/logs"] = 850
+		env.uidOverride["/mnt/mirror/logs/weistack.log"] = 850
+
+		env.devOverride["/mnt/mirror"] = 3
+		env.devOverride["/mnt/mirror/state"] = 1
+		env.devOverride["/mnt/mirror/logs"] = 1
+		env.inoOverride[DarwinStateDir] = 6001
+		env.inoOverride["/mnt/mirror/state"] = 6001
+		env.inoOverride[DarwinLogDir] = 6002
+		env.inoOverride["/mnt/mirror/logs"] = 6002
+
+		res, _, err := Uninstall(context.Background(), env.sys, UninstallOptions{Purge: true, Yes: true})
+		if err != nil {
+			t.Fatalf("Uninstall(-purge -yes) failed when state/log dirs appeared under second path: %v", err)
+		}
+		if !res.UserDeleted {
+			t.Errorf("expected UserDeleted=true, got %+v", res)
+		}
+	})
+}
+
+func TestUninstallDarwinPurgeUserFoldersDir(t *testing.T) {
+	env := newFakeLinuxEnv(t)
+	seedInstalledLaunchd(t, env)
+
+	userFolder := "/private/var/folders/zz/weistackuserhash"
+	for _, sub := range []string{"0", "C", "T", "X"} {
+		dir := userFolder + "/" + sub
+		env.mkdir(dir, 0o700)
+		env.writeFile(dir+"/item", []byte("data"), 0o600)
+		env.uidOverride[dir] = 850
+		env.uidOverride[dir+"/item"] = 850
+	}
+	// Parent container dir is root-owned on macOS (0755); subdirectories belong to _weistack.
+	env.uidOverride[userFolder] = 0
+
+	var folderGoneBeforeDSCL bool
+	env.failCmd = func(cmdPath string, args []string) ([]byte, []byte, error, bool) {
+		if cmdPath == "/usr/bin/dscl" && len(args) >= 3 && args[1] == "-delete" && args[2] == "/Users/_weistack" {
+			_, err := env.sys.Lstat(userFolder)
+			folderGoneBeforeDSCL = errors.Is(err, os.ErrNotExist)
+		}
+		return nil, nil, nil, false
+	}
+
+	res, _, err := Uninstall(context.Background(), env.sys, UninstallOptions{Purge: true, Yes: true})
+	if err != nil {
+		t.Fatalf("Uninstall(-purge -yes) with macOS var/folders dir failed: %v", err)
+	}
+	if !res.UserDeleted {
+		t.Errorf("expected UserDeleted=true, got %+v", res)
+	}
+	if !folderGoneBeforeDSCL {
+		t.Error("expected user var/folders directory to be removed before dscl deletes the user")
+	}
+	if !slices.Contains(res.Removed, userFolder) {
+		t.Errorf("expected %s in Removed, got: %v", userFolder, res.Removed)
+	}
+	if _, err := env.sys.Lstat(userFolder); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("expected %s to be removed, err=%v", userFolder, err)
+	}
+	if _, err := env.sys.Lstat("/private/var/folders/zz"); err != nil {
+		t.Errorf("parent bucket /private/var/folders/zz must remain, err=%v", err)
+	}
+
+	// Verify getconf ran with FixedToolEnv via absolute paths.
+	var foundGetconf bool
+	for _, c := range env.cmds {
+		if c.Path == "/usr/bin/sudo" &&
+			reflect.DeepEqual(c.Args, []string{"-n", "-u", "_weistack", "--", "/usr/bin/getconf", "DARWIN_USER_DIR"}) {
+			foundGetconf = true
+			if !reflect.DeepEqual(c.Env, FixedToolEnv) {
+				t.Errorf("getconf env = %v, want %v", c.Env, FixedToolEnv)
+			}
+		}
+	}
+	if !foundGetconf {
+		t.Errorf("expected sudo getconf DARWIN_USER_DIR command, got: %+v", env.cmds)
+	}
+}
+
+func TestUninstallDarwinPurgeRefusesOtherVarFolders(t *testing.T) {
+	env := newFakeLinuxEnv(t)
+	seedInstalledLaunchd(t, env)
+
+	// User's own var/folders directory.
+	ownFolder := "/private/var/folders/zz/weistackuserhash"
+	env.mkdir(ownFolder+"/0", 0o700)
+	env.uidOverride[ownFolder+"/0"] = 850
+
+	// A file owned by _weistack under a DIFFERENT var/folders/<xx>/<hash> directory.
+	otherFile := "/private/var/folders/ab/otheruserhash/T/stray.tmp"
+	env.writeFile(otherFile, []byte("stray"), 0o600)
+	env.uidOverride[otherFile] = 850
+
+	_, _, err := Uninstall(context.Background(), env.sys, UninstallOptions{Purge: true, Yes: true})
+	if err == nil {
+		t.Fatal("expected purge to refuse on file owned by _weistack in another var/folders directory")
+	}
+	var se *Error
+	if !errors.As(err, &se) || se.Kind != KindData {
+		t.Fatalf("err = %T (%v), want *Error KindData", err, err)
+	}
+	if !strings.Contains(err.Error(), otherFile) {
+		t.Errorf("expected %s in error: %v", otherFile, err)
+	}
+	if strings.Contains(err.Error(), ownFolder) {
+		t.Errorf("own var/folders dir %s should not be reported: %v", ownFolder, err)
+	}
+
+	// Verify no destructive commands ran and nothing was deleted.
+	for _, c := range env.cmds {
+		if c.Path == "/bin/launchctl" || c.Path == "/usr/bin/dscl" {
+			t.Errorf("refused purge must not run %s %v", c.Path, c.Args)
+		}
+	}
+	for _, p := range []string{DarwinPlistPath, DarwinStateDir, DarwinLogDir, ownFolder, otherFile, MarkerPath} {
+		if _, statErr := env.sys.Lstat(p); statErr != nil {
+			t.Errorf("refused purge must keep %s, err=%v", p, statErr)
+		}
+	}
+}
+
+func TestUninstallDarwinPurgeRefusesGetconfFailure(t *testing.T) {
+	t.Run("command-error", func(t *testing.T) {
+		env := newFakeLinuxEnv(t)
+		seedInstalledLaunchd(t, env)
+		env.failCmd = func(cmdPath string, _ []string) ([]byte, []byte, error, bool) {
+			if cmdPath == "/usr/bin/sudo" {
+				return nil, []byte("getconf: no such configuration parameter"), errors.New("exit status 1"), true
+			}
+			return nil, nil, nil, false
+		}
+
+		_, _, err := Uninstall(context.Background(), env.sys, UninstallOptions{Purge: true, Yes: true})
+		if err == nil {
+			t.Fatal("expected purge to refuse when getconf DARWIN_USER_DIR fails")
+		}
+		var se *Error
+		if !errors.As(err, &se) || se.Kind != KindData {
+			t.Fatalf("err = %T (%v), want *Error KindData", err, err)
+		}
+		if !strings.Contains(err.Error(), "DARWIN_USER_DIR") {
+			t.Errorf("expected clear DARWIN_USER_DIR message, got: %v", err)
+		}
+		for _, c := range env.cmds {
+			if c.Path == "/bin/launchctl" || c.Path == "/usr/bin/dscl" {
+				t.Errorf("refused purge must not run %s %v", c.Path, c.Args)
+			}
+		}
+		for _, p := range []string{DarwinPlistPath, DarwinStateDir, DarwinLogDir, MarkerPath} {
+			if _, statErr := env.sys.Lstat(p); statErr != nil {
+				t.Errorf("refused purge must keep %s, err=%v", p, statErr)
+			}
+		}
+	})
+
+	t.Run("unexpected-output", func(t *testing.T) {
+		for _, bad := range []string{"", "undefined", "/tmp/other/0", "/var/folders/zz/0", "/var/folders/zz/../etc/0"} {
+			env := newFakeLinuxEnv(t)
+			seedInstalledLaunchd(t, env)
+			env.failCmd = func(cmdPath string, _ []string) ([]byte, []byte, error, bool) {
+				if cmdPath == "/usr/bin/sudo" {
+					return []byte(bad + "\n"), nil, nil, true
+				}
+				return nil, nil, nil, false
+			}
+
+			_, _, err := Uninstall(context.Background(), env.sys, UninstallOptions{Purge: true, Yes: true})
+			if err == nil {
+				t.Fatalf("expected purge to refuse invalid getconf output %q", bad)
+			}
+			var se *Error
+			if !errors.As(err, &se) || se.Kind != KindData {
+				t.Fatalf("output %q: err = %T (%v), want *Error KindData", bad, err, err)
+			}
+		}
+	})
+
+	t.Run("wrong-owner-user-dir", func(t *testing.T) {
+		env := newFakeLinuxEnv(t)
+		seedInstalledLaunchd(t, env)
+
+		wrongFolder := "/private/var/folders/zz/rootuserhash"
+		env.mkdir(wrongFolder+"/0", 0o700)
+		env.uidOverride[wrongFolder+"/0"] = 0 // owned by root, not _weistack (850)
+		env.darwinUserDir = "/var/folders/zz/rootuserhash/0/"
+
+		_, _, err := Uninstall(context.Background(), env.sys, UninstallOptions{Purge: true, Yes: true})
+		if err == nil {
+			t.Fatal("expected purge to refuse when DARWIN_USER_DIR is not owned by the service user")
+		}
+		var se *Error
+		if !errors.As(err, &se) || se.Kind != KindData {
+			t.Fatalf("err = %T (%v), want *Error KindData", err, err)
+		}
+		if _, statErr := env.sys.Lstat(wrongFolder); statErr != nil {
+			t.Errorf("refused purge must not delete %s, err=%v", wrongFolder, statErr)
 		}
 	})
 }

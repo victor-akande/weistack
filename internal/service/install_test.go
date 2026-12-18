@@ -34,17 +34,19 @@ type recordedCmd struct {
 }
 
 type fakeLinuxEnv struct {
-	t           *testing.T
-	root        string
-	sys         *System
-	cmds        []recordedCmd
-	provedAddrs []string
-	now         time.Time
-	failCmd     func(path string, args []string) (stdout, stderr []byte, err error, handled bool)
-	serviceFile map[string][]byte
-	uidOverride map[string]uint32
-	devOverride map[string]uint64
-	unreadDirs  map[string]error
+	t             *testing.T
+	root          string
+	sys           *System
+	cmds          []recordedCmd
+	provedAddrs   []string
+	now           time.Time
+	failCmd       func(path string, args []string) (stdout, stderr []byte, err error, handled bool)
+	serviceFile   map[string][]byte
+	uidOverride   map[string]uint32
+	devOverride   map[string]uint64
+	inoOverride   map[string]uint64
+	unreadDirs    map[string]error
+	darwinUserDir string
 }
 
 func makeTestCertPEM(t *testing.T, cn string) []byte {
@@ -83,6 +85,7 @@ func newFakeLinuxEnv(t *testing.T) *fakeLinuxEnv {
 		serviceFile: make(map[string][]byte),
 		uidOverride: make(map[string]uint32),
 		devOverride: make(map[string]uint64),
+		inoOverride: make(map[string]uint64),
 		unreadDirs:  make(map[string]error),
 	}
 
@@ -206,6 +209,10 @@ func newFakeLinuxEnv(t *testing.T) *fakeLinuxEnv {
 				_ = os.WriteFile(e.hostPath("/etc/group"), grp, 0o644)
 				return nil, nil, nil
 			}
+			if cmdPath == "/usr/bin/sudo" && e.darwinUserDir != "" &&
+				reflect.DeepEqual(args, []string{"-n", "-u", DarwinUser, "--", "/usr/bin/getconf", "DARWIN_USER_DIR"}) {
+				return []byte(e.darwinUserDir + "\n"), nil, nil
+			}
 			return nil, nil, nil
 		},
 		HasIPv6Loopback: func() bool { return true },
@@ -261,7 +268,18 @@ func (e *fakeLinuxEnv) writeFile(p string, data []byte, perm fs.FileMode) {
 func (e *fakeLinuxEnv) statPath(p string, lstat bool) (FileMeta, error) {
 	clean := path.Clean(p)
 	if clean == "/" {
-		return FileMeta{Mode: fs.ModeDir | 0o755, UID: 0, GID: 0, Dev: 1}, nil
+		dev := uint64(1)
+		if d, ok := e.devOverride[clean]; ok {
+			dev = d
+		}
+		ino := uint64(1)
+		if realMeta, metaErr := lstatMeta(e.root); metaErr == nil && realMeta.Ino != 0 {
+			ino = realMeta.Ino
+		}
+		if i, ok := e.inoOverride[clean]; ok {
+			ino = i
+		}
+		return FileMeta{Mode: fs.ModeDir | 0o755, UID: 0, GID: 0, Dev: dev, Ino: ino}, nil
 	}
 	hp := e.hostPath(clean)
 	var (
@@ -284,12 +302,25 @@ func (e *fakeLinuxEnv) statPath(p string, lstat bool) (FileMeta, error) {
 	if d, ok := e.devOverride[clean]; ok {
 		dev = d
 	}
+	ino := uint64(100)
+	if lstat {
+		if realMeta, metaErr := lstatMeta(hp); metaErr == nil && realMeta.Ino != 0 {
+			ino = realMeta.Ino
+		}
+	} else {
+		if realMeta, metaErr := statMeta(hp); metaErr == nil && realMeta.Ino != 0 {
+			ino = realMeta.Ino
+		}
+	}
+	if i, ok := e.inoOverride[clean]; ok {
+		ino = i
+	}
 	return FileMeta{
 		Mode: info.Mode(),
 		UID:  uid,
 		GID:  0,
 		Dev:  dev,
-		Ino:  100,
+		Ino:  ino,
 	}, nil
 }
 

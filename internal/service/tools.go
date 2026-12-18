@@ -26,6 +26,10 @@ func toolCandidates(goos, name string) []string {
 			return []string{"/bin/launchctl"}
 		case "dscl":
 			return []string{"/usr/bin/dscl"}
+		case "sudo":
+			return []string{"/usr/bin/sudo"}
+		case "getconf":
+			return []string{"/usr/bin/getconf"}
 		}
 	}
 	return nil
