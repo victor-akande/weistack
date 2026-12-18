@@ -535,7 +535,12 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 	}()
 	defer func() {
 		stopBanner()
-		<-bannerDone
+		t := time.NewTimer(bannerShutdownWait)
+		defer t.Stop()
+		select {
+		case <-bannerDone:
+		case <-t.C:
+		}
 	}()
 
 	select {

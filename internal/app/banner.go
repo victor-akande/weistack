@@ -13,10 +13,11 @@ import (
 )
 
 const (
-	bannerNarrowCols = 60
-	bannerDefaultCol = 80
-	bannerFrameDelay = 150 * time.Millisecond
-	bannerSubtitle   = "Huawei Cloud, emulated on your machine"
+	bannerNarrowCols   = 60
+	bannerDefaultCol   = 80
+	bannerFrameDelay   = 150 * time.Millisecond
+	bannerShutdownWait = 200 * time.Millisecond
+	bannerSubtitle     = "Huawei Cloud, emulated on your machine"
 
 	ansiReset      = "\x1b[0m"
 	ansiBold       = "\x1b[1m"

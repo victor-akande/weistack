@@ -743,6 +743,91 @@ func TestPrintBannerStdoutByteIdentical(t *testing.T) {
 	}
 }
 
+type blockingWriter struct {
+	started chan struct{}
+	unblock chan struct{}
+	once    sync.Once
+}
+
+func (w *blockingWriter) Write(p []byte) (int, error) {
+	w.once.Do(func() { close(w.started) })
+	<-w.unblock
+	return len(p), nil
+}
+
+func TestServeShutdownDoesNotBlockOnStalledBannerWriter(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	stdout := &safeBuffer{}
+	stderr := &blockingWriter{
+		started: make(chan struct{}),
+		unblock: make(chan struct{}),
+	}
+	ready := make(chan net.Addr, 1)
+	bannerDone := make(chan struct{})
+	runDone := make(chan error, 1)
+	t.Cleanup(func() {
+		close(stderr.unblock)
+		select {
+		case <-bannerDone:
+		case <-time.After(2 * time.Second):
+		}
+	})
+
+	envMap := map[string]string{
+		"WEISTACK_PORT":            "0",
+		"WEISTACK_LIFECYCLE_DELAY": "0",
+		"WEISTACK_TLS_DIR":         t.TempDir(),
+	}
+
+	go func() {
+		runDone <- Run(ctx, Env{
+			Getenv:  func(k string) string { return envMap[k] },
+			Stdout:  stdout,
+			Stderr:  stderr,
+			OnReady: func(a net.Addr) { ready <- a },
+			banner: &bannerHooks{
+				isTerminal: func(io.Writer) bool { return true },
+				termWidth:  func(io.Writer, func(string) string) int { return 80 },
+				onDone:     func() { close(bannerDone) },
+			},
+		})
+	}()
+
+	select {
+	case <-ready:
+	case err := <-runDone:
+		t.Fatalf("emulator exited during startup: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("emulator did not become ready")
+	}
+
+	select {
+	case <-stderr.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("banner write never started")
+	}
+
+	cancel()
+	select {
+	case err := <-runDone:
+		if err != nil {
+			t.Fatalf("Run returned %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("shutdown blocked waiting for stalled banner writer")
+	}
+
+	select {
+	case <-bannerDone:
+		t.Fatal("banner goroutine unexpectedly finished while writer was blocked")
+	default:
+	}
+}
+
 func TestServiceInstallAndUninstallBanner(t *testing.T) {
 	origInstall := runServiceInstall
 	origUninstall := runServiceUninstall
