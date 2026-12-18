@@ -77,7 +77,7 @@ WEISTACK_PERSIST=1 WEISTACK_IAM=enforce weistack   # the same, from the environm
 | Flag | Environment variable | Default | Meaning |
 | --- | --- | --- | --- |
 | `-log-level` | `WEISTACK_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
-| `-log-format` | `WEISTACK_LOG_FORMAT` | `auto` | `json`, `text`, or `auto`: text at a terminal, JSON otherwise |
+| `-log-format` | `WEISTACK_LOG_FORMAT` | `auto` | `json`, `text`, `pretty`, or `auto`: pretty at a terminal, JSON otherwise |
 | `-output` | `WEISTACK_OUTPUT` | `text` | Output format of one-shot commands: `text` or `json` (see [Output and exit codes](#output-and-exit-codes)) |
 | `-metrics` | `WEISTACK_METRICS` | off | Serve Prometheus metrics at `/_weistack/metrics` |
 

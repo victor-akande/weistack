@@ -240,7 +240,7 @@ func Run(ctx context.Context, env Env) error {
 }
 
 func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
-	log := newLogger(cfg, env.Stdout)
+	log := newLoggerForEnv(cfg, env)
 
 	if cfg.Persist {
 		if err := reconcileDaemonRestore(cfg.DataDir, log); err != nil {
@@ -1158,11 +1158,7 @@ func credentialsLine(cfg config.Config) string {
 }
 
 func newLogger(cfg config.Config, w io.Writer) *slog.Logger {
-	opts := &slog.HandlerOptions{Level: cfg.LogLevel}
-	if cfg.LogFormat == "text" || cfg.LogFormat == "auto" && isTerminal(w) {
-		return slog.New(slog.NewTextHandler(w, opts))
-	}
-	return slog.New(slog.NewJSONHandler(w, opts))
+	return buildLogger(cfg, w, isTerminal(w), os.Getenv)
 }
 
 func openStore(cfg config.Config) (store.Store, error) {
