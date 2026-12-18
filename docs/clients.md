@@ -20,6 +20,12 @@ The **project ID** comes from WeiStack itself:
 curl -s http://localhost:8780/_weistack/services
 ```
 
+On Windows PowerShell:
+
+```powershell
+Invoke-RestMethod http://localhost:8780/_weistack/services | ConvertTo-Json -Depth 10
+```
+
 ## Trusting WeiStack's certificate
 
 Through the proxy, HTTPS to `*.myhuaweicloud.com` is answered with
@@ -29,6 +35,13 @@ can do one or the other. To fetch the CA:
 
 ```bash
 curl -s -o ~/weistack-ca.pem http://localhost:8780/_weistack/ca
+```
+
+On Windows PowerShell:
+
+```powershell
+Invoke-WebRequest -UseBasicParsing -Uri http://localhost:8780/_weistack/ca -OutFile "$HOME\weistack-ca.pem"
+Import-Certificate -FilePath "$HOME\weistack-ca.pem" -CertStoreLocation Cert:\CurrentUser\Root
 ```
 
 The CA is created once and kept in `~/.config/weistack/tls` (`-tls-dir`
@@ -93,6 +106,15 @@ export HTTPS_PROXY=http://127.0.0.1:8780 SSL_CERT_FILE=~/weistack-ca.pem
 terraform apply
 ```
 
+On Windows PowerShell:
+
+```powershell
+Import-Certificate -FilePath "$HOME\weistack-ca.pem" -CertStoreLocation Cert:\CurrentUser\Root
+$env:HTTPS_PROXY = "http://127.0.0.1:8780"
+$env:SSL_CERT_FILE = "$HOME\weistack-ca.pem"
+terraform apply
+```
+
 [test/terraform/main.tf](../test/terraform/main.tf) is a fuller example
 covering VPC, ECS, OBS and RDS, and [test/terraform/iam.tf](../test/terraform/iam.tf)
 covers IAM users, groups, roles, grants, identity policies and access keys.
@@ -148,6 +170,18 @@ aws configure set default.s3.addressing_style path
 export AWS_ACCESS_KEY_ID=any-access-key AWS_SECRET_ACCESS_KEY=any-secret-key AWS_DEFAULT_REGION=ap-southeast-1
 aws --endpoint-url http://127.0.0.1:8780/obs s3 mb s3://my-bucket
 aws --endpoint-url http://127.0.0.1:8780/obs s3 cp ./file.txt s3://my-bucket/file.txt
+aws --endpoint-url http://127.0.0.1:8780/obs s3 ls s3://my-bucket
+```
+
+On Windows PowerShell:
+
+```powershell
+aws configure set default.s3.addressing_style path
+$env:AWS_ACCESS_KEY_ID = "any-access-key"
+$env:AWS_SECRET_ACCESS_KEY = "any-secret-key"
+$env:AWS_DEFAULT_REGION = "ap-southeast-1"
+aws --endpoint-url http://127.0.0.1:8780/obs s3 mb s3://my-bucket
+aws --endpoint-url http://127.0.0.1:8780/obs s3 cp .\file.txt s3://my-bucket/file.txt
 aws --endpoint-url http://127.0.0.1:8780/obs s3 ls s3://my-bucket
 ```
 
@@ -227,6 +261,15 @@ Huawei Cloud, so give it a bundle of the system's CAs plus WeiStack's:
 cat /etc/pki/tls/certs/ca-bundle.crt ~/weistack-ca.pem > ~/weistack-bundle.pem
 export SSL_CERT_FILE=~/weistack-bundle.pem https_proxy=http://127.0.0.1:8780
 hcloud VPC ListVpcs --cli-region=ap-southeast-1 --project_id=$PROJECT \
+  --cli-access-key=any-access-key --cli-secret-key=any-secret-key
+```
+
+On Windows PowerShell:
+
+```powershell
+Import-Certificate -FilePath "$HOME\weistack-ca.pem" -CertStoreLocation Cert:\CurrentUser\Root
+$env:https_proxy = "http://127.0.0.1:8780"
+hcloud VPC ListVpcs --cli-region=ap-southeast-1 --project_id=$PROJECT `
   --cli-access-key=any-access-key --cli-secret-key=any-secret-key
 ```
 

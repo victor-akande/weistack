@@ -17,6 +17,19 @@ tar -xzf weistack_${VERSION}_linux_amd64.tar.gz
 ./weistack version
 ```
 
+On Windows PowerShell:
+
+```powershell
+$VERSION = "0.6.0"   # the release you want
+$ZIP = "weistack_${VERSION}_windows_amd64.zip"
+Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/victor-akande/weistack/releases/download/v$VERSION/$ZIP" -OutFile $ZIP
+Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/victor-akande/weistack/releases/download/v$VERSION/checksums.txt" -OutFile checksums.txt
+(Get-FileHash $ZIP -Algorithm SHA256).Hash.ToLower()
+Select-String -Path checksums.txt -Pattern $ZIP
+Expand-Archive -Path $ZIP -DestinationPath . -Force
+.\weistack.exe version
+```
+
 Move `weistack` to a directory on your `PATH`, such as `/usr/local/bin`.
 
 ## The Docker image
@@ -25,6 +38,12 @@ The image is multi-architecture (linux/amd64 and linux/arm64) and about
 5 MB:
 
 ```bash
+docker run -it --rm -p 127.0.0.1:8780:8780 victhedev/weistack:latest
+```
+
+On Windows PowerShell:
+
+```powershell
 docker run -it --rm -p 127.0.0.1:8780:8780 victhedev/weistack:latest
 ```
 
@@ -62,6 +81,15 @@ make build
 ./bin/weistack version
 ```
 
+On Windows PowerShell:
+
+```powershell
+git clone https://github.com/victor-akande/weistack.git
+cd weistack
+go build -o bin\weistack.exe ./cmd/weistack
+.\bin\weistack.exe version
+```
+
 ## Run as a service
 
 To run WeiStack as a long-lived system service under its own dedicated OS
@@ -74,7 +102,9 @@ sudo install -m 0755 weistack /usr/local/bin/weistack
 sudo /usr/local/bin/weistack service install -- -lan
 ```
 
-See [Running as a service](service.md) for the full guide (including macOS
+This is Linux and macOS only (`weistack service install` is not supported on Windows).
+
+See [Running as a service](service.md) (Linux and macOS only) for the full guide (including macOS
 binary placement, operator commands with `-service`, backup and restore, CA
 rotation and uninstall), and [Other machines](lan.md) for `-lan`.
 
