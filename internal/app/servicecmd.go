@@ -64,9 +64,12 @@ func serviceCommand(ctx context.Context, env Env) error {
 	case "-h", "--help", "help":
 		if env.Stderr != nil {
 			_, _ = io.WriteString(env.Stderr,
-				"Usage:\n"+
-					"  weistack service install [-force] [-print] [-output text|json] [-- SERVER FLAGS]\n"+
-					"  weistack service uninstall [-purge -yes [-purge-unread-ok]] [-print] [-output text|json]\n",
+				"Requires root (run: sudo weistack service install or sudo weistack service uninstall); use -print to preview without root.\n"+
+					"Install creates a dedicated service user (weistack on Linux, _weistack on macOS) and its 0700 state directory,\n"+
+					"writes the systemd units or launchd plist and /etc/weistack/service.json, then starts and verifies the service.\n\n"+
+					"Usage:\n"+
+					"  sudo weistack service install [-force] [-print] [-output text|json] [-- SERVER FLAGS]\n"+
+					"  sudo weistack service uninstall [-purge -yes [-purge-unread-ok]] [-print] [-output text|json]\n",
 			)
 		}
 		return nil
@@ -99,6 +102,14 @@ func serviceInstallCommand(ctx context.Context, env Env) error {
 	)
 	fs := flag.NewFlagSet("weistack service install", flag.ContinueOnError)
 	fs.SetOutput(&buf)
+	fs.Usage = func() {
+		fmt.Fprintln(&buf, "Requires root (run: sudo weistack service install [-- SERVER FLAGS]); use -print to preview without root.")
+		fmt.Fprintln(&buf, "Creates a dedicated service user (weistack on Linux, _weistack on macOS) and its 0700 state directory,")
+		fmt.Fprintln(&buf, "writes the systemd units or launchd plist and /etc/weistack/service.json, then starts and verifies the service.")
+		fmt.Fprintln(&buf)
+		fmt.Fprintln(&buf, "Usage: sudo weistack service install [-force] [-print] [-output text|json] [-- SERVER FLAGS]")
+		fs.PrintDefaults()
+	}
 	fs.BoolVar(&force, "force", false, "back up and replace an unmanaged unit or plist")
 	fs.BoolVar(&printOnly, "print", false, "print planned files, commands, and checks without making changes")
 	fs.StringVar(&output, "output", defaultServiceOutput(env), "command output format: text or json")

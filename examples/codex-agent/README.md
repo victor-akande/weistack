@@ -121,16 +121,16 @@ only.
 
 ## 3. The administrator makes the agents
 
-On the cloud machine, as the service's user, which holds the
-administrator's keys:
+On the cloud machine, create each agent through `-service`, writing each
+agent file to a directory you own with `umask 077` (or use `-out FILE` to
+create each file with mode `0600` directly):
 
 ```bash
-sudo install -d -o weistack -g weistack -m 700 /var/lib/weistack/agents
-A="-lan -tls-dir /var/lib/weistack/tls -agents-dir /var/lib/weistack/agents"
-sudo -u weistack weistack agent create platform -policy operator $A
-sudo -u weistack weistack agent create oncall -policy readonly $A
-sudo -u weistack weistack agent create ops -policy-file /dev/stdin $A < policies/ops.json
-sudo -u weistack tar -C /var/lib/weistack -c agents > ~/agents.tar && chmod 600 ~/agents.tar
+umask 077
+mkdir -p ~/codex-agents
+sudo /usr/local/bin/weistack agent create platform -policy operator -service > ~/codex-agents/platform.json
+sudo /usr/local/bin/weistack agent create oncall -policy readonly -service > ~/codex-agents/oncall.json
+sudo /usr/local/bin/weistack agent create ops -policy-file - -service < policies/ops.json > ~/codex-agents/ops.json
 ```
 
 ```text
@@ -139,16 +139,18 @@ agent oncall created: policy readonly, sessions of up to 1h0m0s
 agent ops created: policy custom, sessions of up to 1h0m0s
 ```
 
-`-lan` writes the address other machines use into each agent file. The
-policy comes on stdin because the service's user may not be able to read
-your clone. Each agent file holds the agent's bootstrap key, which starts
-sessions as the agent: keep them as private as the administrator's keys.
+Because the service runs with `-lan`, `-service` includes the LAN endpoint in
+each agent file automatically. The policy comes on stdin (`-policy-file -`)
+so the service user never opens files in your checkout. Each agent file holds
+the agent's bootstrap key, which starts sessions as the agent: keep them as
+private as the administrator's keys.
 
 On the workstation:
 
 ```bash
-mkdir -m 700 ~/codex-agents
-ssh you@$CLOUD "cat agents.tar && rm agents.tar" | tar -x -C ~/codex-agents --strip-components=1
+umask 077
+mkdir -p ~/codex-agents
+ssh you@$CLOUD "tar -C ~/codex-agents -c . && rm -r ~/codex-agents" | tar -x -C ~/codex-agents
 ls -l ~/codex-agents        # -rw------- oncall.json ops.json platform.json
 ```
 
@@ -332,8 +334,7 @@ ops` no longer starts.
 On the cloud machine, the administrator sees why, and lets it go on:
 
 ```bash
-A="-tls-dir /var/lib/weistack/tls"
-sudo -u weistack weistack agent list $A
+sudo /usr/local/bin/weistack agent list -service
 ```
 
 ```text
@@ -347,7 +348,7 @@ platform  operator  active                                          2026-12-05T2
 it. A person resumes the agent; nothing else can:
 
 ```bash
-sudo -u weistack weistack agent resume ops $A
+sudo /usr/local/bin/weistack agent resume ops -service
 ```
 
 ```text
@@ -363,9 +364,7 @@ twice that. To see the limit with a batch of 30, the administrator lowers
 it to 1 per second, for the act. On the cloud machine:
 
 ```bash
-sudo mkdir -p /etc/systemd/system/weistack.service.d
-printf '[Service]\nEnvironment=WEISTACK_AGENT_RATE=1\n' | sudo tee /etc/systemd/system/weistack.service.d/agent-rate.conf
-sudo systemctl daemon-reload && sudo systemctl restart weistack
+sudo /usr/local/bin/weistack service install -- -lan -agent-rate=1
 ```
 
 Then, on the workstation:
@@ -391,8 +390,7 @@ finished at one request per second. The audit log shows each refusal.
 Put the rate back:
 
 ```bash
-sudo rm /etc/systemd/system/weistack.service.d/agent-rate.conf
-sudo systemctl daemon-reload && sudo systemctl restart weistack
+sudo /usr/local/bin/weistack service install -- -lan
 ```
 
 ## 12. The trail
@@ -402,7 +400,7 @@ under the agent's name, with the reason it gave for each write.
 [`trail.py`](trail.py) reads the log on the cloud machine:
 
 ```bash
-sudo -u weistack weistack audit tail -n 100000 -output json -data-dir /var/lib/weistack/data | python3 trail.py -agent oncall -agent ops
+sudo /usr/local/bin/weistack audit tail -n 100000 -output json -service | python3 trail.py -agent oncall -agent ops
 ```
 
 From our run:
@@ -467,7 +465,7 @@ delete their files:
 
 ```bash
 for a in platform oncall ops; do
-  sudo -u weistack weistack agent revoke $a -now -tls-dir /var/lib/weistack/tls -agents-dir /var/lib/weistack/agents
+  sudo /usr/local/bin/weistack agent revoke $a -now -service
 done
 ```
 
@@ -545,7 +543,7 @@ holds after each step.
 - **`run.py bulk` says `ops` cannot start a session**: resume it first
   (step 10).
 - **Act 3 shows no refusals by rate**: the service still runs at the
-  default rate; check the drop-in, and that the service was restarted.
+  default rate; check that `service install -- -lan -agent-rate=1` ran.
 
 ## Not in this example
 

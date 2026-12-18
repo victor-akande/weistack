@@ -90,14 +90,12 @@ With the [GitHub CLI](https://cli.github.com/), also check that the
 archive was built by the project's release workflow:
 `gh attestation verify weistack_0.6.0_linux_amd64.tar.gz --repo victor-akande/weistack`.
 
-Run it as its own user, under systemd, with [`weistack.service`](weistack.service):
+Install and start it as its own user, under systemd (preview first with `-print`,
+or see [Running as a service](../../docs/service.md)):
 
 ```bash
-sudo useradd --system --home-dir /var/lib/weistack --no-create-home --shell /usr/sbin/nologin weistack
-sudo curl -fsSL -o /etc/systemd/system/weistack.service \
-  https://raw.githubusercontent.com/victor-akande/weistack/main/examples/web-app/weistack.service
-sudo systemctl daemon-reload
-sudo systemctl enable --now weistack
+/usr/local/bin/weistack service install -print -- -lan
+sudo /usr/local/bin/weistack service install -- -lan
 systemctl status weistack --no-pager --lines=3
 ```
 
@@ -108,22 +106,23 @@ The service runs `weistack -persist -iam=enforce -lan`:
 - `-lan` serves other machines over HTTPS on port 8781, and keeps the
   plain-HTTP port 8780 on loopback.
 
-The unit is hardened: WeiStack can write only its state directory.
+The unit is hardened and socket-activated: WeiStack can write only its state
+directory, and `service install` prints the SHA-256 fingerprints of both CAs.
 
-WeiStack generated its administrator keys and a certificate authority on
+WeiStack generated its administrator keys and certificate authorities on
 first start. Print the keys; the administrator needs them in step 3:
 
 ```bash
-sudo -u weistack weistack credentials -tls-dir /var/lib/weistack/tls
+sudo /usr/local/bin/weistack credentials -service
 ```
 
-Print the fingerprints of its two CAs, to check the copies the workstation
-downloads. The LAN CA signs the `-lan` port's own certificate, and the
-proxy CA the Huawei Cloud names WeiStack answers:
+To print the fingerprints of its two CAs again, to check the copies the
+workstation downloads (the LAN CA signs the `-lan` port's own certificate,
+and the proxy CA the Huawei Cloud names WeiStack answers):
 
 ```bash
-sudo -u weistack weistack ca -lan -tls-dir /var/lib/weistack/tls | openssl x509 -noout -fingerprint -sha256
-sudo -u weistack weistack ca -tls-dir /var/lib/weistack/tls | openssl x509 -noout -fingerprint -sha256
+sudo /usr/local/bin/weistack ca -lan -service | openssl x509 -noout -fingerprint -sha256
+sudo /usr/local/bin/weistack ca -service | openssl x509 -noout -fingerprint -sha256
 ```
 
 If a firewall runs, open port 8781 to the workstation only, for example
@@ -428,8 +427,8 @@ happens when the cloud fails, the cloud's administrator first makes the
 next server build fail. **On the cloud machine:**
 
 ```bash
-sudo -u weistack weistack admin POST faults \
-  '{"type": "lifecycle", "transition": "ecs.server.build", "times": 1}' -tls-dir /var/lib/weistack/tls
+sudo /usr/local/bin/weistack admin POST faults \
+  '{"type": "lifecycle", "transition": "ecs.server.build", "times": 1}' -service
 ```
 
 **On the workstation**, scale to three:
@@ -482,24 +481,22 @@ requests, or leave a database or NAT gateway failed.
 ### Back up and restore the cloud itself
 
 The cloud machine's data is WeiStack's: a backup holds every account,
-resource, key and object. **On the cloud machine**, back it up while it
-runs, then rehearse losing it:
+resource, key and object (including the vault key, so `-out` creates it with
+mode `0600`). **On the cloud machine**, back it up while it runs, then
+rehearse restoring from it:
 
 ```bash
-W=/var/lib/weistack      # readable by the weistack user only
-sudo install -d -o weistack -g weistack -m 700 $W/backups
-sudo -u weistack weistack backup "$W/backups/weistack-$(date -u +%Y%m%dT%H%M%SZ).tar.gz" -data-dir $W/data -tls-dir $W/tls
-
-sudo systemctl stop weistack
-sudo mv $W/data $W/data.lost
-latest="$(sudo -u weistack sh -c "ls -t $W/backups/*.tar.gz | head -1")"
-sudo -u weistack weistack restore "$latest" -data-dir $W/data
-sudo systemctl start weistack
+backup="weistack-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
+sudo /usr/local/bin/weistack backup -service -out "$backup"
+sudo sh -c '/usr/local/bin/weistack restore - -service < "$1"' _ "$backup"
 ```
 
-The smoke check on the workstation passes again, then
-`sudo rm -rf /var/lib/weistack/data.lost`. Copy the backups off the
-machine as you would any other.
+`restore - -service` unpacks while WeiStack runs, stops the service only for
+the swap, verifies the restart, and prints a review of restored principals
+(see [Running as a service](../../docs/service.md#8-restore-journal-and-rollback)).
+The smoke check on the workstation passes again; once satisfied, remove the
+saved pre-restore directory (`/var/lib/weistack/data.before-restore-*`). Copy
+the backups off the machine as you would any other.
 
 ## 10. Test every change in CI
 
@@ -551,10 +548,8 @@ The KMS key is scheduled for deletion in 7 days, as on Huawei Cloud.
 To remove WeiStack from the cloud machine:
 
 ```bash
-sudo systemctl disable --now weistack
-sudo rm /etc/systemd/system/weistack.service /usr/local/bin/weistack
-sudo rm -rf /var/lib/weistack
-sudo userdel weistack
+sudo /usr/local/bin/weistack service uninstall -purge -yes
+sudo rm /usr/local/bin/weistack
 ```
 
 ## When something goes wrong

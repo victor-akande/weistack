@@ -77,28 +77,27 @@ gh attestation verify "weistack_${VERSION}_linux_amd64.tar.gz" --repo victor-aka
 `gh attestation` needs GitHub CLI 2.49 or later; Ubuntu 24.04's package is
 older, so install `gh` from its releases.
 
-**Upgrading a running service** keeps its data, keys and CA. Back up first,
-with the new binary, while the service is stopped:
+**Upgrading a running service** keeps its data, keys and CA. Back up first
+(using `-out` to create a mode `0600` archive), install the new binary, and
+re-run `service install` so the marker's SHA-256 matches and the service
+restarts:
 
 ```bash
 tar -xzf "weistack_${VERSION}_linux_amd64.tar.gz" weistack
-sudo systemctl stop weistack
-sudo -u weistack ./weistack backup /var/lib/weistack/backups/before-v$VERSION.tar.gz -data-dir /var/lib/weistack/data
+sudo /usr/local/bin/weistack backup -service -out "before-v$VERSION.tar.gz"
 sudo install -m 0755 weistack /usr/local/bin/weistack
-sudo systemctl start weistack
+sudo /usr/local/bin/weistack service install -- -lan
 ```
 
-A backup holds the vault key, so keep it where only the `weistack` user
-can read it, as here.
+A backup holds the vault key, so keep `before-v$VERSION.tar.gz` private
+(`-out` creates it with mode `0600`).
 
-The administrator's keys are in the service's TLS directory. Name it with
-`-tls-dir`: without it, `weistack credentials` refuses with exit `5` if
-your default directory holds no keys, or prints the keys of whatever
-WeiStack already uses your default directory. Either way, `-tls-dir` is
-needed to read the service's keys.
+Print the administrator's keys from the installed service with `-service`
+(without `-service` or `-tls-dir`, `weistack credentials` reads your user's
+default directory and exits `5` if no administrator keys exist there):
 
 ```bash
-sudo -u weistack weistack credentials -tls-dir /var/lib/weistack/tls
+sudo /usr/local/bin/weistack credentials -service
 ```
 
 ## 2. The workstation: tools and trust
@@ -367,9 +366,8 @@ journalctl -u weistack -o cat | grep '"trace_id":"<the trace ID>"' | jq -c '{met
 `-output json` makes its output and its failures machine-readable:
 
 ```bash
-A="-tls-dir /var/lib/weistack/tls -output json"
-sudo -u weistack weistack admin GET 'inventory?type=kps.keypairs' $A | jq '.resources[] | {name, created}'
-sudo -u weistack weistack admin GET 'inventory?type=kps.nope' $A; echo "exit $?"
+sudo /usr/local/bin/weistack admin GET 'inventory?type=kps.keypairs' -service -output json | jq '.resources[] | {name, created}'
+sudo /usr/local/bin/weistack admin GET 'inventory?type=kps.nope' -service -output json; echo "exit $?"
 ```
 
 ```text
@@ -417,7 +415,7 @@ WEISTACK=https://$CLOUD:8781 ADMIN_AK=... ADMIN_SK=... ./test.sh
 | `Ecs.0314` creating the server | the key pair does not exist in that project | create it first; reference `huaweicloud_kps_keypair.<name>.name` |
 | `CSMS.0302` reading a value | the caller lacks `csms:secretVersion:get` or `kms:dek:decrypt` | grant both, as the app's policy does |
 | `DEW KeypairFullAccess` not found | WeiStack is older than v0.4.1 | upgrade (step 1) |
-| `Authentication failed` in step 3 | the administrator's keys came from another TLS directory | `weistack credentials -tls-dir /var/lib/weistack/tls` |
+| `Authentication failed` in step 3 | the administrator's keys came from another TLS directory | `sudo /usr/local/bin/weistack credentials -service` |
 | `BucketAlreadyOwnedByYou` on a second run | an earlier teardown stopped at a bucket that still held objects | empty it and run `terraform destroy` again |
 | a script thinks a KooCLI call worked | KooCLI exits 0 on API errors | check its output for `error_code` |
 

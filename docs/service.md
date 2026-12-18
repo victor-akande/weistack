@@ -1,0 +1,472 @@
+# Running WeiStack as a system service
+
+`weistack service install` sets up WeiStack as a long-running system service
+under its own dedicated operating-system user, on **Linux (systemd 247 or
+later)** and **macOS (launchd)**.
+
+Running under a separate OS user keeps WeiStack's state directory,
+administrator keys, vault key and CA private keys out of reach of local users
+and AI agents running as another account.
+
+- **Requires root.** Both `service install` and `service uninstall` run with
+  `sudo` (except with `-print`).
+- **Not for containers or Windows.** `service install` refuses inside
+  containers (`WEISTACK_IN_CONTAINER`, `systemd-detect-virt --container`,
+  `/.dockerenv`, `/run/.containerenv`) and on unsupported platforms. On
+  Windows, isolate WeiStack by running it under a separate Windows account.
+
+## 1. Place the binary
+
+`service install` never copies the binary. The installed service runs the
+exact binary `install` was started from, and refuses unless that file and
+every directory above it are owned by `root` and not writable by group or
+others.
+
+**Linux:**
+
+```bash
+sudo install -m 0755 weistack /usr/local/bin/weistack
+```
+
+**macOS:**
+
+On Intel Macs with Homebrew, `/usr/local/bin` is group-writable by the admin
+user, so `service install` refuses a binary there. Put the binary in a
+root-owned directory such as `/usr/local/libexec/weistack`:
+
+```bash
+sudo install -d -o root -g wheel -m 0755 /usr/local/libexec/weistack
+sudo install -o root -g wheel -m 0755 weistack /usr/local/libexec/weistack/weistack
+```
+
+## 2. Preview with `-print`
+
+Before changing anything on the system, run `-print` without `sudo`:
+
+```bash
+/usr/local/bin/weistack service install -print -- -lan
+/usr/local/bin/weistack service install -print -output json -- -lan
+```
+
+`-print` runs every check that does not require root, lists every file it
+would write (path, owner, mode and full content), any file it would remove,
+every command it would run (with absolute tool paths), and every preflight
+check. It changes nothing and exits `0` so you can read the full plan first.
+
+`weistack service uninstall -print` and `weistack service uninstall -purge -print`
+work the same way without root.
+
+## 3. Install or upgrade
+
+**Linux:**
+
+```bash
+sudo /usr/local/bin/weistack service install
+# or, to serve other machines over HTTPS:
+sudo /usr/local/bin/weistack service install -- -lan
+```
+
+**macOS:**
+
+```bash
+sudo /usr/local/libexec/weistack/weistack service install
+# or with -lan:
+sudo /usr/local/libexec/weistack/weistack service install -- -lan
+```
+
+Every step is idempotent:
+
+- Running `service install` again with the same binary and flags leaves every
+  file `unchanged`.
+- Replacing the binary and running `service install` again upgrades in place,
+  updates the binary SHA-256 recorded in `/etc/weistack/service.json`, and
+  restarts the service.
+- Adding `-lan` later writes and enables the LAN socket; dropping `-lan`
+  disables and removes `/etc/systemd/system/weistack-lan.socket`.
+- An existing published `examples/web-app/weistack.service` unit is backed up
+  (`weistack.service.bak.<UTC timestamp>`) and adopted automatically, keeping
+  the `weistack` user, `/var/lib/weistack` and its `-lan` flag when no server
+  flags are given. Any other unmanaged unit or plist is refused unless
+  `-force` is passed (which backs it up first).
+
+On success, `install` prints the listening addresses, the SHA-256
+fingerprints of the proxy CA (and the LAN CA with `-lan`) to verify client
+copies against, and the operator commands with the absolute binary path. It
+never prints secrets. Add `-output json` for machine-readable output.
+
+## 4. What `service install` changes on the system
+
+### Linux (systemd)
+
+| What | Path / setting | Details |
+| --- | --- | --- |
+| User and group | `weistack` | Created with `useradd --system --user-group --home-dir /var/lib/weistack --no-create-home --shell /usr/sbin/nologin weistack` |
+| Loopback socket | `/etc/systemd/system/weistack.socket` | `root:root`, `0644`; binds `127.0.0.1:<port>` (and `[::1]:<port>` when IPv6 loopback exists), `FileDescriptorName=loopback`, `TriggerLimitIntervalSec=0` |
+| LAN socket (`-lan`) | `/etc/systemd/system/weistack-lan.socket` | `root:root`, `0644`; binds `<lan-port>` (`BindIPv6Only=both`), `FileDescriptorName=lan`, `TriggerLimitIntervalSec=0` |
+| Service unit | `/etc/systemd/system/weistack.service` | `root:root`, `0644`; runs with `WEISTACK_REQUIRE_SOCKETS=1`, `StateDirectory=weistack` (`0700`), `UMask=0077`, `LimitCORE=0`, `StartLimitIntervalSec=0`, and systemd sandboxing (`ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, `PrivateDevices=yes`, `ProtectClock=yes`, `ProtectHostname=yes`, `ProtectKernelLogs=yes`, `ProtectProc=invisible`, `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK`, `SystemCallFilter=@system-service`, `SystemCallErrorNumber=EPERM`, empty `CapabilityBoundingSet`) |
+| State directory | `/var/lib/weistack` | `weistack:weistack`, `0700`; holds `data/`, `tls/` and `agents/` |
+| Marker | `/etc/weistack/service.json` | `root:root`, `0644` (directory `0755`); records platform, user/UID/GID, paths, binary path and SHA-256, ports, proxy domains/bypass and server flags. Holds no secrets |
+
+After `systemctl daemon-reload`, `install` enables and starts the socket
+unit(s) and `weistack.service`, then runs the **CA-key proof**: it opens an
+HTTPS `CONNECT` tunnel through the loopback proxy (on `127.0.0.1` and, if
+present, `[::1]`) to an emulated host, completes a TLS handshake trusting
+only `tls/ca.pem` read from the state directory, and checks
+`/_weistack/health`. Only a process holding the CA private key passes.
+
+### macOS (launchd)
+
+| What | Path / setting | Details |
+| --- | --- | --- |
+| User and group | `_weistack` | Created via `dscl` with UID/GID 850 (or next free above 850), shell `/usr/bin/false`, home `/var/empty`, `IsHidden 1` |
+| LaunchDaemon plist | `/Library/LaunchDaemons/com.weistack.weistack.plist` | `root:wheel`, `0644`; label `com.weistack.weistack`, `RunAtLoad`, `KeepAlive`, `Umask` 63 (`0077`), `Core` resource limit `0`, `WEISTACK_REQUIRE_LOOPBACK=1` |
+| State directory | `/Library/Application Support/WeiStack` | `_weistack:_weistack`, `0700` |
+| Log directory | `/Library/Logs/WeiStack` | `_weistack:_weistack`, `0700`; stdout and stderr go to `weistack.log` |
+| Marker | `/etc/weistack/service.json` | `root:wheel`, `0644` (resolved under `/private/etc`); holds no secrets |
+
+`install` runs `launchctl enable system/com.weistack.weistack` and
+`launchctl bootstrap system /Library/LaunchDaemons/com.weistack.weistack.plist`
+(after `bootout` on upgrades), then runs the CA-key proof on `127.0.0.1` and
+`[::1]`.
+
+**Log rotation on macOS:** WeiStack does not reopen its stdout on a signal,
+so rotate the log by hand and restart the daemon:
+
+```bash
+sudo mv /Library/Logs/WeiStack/weistack.log /Library/Logs/WeiStack/weistack.log.1
+sudo launchctl kickstart -k system/com.weistack.weistack
+```
+
+## 5. Server flags (`-- SERVER FLAGS`)
+
+Pass extra server flags after `--`. `service install` ignores `WEISTACK_*`
+environment variables and classifies every server flag into three groups:
+
+- **Fixed** (always written by `install`; refused if passed by the operator):
+  `-persist`, `-iam=enforce`, `-log-format=json`, `-data-dir=<state>/data`,
+  `-tls-dir=<state>/tls`, `-proxy-passthrough=none`.
+- **Allowed:** `-lan`, `-lan-port`, `-lan-names`, `-lan-clients`, `-port`,
+  `-region`, `-project-id`, `-services`, `-agent-rate`, `-agent-trip`,
+  `-audit-retention`, `-audit-sync`, `-quotas`, `-ecs-max-servers`,
+  `-ecs-max-vcpus`, `-eip-max-per-project`, `-rds-max-instances`,
+  `-smn-allow`, `-allowed-hosts`, `-proxy-domains`, `-proxy-bypass`,
+  `-metrics`, `-log-level`, `-lifecycle-delay`, `-shutdown-timeout`,
+  `-max-body-bytes`, `-max-data-bytes`.
+- **Refused:** `-host`, `-service-ports`, `-port=0`, `-lan-port=0`,
+  `-admin-access-key`, `-admin-secret-key`, `-vault-key-file`, `-seed-dir`,
+  `-audit-accept-loss`, `-output`, and any value containing whitespace,
+  control characters, quotes, `\`, `$`, `%` or `;`.
+
+Two notes on service networking:
+
+- `-proxy-passthrough=none` is fixed so local agents cannot tunnel to
+  non-emulated hosts as the service user. Configure clients to reach other
+  hosts directly (for example via `NO_PROXY`, or by unsetting `HTTPS_PROXY`
+  for `terraform init`).
+- If you pass `-smn-allow`, outbound SMN HTTP deliveries leave the host as the
+  service user.
+
+## 6. Operator commands (`-service`)
+
+Because the state directory is owned by the service user with mode `0700`,
+running WeiStack commands directly as your user cannot read it, and running
+them directly as root would create root-owned files the service cannot read.
+
+Pass `-service` (with `sudo` and the installed binary's absolute path) so
+WeiStack switches to the service user safely:
+
+1. Verifies `/etc/weistack/service.json` is root-owned and untampered, and
+   that the running binary matches the marker's resolved path and SHA-256.
+2. Clears the caller's environment so no `WEISTACK_*`, `HOME`, `XDG_*` or
+   proxy variables leak in, and builds configuration solely from the marker.
+3. Spawns a child process as the service user's UID and GID (no supplementary
+   groups, non-dumpable, `umask 0077`, working directory `/`).
+4. Sends every HTTP request to the server through the loopback proxy over TLS
+   trusting only `tls/ca.pem` with keep-alives disabled, proving the server's
+   CA key on every connection. If another process holds the port, the command
+   exits `5` and reports the failure.
+
+On macOS, replace `/usr/local/bin/weistack` below with
+`/usr/local/libexec/weistack/weistack`.
+
+### Supported commands
+
+| Command | Example | Notes |
+| --- | --- | --- |
+| `credentials` | `sudo /usr/local/bin/weistack credentials -service` | Prints the administrator's keys as shell exports (`-create` creates them if absent) |
+| `ca` | `sudo /usr/local/bin/weistack ca -service` | Prints the proxy CA; add `-lan` (`ca -lan -service`) for the LAN CA (refused if the service runs without `-lan`) |
+| `ca rotate` | `sudo /usr/local/bin/weistack ca rotate -service` | Rotates both CAs (or `proxy` / `lan`), restarts the service, and proves the new CA |
+| `admin` | `sudo /usr/local/bin/weistack admin GET services -service` | Calls the admin API signed as the administrator |
+| `backup` | `sudo /usr/local/bin/weistack backup -service -out backup.tar.gz` | Archives the data directory to `-out FILE` or stdout (`backup - -service`) |
+| `restore` | `sudo /usr/local/bin/weistack restore - -service < backup.tar.gz` | Restores an archive from stdin; see [Restore, journal and rollback](#8-restore-journal-and-rollback) |
+| `audit verify` | `sudo /usr/local/bin/weistack audit verify -service` | Verifies the service's hash-chained audit log |
+| `audit tail` | `sudo /usr/local/bin/weistack audit tail -n 50 -service` | Reads recent audit events (`-follow` and `-output json` supported) |
+| `agent create` | `sudo /usr/local/bin/weistack agent create builder -policy operator -service -out builder.json` | Writes the agent file to `-out FILE` or stdout, and the summary to stderr; `-policy-file -` reads stdin |
+| `agent list` | `sudo /usr/local/bin/weistack agent list -service` | Lists agents |
+| `agent suspend` | `sudo /usr/local/bin/weistack agent suspend builder -service` | Suspends an agent |
+| `agent resume` | `sudo /usr/local/bin/weistack agent resume builder -service` | Resumes an agent |
+| `agent revoke` | `sudo /usr/local/bin/weistack agent revoke builder -now -service` | Revokes the agent on the server; does not touch files owned by other OS users (remove the agent file from the agent's OS user yourself) |
+
+Under `-service`, WeiStack refuses:
+
+- any server flag except `-output` (and `-lan` for `ca`);
+- file paths passed to the service user: `-agents-dir`, `-policy-file` other
+  than `-`, `backup` FILE other than `-` (unless `-out FILE` is given), and
+  `restore` FILE other than `-`;
+- `agent create -service -output json` (stdout carries the agent JSON);
+- writing `backup - -service` or `agent create -service` directly to a
+  terminal stdout.
+
+## 7. Secret outputs (`-out FILE` and pipelines)
+
+Backup archives hold the vault key, and agent files hold the agent's
+bootstrap key. Keep both as private as the state directory.
+
+Both `backup` and `agent create` accept `-out FILE` (with or without
+`-service`):
+
+```bash
+sudo /usr/local/bin/weistack backup -service -out before-upgrade.tar.gz
+sudo /usr/local/bin/weistack agent create builder -policy operator -service -out builder.json
+```
+
+`-out FILE` opens the file with `O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW` and mode
+`0600` regardless of your shell `umask`: it refuses if the path already
+exists or is a symlink, and removes the file if the command fails. Under
+`-service`, the parent opens `-out FILE` before dropping privileges and hands
+only the file descriptor to the child, so no privileged process writes into a
+path chosen by the service user.
+
+To write an agent file directly into another local user's agents directory
+without root writing into that user's home, pipe stdout into a command run as
+that user with `umask 077` and atomic replacement:
+
+**Linux** (`$HOME/.config/weistack/agents`):
+
+```bash
+sudo /usr/local/bin/weistack agent create builder -service -policy operator |
+  sudo -H -u alice sh -c 'umask 077; d="$HOME/.config/weistack/agents"; mkdir -p "$d"; f="$d/builder.json"; cat > "$f.tmp" && [ -s "$f.tmp" ] && python3 -m json.tool "$f.tmp" >/dev/null && mv -f "$f.tmp" "$f" || { rm -f "$f.tmp"; exit 1; }'
+```
+
+**macOS** (`$HOME/Library/Application Support/weistack/agents`):
+
+```bash
+sudo /usr/local/libexec/weistack/weistack agent create builder -service -policy operator |
+  sudo -H -u alice sh -c 'umask 077; d="$HOME/Library/Application Support/weistack/agents"; mkdir -p "$d"; f="$d/builder.json"; cat > "$f.tmp" && [ -s "$f.tmp" ] && python3 -m json.tool "$f.tmp" >/dev/null && mv -f "$f.tmp" "$f" || { rm -f "$f.tmp"; exit 1; }'
+```
+
+## 8. Restore, journal and rollback
+
+```bash
+sudo sh -c '/usr/local/bin/weistack restore - -service < "$1"' _ backup.tar.gz
+```
+
+When a backup was created with `sudo ... backup -service -out`, the archive is
+owned by `root` with mode `0600`, so open it inside `sudo` (as shown above)
+rather than redirecting `< backup.tar.gz` from an unprivileged shell.
+
+`restore - -service` keeps downtime to the directory rename and recovers from
+bad archives or crashes automatically:
+
+1. **Lock:** takes an exclusive lock on `<state>/restore.lock` (`flock`) for
+   the whole restore. A second concurrent `restore -service` exits `5`
+   (`another restore is running`), and a concurrent daemon start refuses
+   until the swap finishes.
+2. **Unpack while running:** unpacks stdin as the service user into
+   `<state>/data.restoring-<STAMP>` while WeiStack keeps serving. Archives
+   made with `-vault-key-file` (no embedded vault key) or corrupt archives
+   are refused and cleaned up without stopping the service.
+3. **Journal (`prepared`):** writes `<state>/restore.json` (mode `0600`,
+   fsynced) with the restore stamp and phase `prepared`.
+4. **Stop, swap, start and prove:** stops the service (and sockets on Linux),
+   renames `data` to `data.before-restore-<STAMP>` and
+   `data.restoring-<STAMP>` to `data`, records phase `swapped`, starts the
+   service, and runs the CA-key proof. On a proven start, records phase
+   `started`.
+5. **Automatic rollback:** if the restored data fails to start or fails the
+   proof, `restore -service` stops the service, moves the broken `data` to
+   `data.failed-restore-<STAMP>`, moves `data.before-restore-<STAMP>` back to
+   `data`, records phase `undone`, restarts and proves the old data, and
+   exits `5` naming `data.failed-restore-<STAMP>`.
+6. **Crash reconciliation:** if the machine or process crashes mid-swap, the
+   next `restore -service` or daemon start reconciles `<state>/restore.json`
+   against the directories on disk under `<state>/restore.lock`. Rollback to
+   the known-good `data.before-restore-<STAMP>` always beats serving unproved
+   data; if the directories cannot be placed safely, the daemon refuses to
+   start (exit `5`) rather than creating an empty `data` directory.
+7. **Post-restore review:** after a proven start, `restore -service` lists
+   every restored account, IAM user, access key, agency and agent (noting any
+   additional accounts whose principals the default administrator cannot
+   list), writes `<state>/review-pending.json` (mode `0600`), and removes
+   `restore.json`. If a crash interrupted the command after `started` before
+   the review ran, finish it with:
+
+   ```bash
+   sudo /usr/local/bin/weistack restore -service -review <STAMP>
+   ```
+
+WeiStack never deletes `data.before-restore-*` or `data.failed-restore-*`.
+Remove them once you have verified the restored service.
+
+### Moving a same-user install into the service
+
+Move existing `-persist` data into the service in three steps:
+
+```bash
+# 1. Back up as your existing user (creates mode 0600 archive)
+weistack backup -out migration.tar.gz
+
+# 2. Install the service
+sudo /usr/local/bin/weistack service install -- -lan
+
+# 3. Restore into the service and review the listed principals
+sudo /usr/local/bin/weistack restore - -service < migration.tar.gz
+```
+
+The database, OBS objects, audit log and vault key carry over. The
+administrator keys and both CAs are new (backups do not include the TLS
+directory), so clients must trust the new CAs. Because the old data was
+writable by your regular user, inspect every principal listed by `restore
+-service` before resuming work.
+
+## 9. Rotating CAs (`ca rotate -service`) and `ca.prev`
+
+```bash
+sudo /usr/local/bin/weistack ca rotate -service          # rotate both proxy and LAN CAs
+sudo /usr/local/bin/weistack ca rotate proxy -service    # proxy CA only
+sudo /usr/local/bin/weistack ca rotate lan -service      # LAN CA only
+```
+
+Rotation uses a staged generation switch so an interrupted rotation never
+leaves half a CA:
+
+1. Writes the new key (`0600`) and certificate (`0644`) into `<tls>/ca.next/`
+   (or `lan-ca.next/`) and fsyncs them.
+2. Moves the previous live pair into `<tls>/ca.prev/` (or `lan-ca.prev/`)
+   and moves the new pair into place.
+3. Restarts the service (`systemctl restart weistack.service` on Linux,
+   keeping sockets open; `launchctl kickstart -k system/com.weistack.weistack`
+   on macOS) and runs the CA-key proof against the new CA.
+
+If a crash interrupts the switch, the next start reconciles automatically by
+checking pair validity (both files present and matching public/private keys):
+it uses the live pair if valid, finishes the switch from `ca.next/` if valid,
+or restores `ca.prev/` if valid.
+
+After rotating, distribute the new certificate (`ca -service` / `ca -lan
+-service`) to clients and re-create agent files that embed the old CA.
+
+### Rolling back with `ca.prev`
+
+`ca.prev/` (and `lan-ca.prev/`) is kept until the next rotation. If clients
+still trust the previous CA and you need to roll back by hand:
+
+**Linux (proxy CA):**
+
+```bash
+sudo systemctl stop weistack.service
+sudo -u weistack sh -c 'cp -p /var/lib/weistack/tls/ca.prev/ca.pem /var/lib/weistack/tls/ca.pem && cp -p /var/lib/weistack/tls/ca.prev/ca-key.pem /var/lib/weistack/tls/ca-key.pem'
+sudo systemctl start weistack.service
+```
+
+For the LAN CA, copy `lan-ca.prev/lan-ca.pem` and `lan-ca.prev/lan-ca-key.pem`
+instead. On macOS, use `_weistack`,
+`/Library/Application Support/WeiStack/tls`, and
+`sudo launchctl kickstart -k system/com.weistack.weistack`.
+
+## 10. Uninstalling and `-purge`
+
+Preview any uninstall without root using `-print`:
+
+```bash
+/usr/local/bin/weistack service uninstall -print
+/usr/local/bin/weistack service uninstall -purge -print
+```
+
+### Standard uninstall (keeps data and user)
+
+```bash
+sudo /usr/local/bin/weistack service uninstall
+```
+
+Stops and disables the service (and sockets on Linux), and removes only the
+units or plist recorded in `/etc/weistack/service.json`. The state directory,
+log directory (macOS), service user and group, `/etc/weistack/service.json`,
+and the binary are kept.
+
+### Full removal (`-purge -yes`)
+
+```bash
+sudo /usr/local/bin/weistack service uninstall -purge -yes
+```
+
+`-purge` requires `-yes` (without `-yes`, it exits `2` and lists every path
+that would be removed). It removes the units or plist, the state directory,
+the log directory (macOS), the service user and group, and finally
+`/etc/weistack/service.json`. Removal never follows symlinks, and the binary
+is always left in place for you to remove yourself.
+
+### What `-purge` refuses
+
+Before stopping or deleting anything, `-purge` walks every mounted local
+filesystem (without crossing filesystems or following symlinks; skipping
+virtual mounts such as `proc`, `sysfs`, `devtmpfs` and `/run`, as well as the
+managed state and log directories):
+
+- **Files owned by the service user outside its managed directories:** if the
+  service user's UID owns any file elsewhere on the system, `-purge` exits
+  `5`, lists those paths, and changes nothing. This prevents a future system
+  user from inheriting orphaned files if the UID is reused. Remove or
+  re-own those files and run `-purge -yes` again.
+- **Unreadable directories or unscanned network filesystems:** network mounts
+  are not walked (they could hang or reach another host), and some
+  directories may not be readable. If either list is non-empty, `-purge`
+  exits `5`, reports `unread` and `unscanned`, and changes nothing. After
+  checking those locations, pass `-purge-unread-ok` to proceed:
+
+  ```bash
+  sudo /usr/local/bin/weistack service uninstall -purge -yes -purge-unread-ok
+  ```
+
+## 11. What the service guarantees, and what it does not
+
+### Guaranteed
+
+- **Dedicated non-root account:** WeiStack runs as `weistack` (Linux) or
+  `_weistack` (macOS) with no login shell.
+- **Private state:** the state directory is mode `0700` and files created
+  inside it use `umask 0077` (the public `tls/ca.pem` and `tls/lan-ca.pem`
+  certificates are `0644` inside the `0700` tree; private keys stay `0600`).
+- **Root-owned chain:** the binary, units/plist, `/etc/weistack/service.json`
+  and every directory above them are owned by root and not group- or
+  other-writable. `-service` checks the binary's path and SHA-256 on every
+  run.
+- **Fail-closed defaults:** `-iam=enforce` and `-proxy-passthrough=none` are
+  always set.
+- **Port ownership:** on Linux, systemd holds the sockets from boot and
+  across restarts (and even while the service fails), leaving only three
+  one-off gaps (adopting an example install, adding/removing `-lan`, and the
+  `restore -service` directory swap), each followed by the CA-key proof. On
+  both platforms, every `-service` request proves the CA key on every
+  connection.
+
+### Not guaranteed
+
+- **Root and `sudo`:** root and any user with `sudo` can read everything. If
+  an AI agent runs as a user with passwordless `sudo` (`NOPASSWD`) or can
+  reuse an active `sudo` timestamp, it can reach WeiStack's state.
+- **System logs:** members of `systemd-journal` (and `adm`/`wheel` where
+  configured) can read `journalctl -u weistack`. WeiStack never logs secrets.
+- **Agents sharing one OS user:** agents running under the same OS account
+  can read each other's agent files.
+- **macOS sandboxing and socket activation:** macOS has no supported daemon
+  sandbox, so isolation rests on the `_weistack` user and file modes. Without
+  launchd socket activation, another local user holding port `8780` at boot
+  or during a restart is detected (not prevented): the daemon fails closed
+  (`WEISTACK_REQUIRE_LOOPBACK=1` exits rather than serving without `[::1]`)
+  and `-service` exits `5` naming the failure (inspect with
+  `sudo lsof -nP -iTCP:8780 -sTCP:LISTEN`). On macOS, prefer `127.0.0.1` over
+  `localhost` for clients, and verify TLS through the proxy CA.
+- **IPv6 enabled after Linux install:** if a Linux host gains IPv6 loopback
+  after install, the service refuses to start until you re-run
+  `sudo /usr/local/bin/weistack service install`.

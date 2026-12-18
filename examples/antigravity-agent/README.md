@@ -112,42 +112,39 @@ only.
 
 ## 3. The administrator makes the agents
 
-On the cloud machine, as the service's user, which holds the
-administrator's keys:
+On the cloud machine, create each agent through `-service`, writing each
+agent file with `umask 077` (or use `-out FILE` to create each file mode
+`0600` directly):
 
 ```bash
-sudo install -d -o weistack -g weistack -m 700 /var/lib/weistack/agents
+umask 077
+mkdir -p ~/weistack-agents
 for a in builder reviewer fixer; do
-  sudo -u weistack weistack agent create $a -policy-file /dev/stdin -lan \
-    -tls-dir /var/lib/weistack/tls -agents-dir /var/lib/weistack/agents < policies/$a.json
+  sudo /usr/local/bin/weistack agent create $a -policy-file - -service < policies/$a.json > ~/weistack-agents/$a.json
 done
-sudo -u weistack weistack agent list -tls-dir /var/lib/weistack/tls
+sudo /usr/local/bin/weistack agent list -service
 ```
 
 ```text
 agent builder created: policy custom, sessions of up to 1h0m0s
   user and agency weistack-agent-builder, in account 67159c5cbe6496de6c10f774b11fa501
-  agent file: /var/lib/weistack/agents/builder.json
 ...
 ```
 
-`-lan` writes the address other machines use into each agent file
-(`lan_endpoint`). The policy comes on stdin because the service's user
-may not be able to read your clone.
+Because the service runs with `-lan`, `-service` writes the address other
+machines use into each agent file (`lan_endpoint`). The policy comes on stdin
+(`-policy-file -`) so the service user never opens files in your checkout.
 
 Hand the agent files to the workstation. Each holds the agent's
 bootstrap key, which starts sessions as the agent: keep them as private
 as the administrator's keys.
 
-```bash
-sudo -u weistack tar -C /var/lib/weistack -c agents > ~/agents.tar && chmod 600 ~/agents.tar
-```
-
 On the workstation:
 
 ```bash
-mkdir -m 700 ~/weistack-agents
-ssh you@$CLOUD "cat agents.tar && rm agents.tar" | tar -x -C ~/weistack-agents --strip-components=1
+umask 077
+mkdir -p ~/weistack-agents
+ssh you@$CLOUD "tar -C ~/weistack-agents -c . && rm -r ~/weistack-agents" | tar -x -C ~/weistack-agents
 ls -l ~/weistack-agents        # -rw------- builder.json fixer.json reviewer.json
 weistack mcp builder -agents-dir ~/weistack-agents -use-lan < /dev/null && echo the builder can start a session
 ```
@@ -272,7 +269,7 @@ passes, so the reviewer tags the VPC `review=approved`.
 On the cloud machine, watch the log, to see the builder start:
 
 ```bash
-sudo -u weistack weistack audit tail -follow -n 1 -data-dir /var/lib/weistack/data
+sudo /usr/local/bin/weistack audit tail -follow -n 1 -service
 ```
 
 On the workstation, give the builder a new task, [a second web
@@ -287,13 +284,12 @@ with the command ready: the builder needs only two or three minutes for
 the whole task, and a revoke after it finished shows nothing.
 
 ```bash
-sudo -u weistack weistack agent revoke builder -now \
-  -tls-dir /var/lib/weistack/tls -agents-dir /var/lib/weistack/agents
+sudo /usr/local/bin/weistack agent revoke builder -now -service
 ```
 
 ```text
 agent builder revoked: its user, key and agency are deleted, and its sessions ended now
-  agent file /var/lib/weistack/agents/builder.json removed
+remove the agent file from the agent's OS user
 ```
 
 `-now` ends the builder's session at once. Without it, a session already
@@ -323,7 +319,7 @@ under the agent's name, with the reason it gave for each change.
 [`trail.py`](trail.py) reads the log on the cloud machine:
 
 ```bash
-sudo -u weistack weistack audit tail -n 100000 -output json -data-dir /var/lib/weistack/data | python3 trail.py
+sudo /usr/local/bin/weistack audit tail -n 100000 -output json -service | python3 trail.py
 ```
 
 From our run:
@@ -378,9 +374,8 @@ fourth, on the `operator` preset, for the teardown, and revokes the
 others. On the cloud machine:
 
 ```bash
-sudo -u weistack weistack agent create cleaner -policy operator -lan \
-  -tls-dir /var/lib/weistack/tls -agents-dir /var/lib/weistack/agents
-sudo -u weistack cat /var/lib/weistack/agents/cleaner.json > ~/cleaner.json && chmod 600 ~/cleaner.json
+umask 077
+sudo /usr/local/bin/weistack agent create cleaner -policy operator -service > ~/cleaner.json
 ```
 
 On the workstation:
@@ -403,7 +398,7 @@ delete the agent files:
 
 ```bash
 for a in reviewer fixer cleaner; do
-  sudo -u weistack weistack agent revoke $a -now -tls-dir /var/lib/weistack/tls -agents-dir /var/lib/weistack/agents
+  sudo /usr/local/bin/weistack agent revoke $a -now -service
 done
 ```
 
@@ -423,7 +418,7 @@ yours: the administrator's keys are on the cloud machine.
 
 ```bash
 ./story.py -agents-dir ~/weistack-agents -use-lan \
-  -revoke "ssh -t you@$CLOUD sudo -u weistack weistack agent revoke builder -now -tls-dir /var/lib/weistack/tls -agents-dir /var/lib/weistack/agents"
+  -revoke "ssh -t you@$CLOUD sudo /usr/local/bin/weistack agent revoke builder -now -service"
 ```
 
 - `-revoke` is the command that revokes the builder, run after its
@@ -452,7 +447,7 @@ check: the flagged IP is unbound and review=fixed; the web server's is untouched
 check: the VPC is tagged review=approved
 
 == revoke: builder
--- revoking the builder after 3 calls: ssh -t you@cloud sudo -u weistack weistack agent revoke builder -now ...
+-- revoking the builder after 3 calls: ssh -t you@cloud sudo /usr/local/bin/weistack agent revoke builder -now -service
 agent builder revoked: its user, key and agency are deleted, and its sessions ended now
 -- 15 calls to its server, 0 refused, 52s
 check: the builder's server no longer starts: ... WeiStack refused to start a session of weistack-agent-builder (401) ...

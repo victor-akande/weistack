@@ -117,8 +117,45 @@ func TestServiceCommandUsageAndFlags(t *testing.T) {
 		if code != exitOK {
 			t.Errorf("code = %d, want %d", code, exitOK)
 		}
+		lines := strings.Split(strings.TrimRight(stderr.String(), "\n"), "\n")
+		if len(lines) < 3 {
+			t.Fatalf("expected multi-line help output, got %q", stderr.String())
+		}
+		if !strings.Contains(lines[0], "root") || !strings.Contains(lines[0], "sudo weistack service install") {
+			t.Errorf("first line should state root requirement and sudo command, got %q", lines[0])
+		}
+		summary := lines[1] + "\n" + lines[2]
+		if !strings.Contains(summary, "service user") || !strings.Contains(summary, "/etc/weistack/service.json") {
+			t.Errorf("expected two-line summary of system changes, got %q", summary)
+		}
 		if !strings.Contains(stderr.String(), "weistack service install") {
 			t.Errorf("help missing install line: %q", stderr.String())
+		}
+	})
+
+	t.Run("install-help", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := Main(context.Background(), Env{
+			Args:   []string{"service", "install", "-h"},
+			Stdout: &stdout,
+			Stderr: &stderr,
+		})
+		if code != exitOK {
+			t.Errorf("code = %d, want %d", code, exitOK)
+		}
+		lines := strings.Split(strings.TrimRight(stderr.String(), "\n"), "\n")
+		if len(lines) < 3 {
+			t.Fatalf("expected multi-line help output, got %q", stderr.String())
+		}
+		if !strings.Contains(lines[0], "root") || !strings.Contains(lines[0], "sudo weistack service install") {
+			t.Errorf("first line should state root requirement and sudo command, got %q", lines[0])
+		}
+		summary := lines[1] + "\n" + lines[2]
+		if !strings.Contains(summary, "service user") || !strings.Contains(summary, "/etc/weistack/service.json") {
+			t.Errorf("expected two-line summary of system changes, got %q", summary)
+		}
+		if !strings.Contains(stderr.String(), "-print") {
+			t.Errorf("install help missing -print flag: %q", stderr.String())
 		}
 	})
 

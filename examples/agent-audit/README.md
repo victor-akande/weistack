@@ -88,7 +88,7 @@ needs no new flag. Two are worth knowing for an audited account:
 The administrator's keys:
 
 ```bash
-sudo -u weistack weistack credentials -tls-dir /var/lib/weistack/tls
+sudo /usr/local/bin/weistack credentials -service
 ```
 
 ## 2. The workstation: tools and trust
@@ -426,7 +426,7 @@ own, and recorded that as a `system` event in the same trace, pointing
 back to the request:
 
 ```bash
-weistack admin GET "audit?trace_id=<the request's links.trace_id>" -tls-dir /var/lib/weistack/tls
+sudo /usr/local/bin/weistack admin GET "audit?trace_id=<the request's links.trace_id>" -service
 ```
 
 ```text
@@ -487,7 +487,7 @@ WEISTACK=https://$CLOUD:8781 ADMIN_AK=... ADMIN_SK=... ./test.sh
 | no `listVpcs` or `showVpc` in the timeline | CTS does not show read operations unless asked to | `support_read_only_services` in `iam/main.tf` |
 | `403` on every agent call | the session expired (15 minutes) | start a new session (step 4) |
 | `session.sh: audit-agent could not sign in` | the password in `secrets/agent-password` is not the one Terraform set | apply step 3 again |
-| `Authentication failed` in step 3 | the administrator's keys came from another TLS directory | `weistack credentials -tls-dir /var/lib/weistack/tls` |
+| `Authentication failed` in step 3 | the administrator's keys came from another TLS directory | `sudo /usr/local/bin/weistack credentials -service` |
 | `cloud.sh` finds no event | the access key ID is not the session's, or `DATA_DIR` is not the service's | use `access_key` from `secrets/run.json` |
 | `audit verify` says `data` | no log there, or no vault key | point `-data-dir` at the service's data directory |
 
