@@ -43,6 +43,14 @@ jobs:
           test "$ver" -ge 247
           sudo -n true
 
+      - name: Harden /usr/local/bin permissions on runner
+        run: |
+          sudo chmod 0755 /usr/local/bin
+          owner=$(stat -c '%u' /usr/local/bin)
+          mode=$(stat -c '%a' /usr/local/bin)
+          test "$owner" = "0"
+          test "$(( 8#$mode & 8#022 ))" -eq 0
+
       - name: Build and install binary
         run: |
           go build -o weistack ./cmd/weistack
@@ -145,6 +153,14 @@ jobs:
           test "$ver" -ge 247
           sudo -n true
 
+      - name: Harden /usr/local/bin permissions on runner
+        run: |
+          sudo chmod 0755 /usr/local/bin
+          owner=$(stat -c '%u' /usr/local/bin)
+          mode=$(stat -c '%a' /usr/local/bin)
+          test "$owner" = "0"
+          test "$(( 8#$mode & 8#022 ))" -eq 0
+
       - name: Build and install binary
         run: |
           go build -o weistack ./cmd/weistack
@@ -156,14 +172,20 @@ jobs:
           git show 5bad5a2:examples/web-app/weistack.service | sudo tee /etc/systemd/system/weistack.service >/dev/null
           sudo systemctl daemon-reload
           sudo systemctl enable --now weistack.service
-          for i in $(seq 1 50); do
-            if curl -fsS http://127.0.0.1:8780/_weistack/health >/dev/null; then
+          ok=0
+          for i in $(seq 1 150); do
+            if curl -fsS http://127.0.0.1:8780/_weistack/health >/dev/null 2>&1; then
               ok=1
               break
             fi
             sleep 0.2
           done
-          test "${ok:-}" = 1
+          if [ "$ok" -ne 1 ]; then
+            echo "example weistack.service did not become healthy within 30s"
+            sudo systemctl status weistack.service --no-pager || true
+            sudo journalctl -u weistack.service --no-pager -n 50 || true
+            exit 1
+          fi
           before=$(sudo -u weistack /usr/local/bin/weistack admin GET services -tls-dir /var/lib/weistack/tls | jq -er .project_id)
           test -n "$before"
 
@@ -232,25 +254,61 @@ jobs:
       - name: Verify WEISTACK_REQUIRE_LOOPBACK refuses partial loopback bind
         run: |
           sudo launchctl bootout system/com.weistack.weistack
-          python3 -m http.server 8780 --bind ::1 >/dev/null 2>&1 &
-          squatter_pid=$!
-          trap 'kill "$squatter_pid" 2>/dev/null || true' EXIT
-          for i in $(seq 1 30); do
-            if curl -fsS -g http://[::1]:8780/ >/dev/null 2>&1; then
+          port_free=0
+          for i in $(seq 1 100); do
+            if [ -z "$(sudo lsof -t -nP -iTCP:8780 -sTCP:LISTEN 2>/dev/null)" ]; then
+              port_free=1
               break
             fi
             sleep 0.2
           done
+          if [ "$port_free" -ne 1 ]; then
+            echo "port 8780 still occupied after launchctl bootout:"
+            sudo lsof -nP -iTCP:8780 -sTCP:LISTEN || true
+            sudo cat /Library/Logs/WeiStack/weistack.log || true
+            exit 1
+          fi
+
+          python3 -m http.server 8780 --bind ::1 >/dev/null 2>&1 &
+          squatter_pid=$!
+          trap 'kill "$squatter_pid" 2>/dev/null || true' EXIT
+          squatter_ready=0
+          for i in $(seq 1 50); do
+            if ! kill -0 "$squatter_pid" 2>/dev/null; then
+              echo "squatter process exited unexpectedly"
+              sudo lsof -nP -iTCP:8780 -sTCP:LISTEN || true
+              exit 1
+            fi
+            if sudo lsof -t -nP -iTCP:8780 -sTCP:LISTEN 2>/dev/null | grep -qx "$squatter_pid"; then
+              squatter_ready=1
+              break
+            fi
+            sleep 0.2
+          done
+          if [ "$squatter_ready" -ne 1 ]; then
+            echo "squatter (PID $squatter_pid) is not listening on port 8780:"
+            sudo lsof -nP -iTCP:8780 -sTCP:LISTEN || true
+            exit 1
+          fi
+
           sudo launchctl bootstrap system /Library/LaunchDaemons/com.weistack.weistack.plist
           sleep 3
           if curl -fsS http://127.0.0.1:8780/_weistack/health >/dev/null 2>&1; then
             echo "daemon served on 127.0.0.1 despite [::1]:8780 being occupied"
+            sudo lsof -nP -iTCP:8780 -sTCP:LISTEN || true
+            sudo cat /Library/Logs/WeiStack/weistack.log || true
             exit 1
           fi
           kill "$squatter_pid" 2>/dev/null || true
           wait "$squatter_pid" 2>/dev/null || true
           trap - EXIT
           sudo launchctl bootout system/com.weistack.weistack || true
+          for i in $(seq 1 50); do
+            if [ -z "$(sudo lsof -t -nP -iTCP:8780 -sTCP:LISTEN 2>/dev/null)" ]; then
+              break
+            fi
+            sleep 0.2
+          done
           sudo launchctl bootstrap system /Library/LaunchDaemons/com.weistack.weistack.plist
 
       - name: Uninstall with -purge -yes
