@@ -217,24 +217,6 @@ func (h *serviceTestHarness) wireInProcessChild() {
 
 func startRealServiceServer(t *testing.T, stateDir string, lan bool) (port int, stop func()) {
 	t.Helper()
-	// Pick a free loopback port by listening and closing immediately.
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port = ln.Addr().(*net.TCPAddr).Port
-	_ = ln.Close()
-
-	var lanPort int
-	if lan {
-		lanLn, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		lanPort = lanLn.Addr().(*net.TCPAddr).Port
-		_ = lanLn.Close()
-	}
-
 	args := []string{
 		"-persist",
 		"-iam=enforce",
@@ -242,10 +224,10 @@ func startRealServiceServer(t *testing.T, stateDir string, lan bool) (port int, 
 		"-data-dir=" + filepath.Join(stateDir, "data"),
 		"-tls-dir=" + filepath.Join(stateDir, "tls"),
 		"-proxy-passthrough=none",
-		fmt.Sprintf("-port=%d", port),
+		"-port=0",
 	}
 	if lan {
-		args = append(args, "-lan", fmt.Sprintf("-lan-port=%d", lanPort), "-lan-names=svc.example.lan")
+		args = append(args, "-lan", "-lan-port=0", "-lan-names=svc.example.lan")
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -262,7 +244,8 @@ func startRealServiceServer(t *testing.T, stateDir string, lan bool) (port int, 
 	}()
 
 	select {
-	case <-ready:
+	case addr := <-ready:
+		port = addr.(*net.TCPAddr).Port
 	case err := <-done:
 		cancel()
 		t.Fatalf("server exited before ready: %v", err)

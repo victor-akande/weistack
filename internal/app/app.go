@@ -233,6 +233,9 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 	log := newLogger(cfg, env.Stdout)
 
 	if cfg.Persist {
+		if err := reconcileDaemonRestore(cfg.DataDir, log); err != nil {
+			return dataError(err)
+		}
 		if err := checkDataDir(cfg, log); err != nil {
 			return dataError(err)
 		}

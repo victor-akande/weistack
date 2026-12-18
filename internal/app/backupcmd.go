@@ -306,6 +306,9 @@ func restoreServiceSwap(env Env, stamp string) error {
 			}
 			return dataError(fmt.Errorf("restore swap: moving %s to %s: %w", restoringDir, dataDir, err))
 		}
+		if err := syncDir(stateDir); err != nil {
+			return dataError(fmt.Errorf("restore swap: syncing %s: %w", stateDir, err))
+		}
 		return nil
 	}
 
@@ -330,6 +333,9 @@ func restoreServiceSwap(env Env, stamp string) error {
 				_ = os.Rename(failedDir, dataDir)
 			}
 			return dataError(fmt.Errorf("restore undo: moving %s to %s: %w", beforeDir, dataDir, err))
+		}
+		if err := syncDir(stateDir); err != nil {
+			return dataError(fmt.Errorf("restore undo: syncing %s: %w", stateDir, err))
 		}
 		return nil
 	}

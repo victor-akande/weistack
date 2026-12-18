@@ -196,10 +196,11 @@ type parsedServiceArgs struct {
 	wantLAN     bool
 	outputMode  string
 	outFile     string
+	reviewStamp string
 	needsStdin  bool
 	step        string
 	stamp       string
-	cleanedArgs []string // operator args without -service, -out, and -service-step
+	cleanedArgs []string // operator args without -service, -out, -review, and -service-step
 }
 
 var serverFlagSetOnce sync.Once
@@ -253,6 +254,10 @@ func parseServiceArgs(stripped []string, isChild bool, m service.Marker) (parsed
 			}
 		case "audit":
 			if name == "n" {
+				return true
+			}
+		case "restore":
+			if name == "review" {
 				return true
 			}
 		}
@@ -330,6 +335,26 @@ func parseServiceArgs(stripped []string, isChild bool, m service.Marker) (parsed
 				return parsedServiceArgs{}, usageError(errors.New("-out requires a file path"))
 			}
 			res.outFile = val
+			continue
+		}
+
+		// 2b. -review STAMP runs the deferred post-restore review for STAMP.
+		if cmd == "restore" && name == "review" {
+			if isChild {
+				return parsedServiceArgs{}, usageError(errors.New("-review cannot be passed to the service child"))
+			}
+			val := value
+			if !hasValue {
+				if i+1 >= len(rest) {
+					return parsedServiceArgs{}, usageError(errors.New("flag needs an argument: -review"))
+				}
+				i++
+				val = rest[i]
+			}
+			if !validRestoreStamp(val) {
+				return parsedServiceArgs{}, usageError(fmt.Errorf("invalid -review stamp %q", val))
+			}
+			res.reviewStamp = val
 			continue
 		}
 
@@ -446,7 +471,15 @@ func parseServiceArgs(stripped []string, isChild bool, m service.Marker) (parsed
 			return parsedServiceArgs{}, usageError(errors.New("backup -service requires - as FILE (or -out FILE)"))
 		}
 	case "restore":
-		if len(positionals) != 1 || positionals[0] != "-" {
+		if res.reviewStamp != "" {
+			if len(positionals) > 0 {
+				return parsedServiceArgs{}, usageError(fmt.Errorf("restore -service -review takes no FILE argument (got %q)", positionals[0]))
+			}
+		} else if isChild && res.step == "review" {
+			if len(positionals) > 1 || (len(positionals) == 1 && positionals[0] != "-") {
+				return parsedServiceArgs{}, usageError(errors.New("restore -service requires - as FILE (read the archive from stdin)"))
+			}
+		} else if len(positionals) != 1 || positionals[0] != "-" {
 			return parsedServiceArgs{}, usageError(errors.New("restore -service requires - as FILE (read the archive from stdin)"))
 		}
 	}
@@ -584,7 +617,7 @@ func runServiceParent(ctx context.Context, sys *service.System, env Env, m servi
 
 	switch {
 	case parsed.cmd == "restore":
-		return runServiceRestoreParent(ctx, sys, env, m, baseChildArgs)
+		return runServiceRestoreParent(ctx, sys, env, m, parsed, baseChildArgs)
 	case parsed.cmd == "ca" && parsed.isCARotate:
 		code, err := serviceRunChild(ctx, m.Binary, baseChildArgs, m.UID, m.GID, nil, env.Stdout, env.Stderr)
 		if err != nil {
@@ -631,7 +664,55 @@ func runServiceParent(ctx context.Context, sys *service.System, env Env, m servi
 	}
 }
 
-func runServiceRestoreParent(ctx context.Context, sys *service.System, env Env, m service.Marker, baseChildArgs []string) error {
+func runServiceRestoreParent(ctx context.Context, sys *service.System, env Env, m service.Marker, parsed parsedServiceArgs, baseChildArgs []string) error {
+	lock, err := acquireRestoreLock(m.StateDir, int(m.UID), int(m.GID))
+	if err != nil {
+		if errors.Is(err, errRestoreLockBusy) {
+			return dataError(errRestoreLockBusy)
+		}
+		return dataError(fmt.Errorf("acquiring restore lock in %s: %w", m.StateDir, err))
+	}
+	defer func() { _ = lock.Release() }()
+
+	if parsed.reviewStamp != "" {
+		j, exists, err := readRestoreJournal(m.StateDir)
+		if err != nil {
+			return dataError(interruptedRestoreError(m.StateDir, err.Error()))
+		}
+		if !exists {
+			return dataError(fmt.Errorf("no pending restore review for %s (no %s)", parsed.reviewStamp, filepath.Join(m.StateDir, restoreJournalFile)))
+		}
+		if j.Stamp != parsed.reviewStamp || j.Phase != restorePhaseStarted {
+			return dataError(fmt.Errorf("restore journal %s has stamp %s phase %s, expected stamp %s phase %s",
+				filepath.Join(m.StateDir, restoreJournalFile), j.Stamp, j.Phase, parsed.reviewStamp, restorePhaseStarted))
+		}
+		reviewArgs := insertBeforeDoubleDash(baseChildArgs, "-service-step=review:"+parsed.reviewStamp)
+		reviewCode, reviewErr := serviceRunChild(ctx, m.Binary, reviewArgs, m.UID, m.GID, nil, env.Stdout, env.Stderr)
+		if reviewErr != nil {
+			return reviewErr
+		}
+		if reviewCode == exitOK {
+			if err := removeRestoreJournal(m.StateDir); err != nil {
+				return dataError(fmt.Errorf("removing restore journal: %w", err))
+			}
+		}
+		return childExit(reviewCode)
+	}
+
+	// Reconcile any leftover journal before starting a new restore.
+	rec, err := reconcileRestoreState(m.StateDir, int(m.UID), int(m.GID))
+	if err != nil {
+		return dataError(err)
+	}
+	if env.Stderr != nil {
+		if rec.Warning != "" {
+			fmt.Fprintln(env.Stderr, rec.Warning)
+		}
+		if rec.Hint != "" {
+			fmt.Fprintln(env.Stderr, rec.Hint)
+		}
+	}
+
 	now := time.Now
 	if sys.Now != nil {
 		now = sys.Now
@@ -648,6 +729,16 @@ func runServiceRestoreParent(ctx context.Context, sys *service.System, env Env, 
 		return childExit(code)
 	}
 
+	// Write the restore journal before stopping the service.
+	if err := writeRestoreJournal(m.StateDir, restoreJournal{
+		V:     restoreJournalVersion,
+		Stamp: stamp,
+		Phase: restorePhasePrepared,
+	}, int(m.UID), int(m.GID)); err != nil {
+		_ = os.RemoveAll(filepath.Join(m.StateDir, "data.restoring-"+stamp))
+		return dataError(fmt.Errorf("writing restore journal: %w", err))
+	}
+
 	// Step 3: stop the service (and sockets on Linux).
 	if err := stopService(ctx, sys, m); err != nil {
 		return serviceError(err)
@@ -656,6 +747,19 @@ func runServiceRestoreParent(ctx context.Context, sys *service.System, env Env, 
 	// Step 4: swap data directories as child.
 	swapArgs := insertBeforeDoubleDash(baseChildArgs, "-service-step=swap:"+stamp)
 	swapCode, swapErr := serviceRunChild(ctx, m.Binary, swapArgs, m.UID, m.GID, nil, env.Stdout, env.Stderr)
+
+	var journalErr error
+	if swapErr == nil && swapCode == exitOK {
+		journalErr = writeRestoreJournal(m.StateDir, restoreJournal{
+			V:     restoreJournalVersion,
+			Stamp: stamp,
+			Phase: restorePhaseSwapped,
+		}, int(m.UID), int(m.GID))
+	} else {
+		// Reconcile before starting the service again so a failed swap leaves
+		// data and the journal in a startable state while we still hold the lock.
+		_, _ = reconcileRestoreState(m.StateDir, int(m.UID), int(m.GID))
+	}
 
 	// Step 5: start and prove ALWAYS, even when step 4 failed.
 	startErr := startService(ctx, sys, m)
@@ -671,22 +775,34 @@ func runServiceRestoreParent(ctx context.Context, sys *service.System, env Env, 
 		return childExit(swapCode)
 	}
 
-	// Step 6: undo if step 4 succeeded but step 5 failed.
-	if startErr != nil || proveErr != nil {
+	// Step 6: undo if step 4 succeeded but step 5 (or journal update) failed.
+	if journalErr != nil || startErr != nil || proveErr != nil {
+		_ = writeRestoreJournal(m.StateDir, restoreJournal{
+			V:     restoreJournalVersion,
+			Stamp: stamp,
+			Phase: restorePhasePrepared,
+		}, int(m.UID), int(m.GID))
 		undoStopErr := stopService(ctx, sys, m)
 		var undoSwapCode int
 		var undoSwapErr error
 		if undoStopErr == nil {
 			undoSwapCode, undoSwapErr = serviceRunChild(ctx, m.Binary, swapArgs, m.UID, m.GID, nil, env.Stdout, env.Stderr)
 		}
-		var undoStartErr, undoProveErr error
+		var undoJournalErr, undoStartErr, undoProveErr error
 		if undoStopErr == nil && undoSwapErr == nil && undoSwapCode == exitOK {
-			undoStartErr = startService(ctx, sys, m)
-			if undoStartErr == nil {
-				undoProveErr = proveService(ctx, sys, m, serviceProofTimeout)
+			undoJournalErr = writeRestoreJournal(m.StateDir, restoreJournal{
+				V:     restoreJournalVersion,
+				Stamp: stamp,
+				Phase: restorePhaseUndone,
+			}, int(m.UID), int(m.GID))
+			if undoJournalErr == nil {
+				undoStartErr = startService(ctx, sys, m)
+				if undoStartErr == nil {
+					undoProveErr = proveService(ctx, sys, m, serviceProofTimeout)
+				}
 			}
 		}
-		if undoStopErr == nil && undoSwapErr == nil && undoSwapCode == exitOK && undoStartErr == nil && undoProveErr == nil {
+		if undoStopErr == nil && undoSwapErr == nil && undoSwapCode == exitOK && undoJournalErr == nil && undoStartErr == nil && undoProveErr == nil {
 			return dataError(fmt.Errorf(
 				"the restored data did not start; the old data is back, and the restored copy is in data.failed-restore-%s",
 				stamp,
@@ -698,11 +814,25 @@ func runServiceRestoreParent(ctx context.Context, sys *service.System, env Env, 
 		))
 	}
 
+	// Mark started after step 5's proof succeeded.
+	if err := writeRestoreJournal(m.StateDir, restoreJournal{
+		V:     restoreJournalVersion,
+		Stamp: stamp,
+		Phase: restorePhaseStarted,
+	}, int(m.UID), int(m.GID)); err != nil {
+		return dataError(fmt.Errorf("updating restore journal to started: %w", err))
+	}
+
 	// Step 7: review child, only when steps 4 and 5 both succeeded.
 	reviewArgs := insertBeforeDoubleDash(baseChildArgs, "-service-step=review:"+stamp)
 	reviewCode, reviewErr := serviceRunChild(ctx, m.Binary, reviewArgs, m.UID, m.GID, nil, env.Stdout, env.Stderr)
 	if reviewErr != nil {
 		return reviewErr
+	}
+	if reviewCode == exitOK {
+		if err := removeRestoreJournal(m.StateDir); err != nil {
+			return dataError(fmt.Errorf("removing restore journal: %w", err))
+		}
 	}
 	return childExit(reviewCode)
 }
