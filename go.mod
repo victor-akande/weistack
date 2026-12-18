@@ -11,7 +11,7 @@ require (
 	golang.org/x/crypto v0.60.0
 )
 
-require golang.org/x/sys v0.50.0
+require golang.org/x/sys v0.51.0
 
 require (
 	github.com/google/jsonschema-go v0.4.3
