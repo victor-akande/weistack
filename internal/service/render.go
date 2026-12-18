@@ -8,58 +8,89 @@ import (
 	"path"
 	"sort"
 	"strings"
-	"text/template"
 	"unicode"
 )
 
-var (
-	systemdSocketTmpl = template.Must(template.New("weistack.socket").Parse(GeneratedHeader + `
-[Unit]
-Description=WeiStack loopback port
-Documentation=https://github.com/victor-akande/weistack/blob/main/docs/service.md
+// RenderSystemdSocket renders /etc/systemd/system/weistack.socket for the
+// loopback port.
+func RenderSystemdSocket(port int, ipv6Loopback bool) ([]byte, error) {
+	if port <= 0 || port > 65535 {
+		return nil, &Error{
+			Kind: KindUsage,
+			Err:  fmt.Errorf("invalid port %d", port),
+		}
+	}
+	var buf bytes.Buffer
+	fmt.Fprintf(&buf, "%s\n[Unit]\nDescription=WeiStack loopback port\nDocumentation=https://github.com/victor-akande/weistack/blob/main/docs/service.md\n\n[Socket]\nListenStream=127.0.0.1:%d\n", GeneratedHeader, port)
+	if ipv6Loopback {
+		fmt.Fprintf(&buf, "ListenStream=[::1]:%d\nBindIPv6Only=ipv6-only\n", port)
+	}
+	buf.WriteString("FileDescriptorName=loopback\nService=weistack.service\nTriggerLimitIntervalSec=0\n\n[Install]\nWantedBy=sockets.target\n")
+	return buf.Bytes(), nil
+}
 
-[Socket]
-ListenStream=127.0.0.1:{{.Port}}
-{{if .IPv6Loopback}}ListenStream=[::1]:{{.Port}}
-BindIPv6Only=ipv6-only
-{{end}}FileDescriptorName=loopback
-Service=weistack.service
-TriggerLimitIntervalSec=0
+// RenderSystemdLANSocket renders /etc/systemd/system/weistack-lan.socket for
+// the LAN HTTPS port.
+func RenderSystemdLANSocket(lanPort int) ([]byte, error) {
+	if lanPort <= 0 || lanPort > 65535 {
+		return nil, &Error{
+			Kind: KindUsage,
+			Err:  fmt.Errorf("invalid LAN port %d", lanPort),
+		}
+	}
+	var buf bytes.Buffer
+	fmt.Fprintf(&buf, "%s\n[Unit]\nDescription=WeiStack LAN port (-lan)\nDocumentation=https://github.com/victor-akande/weistack/blob/main/docs/service.md\n\n[Socket]\nListenStream=%d\nBindIPv6Only=both\nFileDescriptorName=lan\nService=weistack.service\nTriggerLimitIntervalSec=0\n\n[Install]\nWantedBy=sockets.target\n", GeneratedHeader, lanPort)
+	return buf.Bytes(), nil
+}
 
-[Install]
-WantedBy=sockets.target
-`))
+// RenderSystemdService renders /etc/systemd/system/weistack.service from m.
+// It validates m.Binary, m.User, and every argument word against CheckWord
+// before rendering so systemd quoting and specifier expansion never apply.
+func RenderSystemdService(m Marker) ([]byte, error) {
+	if m.Binary == "" {
+		return nil, &Error{Kind: KindUsage, Err: errors.New("binary path must not be empty")}
+	}
+	if m.User == "" {
+		return nil, &Error{Kind: KindUsage, Err: errors.New("service user must not be empty")}
+	}
+	if m.StateDir == "" {
+		return nil, &Error{Kind: KindUsage, Err: errors.New("state directory must not be empty")}
+	}
+	if err := CheckWord(m.Binary); err != nil {
+		return nil, err
+	}
+	if err := CheckWord(m.User); err != nil {
+		return nil, err
+	}
 
-	systemdLANSocketTmpl = template.Must(template.New("weistack-lan.socket").Parse(GeneratedHeader + `
-[Unit]
-Description=WeiStack LAN port (-lan)
-Documentation=https://github.com/victor-akande/weistack/blob/main/docs/service.md
+	flagsCopy := append([]string(nil), m.ServerFlags...)
+	sort.Strings(flagsCopy)
+	args := ServerArgs(m.StateDir, flagsCopy)
+	for _, arg := range args {
+		if err := CheckWord(arg); err != nil {
+			return nil, err
+		}
+	}
 
-[Socket]
-ListenStream={{.LANPort}}
-BindIPv6Only=both
-FileDescriptorName=lan
-Service=weistack.service
-TriggerLimitIntervalSec=0
-
-[Install]
-WantedBy=sockets.target
-`))
-
-	systemdServiceTmpl = template.Must(template.New("weistack.service").Parse(GeneratedHeader + `
+	lanSocket := ""
+	if m.LAN {
+		lanSocket = " weistack-lan.socket"
+	}
+	var buf bytes.Buffer
+	fmt.Fprintf(&buf, `%s
 [Unit]
 Description=WeiStack, a local Huawei Cloud emulator
 Documentation=https://github.com/victor-akande/weistack/blob/main/docs/service.md
-Requires=weistack.socket{{if .LAN}} weistack-lan.socket{{end}}
-After=weistack.socket{{if .LAN}} weistack-lan.socket{{end}} network-online.target
+Requires=weistack.socket%s
+After=weistack.socket%s network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=0
 
 [Service]
-User={{.User}}
-Group={{.User}}
-ExecStart={{.Binary}} {{.ServerArgs}}
-Sockets=weistack.socket{{if .LAN}} weistack-lan.socket{{end}}
+User=%s
+Group=%s
+ExecStart=%s %s
+Sockets=weistack.socket%s
 Environment=WEISTACK_REQUIRE_SOCKETS=1
 Restart=on-failure
 RestartSec=2
@@ -94,127 +125,7 @@ CapabilityBoundingSet=
 
 [Install]
 WantedBy=multi-user.target
-`))
-
-	launchdPlistTmpl = template.Must(template.New("com.weistack.weistack.plist").Parse(`<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-` + GeneratedXMLHeader + `
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>{{.Label}}</string>
-  <key>UserName</key><string>{{.User}}</string>
-  <key>GroupName</key><string>{{.User}}</string>
-  <key>ProgramArguments</key><array>{{range .Args}}<string>{{.}}</string>{{end}}</array>
-  <key>EnvironmentVariables</key><dict><key>WEISTACK_REQUIRE_LOOPBACK</key><string>1</string></dict>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>Umask</key><integer>63</integer>
-  <key>SoftResourceLimits</key><dict><key>Core</key><integer>0</integer></dict>
-  <key>HardResourceLimits</key><dict><key>Core</key><integer>0</integer></dict>
-  <key>StandardOutPath</key><string>{{.LogPath}}</string>
-  <key>StandardErrorPath</key><string>{{.LogPath}}</string>
-</dict>
-</plist>
-`))
-)
-
-// RenderSystemdSocket renders /etc/systemd/system/weistack.socket for the
-// loopback port.
-func RenderSystemdSocket(port int, ipv6Loopback bool) ([]byte, error) {
-	if port <= 0 || port > 65535 {
-		return nil, &Error{
-			Kind: KindUsage,
-			Err:  fmt.Errorf("invalid port %d", port),
-		}
-	}
-	var buf bytes.Buffer
-	data := struct {
-		Port         int
-		IPv6Loopback bool
-	}{
-		Port:         port,
-		IPv6Loopback: ipv6Loopback,
-	}
-	if err := systemdSocketTmpl.Execute(&buf, data); err != nil {
-		return nil, &Error{
-			Kind: KindInternal,
-			Err:  fmt.Errorf("rendering weistack.socket: %w", err),
-		}
-	}
-	return buf.Bytes(), nil
-}
-
-// RenderSystemdLANSocket renders /etc/systemd/system/weistack-lan.socket for
-// the LAN HTTPS port.
-func RenderSystemdLANSocket(lanPort int) ([]byte, error) {
-	if lanPort <= 0 || lanPort > 65535 {
-		return nil, &Error{
-			Kind: KindUsage,
-			Err:  fmt.Errorf("invalid LAN port %d", lanPort),
-		}
-	}
-	var buf bytes.Buffer
-	data := struct {
-		LANPort int
-	}{
-		LANPort: lanPort,
-	}
-	if err := systemdLANSocketTmpl.Execute(&buf, data); err != nil {
-		return nil, &Error{
-			Kind: KindInternal,
-			Err:  fmt.Errorf("rendering weistack-lan.socket: %w", err),
-		}
-	}
-	return buf.Bytes(), nil
-}
-
-// RenderSystemdService renders /etc/systemd/system/weistack.service from m.
-// It validates m.Binary, m.User, and every argument word against CheckWord
-// before rendering so systemd quoting and specifier expansion never apply.
-func RenderSystemdService(m Marker) ([]byte, error) {
-	if m.Binary == "" {
-		return nil, &Error{Kind: KindUsage, Err: errors.New("binary path must not be empty")}
-	}
-	if m.User == "" {
-		return nil, &Error{Kind: KindUsage, Err: errors.New("service user must not be empty")}
-	}
-	if m.StateDir == "" {
-		return nil, &Error{Kind: KindUsage, Err: errors.New("state directory must not be empty")}
-	}
-	if err := CheckWord(m.Binary); err != nil {
-		return nil, err
-	}
-	if err := CheckWord(m.User); err != nil {
-		return nil, err
-	}
-
-	flagsCopy := append([]string(nil), m.ServerFlags...)
-	sort.Strings(flagsCopy)
-	args := ServerArgs(m.StateDir, flagsCopy)
-	for _, arg := range args {
-		if err := CheckWord(arg); err != nil {
-			return nil, err
-		}
-	}
-
-	var buf bytes.Buffer
-	data := struct {
-		User       string
-		Binary     string
-		ServerArgs string
-		LAN        bool
-	}{
-		User:       m.User,
-		Binary:     m.Binary,
-		ServerArgs: strings.Join(args, " "),
-		LAN:        m.LAN,
-	}
-	if err := systemdServiceTmpl.Execute(&buf, data); err != nil {
-		return nil, &Error{
-			Kind: KindInternal,
-			Err:  fmt.Errorf("rendering weistack.service: %w", err),
-		}
-	}
+`, GeneratedHeader, lanSocket, lanSocket, m.User, m.User, m.Binary, strings.Join(args, " "), lanSocket)
 	return buf.Bytes(), nil
 }
 
@@ -279,24 +190,33 @@ func RenderLaunchdPlist(m Marker) ([]byte, error) {
 		return nil, err
 	}
 
+	var argsBuf strings.Builder
+	for _, arg := range escapedArgs {
+		argsBuf.WriteString("<string>")
+		argsBuf.WriteString(arg)
+		argsBuf.WriteString("</string>")
+	}
 	var buf bytes.Buffer
-	data := struct {
-		Label   string
-		User    string
-		Args    []string
-		LogPath string
-	}{
-		Label:   labelEsc,
-		User:    userEsc,
-		Args:    escapedArgs,
-		LogPath: logPathEsc,
-	}
-	if err := launchdPlistTmpl.Execute(&buf, data); err != nil {
-		return nil, &Error{
-			Kind: KindInternal,
-			Err:  fmt.Errorf("rendering %s.plist: %w", DarwinLabel, err),
-		}
-	}
+	fmt.Fprintf(&buf, `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+%s
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>%s</string>
+  <key>UserName</key><string>%s</string>
+  <key>GroupName</key><string>%s</string>
+  <key>ProgramArguments</key><array>%s</array>
+  <key>EnvironmentVariables</key><dict><key>WEISTACK_REQUIRE_LOOPBACK</key><string>1</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>Umask</key><integer>63</integer>
+  <key>SoftResourceLimits</key><dict><key>Core</key><integer>0</integer></dict>
+  <key>HardResourceLimits</key><dict><key>Core</key><integer>0</integer></dict>
+  <key>StandardOutPath</key><string>%s</string>
+  <key>StandardErrorPath</key><string>%s</string>
+</dict>
+</plist>
+`, GeneratedXMLHeader, labelEsc, userEsc, userEsc, argsBuf.String(), logPathEsc, logPathEsc)
 	return buf.Bytes(), nil
 }
 

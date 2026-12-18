@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -341,6 +342,23 @@ func TestIsManagedUnitAndPlist(t *testing.T) {
 	}
 }
 
+func filterVerifyWarnings(out []byte, unitPaths []string) []string {
+	var warnings []string
+	for _, line := range strings.Split(string(out), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		for _, p := range unitPaths {
+			if strings.Contains(trimmed, p) {
+				warnings = append(warnings, trimmed)
+				break
+			}
+		}
+	}
+	return warnings
+}
+
 func runSystemdAnalyzeVerify(t *testing.T, analyzePath string, unitPaths []string) ([]byte, error) {
 	t.Helper()
 	args := append([]string{"verify", "--man=no", "--generators=no"}, unitPaths...)
@@ -426,8 +444,8 @@ func TestSystemdAnalyzeVerify(t *testing.T) {
 			if err != nil {
 				t.Fatalf("systemd-analyze verify failed: %v\noutput:\n%s", err, out)
 			}
-			if len(bytes.TrimSpace(out)) > 0 {
-				t.Fatalf("systemd-analyze verify reported warnings:\n%s", out)
+			if warnings := filterVerifyWarnings(out, unitPaths); len(warnings) > 0 {
+				t.Fatalf("systemd-analyze verify reported warnings:\n%s", strings.Join(warnings, "\n"))
 			}
 		})
 	}
@@ -441,8 +459,24 @@ func TestSystemdAnalyzeVerify(t *testing.T) {
 			t.Fatal(err)
 		}
 		out, err := runSystemdAnalyzeVerify(t, analyzePath, []string{p})
-		if err == nil && len(bytes.TrimSpace(out)) == 0 {
-			t.Fatal("systemd-analyze verify did not flag UnknownWeistackDirective")
+		if err == nil && len(filterVerifyWarnings(out, []string{p})) == 0 {
+			t.Fatalf("systemd-analyze verify did not flag UnknownWeistackDirective\noutput:\n%s", out)
+		}
+	})
+
+	t.Run("ignores host unit warnings", func(t *testing.T) {
+		t.Parallel()
+		sample := []byte(
+			"/usr/lib/systemd/system/xfs_scrub_all.service:12: Support for option CPUAccounting= has been removed and it is ignored\n" +
+				"/usr/lib/systemd/system/walinuxagent.service:15: Support for option CPUAccounting= has been removed and it is ignored\n",
+		)
+		unitPaths := []string{"/tmp/test/weistack.service", "/tmp/test/weistack.socket"}
+		if got := filterVerifyWarnings(sample, unitPaths); len(got) != 0 {
+			t.Fatalf("filterVerifyWarnings() = %v, want empty", got)
+		}
+		withOurs := append(append([]byte(nil), sample...), []byte("/tmp/test/weistack.service:8: Unknown key 'Foo'\n")...)
+		if got := filterVerifyWarnings(withOurs, unitPaths); len(got) != 1 || !strings.Contains(got[0], "/tmp/test/weistack.service") {
+			t.Fatalf("filterVerifyWarnings() = %v, want 1 warning for weistack.service", got)
 		}
 	})
 }
