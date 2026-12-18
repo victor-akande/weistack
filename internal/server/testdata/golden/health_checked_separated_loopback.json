@@ -1,0 +1,11 @@
+{
+  "status": "ok",
+  "version": "dev",
+  "uptime_seconds": 1.25,
+  "isolation": {
+    "server_view": "Checked",
+    "separated_user": true,
+    "verdict": "unverified: run weistack doctor",
+    "pid": 4242
+  }
+}

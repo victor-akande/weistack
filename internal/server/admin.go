@@ -88,14 +88,31 @@ type healthResponse struct {
 	UptimeSeconds float64 `json:"uptime_seconds"`
 	// Reason is set only when Status is not "ok", so monitoring and
 	// orchestration see why the instance is unhealthy.
-	Reason string `json:"reason,omitempty"`
+	Reason    string         `json:"reason,omitempty"`
+	Isolation *isolationInfo `json:"isolation,omitempty"`
 }
 
-func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) error {
+type isolationInfo struct {
+	ServerView    string `json:"server_view"`
+	SeparatedUser bool   `json:"separated_user"`
+	Verdict       string `json:"verdict"`
+	PID           int    `json:"pid,omitempty"`
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) error {
+	iso := &isolationInfo{
+		ServerView:    s.isolation.ServerView,
+		SeparatedUser: s.isolation.SeparatedUser,
+		Verdict:       IsolationVerdict,
+	}
+	if isLoopbackRemote(r.RemoteAddr) && s.pid > 0 {
+		iso.PID = s.pid
+	}
 	resp := healthResponse{
 		Status:        "ok",
 		Version:       version.Version,
-		UptimeSeconds: time.Since(s.started).Round(time.Millisecond).Seconds(),
+		UptimeSeconds: s.now().Sub(s.started).Round(time.Millisecond).Seconds(),
+		Isolation:     iso,
 	}
 	status := http.StatusOK
 	// When the audit log can no longer be written, WeiStack is failing
