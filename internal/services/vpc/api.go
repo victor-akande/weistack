@@ -12,6 +12,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/pagination"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
+	"github.com/victor-akande/weistack/internal/core/store"
 )
 
 // Routes implements server.Service. Paths are those of the real API.
@@ -142,7 +143,7 @@ func (s *Service) adapt(style apierr.Style, fn handler) http.HandlerFunc {
 			return
 		}
 		var apiErr *apierr.Error
-		if !errors.As(err, &apiErr) {
+		if !errors.As(err, &apiErr) && !errors.Is(err, store.ErrInvalidScope) {
 			s.log.ErrorContext(r.Context(), "vpc operation failed", "operation", op, "error", err)
 		}
 		apierr.Write(w, r, style, err)

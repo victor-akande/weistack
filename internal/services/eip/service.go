@@ -166,7 +166,7 @@ func (s *Service) adapt(style apierr.Style, fn handler) http.HandlerFunc {
 			return
 		}
 		var apiErr *apierr.Error
-		if !errors.As(err, &apiErr) {
+		if !errors.As(err, &apiErr) && !errors.Is(err, store.ErrInvalidScope) {
 			s.log.ErrorContext(r.Context(), "eip operation failed", "operation", op, "error", err)
 		}
 		apierr.Write(w, r, style, err)

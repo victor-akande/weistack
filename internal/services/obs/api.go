@@ -13,6 +13,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/sigcheck"
+	"github.com/victor-akande/weistack/internal/core/store"
 )
 
 // Routes implements server.Service. OBS does not have fixed paths: the
@@ -76,10 +77,14 @@ func (s *Service) fail(c *call, op string, err error) {
 	}
 	var e *apierr.Error
 	if !errors.As(err, &e) {
-		s.log.ErrorContext(c.r.Context(), "obs operation failed", "operation", op, "error", err)
-		// Internal failures use the S3 code clients expect.
-		e = apierr.New(http.StatusInternalServerError, "InternalError",
-			"We encountered an internal error. Please try again.")
+		if errors.Is(err, store.ErrInvalidScope) {
+			e = apierr.ErrNoSuchAPI
+		} else {
+			s.log.ErrorContext(c.r.Context(), "obs operation failed", "operation", op, "error", err)
+			// Internal failures use the S3 code clients expect.
+			e = apierr.New(http.StatusInternalServerError, "InternalError",
+				"We encountered an internal error. Please try again.")
+		}
 	}
 	c.w.Header().Set(c.dialect.prefix()+"error-code", e.Code)
 	c.w.Header().Set(c.dialect.prefix()+"error-message", e.Message)
