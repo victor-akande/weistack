@@ -8,6 +8,12 @@ WeiStack on a home server, start it with `-lan`:
 weistack -lan -persist
 ```
 
+On Windows PowerShell:
+
+```powershell
+weistack -lan -persist
+```
+
 Other machines then reach it at `https://<this machine>:8781`. WeiStack
 on loopback stays as it was, at `http://127.0.0.1:8780`.
 
@@ -57,6 +63,18 @@ export SSL_CERT_FILE=$PWD/weistack-cas.pem
 export HW_ACCESS_KEY=... HW_SECRET_KEY=...
 ```
 
+On Windows PowerShell:
+
+```powershell
+# Copy weistack-lan-ca.pem (`weistack ca -lan`) and weistack-ca.pem (`weistack ca`) from the server, then trust them
+Import-Certificate -FilePath weistack-lan-ca.pem -CertStoreLocation Cert:\CurrentUser\Root
+Import-Certificate -FilePath weistack-ca.pem -CertStoreLocation Cert:\CurrentUser\Root
+Get-Content weistack-lan-ca.pem, weistack-ca.pem | Set-Content weistack-cas.pem
+$env:SSL_CERT_FILE = "$PWD\weistack-cas.pem"
+$env:HW_ACCESS_KEY = "..."
+$env:HW_SECRET_KEY = "..."
+```
+
 Each CA signs only its own names, so you can also trust them system-wide,
 as the [web-app example](../examples/web-app/README.md) does.
 
@@ -65,6 +83,12 @@ Huawei Cloud's endpoints:
 
 ```bash
 export HTTPS_PROXY=https://192.168.1.20:8781
+```
+
+On Windows PowerShell:
+
+```powershell
+$env:HTTPS_PROXY = "https://192.168.1.20:8781"
 ```
 
 or address services directly, as on loopback:
@@ -81,12 +105,24 @@ machines must use one of those. Choose them yourself with `-lan-names`:
 weistack -lan -persist -lan-names nas.example.lan,192.168.1.20
 ```
 
+On Windows PowerShell:
+
+```powershell
+weistack -lan -persist -lan-names "nas.example.lan,192.168.1.20"
+```
+
 The names are fixed when the CA is created. WeiStack warns at start when
 this machine's address, or a `-lan-names` name, is outside them, for
 example after a new DHCP lease. To apply new names:
 
 ```bash
 weistack ca rotate lan -lan-names nas.example.lan,192.168.1.0/24
+```
+
+On Windows PowerShell:
+
+```powershell
+weistack ca rotate lan -lan-names "nas.example.lan,192.168.1.0/24"
 ```
 
 Then restart WeiStack, and trust the new LAN CA on the other machines. An
@@ -111,6 +147,12 @@ sets `WEISTACK_IN_CONTAINER=1`, which allows it. Publish the port on
 loopback unless other machines need it:
 
 ```bash
+docker run --rm -p 127.0.0.1:8780:8780 victhedev/weistack:latest
+```
+
+On Windows PowerShell:
+
+```powershell
 docker run --rm -p 127.0.0.1:8780:8780 victhedev/weistack:latest
 ```
 

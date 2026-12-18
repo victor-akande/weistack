@@ -9,6 +9,15 @@ weistack -persist -iam=enforce            # flags
 WEISTACK_PERSIST=1 WEISTACK_IAM=enforce weistack   # the same, from the environment
 ```
 
+On Windows PowerShell:
+
+```powershell
+weistack -persist -iam=enforce                     # flags
+$env:WEISTACK_PERSIST = "1"                        # the same, from the environment
+$env:WEISTACK_IAM = "enforce"
+weistack
+```
+
 ## Flags
 
 ### Listening

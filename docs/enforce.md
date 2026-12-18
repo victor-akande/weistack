@@ -18,6 +18,15 @@ weistack -iam=enforce
 WEISTACK_IAM=enforce weistack
 ```
 
+On Windows PowerShell:
+
+```powershell
+weistack -iam=enforce
+# or
+$env:WEISTACK_IAM = "enforce"
+weistack
+```
+
 The banner and the start log show the mode. Enforcement checks **who** is
 calling and **what they may do**: see [Permissions](#permissions).
 
@@ -30,6 +39,16 @@ calling and **what they may do**: see [Permissions](#permissions).
 
   ```bash
   eval "$(weistack credentials)"
+  ```
+
+  On Windows PowerShell:
+
+  ```powershell
+  $creds = weistack credentials -output json | ConvertFrom-Json
+  $env:HUAWEICLOUD_SDK_AK = $creds.access_key
+  $env:HUAWEICLOUD_SDK_SK = $creds.secret_key
+  $env:HW_ACCESS_KEY = $creds.access_key
+  $env:HW_SECRET_KEY = $creds.secret_key
   ```
 
   To fix them, for example in CI, set `WEISTACK_ADMIN_ACCESS_KEY` and
@@ -284,6 +303,15 @@ denial at the `info` level, with the action, resources, user and reason.
   ```bash
   weistack admin GET services
   weistack admin POST faults '{"type": "request", "service": "vpc", "status": 429}'
+  weistack admin POST reset
+  ```
+
+  On Windows PowerShell:
+
+  ```powershell
+  weistack admin GET services
+  # Escape inner quotes for Windows PowerShell 5.1 when passing JSON to a native command.
+  weistack admin POST faults '{\"type\": \"request\", \"service\": \"vpc\", \"status\": 429}'
   weistack admin POST reset
   ```
 
