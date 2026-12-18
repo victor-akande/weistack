@@ -489,17 +489,17 @@ func installPlatform(
 	}
 
 	// Ensure unit and marker directories exist with root ownership.
-	if err := ensureRootDir(s, systemdUnitDir, 0o755, rootUID, rootGID); err != nil {
+	if err := ensureRootDir(s, systemdUnitDir, rootUID, rootGID); err != nil {
 		return nil, nil, err
 	}
-	if err := ensureRootDir(s, path.Dir(MarkerPath), 0o755, rootUID, rootGID); err != nil {
+	if err := ensureRootDir(s, path.Dir(MarkerPath), rootUID, rootGID); err != nil {
 		return nil, nil, err
 	}
 
 	// Steps 3, 4, 6: Write sockets, service unit, and marker (marker before start).
 	var fileChanges []FileChange
 	writeFile := func(p string, data []byte) error {
-		change, err := writeManagedFile(s, p, data, 0o644, rootUID, rootGID)
+		change, err := writeManagedFile(s, p, data, rootUID, rootGID)
 		if err != nil {
 			return err
 		}

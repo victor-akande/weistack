@@ -18,7 +18,11 @@ import (
 	"github.com/victor-akande/weistack/internal/server"
 )
 
-const installProofTimeout = 60 * time.Second
+const (
+	installProofTimeout             = 60 * time.Second
+	managedDirMode      fs.FileMode = 0o755
+	managedFileMode     fs.FileMode = 0o644
+)
 
 type serviceUser struct {
 	Name string
@@ -135,7 +139,7 @@ func checkProofDomainAvailable(domains []string, bypass []*hostpattern.Pattern) 
 	}
 }
 
-func ensureRootDir(s *System, dir string, perm fs.FileMode, uid, gid int) error {
+func ensureRootDir(s *System, dir string, uid, gid int) error {
 	cleanDir := path.Clean(dir)
 	if cleanDir == "" || !strings.HasPrefix(cleanDir, "/") {
 		return &Error{Kind: KindData, Err: fmt.Errorf("directory path %q must be absolute", dir)}
@@ -172,7 +176,7 @@ func ensureRootDir(s *System, dir string, perm fs.FileMode, uid, gid int) error 
 		if _, err := s.CheckRootOwnedChain(ancestor); err != nil {
 			return err
 		}
-		if err := s.MkdirAll(cleanDir, perm); err != nil {
+		if err := s.MkdirAll(cleanDir, managedDirMode); err != nil {
 			return &Error{Kind: KindData, Err: fmt.Errorf("creating directory %s: %w", cleanDir, err)}
 		}
 		meta, err = s.Lstat(cleanDir)
@@ -195,13 +199,13 @@ func ensureRootDir(s *System, dir string, perm fs.FileMode, uid, gid int) error 
 	if err := s.Chown(cleanDir, uid, gid); err != nil {
 		return &Error{Kind: KindData, Err: fmt.Errorf("setting owner on %s: %w", cleanDir, err)}
 	}
-	if err := s.Chmod(cleanDir, perm); err != nil {
+	if err := s.Chmod(cleanDir, managedDirMode); err != nil {
 		return &Error{Kind: KindData, Err: fmt.Errorf("setting mode on %s: %w", cleanDir, err)}
 	}
 	return nil
 }
 
-func writeManagedFile(s *System, filePath string, content []byte, perm fs.FileMode, uid, gid int) (string, error) {
+func writeManagedFile(s *System, filePath string, content []byte, uid, gid int) (string, error) {
 	cleanPath := path.Clean(filePath)
 	if cleanPath == "" || !strings.HasPrefix(cleanPath, "/") {
 		return "", &Error{Kind: KindData, Err: fmt.Errorf("file path %q must be absolute", filePath)}
@@ -243,7 +247,7 @@ func writeManagedFile(s *System, filePath string, content []byte, perm fs.FileMo
 		if bytes.Equal(existing, content) &&
 			meta.UID == s.RootUID &&
 			(s.RootUID != 0 || meta.GID == uint32(gid)) && //nolint:gosec // root GID is 0
-			meta.Mode.Perm() == perm {
+			meta.Mode.Perm() == managedFileMode {
 			return "unchanged", nil
 		}
 	case errors.Is(err, os.ErrNotExist):
@@ -263,7 +267,7 @@ func writeManagedFile(s *System, filePath string, content []byte, perm fs.FileMo
 			return "", &Error{Kind: KindInternal, Err: fmt.Errorf("generating temporary filename for %s: %w", cleanPath, err)}
 		}
 		tmpPath = path.Join(resolvedDir, "."+base+".tmp."+hex.EncodeToString(rnd[:]))
-		writeErr = s.WriteExclusiveFile(tmpPath, content, perm, uid, gid)
+		writeErr = s.WriteExclusiveFile(tmpPath, content, managedFileMode, uid, gid)
 		if writeErr == nil {
 			break
 		}

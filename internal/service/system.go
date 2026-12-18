@@ -37,58 +37,58 @@ type FileMeta struct {
 // WeiStack system service so tests can inject fake roots, metadata, and
 // commands cleanly.
 type System struct {
-	GOOS              string
-	RootUID           uint32
-	EUID              func() int
-	Getenv            func(string) string
-	Executable        func() (string, error)
-	Lstat             func(path string) (FileMeta, error)
-	Stat              func(path string) (FileMeta, error)
-	EvalSymlinks      func(path string) (string, error)
-	ReadFile          func(path string) ([]byte, error)
-	ReadServiceFileFn func(path string, uid uint32) ([]byte, error)
+	GOOS               string
+	RootUID            uint32
+	EUID               func() int
+	Getenv             func(string) string
+	Executable         func() (string, error)
+	Lstat              func(path string) (FileMeta, error)
+	Stat               func(path string) (FileMeta, error)
+	EvalSymlinks       func(path string) (string, error)
+	ReadFile           func(path string) ([]byte, error)
+	ReadServiceFileFn  func(path string, uid uint32) ([]byte, error)
 	WriteFile          func(path string, data []byte, perm fs.FileMode) error
 	WriteExclusiveFile func(path string, data []byte, perm fs.FileMode, uid, gid int) error
-	MkdirAll          func(path string, perm fs.FileMode) error
-	Chown             func(path string, uid, gid int) error
-	Chmod             func(path string, perm fs.FileMode) error
-	Remove            func(path string) error
-	RemoveAll         func(path string) error
-	Rename            func(oldpath, newpath string) error
-	ReadDir           func(path string) ([]fs.DirEntry, error)
-	RunCmd            func(ctx context.Context, path string, args []string, env []string) (stdout, stderr []byte, err error)
-	HasIPv6Loopback   func() bool
-	Now               func() time.Time
-	VerifyBinary      func(resolved string, meta FileMeta) error
-	ProveFn           func(ctx context.Context, t Target, readCA func() ([]byte, error)) (string, error)
+	MkdirAll           func(path string, perm fs.FileMode) error
+	Chown              func(path string, uid, gid int) error
+	Chmod              func(path string, perm fs.FileMode) error
+	Remove             func(path string) error
+	RemoveAll          func(path string) error
+	Rename             func(oldpath, newpath string) error
+	ReadDir            func(path string) ([]fs.DirEntry, error)
+	RunCmd             func(ctx context.Context, path string, args []string, env []string) (stdout, stderr []byte, err error)
+	HasIPv6Loopback    func() bool
+	Now                func() time.Time
+	VerifyBinary       func(resolved string, meta FileMeta) error
+	ProveFn            func(ctx context.Context, t Target, readCA func() ([]byte, error)) (string, error)
 }
 
 // RealSystem returns a System wired to the real operating system.
 func RealSystem() *System {
 	return &System{
-		GOOS:              runtime.GOOS,
-		RootUID:           0,
-		EUID:              euid,
-		Getenv:            os.Getenv,
-		Executable:        os.Executable,
-		Lstat:             lstatMeta,
-		Stat:              statMeta,
-		EvalSymlinks:      filepath.EvalSymlinks,
-		ReadFile:          os.ReadFile,
-		ReadServiceFileFn: ReadServiceFile,
+		GOOS:               runtime.GOOS,
+		RootUID:            0,
+		EUID:               euid,
+		Getenv:             os.Getenv,
+		Executable:         os.Executable,
+		Lstat:              lstatMeta,
+		Stat:               statMeta,
+		EvalSymlinks:       filepath.EvalSymlinks,
+		ReadFile:           os.ReadFile,
+		ReadServiceFileFn:  ReadServiceFile,
 		WriteFile:          os.WriteFile,
 		WriteExclusiveFile: writeExclusiveFile,
-		MkdirAll:          os.MkdirAll,
-		Chown:             chown,
-		Chmod:             os.Chmod,
-		Remove:            os.Remove,
-		RemoveAll:         os.RemoveAll,
-		Rename:            os.Rename,
-		ReadDir:           os.ReadDir,
-		RunCmd:            runCmd,
-		HasIPv6Loopback:   netx.HasIPv6Loopback,
-		Now:               time.Now,
-		ProveFn:           Prove,
+		MkdirAll:           os.MkdirAll,
+		Chown:              chown,
+		Chmod:              os.Chmod,
+		Remove:             os.Remove,
+		RemoveAll:          os.RemoveAll,
+		Rename:             os.Rename,
+		ReadDir:            os.ReadDir,
+		RunCmd:             runCmd,
+		HasIPv6Loopback:    netx.HasIPv6Loopback,
+		Now:                time.Now,
+		ProveFn:            Prove,
 	}
 }
 

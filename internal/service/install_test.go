@@ -127,14 +127,14 @@ func newFakeLinuxEnv(t *testing.T) *fakeLinuxEnv {
 			if err != nil {
 				return "", err
 			}
-			rel, err := filepath.Rel(resolvedRoot, resolved)
-			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				return resolved, nil
-			}
-			if rel == "." {
+			if resolved == resolvedRoot {
 				return "/", nil
 			}
-			return "/" + filepath.ToSlash(rel), nil
+			prefix := resolvedRoot + string(filepath.Separator)
+			if rest, ok := strings.CutPrefix(resolved, prefix); ok {
+				return "/" + filepath.ToSlash(rest), nil
+			}
+			return resolved, nil
 		},
 		ReadFile: func(p string) ([]byte, error) {
 			return os.ReadFile(e.hostPath(p))
@@ -662,7 +662,7 @@ func TestManagedWritesRefuseSymlinks(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		_, err := writeManagedFile(env.sys, LinuxUnitPath, []byte("new-content"), 0o644, 0, 0)
+		_, err := writeManagedFile(env.sys, LinuxUnitPath, []byte("new-content"), 0, 0)
 		if err == nil {
 			t.Fatal("writeManagedFile() succeeded on symlink target")
 		}
@@ -700,7 +700,7 @@ func TestManagedWritesRefuseSymlinks(t *testing.T) {
 		env := newFakeLinuxEnv(t)
 		env.mkdir(LinuxUnitPath, 0o755)
 
-		_, err := writeManagedFile(env.sys, LinuxUnitPath, []byte("new-content"), 0o644, 0, 0)
+		_, err := writeManagedFile(env.sys, LinuxUnitPath, []byte("new-content"), 0, 0)
 		if err == nil {
 			t.Fatal("writeManagedFile() succeeded on directory at managed path")
 		}
@@ -722,7 +722,7 @@ func TestManagedWritesRefuseSymlinks(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		if err := ensureRootDir(env.sys, MarkerDir, 0o755, 0, 0); err == nil {
+		if err := ensureRootDir(env.sys, MarkerDir, 0, 0); err == nil {
 			t.Fatal("ensureRootDir() succeeded on symlinked directory")
 		} else {
 			var se *Error
@@ -731,7 +731,7 @@ func TestManagedWritesRefuseSymlinks(t *testing.T) {
 			}
 		}
 
-		if _, err := writeManagedFile(env.sys, MarkerPath, []byte(`{"format":1}`), 0o644, 0, 0); err == nil {
+		if _, err := writeManagedFile(env.sys, MarkerPath, []byte(`{"format":1}`), 0, 0); err == nil {
 			t.Fatal("writeManagedFile() succeeded inside symlinked directory")
 		} else {
 			var se *Error
@@ -778,7 +778,7 @@ func TestManagedWritesRefuseSymlinks(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		err := ensureRootDir(env.sys, "/etc/systemd/system", 0o755, 0, 0)
+		err := ensureRootDir(env.sys, "/etc/systemd/system", 0, 0)
 		if err == nil {
 			t.Fatal("ensureRootDir() succeeded through writable symlinked ancestor")
 		}
@@ -796,7 +796,7 @@ func TestManagedWritesRefuseSymlinks(t *testing.T) {
 		if err := os.RemoveAll(env.hostPath(MarkerDir)); err != nil {
 			t.Fatal(err)
 		}
-		if err := ensureRootDir(env.sys, MarkerDir, 0o755, 0, 0); err != nil {
+		if err := ensureRootDir(env.sys, MarkerDir, 0, 0); err != nil {
 			t.Fatalf("ensureRootDir() failed on missing dir with safe ancestors: %v", err)
 		}
 		info, err := os.Lstat(env.hostPath(MarkerDir))

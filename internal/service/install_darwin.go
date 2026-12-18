@@ -308,21 +308,21 @@ func installPlatform(
 		rootGID = rootUID
 	}
 
-	if err := ensureRootDir(s, path.Dir(DarwinPlistPath), 0o755, rootUID, rootGID); err != nil {
+	if err := ensureRootDir(s, path.Dir(DarwinPlistPath), rootUID, rootGID); err != nil {
 		return nil, nil, err
 	}
-	if err := ensureRootDir(s, path.Dir(MarkerPath), 0o755, rootUID, rootGID); err != nil {
+	if err := ensureRootDir(s, path.Dir(MarkerPath), rootUID, rootGID); err != nil {
 		return nil, nil, err
 	}
 
 	var fileChanges []FileChange
-	plistChange, err := writeManagedFile(s, DarwinPlistPath, plistBytes, 0o644, rootUID, rootGID)
+	plistChange, err := writeManagedFile(s, DarwinPlistPath, plistBytes, rootUID, rootGID)
 	if err != nil {
 		return nil, nil, err
 	}
 	fileChanges = append(fileChanges, FileChange{Path: DarwinPlistPath, Change: plistChange})
 
-	markerChange, err := writeManagedFile(s, MarkerPath, markerBytes, 0o644, rootUID, rootGID)
+	markerChange, err := writeManagedFile(s, MarkerPath, markerBytes, rootUID, rootGID)
 	if err != nil {
 		return nil, nil, err
 	}
