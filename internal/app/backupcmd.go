@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/victor-akande/weistack/internal/backup"
@@ -37,12 +38,45 @@ type restoreOutput struct {
 	AuditLastSeq uint64 `json:"audit_last_seq"`
 }
 
-// backupCommand archives the data directory: weistack backup [FILE]
+func extractOutFlag(args []string) (outFile string, rest []string, err error) {
+	rest = make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			rest = append(rest, args[i:]...)
+			break
+		}
+		if a == "-out" || a == "--out" {
+			if i+1 >= len(args) {
+				return "", nil, errors.New("flag needs an argument: -out")
+			}
+			i++
+			outFile = args[i]
+			continue
+		}
+		if v, ok := strings.CutPrefix(a, "-out="); ok {
+			outFile = v
+			continue
+		}
+		if v, ok := strings.CutPrefix(a, "--out="); ok {
+			outFile = v
+			continue
+		}
+		rest = append(rest, a)
+	}
+	return outFile, rest, nil
+}
+
+// backupCommand archives the data directory: weistack backup [FILE | -out FILE]
 // [flags], FILE "-" for stdout. A data directory no WeiStack has open is
 // read directly; one in use is archived by the WeiStack running on it,
 // through its admin API.
 func backupCommand(ctx context.Context, env Env) error {
-	cfg, rest, help, err := loadConfigArgs(env.Args[1:], env)
+	outFile, rawArgs, err := extractOutFlag(env.Args[1:])
+	if err != nil {
+		return usageError(err)
+	}
+	cfg, rest, help, err := loadConfigArgs(rawArgs, env)
 	if help {
 		return nil
 	}
@@ -50,16 +84,22 @@ func backupCommand(ctx context.Context, env Env) error {
 		return err
 	}
 	if len(rest) > 1 {
-		return usageError(fmt.Errorf("usage: weistack backup [FILE] [flags]; unexpected argument %q", rest[1]))
+		return usageError(fmt.Errorf("usage: weistack backup [FILE] [-out FILE] [flags]; unexpected argument %q", rest[1]))
 	}
 	var file string
 	if len(rest) == 1 {
 		file = rest[0]
 	}
+	if outFile != "" && file != "" {
+		return usageError(errors.New("backup: give either FILE or -out FILE, not both"))
+	}
 	if file == "-" && cfg.Output == config.OutputJSON {
 		return usageError(errors.New("backup: cannot write archive to stdout (-) with -output json"))
 	}
-	if file == "" {
+	if file == "-" && serviceIsTerminal(env.Stdout) {
+		return usageError(errors.New("backup: refusing to write archive to a terminal; redirect stdout or use -out FILE"))
+	}
+	if outFile == "" && file == "" {
 		file = "weistack-backup-" + time.Now().UTC().Format("20060102T150405Z") + ".tar.gz"
 	}
 	db := filepath.Join(cfg.DataDir, databaseFile)
@@ -90,17 +130,33 @@ func backupCommand(ctx context.Context, env Env) error {
 	if file == "-" {
 		return dataError(write(env.Stdout))
 	}
-	if err := writeArchive(file, write); err != nil {
+	dest := file
+	if outFile != "" {
+		f, err := openExclusiveOutFile(outFile)
+		if err != nil {
+			return err
+		}
+		if werr := write(f); werr != nil {
+			_ = f.Close()
+			_ = os.Remove(outFile)
+			return dataError(fmt.Errorf("backup: %w", werr))
+		}
+		if cerr := errors.Join(f.Sync(), f.Close()); cerr != nil {
+			_ = os.Remove(outFile)
+			return dataError(fmt.Errorf("backup: %w", cerr))
+		}
+		dest = outFile
+	} else if err := writeArchive(file, write); err != nil {
 		return dataError(fmt.Errorf("backup: %w", err))
 	}
 	if cfg.Output == config.OutputJSON {
 		return writeJSON(env.Stdout, backupOutput{
-			File:    file,
+			File:    dest,
 			DataDir: cfg.DataDir,
 			From:    from,
 		})
 	}
-	fmt.Fprintf(env.Stderr, "backed up %s to %s\n", cfg.DataDir, file)
+	fmt.Fprintf(env.Stderr, "backed up %s to %s\n", cfg.DataDir, dest)
 	return nil
 }
 

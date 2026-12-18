@@ -26,6 +26,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/core/hostpattern"
 	"github.com/victor-akande/weistack/internal/service"
@@ -193,10 +195,11 @@ type parsedServiceArgs struct {
 	isCARotate  bool
 	wantLAN     bool
 	outputMode  string
+	outFile     string
 	needsStdin  bool
 	step        string
 	stamp       string
-	cleanedArgs []string // operator args without -service and without -service-step
+	cleanedArgs []string // operator args without -service, -out, and -service-step
 }
 
 var serverFlagSetOnce sync.Once
@@ -239,7 +242,7 @@ func parseServiceArgs(stripped []string, isChild bool, m service.Marker) (parsed
 	// Command-specific flags that take a separate value argument when no '=' is present.
 	takesValue := func(name string) bool {
 		switch name {
-		case "output", "service-step", "agents-dir":
+		case "output", "service-step", "agents-dir", "out":
 			return true
 		}
 		switch cmd {
@@ -305,6 +308,29 @@ func parseServiceArgs(stripped []string, isChild bool, m service.Marker) (parsed
 		// 2. -agents-dir is always refused under -service.
 		if name == "agents-dir" {
 			return parsedServiceArgs{}, usageError(errors.New("-agents-dir cannot be used with -service"))
+		}
+
+		// 2a. -out FILE is opened by the parent for backup and agent create, and never passed to the child.
+		if name == "out" {
+			if isChild {
+				return parsedServiceArgs{}, usageError(errors.New("-out cannot be passed to the service child"))
+			}
+			if cmd != "backup" && cmd != "agent" {
+				return parsedServiceArgs{}, usageError(errors.New("-out applies only to backup and agent create"))
+			}
+			val := value
+			if !hasValue {
+				if i+1 >= len(rest) {
+					return parsedServiceArgs{}, usageError(errors.New("flag needs an argument: -out"))
+				}
+				i++
+				val = rest[i]
+			}
+			if val == "" || val == "-" {
+				return parsedServiceArgs{}, usageError(errors.New("-out requires a file path"))
+			}
+			res.outFile = val
+			continue
 		}
 
 		// 3. -policy-file must be - under -service.
@@ -402,12 +428,22 @@ func parseServiceArgs(stripped []string, isChild bool, m service.Marker) (parsed
 		default:
 			return parsedServiceArgs{}, usageError(errors.New("-service applies to agent create, list, suspend, resume and revoke"))
 		}
+		if res.outFile != "" && res.subcmd != "create" {
+			return parsedServiceArgs{}, usageError(errors.New("-out applies only to backup and agent create"))
+		}
 		if res.subcmd == "create" && res.outputMode == config.OutputJSON {
 			return parsedServiceArgs{}, usageError(errors.New("agent create -service cannot be used with -output json: stdout carries the agent file"))
 		}
 	case "backup":
-		if len(positionals) != 1 || positionals[0] != "-" {
-			return parsedServiceArgs{}, usageError(errors.New("backup -service requires - as FILE (write the archive to stdout)"))
+		if res.outFile != "" {
+			if len(positionals) > 1 || (len(positionals) == 1 && positionals[0] != "-") {
+				return parsedServiceArgs{}, usageError(errors.New("backup -service: give either - or -out FILE, not a file argument"))
+			}
+			if len(positionals) == 0 {
+				res.cleanedArgs = insertBeforeDoubleDash(res.cleanedArgs, "-")
+			}
+		} else if len(positionals) != 1 || positionals[0] != "-" {
+			return parsedServiceArgs{}, usageError(errors.New("backup -service requires - as FILE (or -out FILE)"))
 		}
 	case "restore":
 		if len(positionals) != 1 || positionals[0] != "-" {
@@ -516,10 +552,30 @@ func runServiceMode(ctx context.Context, env Env, stripped []string) error {
 	return runServiceChild(ctx, sys, env, m, parsed)
 }
 
+func openExclusiveOutFile(path string) (*os.File, error) {
+	if path == "" || path == "-" {
+		return nil, usageError(errors.New("-out requires a file path"))
+	}
+	fd, err := unix.Open(path, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		return nil, dataError(&os.PathError{Op: "open", Path: path, Err: err})
+	}
+	if fd < 0 {
+		return nil, fmt.Errorf("open %s: invalid file descriptor %d", path, fd)
+	}
+	f := os.NewFile(uintptr(fd), path)
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return nil, dataError(fmt.Errorf("chmod %s: %w", path, err))
+	}
+	return f, nil
+}
+
 func runServiceParent(ctx context.Context, sys *service.System, env Env, m service.Marker, parsed parsedServiceArgs) error {
-	if parsed.cmd == "backup" || (parsed.cmd == "agent" && parsed.subcmd == "create") {
+	if parsed.outFile == "" && (parsed.cmd == "backup" || (parsed.cmd == "agent" && parsed.subcmd == "create")) {
 		if serviceIsTerminal(env.Stdout) {
-			return usageError(fmt.Errorf("%s -service refuses to write to a terminal; redirect stdout or pipe to a file", parsed.cmd))
+			return usageError(fmt.Errorf("%s -service refuses to write to a terminal; redirect stdout or use -out FILE", parsed.cmd))
 		}
 	}
 
@@ -549,7 +605,25 @@ func runServiceParent(ctx context.Context, sys *service.System, env Env, m servi
 		if parsed.needsStdin {
 			stdin = env.stdinReader()
 		}
-		code, err := serviceRunChild(ctx, m.Binary, baseChildArgs, m.UID, m.GID, stdin, env.Stdout, env.Stderr)
+		stdout := env.Stdout
+		var outFile *os.File
+		if parsed.outFile != "" {
+			var err error
+			outFile, err = openExclusiveOutFile(parsed.outFile)
+			if err != nil {
+				return err
+			}
+			stdout = outFile
+		}
+		code, err := serviceRunChild(ctx, m.Binary, baseChildArgs, m.UID, m.GID, stdin, stdout, env.Stderr)
+		if outFile != nil {
+			if err != nil || code != exitOK {
+				_ = outFile.Close()
+				_ = os.Remove(parsed.outFile)
+			} else if serr := errors.Join(outFile.Sync(), outFile.Close()); serr != nil {
+				return dataError(fmt.Errorf("closing %s: %w", parsed.outFile, serr))
+			}
+		}
 		if err != nil {
 			return err
 		}

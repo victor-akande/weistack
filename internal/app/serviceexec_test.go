@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -995,6 +996,197 @@ func TestServiceRestoreFlowCorruptNoKeyAndUndo(t *testing.T) {
 		}
 		if _, err := os.Stat(filepath.Join(h.stateDir, "review-pending.json")); err != nil {
 			t.Errorf("expected review-pending.json: %v", err)
+		}
+	})
+}
+
+func TestOutFlagExclusiveModeAndSymlinkRefusal(t *testing.T) {
+	// Ensure umask 022 so we prove -out still creates mode 0600.
+	oldUmask := syscall.Umask(0o022)
+	t.Cleanup(func() { syscall.Umask(oldUmask) })
+
+	h := newServiceTestHarness(t, 0, false)
+	port, stop := startRealServiceServer(t, h.stateDir, false)
+	defer stop()
+
+	h.marker.Port = port
+	h.marker.ServerFlags = []string{fmt.Sprintf("-port=%d", port)}
+	var err error
+	h.markerBytes, err = h.marker.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.wireInProcessChild()
+
+	outDir := t.TempDir()
+
+	t.Run("backup-service-out-creates-0600-under-umask-022", func(t *testing.T) {
+		serviceGetUID = func() int { return 0 }
+		var out, errBuf bytes.Buffer
+		serviceIsTerminal = func(w io.Writer) bool { return w == &out } // operator stdout is a terminal, opened -out file is not
+
+		dest := filepath.Join(outDir, "backup-service.tar.gz")
+		code := Main(context.Background(), Env{
+			Args:   []string{"backup", "-out", dest, "-service"},
+			Stdout: &out,
+			Stderr: &errBuf,
+		})
+		if code != exitOK {
+			t.Fatalf("backup -out -service code = %d (stderr=%q)", code, errBuf.String())
+		}
+		info, err := os.Lstat(dest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Errorf("mode = %04o, want 0600", info.Mode().Perm())
+		}
+		if info.Size() == 0 {
+			t.Error("expected non-empty archive")
+		}
+	})
+
+	t.Run("agent-create-service-out-creates-0600-and-refuses-existing-and-symlink", func(t *testing.T) {
+		serviceGetUID = func() int { return 0 }
+		serviceIsTerminal = func(io.Writer) bool { return true }
+
+		dest := filepath.Join(outDir, "agent-service.json")
+		var out, errBuf bytes.Buffer
+		code := Main(context.Background(), Env{
+			Args:   []string{"agent", "create", "outbot", "-policy", "readonly", "-out", dest, "-service"},
+			Stdout: &out,
+			Stderr: &errBuf,
+		})
+		if code != exitOK {
+			t.Fatalf("agent create -out -service code = %d (stderr=%q)", code, errBuf.String())
+		}
+		info, err := os.Lstat(dest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Errorf("mode = %04o, want 0600", info.Mode().Perm())
+		}
+		raw, err := os.ReadFile(dest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var af agents.File
+		if err := json.Unmarshal(raw, &af); err != nil {
+			t.Fatalf("invalid agent file JSON: %v", err)
+		}
+		if af.Name != "outbot" {
+			t.Errorf("af.Name = %q, want outbot", af.Name)
+		}
+
+		// Refuses existing file without overwriting it.
+		var existOut, existErr bytes.Buffer
+		code = Main(context.Background(), Env{
+			Args:   []string{"agent", "create", "outbot2", "-policy", "readonly", "-out", dest, "-service"},
+			Stdout: &existOut,
+			Stderr: &existErr,
+		})
+		if code != exitData {
+			t.Fatalf("existing file code = %d, want %d (stderr=%q)", code, exitData, existErr.String())
+		}
+		after, err := os.ReadFile(dest)
+		if err != nil || !bytes.Equal(raw, after) {
+			t.Error("existing file was modified on refusal")
+		}
+
+		// Refuses symlink (dangling and pointing to a target).
+		target := filepath.Join(outDir, "target.txt")
+		if err := os.WriteFile(target, []byte("keep"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		sym := filepath.Join(outDir, "link.json")
+		if err := os.Symlink(target, sym); err != nil {
+			t.Fatal(err)
+		}
+		var symOut, symErr bytes.Buffer
+		code = Main(context.Background(), Env{
+			Args:   []string{"agent", "create", "outbot3", "-policy", "readonly", "-out", sym, "-service"},
+			Stdout: &symOut,
+			Stderr: &symErr,
+		})
+		if code != exitData {
+			t.Fatalf("symlink code = %d, want %d (stderr=%q)", code, exitData, symErr.String())
+		}
+		gotTarget, err := os.ReadFile(target)
+		if err != nil || string(gotTarget) != "keep" {
+			t.Error("symlink target was modified")
+		}
+
+		dangling := filepath.Join(outDir, "dangling.json")
+		if err := os.Symlink(filepath.Join(outDir, "nonexistent"), dangling); err != nil {
+			t.Fatal(err)
+		}
+		var dangOut, dangErr bytes.Buffer
+		code = Main(context.Background(), Env{
+			Args:   []string{"backup", "-out", dangling, "-service"},
+			Stdout: &dangOut,
+			Stderr: &dangErr,
+		})
+		if code != exitData {
+			t.Fatalf("dangling symlink code = %d, want %d (stderr=%q)", code, exitData, dangErr.String())
+		}
+	})
+
+	t.Run("child-refuses-out-flag", func(t *testing.T) {
+		serviceGetUID = func() int { return int(h.marker.UID) }
+		var out, errBuf bytes.Buffer
+		code := Main(context.Background(), Env{
+			Args:   []string{"backup", "-out", filepath.Join(outDir, "x.tar.gz"), "-service"},
+			Stdout: &out,
+			Stderr: &errBuf,
+		})
+		if code != exitUsage {
+			t.Fatalf("child -out code = %d, want %d (stderr=%q)", code, exitUsage, errBuf.String())
+		}
+	})
+
+	t.Run("non-service-backup-and-agent-create-out-and-terminal", func(t *testing.T) {
+		serviceIsTerminal = func(io.Writer) bool { return true }
+		var tOut, tErr bytes.Buffer
+		code := Main(context.Background(), Env{
+			Args:   []string{"backup", "-", "-data-dir=" + filepath.Join(h.stateDir, "data"), fmt.Sprintf("-port=%d", port), "-tls-dir=" + filepath.Join(h.stateDir, "tls")},
+			Getenv: func(string) string { return "" },
+			Stdout: &tOut,
+			Stderr: &tErr,
+		})
+		if code != exitUsage {
+			t.Fatalf("backup - to terminal code = %d, want %d (stderr=%q)", code, exitUsage, tErr.String())
+		}
+
+		serviceIsTerminal = func(io.Writer) bool { return false }
+		directBackup := filepath.Join(outDir, "direct.tar.gz")
+		var bOut, bErr bytes.Buffer
+		code = Main(context.Background(), Env{
+			Args:   []string{"backup", "-out", directBackup, "-data-dir=" + filepath.Join(h.stateDir, "data"), fmt.Sprintf("-port=%d", port), "-tls-dir=" + filepath.Join(h.stateDir, "tls")},
+			Getenv: func(string) string { return "" },
+			Stdout: &bOut,
+			Stderr: &bErr,
+		})
+		if code != exitOK {
+			t.Fatalf("direct backup -out code = %d (stderr=%q)", code, bErr.String())
+		}
+		if info, err := os.Lstat(directBackup); err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("direct backup mode = %v, err=%v; want 0600", info, err)
+		}
+
+		directAgent := filepath.Join(outDir, "direct-agent.json")
+		var aOut, aErr bytes.Buffer
+		code = Main(context.Background(), Env{
+			Args:   []string{"agent", "create", "directbot", "-policy", "readonly", "-out", directAgent, fmt.Sprintf("-port=%d", port), "-tls-dir=" + filepath.Join(h.stateDir, "tls")},
+			Getenv: func(string) string { return "" },
+			Stdout: &aOut,
+			Stderr: &aErr,
+		})
+		if code != exitOK {
+			t.Fatalf("direct agent create -out code = %d (stderr=%q)", code, aErr.String())
+		}
+		if info, err := os.Lstat(directAgent); err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("direct agent mode = %v, err=%v; want 0600", info, err)
 		}
 	})
 }

@@ -325,13 +325,16 @@ func (c *agentClient) call(ctx context.Context, method, path string, body, out a
 
 // agentCreate is weistack agent create NAME.
 func agentCreate(ctx context.Context, env Env, args []string) error {
-	var policyName, policyFile, ttlText, dirFlag string
+	var policyName, policyFile, ttlText, dirFlag, outFlag string
 	f := agentFlags{values: map[string]*string{
-		"policy": &policyName, "policy-file": &policyFile, "ttl": &ttlText, "agents-dir": &dirFlag,
+		"policy": &policyName, "policy-file": &policyFile, "ttl": &ttlText, "agents-dir": &dirFlag, "out": &outFlag,
 	}}
 	cfg, pos, help, err := agentArgs(env, args, f, 1)
 	if help || err != nil {
 		return err
+	}
+	if outFlag != "" && dirFlag != "" {
+		return usageError(errors.New("give -out or -agents-dir, not both"))
 	}
 	name := pos[0]
 	if err := checkAgentName(name); err != nil {
@@ -372,25 +375,45 @@ func agentCreate(ctx context.Context, env Env, args []string) error {
 		return usageError(fmt.Errorf("-policy %q must be readonly or operator (or give -policy-file)", policyName))
 	}
 
-	var dir, path string
+	var (
+		dir     string
+		path    string
+		outFile *os.File
+	)
 	if !env.inService() {
-		dir, err = agentsDir(cfg, env, dirFlag)
-		if err != nil {
-			return err
-		}
-		path = filepath.Join(dir, name+".json")
-		if _, err := os.Stat(path); err == nil {
-			return dataError(fmt.Errorf("agent file %s already exists: revoke the agent, or remove the file", path))
+		if outFlag != "" {
+			outFile, err = openExclusiveOutFile(outFlag)
+			if err != nil {
+				return err
+			}
+			path = outFlag
+		} else {
+			dir, err = agentsDir(cfg, env, dirFlag)
+			if err != nil {
+				return err
+			}
+			path = filepath.Join(dir, name+".json")
+			if _, err := os.Stat(path); err == nil {
+				return dataError(fmt.Errorf("agent file %s already exists: revoke the agent, or remove the file", path))
+			}
 		}
 	}
 
 	c, err := newAgentClient(cfg, env)
 	if err != nil {
+		if outFile != nil {
+			_ = outFile.Close()
+			_ = os.Remove(path)
+		}
 		return err
 	}
 	a := agentMaker{c: c, name: name, ttl: ttl, policy: policyName, document: document}
 	rec, file, err := a.make(ctx, cfg)
 	if err != nil {
+		if outFile != nil {
+			_ = outFile.Close()
+			_ = os.Remove(path)
+		}
 		return err
 	}
 
@@ -412,7 +435,26 @@ func agentCreate(ctx context.Context, env Env, args []string) error {
 		return nil
 	}
 
-	if err := writeAgentFile(dir, path, file); err != nil {
+	if outFile != nil {
+		raw, err := json.MarshalIndent(file, "", "  ") //nolint:gosec // the agent file holds the bootstrap key, mode 0600
+		if err != nil {
+			_ = outFile.Close()
+			_ = os.Remove(path)
+			a.undo(ctx)
+			return err
+		}
+		if _, err := outFile.Write(append(raw, '\n')); err != nil {
+			_ = outFile.Close()
+			_ = os.Remove(path)
+			a.undo(ctx)
+			return dataError(fmt.Errorf("agent: writing %s: %w", path, err))
+		}
+		if err := errors.Join(outFile.Sync(), outFile.Close()); err != nil {
+			_ = os.Remove(path)
+			a.undo(ctx)
+			return dataError(fmt.Errorf("agent: closing %s: %w", path, err))
+		}
+	} else if err := writeAgentFile(dir, path, file); err != nil {
 		a.undo(ctx)
 		return dataError(fmt.Errorf("agent: writing %s: %w", path, err))
 	}
