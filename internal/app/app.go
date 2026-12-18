@@ -35,6 +35,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/ids"
 	"github.com/victor-akande/weistack/internal/core/inventory"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
+	"github.com/victor-akande/weistack/internal/core/netx"
 	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/core/vault"
 	"github.com/victor-akande/weistack/internal/server"
@@ -318,9 +319,31 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 
 	// The main listener serves every service; each configured service
 	// port gets a listener that serves only that service.
-	listeners, err := listen(ctx, cfg, cfg.Port, log)
+	requireSockets := env.Getenv != nil && env.Getenv("WEISTACK_REQUIRE_SOCKETS") == "1"
+	requireLoopback := env.Getenv != nil && env.Getenv("WEISTACK_REQUIRE_LOOPBACK") == "1"
+
+	var (
+		listeners    []net.Listener
+		inheritedLAN []net.Listener
+	)
+	inherited, err := inheritedSockets(env.Getenv, os.Getpid())
 	if err != nil {
-		return err
+		return dataError(err)
+	}
+	switch {
+	case inherited != nil:
+		listeners, inheritedLAN, err = validateInheritedSockets(inherited, cfg, netx.HasIPv6Loopback())
+		if err != nil {
+			closeListenerMap(inherited)
+			return dataError(err)
+		}
+	case requireSockets:
+		return dataError(errors.New(errRequireSocketsMessage))
+	default:
+		listeners, err = listen(ctx, cfg, cfg.Port, requireLoopback, log)
+		if err != nil {
+			return err
+		}
 	}
 	ln := listeners[0]
 	servers := []*http.Server{newHTTPServer(srv.Handler(), log)}
@@ -338,7 +361,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		if !ok {
 			return fmt.Errorf("service port given for %q, which is not an enabled service", name)
 		}
-		group, err := listen(ctx, cfg, cfg.ServicePorts[name], log)
+		group, err := listen(ctx, cfg, cfg.ServicePorts[name], requireLoopback, log)
 		if err != nil {
 			return fmt.Errorf("%s port: %w", name, err)
 		}
@@ -349,13 +372,22 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 
 	var lanAddr string
 	if cfg.LAN {
-		lan, err := listenLAN(ctx, cfg, lanCA, ca, log)
-		if err != nil {
-			return err
+		var lanGroup []net.Listener
+		if len(inheritedLAN) > 0 {
+			lanGroup = make([]net.Listener, 0, len(inheritedLAN))
+			for _, l := range inheritedLAN {
+				lanGroup = append(lanGroup, wrapLAN(l, cfg, lanCA, ca, log))
+			}
+		} else {
+			lan, err := listenLAN(ctx, cfg, lanCA, ca, log)
+			if err != nil {
+				return err
+			}
+			lanGroup = []net.Listener{lan}
 		}
 		servers = append(servers, newHTTPServer(srv.NetworkHandler(), log))
-		bound = append(bound, []net.Listener{lan})
-		lanAddr = lan.Addr().String()
+		bound = append(bound, lanGroup)
+		lanAddr = lanGroup[0].Addr().String()
 	}
 
 	log.Info("weistack started",
@@ -936,8 +968,13 @@ func sortedKeys(m map[string]int) []string {
 // configured host. When that is the default IPv4 loopback, the IPv6
 // loopback is opened on the same port as well, because many systems
 // resolve "localhost" and "{service}.localhost" to ::1. That second
-// listener is best effort: a machine without IPv6 simply does not get it.
-func listen(ctx context.Context, cfg config.Config, port int, log *slog.Logger) ([]net.Listener, error) {
+// listener is best effort unless requireLoopback is set and the host
+// has an IPv6 loopback address.
+func listen(ctx context.Context, cfg config.Config, port int, requireLoopback bool, log *slog.Logger) ([]net.Listener, error) {
+	return listenWithIPv6(ctx, cfg, port, requireLoopback, netx.HasIPv6Loopback, log)
+}
+
+func listenWithIPv6(ctx context.Context, cfg config.Config, port int, requireLoopback bool, hasIPv6 func() bool, log *slog.Logger) ([]net.Listener, error) {
 	var lc net.ListenConfig
 	primary, err := lc.Listen(ctx, "tcp", net.JoinHostPort(cfg.Host, strconv.Itoa(port)))
 	if err != nil {
@@ -954,6 +991,10 @@ func listen(ctx context.Context, cfg config.Config, port int, log *slog.Logger) 
 	}
 	v6, err := lc.Listen(ctx, "tcp6", net.JoinHostPort("::1", strconv.Itoa(tcp.Port)))
 	if err != nil {
+		if requireLoopback && hasIPv6() {
+			_ = primary.Close()
+			return nil, fmt.Errorf("listening on [::1]:%d: %w", tcp.Port, err)
+		}
 		log.Debug("not listening on the IPv6 loopback", "error", err)
 		return listeners, nil
 	}

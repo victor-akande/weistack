@@ -30,8 +30,13 @@ func listenLAN(ctx context.Context, cfg config.Config, lan, proxy *tlsca.Authori
 	if err != nil {
 		return nil, fmt.Errorf("-lan: listening: %w", err)
 	}
+	return wrapLAN(ln, cfg, lan, proxy, log), nil
+}
+
+// wrapLAN layers the -lan client filter and TLS over an already-bound listener.
+func wrapLAN(ln net.Listener, cfg config.Config, lan, proxy *tlsca.Authority, log *slog.Logger) net.Listener {
 	admitted := &clientFilter{Listener: ln, cfg: cfg, log: log, logged: map[netip.Addr]time.Time{}}
-	return tls.NewListener(admitted, lanTLS(lan, proxy)), nil
+	return tls.NewListener(admitted, lanTLS(lan, proxy))
 }
 
 // lanTLS presents a certificate for the name the client asks for, or,
