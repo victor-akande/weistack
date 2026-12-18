@@ -21,9 +21,10 @@ const (
 
 // UninstallOptions controls service removal.
 type UninstallOptions struct {
-	Purge bool
-	Yes   bool
-	Print bool
+	Purge         bool
+	Yes           bool
+	PurgeUnreadOK bool
+	Print         bool
 }
 
 // UninstallResult is the structured result of a completed uninstall.
@@ -34,6 +35,7 @@ type UninstallResult struct {
 	UserDeleted bool     `json:"user_deleted"`
 	BinaryLeft  string   `json:"binary_left"`
 	Unread      []string `json:"unread"`
+	Unscanned   []string `json:"unscanned"`
 }
 
 // Uninstall stops, disables, and removes the installed WeiStack system service
@@ -209,14 +211,25 @@ func Uninstall(ctx context.Context, s *System, opts UninstallOptions) (*Uninstal
 	// Real uninstall: if -purge, run the UID scan FIRST before stopping or
 	// deleting anything so a refused purge changes nothing.
 	unread := []string{}
+	unscanned := []string{}
 	if opts.Purge {
-		scanRoots := purgeScanRoots(m)
+		scanRoots, skippedMounts, unscannedMounts, err := purgeMountTargets(s)
+		if err != nil {
+			return nil, nil, err
+		}
+		unscanned = unscannedMounts
 		skipDirs := make(map[string]bool)
 		if m.StateDir != "" {
 			skipDirs[path.Clean(m.StateDir)] = true
 		}
 		if m.LogDir != "" {
 			skipDirs[path.Clean(m.LogDir)] = true
+		}
+		for _, p := range skippedMounts {
+			skipDirs[p] = true
+		}
+		for _, p := range unscanned {
+			skipDirs[p] = true
 		}
 		var found []string
 		found, unread = scanUIDFiles(s, m.UID, scanRoots, skipDirs)
@@ -229,6 +242,20 @@ func Uninstall(ctx context.Context, s *System, opts UninstallOptions) (*Uninstal
 				),
 			}
 		}
+		if (len(unread) > 0 || len(unscanned) > 0) && !opts.PurgeUnreadOK {
+			var parts []string
+			if len(unread) > 0 {
+				parts = append(parts, fmt.Sprintf("unreadable directories:\n  %s", strings.Join(unread, "\n  ")))
+			}
+			if len(unscanned) > 0 {
+				parts = append(parts, fmt.Sprintf("unscanned network filesystems:\n  %s", strings.Join(unscanned, "\n  ")))
+			}
+			return nil, nil, &Error{
+				Kind: KindData,
+				Hint: "pass -purge-unread-ok to proceed despite unreadable directories or unscanned network filesystems",
+				Err:  fmt.Errorf("refusing to purge: scan could not cover every location:\n%s", strings.Join(parts, "\n")),
+			}
+		}
 	}
 
 	res := &UninstallResult{
@@ -236,6 +263,7 @@ func Uninstall(ctx context.Context, s *System, opts UninstallOptions) (*Uninstal
 		Kept:       keptPaths,
 		BinaryLeft: m.Binary,
 		Unread:     unread,
+		Unscanned:  unscanned,
 	}
 
 	// Stop and disable service/sockets or launchd daemon.
@@ -408,28 +436,57 @@ func isSystemdUnitMissing(stderr []byte) bool {
 		strings.Contains(s, "not found")
 }
 
-func purgeScanRoots(m Marker) []string {
-	var raw []string
-	if m.StateDir != "" {
-		raw = append(raw, path.Dir(path.Clean(m.StateDir)))
+func purgeMountTargets(s *System) (scanRoots, skippedMounts, unscanned []string, err error) {
+	if s.ListMounts == nil {
+		return nil, nil, nil, &Error{
+			Kind: KindData,
+			Err:  errors.New("cannot enumerate mounted filesystems for purge scan"),
+		}
 	}
-	switch m.Platform {
-	case PlatformSystemd:
-		raw = append(raw, "/etc", "/tmp", "/var/tmp")
-	case PlatformLaunchd:
-		raw = append(raw, "/private/etc", "/private/tmp", "/private/var/tmp", "/Library")
+	mounts, err := s.ListMounts()
+	if err != nil {
+		return nil, nil, nil, &Error{
+			Kind: KindData,
+			Err:  fmt.Errorf("listing mounted filesystems: %w", err),
+		}
 	}
-	seen := make(map[string]bool, len(raw))
-	out := make([]string, 0, len(raw))
-	for _, r := range raw {
-		c := path.Clean(r)
-		if c == "" || seen[c] {
+
+	seenScan := make(map[string]bool)
+	seenSkipped := make(map[string]bool)
+	seenUnscanned := make(map[string]bool)
+
+	for _, m := range mounts {
+		mp := path.Clean(m.MountPoint)
+		if mp == "" || mp == "." {
 			continue
 		}
-		seen[c] = true
-		out = append(out, c)
+		if isSkippedMount(m) {
+			if !seenSkipped[mp] {
+				seenSkipped[mp] = true
+				skippedMounts = append(skippedMounts, mp)
+			}
+			continue
+		}
+		if !m.Local || isNetworkFSType(m.FSType) {
+			if !seenUnscanned[mp] {
+				seenUnscanned[mp] = true
+				unscanned = append(unscanned, mp)
+			}
+			continue
+		}
+		if !seenScan[mp] {
+			seenScan[mp] = true
+			scanRoots = append(scanRoots, mp)
+		}
 	}
-	return out
+
+	sort.Strings(scanRoots)
+	sort.Strings(skippedMounts)
+	sort.Strings(unscanned)
+	if unscanned == nil {
+		unscanned = []string{}
+	}
+	return scanRoots, skippedMounts, unscanned, nil
 }
 
 func scanUIDFiles(s *System, targetUID uint32, roots []string, skipDirs map[string]bool) (found, unread []string) {
@@ -588,6 +645,9 @@ func FormatUninstallText(r *UninstallResult) string {
 	}
 	for _, d := range r.Unread {
 		fmt.Fprintf(&b, "unread: %s\n", d)
+	}
+	for _, d := range r.Unscanned {
+		fmt.Fprintf(&b, "unscanned: %s\n", d)
 	}
 	fmt.Fprintf(&b, "the binary %s was left in place\n", r.BinaryLeft)
 	return b.String()

@@ -66,7 +66,7 @@ func serviceCommand(ctx context.Context, env Env) error {
 			_, _ = io.WriteString(env.Stderr,
 				"Usage:\n"+
 					"  weistack service install [-force] [-print] [-output text|json] [-- SERVER FLAGS]\n"+
-					"  weistack service uninstall [-purge -yes] [-print] [-output text|json]\n",
+					"  weistack service uninstall [-purge -yes [-purge-unread-ok]] [-print] [-output text|json]\n",
 			)
 		}
 		return nil
@@ -155,16 +155,18 @@ func serviceInstallCommand(ctx context.Context, env Env) error {
 
 func serviceUninstallCommand(ctx context.Context, env Env) error {
 	var (
-		buf       bytes.Buffer
-		purge     bool
-		yes       bool
-		printOnly bool
-		output    string
+		buf           bytes.Buffer
+		purge         bool
+		yes           bool
+		purgeUnreadOK bool
+		printOnly     bool
+		output        string
 	)
 	fs := flag.NewFlagSet("weistack service uninstall", flag.ContinueOnError)
 	fs.SetOutput(&buf)
 	fs.BoolVar(&purge, "purge", false, "also remove state directory, log directory, service user, and marker (requires -yes)")
 	fs.BoolVar(&yes, "yes", false, "confirm destructive removal with -purge")
+	fs.BoolVar(&purgeUnreadOK, "purge-unread-ok", false, "proceed with -purge even when directories are unreadable or network filesystems are unscanned")
 	fs.BoolVar(&printOnly, "print", false, "print planned removals, commands, and checks without making changes")
 	fs.StringVar(&output, "output", defaultServiceOutput(env), "command output format: text or json")
 
@@ -189,9 +191,10 @@ func serviceUninstallCommand(ctx context.Context, env Env) error {
 	}
 
 	res, plan, err := service.Uninstall(ctx, newServiceSystem(), service.UninstallOptions{
-		Purge: purge,
-		Yes:   yes,
-		Print: printOnly,
+		Purge:         purge,
+		Yes:           yes,
+		PurgeUnreadOK: purgeUnreadOK,
+		Print:         printOnly,
 	})
 	if err != nil {
 		return serviceError(err)

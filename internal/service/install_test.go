@@ -209,8 +209,11 @@ func newFakeLinuxEnv(t *testing.T) *fakeLinuxEnv {
 			return nil, nil, nil
 		},
 		HasIPv6Loopback: func() bool { return true },
-		Now:             func() time.Time { return e.now },
-		VerifyBinary:    func(_ string, _ FileMeta) error { return nil },
+		ListMounts: func() ([]Mount, error) {
+			return []Mount{{MountPoint: "/", FSType: "ext4", Local: true}}, nil
+		},
+		Now:          func() time.Time { return e.now },
+		VerifyBinary: func(_ string, _ FileMeta) error { return nil },
 		ProveFn: func(_ context.Context, target Target, readCA func() ([]byte, error)) (string, error) {
 			e.provedAddrs = append(e.provedAddrs, target.Addr)
 			if _, err := readCA(); err != nil {

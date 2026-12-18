@@ -299,10 +299,9 @@ func TestUninstallPurgeDoesNotFollowSymlinks(t *testing.T) {
 	env := newFakeLinuxEnv(t)
 	seedInstalledSystemd(t, env, false)
 
-	// External directory outside StateDir containing a file that MUST survive purge.
+	// External directory outside StateDir containing a root-owned file that MUST survive purge.
 	env.mkdir("/opt/keep-dir", 0o755)
 	env.writeFile("/opt/keep-dir/precious.txt", []byte("must not be deleted"), 0o644)
-	env.uidOverride["/opt/keep-dir/precious.txt"] = 998
 
 	// Symlink inside StateDir pointing to /opt/keep-dir.
 	linkInsideState := env.hostPath(LinuxStateDir + "/escape-link")
@@ -310,17 +309,18 @@ func TestUninstallPurgeDoesNotFollowSymlinks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Symlink inside /tmp pointing to /opt/keep-dir: scan must NOT follow it!
-	linkInsideTmp := env.hostPath("/tmp/symlink-dir")
-	if err := os.Symlink(env.hostPath("/opt/keep-dir"), linkInsideTmp); err != nil {
-		t.Fatal(err)
-	}
-
-	// Also verify -xdev: a directory on a different device in /tmp containing UID 998 must not be descended into.
+	// Directory on another device (not in mount list) containing UID 998:
+	// neither symlink nor -xdev crossing may descend into it.
 	env.mkdir("/tmp/other-mount", 0o755)
 	env.devOverride["/tmp/other-mount"] = 2
 	env.writeFile("/tmp/other-mount/on-other-dev", []byte("x"), 0o600)
 	env.uidOverride["/tmp/other-mount/on-other-dev"] = 998
+
+	// Symlink inside /tmp pointing to /tmp/other-mount: scan must NOT follow it!
+	linkInsideTmp := env.hostPath("/tmp/symlink-dir")
+	if err := os.Symlink(env.hostPath("/tmp/other-mount"), linkInsideTmp); err != nil {
+		t.Fatal(err)
+	}
 
 	if _, _, err := Uninstall(context.Background(), env.sys, UninstallOptions{Purge: true, Yes: true}); err != nil {
 		t.Fatalf("Uninstall(-purge -yes) failed: %v", err)
@@ -336,20 +336,154 @@ func TestUninstallPurgeDoesNotFollowSymlinks(t *testing.T) {
 	}
 }
 
-func TestUninstallPurgeRecordsUnreadDirs(t *testing.T) {
-	env := newFakeLinuxEnv(t)
-	seedInstalledSystemd(t, env, false)
+func TestUninstallPurgeUnreadRefusesUnlessOverride(t *testing.T) {
+	t.Run("refuses-without-purge-unread-ok", func(t *testing.T) {
+		env := newFakeLinuxEnv(t)
+		seedInstalledSystemd(t, env, false)
 
-	env.mkdir("/etc/secret-dir", 0o700)
-	env.unreadDirs["/etc/secret-dir"] = os.ErrPermission
+		env.mkdir("/etc/secret-dir", 0o700)
+		env.unreadDirs["/etc/secret-dir"] = os.ErrPermission
 
-	res, _, err := Uninstall(context.Background(), env.sys, UninstallOptions{Purge: true, Yes: true})
-	if err != nil {
-		t.Fatalf("Uninstall should record unread dirs rather than fail: %v", err)
-	}
-	if !slices.Contains(res.Unread, "/etc/secret-dir") {
-		t.Errorf("expected /etc/secret-dir in Unread, got: %v", res.Unread)
-	}
+		_, _, err := Uninstall(context.Background(), env.sys, UninstallOptions{Purge: true, Yes: true})
+		if err == nil {
+			t.Fatal("expected purge to refuse on unreadable directory without -purge-unread-ok")
+		}
+		var se *Error
+		if !errors.As(err, &se) || se.Kind != KindData {
+			t.Fatalf("err = %T (%v), want *Error KindData", err, err)
+		}
+		if !strings.Contains(err.Error(), "/etc/secret-dir") {
+			t.Errorf("error missing /etc/secret-dir: %v", err)
+		}
+		if !strings.Contains(se.Hint, "-purge-unread-ok") {
+			t.Errorf("hint = %q, want -purge-unread-ok", se.Hint)
+		}
+		if len(env.cmds) != 0 {
+			t.Errorf("refused purge must run zero commands, got: %+v", env.cmds)
+		}
+	})
+
+	t.Run("succeeds-with-purge-unread-ok", func(t *testing.T) {
+		env := newFakeLinuxEnv(t)
+		seedInstalledSystemd(t, env, false)
+
+		env.mkdir("/etc/secret-dir", 0o700)
+		env.unreadDirs["/etc/secret-dir"] = os.ErrPermission
+
+		res, _, err := Uninstall(context.Background(), env.sys, UninstallOptions{
+			Purge:         true,
+			Yes:           true,
+			PurgeUnreadOK: true,
+		})
+		if err != nil {
+			t.Fatalf("Uninstall(-purge -yes -purge-unread-ok) failed: %v", err)
+		}
+		if !slices.Contains(res.Unread, "/etc/secret-dir") {
+			t.Errorf("expected /etc/secret-dir in Unread, got: %v", res.Unread)
+		}
+	})
+}
+
+func TestUninstallPurgeScanLocalMountsAndNetworkUnscanned(t *testing.T) {
+	mountinfo := strings.Join([]string{
+		"22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw",
+		"23 22 0:21 / /proc rw,nosuid,nodev,noexec shared:2 - proc proc rw",
+		"24 22 0:22 / /sys rw,nosuid,nodev,noexec shared:3 - sysfs sysfs rw",
+		"25 22 0:5 / /dev rw,nosuid shared:4 - devtmpfs udev rw",
+		"26 22 0:24 / /run rw,nosuid,nodev shared:5 - tmpfs tmpfs rw",
+		"27 26 0:25 / /run/user/1000 rw,nosuid,nodev shared:6 - tmpfs tmpfs rw",
+		"28 22 0:42 / /mnt/share rw,relatime shared:7 - nfs4 fileserver:/export rw",
+		"29 22 0:43 / /mnt/with\\040space rw,relatime shared:8 - cifs //nas/share rw",
+	}, "\n") + "\n"
+
+	parsed := parseMountinfo([]byte(mountinfo))
+
+	t.Run("catches-owned-file-under-opt", func(t *testing.T) {
+		env := newFakeLinuxEnv(t)
+		seedInstalledSystemd(t, env, false)
+		env.sys.ListMounts = func() ([]Mount, error) {
+			return []Mount{
+				{MountPoint: "/", FSType: "ext4", Local: true},
+				{MountPoint: "/proc", FSType: "proc", Local: true},
+				{MountPoint: "/sys", FSType: "sysfs", Local: true},
+				{MountPoint: "/dev", FSType: "devtmpfs", Local: true},
+				{MountPoint: "/run", FSType: "tmpfs", Local: true},
+			}, nil
+		}
+		env.mkdir("/opt/custom", 0o755)
+		env.writeFile("/opt/custom/leftover", []byte("x"), 0o600)
+		env.uidOverride["/opt/custom/leftover"] = 998
+
+		// Also put a UID-998 file under /run (skipped tmpfs under /run) to verify /run is skipped.
+		env.writeFile("/run/ignored", []byte("x"), 0o600)
+		env.uidOverride["/run/ignored"] = 998
+
+		_, _, err := Uninstall(context.Background(), env.sys, UninstallOptions{Purge: true, Yes: true})
+		if err == nil {
+			t.Fatal("expected purge to refuse on UID-owned file under /opt")
+		}
+		if !strings.Contains(err.Error(), "/opt/custom/leftover") {
+			t.Errorf("error missing /opt/custom/leftover: %v", err)
+		}
+		if strings.Contains(err.Error(), "/run/ignored") {
+			t.Errorf("tmpfs under /run should have been skipped, got: %v", err)
+		}
+		if len(env.cmds) != 0 {
+			t.Errorf("refused purge ran commands: %+v", env.cmds)
+		}
+	})
+
+	t.Run("network-mount-unscanned-refuses-then-allows-with-override", func(t *testing.T) {
+		env := newFakeLinuxEnv(t)
+		seedInstalledSystemd(t, env, false)
+		env.sys.ListMounts = func() ([]Mount, error) { return parsed, nil }
+
+		// If the scan ever tried to read /mnt/share it would hit this error (or find the file).
+		env.mkdir("/mnt/share", 0o755)
+		env.writeFile("/mnt/share/remote-file", []byte("x"), 0o600)
+		env.uidOverride["/mnt/share/remote-file"] = 998
+		env.unreadDirs["/mnt/share"] = errors.New("network mount should never be walked")
+
+		// Refused without -purge-unread-ok.
+		_, _, err := Uninstall(context.Background(), env.sys, UninstallOptions{Purge: true, Yes: true})
+		if err == nil {
+			t.Fatal("expected purge to refuse on unscanned network filesystems")
+		}
+		if !strings.Contains(err.Error(), "/mnt/share") || !strings.Contains(err.Error(), "/mnt/with space") {
+			t.Errorf("error missing unscanned mounts: %v", err)
+		}
+		if len(env.cmds) != 0 {
+			t.Errorf("refused purge ran commands: %+v", env.cmds)
+		}
+
+		// Allowed with -purge-unread-ok; network mounts reported in Unscanned, not walked.
+		res, _, err := Uninstall(context.Background(), env.sys, UninstallOptions{
+			Purge:         true,
+			Yes:           true,
+			PurgeUnreadOK: true,
+		})
+		if err != nil {
+			t.Fatalf("Uninstall with PurgeUnreadOK failed: %v", err)
+		}
+		wantUnscanned := []string{"/mnt/share", "/mnt/with space"}
+		if !reflect.DeepEqual(res.Unscanned, wantUnscanned) {
+			t.Errorf("Unscanned = %v, want %v", res.Unscanned, wantUnscanned)
+		}
+		if len(res.Unread) != 0 {
+			t.Errorf("Unread = %v, want empty (network mount must not be walked)", res.Unread)
+		}
+		raw, err := json.Marshal(res)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), `"unscanned":["/mnt/share","/mnt/with space"]`) {
+			t.Errorf("JSON missing unscanned array: %s", raw)
+		}
+		txt := FormatUninstallText(res)
+		if !strings.Contains(txt, "unscanned: /mnt/share") {
+			t.Errorf("text output missing unscanned line:\n%s", txt)
+		}
+	})
 }
 
 func TestUninstallPrintWithoutRoot(t *testing.T) {

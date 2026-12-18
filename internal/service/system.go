@@ -58,6 +58,7 @@ type System struct {
 	ReadDir            func(path string) ([]fs.DirEntry, error)
 	RunCmd             func(ctx context.Context, path string, args []string, env []string) (stdout, stderr []byte, err error)
 	HasIPv6Loopback    func() bool
+	ListMounts         func() ([]Mount, error)
 	Now                func() time.Time
 	VerifyBinary       func(resolved string, meta FileMeta) error
 	ProveFn            func(ctx context.Context, t Target, readCA func() ([]byte, error)) (string, error)
@@ -87,6 +88,7 @@ func RealSystem() *System {
 		ReadDir:            os.ReadDir,
 		RunCmd:             runCmd,
 		HasIPv6Loopback:    netx.HasIPv6Loopback,
+		ListMounts:         listMounts,
 		Now:                time.Now,
 		ProveFn:            Prove,
 	}
