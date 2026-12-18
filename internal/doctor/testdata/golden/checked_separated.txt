@@ -1,5 +1,5 @@
 WeiStack isolation for user alice, checked 2026-12-18T14:30:00Z
-level: Checked, separated
+level: Checked
 scope: direct access and the listed privilege routes
   pass  ca-key-open        cannot open /var/lib/weistack/tls/ca-key.pem
   pass  vault-key-open     cannot open /var/lib/weistack/data/vault-key.json

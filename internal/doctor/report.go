@@ -109,7 +109,8 @@ func Run(ctx context.Context, opts Options) Report {
 			break
 		}
 	}
-	report.Separated = report.Level == LevelChecked &&
+	report.Separated = RoutesComplete &&
+		report.Level == LevelChecked &&
 		h.SeparatedUser &&
 		allPassed &&
 		userErr == nil &&

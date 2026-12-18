@@ -87,7 +87,7 @@ func TestReportGoldens(t *testing.T) {
 			url:       checkedSepSrv.URL,
 			client:    checkedSepSrv.Client(),
 			wantLevel: LevelChecked,
-			wantSep:   true,
+			wantSep:   false,
 			wantReach: true,
 		},
 		{
@@ -191,6 +191,28 @@ func TestReportGoldens(t *testing.T) {
 
 func TestReportSeparationPreconditionsAndMeets(t *testing.T) {
 	t.Parallel()
+
+	t.Run("separated always false while privilege routes are not complete", func(t *testing.T) {
+		t.Parallel()
+		srv := newHealthTestServer(t, LevelChecked, true, 4321)
+		rep := Run(context.Background(), Options{
+			System:     isolatedLinuxFake(false),
+			HTTPClient: srv.Client(),
+			URL:        srv.URL,
+		})
+		if rep.Level != LevelChecked || rep.Separated {
+			t.Fatalf("got level=%q sep=%v, want Checked/false", rep.Level, rep.Separated)
+		}
+		for _, c := range rep.Checks {
+			if c.Status != StatusPass {
+				t.Fatalf("expected all direct checks to pass, got %+v", c)
+			}
+		}
+		if !rep.Meets(RequireNone) || !rep.Meets(RequireChecked) || rep.Meets(RequireSeparated) {
+			t.Fatalf("unexpected Meets results while routes incomplete: none=%v checked=%v sep=%v",
+				rep.Meets(RequireNone), rep.Meets(RequireChecked), rep.Meets(RequireSeparated))
+		}
+	})
 
 	t.Run("separated false when server reports separated_user false even if all checks pass", func(t *testing.T) {
 		t.Parallel()

@@ -92,6 +92,13 @@ func doctorCommand(ctx context.Context, env Env) error {
 	}
 
 	if !report.Meets(req) {
+		if req == doctor.RequireSeparated && !doctor.RoutesComplete && report.Reachable && report.Note != doctor.WindowsNote {
+			return &exitError{
+				kind: "doctor",
+				code: exitInternal,
+				err:  errors.New(doctor.RoutesIncompleteReason),
+			}
+		}
 		return &exitError{
 			kind:     "doctor",
 			code:     exitInternal,
