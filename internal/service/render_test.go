@@ -1,0 +1,448 @@
+package service
+
+import (
+	"bytes"
+	"encoding/xml"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+const goldenBinarySHA256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+var (
+	goldenTimestamp   = time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	goldenProxyBypass = []string{
+		"{region}-hwcloudcli.obs.{region}.myhuaweicloud.com",
+		"apiexplorer.*.myhuaweicloud.com",
+	}
+)
+
+func goldenLinuxDefaultMarker() Marker {
+	return Marker{
+		Format:       MarkerFormat,
+		Version:      "0.7.0",
+		Platform:     PlatformSystemd,
+		User:         LinuxUser,
+		UID:          998,
+		GID:          998,
+		StateDir:     LinuxStateDir,
+		Binary:       "/usr/local/bin/weistack",
+		BinarySHA256: goldenBinarySHA256,
+		Files:        []string{LinuxUnitPath, LinuxSocketPath},
+		Port:         8780,
+		LAN:          false,
+		IPv6Loopback: true,
+		Region:       "ap-southeast-1",
+		ProxyDomains: []string{"myhuaweicloud.com"},
+		ProxyBypass:  goldenProxyBypass,
+		ServerFlags:  []string{},
+		Installed:    goldenTimestamp,
+		Updated:      goldenTimestamp,
+	}
+}
+
+func goldenLinuxLANMarker() Marker {
+	m := goldenLinuxDefaultMarker()
+	m.Files = []string{LinuxUnitPath, LinuxSocketPath, LinuxLANSocketPath}
+	m.LAN = true
+	m.LANPort = 8781
+	m.ServerFlags = []string{"-lan", "-lan-names=build.example.lan"}
+	return m
+}
+
+func goldenLinuxNoIPv6Marker() Marker {
+	m := goldenLinuxDefaultMarker()
+	m.IPv6Loopback = false
+	return m
+}
+
+func goldenDarwinDefaultMarker() Marker {
+	return Marker{
+		Format:       MarkerFormat,
+		Version:      "0.7.0",
+		Platform:     PlatformLaunchd,
+		User:         DarwinUser,
+		UID:          850,
+		GID:          850,
+		StateDir:     DarwinStateDir,
+		LogDir:       DarwinLogDir,
+		Binary:       "/usr/local/libexec/weistack/weistack",
+		BinarySHA256: goldenBinarySHA256,
+		Files:        []string{DarwinPlistPath},
+		Port:         8780,
+		LAN:          false,
+		IPv6Loopback: true,
+		Region:       "ap-southeast-1",
+		ProxyDomains: []string{"myhuaweicloud.com"},
+		ProxyBypass:  goldenProxyBypass,
+		ServerFlags:  []string{},
+		Installed:    goldenTimestamp,
+		Updated:      goldenTimestamp,
+	}
+}
+
+func TestGoldens(t *testing.T) {
+	linuxScenarios := []struct {
+		dir    string
+		marker Marker
+	}{
+		{"linux/default", goldenLinuxDefaultMarker()},
+		{"linux/lan", goldenLinuxLANMarker()},
+		{"linux/no-ipv6", goldenLinuxNoIPv6Marker()},
+	}
+
+	for _, sc := range linuxScenarios {
+		t.Run(sc.dir, func(t *testing.T) {
+			unit, err := RenderSystemdService(sc.marker)
+			if err != nil {
+				t.Fatalf("RenderSystemdService: %v", err)
+			}
+			if !IsManagedUnit(unit) {
+				t.Error("rendered service unit not recognized by IsManagedUnit")
+			}
+			assertGolden(t, filepath.Join(sc.dir, "weistack.service"), unit)
+
+			sock, err := RenderSystemdSocket(sc.marker.Port, sc.marker.IPv6Loopback)
+			if err != nil {
+				t.Fatalf("RenderSystemdSocket: %v", err)
+			}
+			if !IsManagedUnit(sock) {
+				t.Error("rendered socket unit not recognized by IsManagedUnit")
+			}
+			assertGolden(t, filepath.Join(sc.dir, "weistack.socket"), sock)
+
+			if sc.marker.LAN {
+				lanSock, err := RenderSystemdLANSocket(sc.marker.LANPort)
+				if err != nil {
+					t.Fatalf("RenderSystemdLANSocket: %v", err)
+				}
+				if !IsManagedUnit(lanSock) {
+					t.Error("rendered LAN socket unit not recognized by IsManagedUnit")
+				}
+				assertGolden(t, filepath.Join(sc.dir, "weistack-lan.socket"), lanSock)
+			}
+
+			markerJSON, err := sc.marker.Marshal()
+			if err != nil {
+				t.Fatalf("Marshal: %v", err)
+			}
+			assertGolden(t, filepath.Join(sc.dir, "service.json"), markerJSON)
+		})
+	}
+
+	t.Run("darwin/default", func(t *testing.T) {
+		m := goldenDarwinDefaultMarker()
+		plist, err := RenderLaunchdPlist(m)
+		if err != nil {
+			t.Fatalf("RenderLaunchdPlist: %v", err)
+		}
+		if !IsManagedPlist(plist) {
+			t.Error("rendered plist not recognized by IsManagedPlist")
+		}
+		// Verify well-formed XML.
+		dec := xml.NewDecoder(bytes.NewReader(plist))
+		for {
+			if _, err := dec.Token(); err != nil {
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				t.Fatalf("rendered plist is not well-formed XML: %v", err)
+			}
+		}
+		assertGolden(t, filepath.Join("darwin", "default", "com.weistack.weistack.plist"), plist)
+
+		markerJSON, err := m.Marshal()
+		if err != nil {
+			t.Fatalf("Marshal: %v", err)
+		}
+		assertGolden(t, filepath.Join("darwin", "default", "service.json"), markerJSON)
+	})
+}
+
+func TestRenderCharacterRuleRefusals(t *testing.T) {
+	t.Parallel()
+
+	forbidden := []struct {
+		name string
+		val  string
+	}{
+		{"space", "bad value"},
+		{"tab", "bad\tvalue"},
+		{"newline", "bad\nvalue"},
+		{"nul", "bad\x00value"},
+		{"dollar", "bad$value"},
+		{"percent", "bad%value"},
+		{"semicolon", "bad;value"},
+		{"double-quote", `bad"value`},
+		{"single-quote", "bad'value"},
+		{"backslash", `bad\value`},
+	}
+
+	t.Run("systemd service rejects forbidden characters", func(t *testing.T) {
+		t.Parallel()
+		for _, fc := range forbidden {
+			for _, field := range []string{"binary", "user", "state_dir", "server_flags"} {
+				m := goldenLinuxDefaultMarker()
+				switch field {
+				case "binary":
+					m.Binary = "/usr/local/bin/" + fc.val
+				case "user":
+					m.User = fc.val
+				case "state_dir":
+					m.StateDir = "/var/lib/" + fc.val
+				case "server_flags":
+					m.ServerFlags = []string{"-region=" + fc.val}
+				}
+				_, err := RenderSystemdService(m)
+				if err == nil {
+					t.Errorf("RenderSystemdService accepted %s in %s", fc.name, field)
+					continue
+				}
+				var se *Error
+				if !errors.As(err, &se) || se.Kind != KindUsage {
+					t.Errorf("RenderSystemdService(%s in %s) err = %T (%v), want *Error KindUsage", fc.name, field, err, err)
+				}
+			}
+		}
+	})
+
+	t.Run("launchd plist rejects forbidden characters", func(t *testing.T) {
+		t.Parallel()
+		for _, fc := range forbidden {
+			for _, field := range []string{"binary", "user", "server_flags"} {
+				m := goldenDarwinDefaultMarker()
+				switch field {
+				case "binary":
+					m.Binary = "/usr/local/libexec/" + fc.val
+				case "user":
+					m.User = fc.val
+				case "server_flags":
+					m.ServerFlags = []string{"-region=" + fc.val}
+				}
+				_, err := RenderLaunchdPlist(m)
+				if err == nil {
+					t.Errorf("RenderLaunchdPlist accepted %s in %s", fc.name, field)
+					continue
+				}
+				var se *Error
+				if !errors.As(err, &se) || se.Kind != KindUsage {
+					t.Errorf("RenderLaunchdPlist(%s in %s) err = %T (%v), want *Error KindUsage", fc.name, field, err, err)
+				}
+			}
+		}
+	})
+
+	t.Run("launchd plist rejects control chars in StateDir and LogDir", func(t *testing.T) {
+		t.Parallel()
+		for _, ctrl := range []string{"\n", "\r", "\t", "\x00", "\x1b"} {
+			m := goldenDarwinDefaultMarker()
+			m.StateDir = "/Library/Application Support/WeiStack" + ctrl
+			if _, err := RenderLaunchdPlist(m); err == nil {
+				t.Errorf("RenderLaunchdPlist accepted control char %q in StateDir", ctrl)
+			}
+
+			m = goldenDarwinDefaultMarker()
+			m.LogDir = "/Library/Logs/WeiStack" + ctrl
+			if _, err := RenderLaunchdPlist(m); err == nil {
+				t.Errorf("RenderLaunchdPlist accepted control char %q in LogDir", ctrl)
+			}
+		}
+	})
+
+	t.Run("launchd plist XML-escapes string values", func(t *testing.T) {
+		t.Parallel()
+		m := goldenDarwinDefaultMarker()
+		m.ServerFlags = []string{"-proxy-domains=a&b<c>.example.com"}
+		plist, err := RenderLaunchdPlist(m)
+		if err != nil {
+			t.Fatalf("RenderLaunchdPlist failed: %v", err)
+		}
+		if !bytes.Contains(plist, []byte("<string>-proxy-domains=a&amp;b&lt;c&gt;.example.com</string>")) {
+			t.Errorf("plist did not XML-escape argument:\n%s", plist)
+		}
+		dec := xml.NewDecoder(bytes.NewReader(plist))
+		for {
+			if _, err := dec.Token(); err != nil {
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				t.Fatalf("escaped plist is not valid XML: %v", err)
+			}
+		}
+	})
+
+	t.Run("invalid ports and empty required fields", func(t *testing.T) {
+		t.Parallel()
+		for _, port := range []int{-1, 0, 65536} {
+			if _, err := RenderSystemdSocket(port, true); err == nil {
+				t.Errorf("RenderSystemdSocket(%d) succeeded", port)
+			}
+			if _, err := RenderSystemdLANSocket(port); err == nil {
+				t.Errorf("RenderSystemdLANSocket(%d) succeeded", port)
+			}
+		}
+
+		m := goldenLinuxDefaultMarker()
+		m.Binary = ""
+		if _, err := RenderSystemdService(m); err == nil {
+			t.Error("RenderSystemdService accepted empty Binary")
+		}
+		m = goldenLinuxDefaultMarker()
+		m.User = ""
+		if _, err := RenderSystemdService(m); err == nil {
+			t.Error("RenderSystemdService accepted empty User")
+		}
+		m = goldenLinuxDefaultMarker()
+		m.StateDir = ""
+		if _, err := RenderSystemdService(m); err == nil {
+			t.Error("RenderSystemdService accepted empty StateDir")
+		}
+
+		dm := goldenDarwinDefaultMarker()
+		dm.LogDir = ""
+		if _, err := RenderLaunchdPlist(dm); err == nil {
+			t.Error("RenderLaunchdPlist accepted empty LogDir")
+		}
+	})
+}
+
+func TestIsManagedUnitAndPlist(t *testing.T) {
+	t.Parallel()
+
+	if !IsManagedUnit([]byte(GeneratedHeader + "\n[Unit]\n")) {
+		t.Error("IsManagedUnit() = false for managed unit")
+	}
+	if !IsManagedUnit([]byte(GeneratedHeader)) {
+		t.Error("IsManagedUnit() = false for header-only content")
+	}
+	if IsManagedUnit([]byte("\n" + GeneratedHeader + "\n")) {
+		t.Error("IsManagedUnit() = true when header is on line 2")
+	}
+	if IsManagedUnit([]byte("[Unit]\nDescription=custom\n")) {
+		t.Error("IsManagedUnit() = true for unmanaged unit")
+	}
+	if IsManagedUnit(nil) {
+		t.Error("IsManagedUnit(nil) = true")
+	}
+
+	if !IsManagedPlist([]byte("<?xml version=\"1.0\"?>\n" + GeneratedXMLHeader + "\n<plist/>")) {
+		t.Error("IsManagedPlist() = false for managed plist")
+	}
+	if IsManagedPlist([]byte("<?xml version=\"1.0\"?>\n<plist/>")) {
+		t.Error("IsManagedPlist() = true for unmanaged plist")
+	}
+	if IsManagedPlist(nil) {
+		t.Error("IsManagedPlist(nil) = true")
+	}
+}
+
+func runSystemdAnalyzeVerify(t *testing.T, analyzePath string, unitPaths []string) ([]byte, error) {
+	t.Helper()
+	args := append([]string{"verify", "--man=no", "--generators=no"}, unitPaths...)
+	cmd := exec.Command(analyzePath, args...)
+	out, err := cmd.CombinedOutput()
+	if err != nil && bytes.Contains(out, []byte("/run/systemd")) {
+		// In sandboxes or containers where /run/systemd is absent or read-only,
+		// system-mode verify cannot create its runtime directory; fall back to
+		// --user mode with an isolated XDG_RUNTIME_DIR so unit directives are
+		// still parsed and validated.
+		userArgs := append([]string{"verify", "--user", "--man=no", "--generators=no"}, unitPaths...)
+		userCmd := exec.Command(analyzePath, userArgs...)
+		userCmd.Env = append(os.Environ(), "XDG_RUNTIME_DIR="+t.TempDir())
+		return userCmd.CombinedOutput()
+	}
+	return out, err
+}
+
+func TestSystemdAnalyzeVerify(t *testing.T) {
+	t.Parallel()
+
+	analyzePath, err := exec.LookPath("systemd-analyze")
+	if err != nil {
+		t.Skip("systemd-analyze not installed")
+	}
+
+	scenarios := []struct {
+		name   string
+		marker Marker
+	}{
+		{"default", goldenLinuxDefaultMarker()},
+		{"lan", goldenLinuxLANMarker()},
+		{"no-ipv6", goldenLinuxNoIPv6Marker()},
+	}
+
+	for _, sc := range scenarios {
+		t.Run(sc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+
+			// Use a real executable stub in dir so systemd-analyze does not
+			// reject ExecStart for pointing at an uninstalled binary while
+			// still verifying every directive and flag word.
+			stubBin := filepath.Join(dir, "weistack")
+			if err := os.WriteFile(stubBin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			m := sc.marker
+			m.Binary = stubBin
+
+			unit, err := RenderSystemdService(m)
+			if err != nil {
+				t.Fatalf("RenderSystemdService: %v", err)
+			}
+			servicePath := filepath.Join(dir, "weistack.service")
+			if err := os.WriteFile(servicePath, unit, 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			sock, err := RenderSystemdSocket(m.Port, m.IPv6Loopback)
+			if err != nil {
+				t.Fatalf("RenderSystemdSocket: %v", err)
+			}
+			sockPath := filepath.Join(dir, "weistack.socket")
+			if err := os.WriteFile(sockPath, sock, 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			unitPaths := []string{servicePath, sockPath}
+			if m.LAN {
+				lanSock, err := RenderSystemdLANSocket(m.LANPort)
+				if err != nil {
+					t.Fatalf("RenderSystemdLANSocket: %v", err)
+				}
+				lanSockPath := filepath.Join(dir, "weistack-lan.socket")
+				if err := os.WriteFile(lanSockPath, lanSock, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				unitPaths = append(unitPaths, lanSockPath)
+			}
+
+			out, err := runSystemdAnalyzeVerify(t, analyzePath, unitPaths)
+			if err != nil {
+				t.Fatalf("systemd-analyze verify failed: %v\noutput:\n%s", err, out)
+			}
+			if len(bytes.TrimSpace(out)) > 0 {
+				t.Fatalf("systemd-analyze verify reported warnings:\n%s", out)
+			}
+		})
+	}
+
+	t.Run("catches unknown directive", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		badUnit := []byte("[Unit]\nDescription=bad\n[Service]\nUnknownWeistackDirective=yes\nExecStart=/bin/sh -c true\n")
+		p := filepath.Join(dir, "bad.service")
+		if err := os.WriteFile(p, badUnit, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, err := runSystemdAnalyzeVerify(t, analyzePath, []string{p})
+		if err == nil && len(bytes.TrimSpace(out)) == 0 {
+			t.Fatal("systemd-analyze verify did not flag UnknownWeistackDirective")
+		}
+	})
+}

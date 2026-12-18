@@ -1,0 +1,13 @@
+# weistack-service v1: written by weistack service install; changes are overwritten
+[Unit]
+Description=WeiStack loopback port
+Documentation=https://github.com/victor-akande/weistack/blob/main/docs/service.md
+
+[Socket]
+ListenStream=127.0.0.1:8780
+FileDescriptorName=loopback
+Service=weistack.service
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=sockets.target
