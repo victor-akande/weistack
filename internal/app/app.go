@@ -974,20 +974,14 @@ func rotateCA(env Env, cfg config.Config, args []string) error {
 	}
 	var out rotateOutput
 	if which != "lan" {
-		if err := tlsca.Remove(dir, false); err != nil {
-			return dataError(err)
-		}
-		ca, err := tlsca.Load(dir, cfg.ProxyDomains...)
+		ca, err := tlsca.Rotate(dir, cfg.ProxyDomains...)
 		if err != nil {
 			return dataError(err)
 		}
 		out.Rotated = append(out.Rotated, caOutput{Path: filepath.Join(dir, tlsca.CertFile), CertificatePEM: string(ca.CertPEM())})
 	}
 	if which != "proxy" {
-		if err := tlsca.Remove(dir, true); err != nil {
-			return dataError(err)
-		}
-		ca, err := tlsca.LoadLAN(dir, lanNames(cfg))
+		ca, err := tlsca.RotateLAN(dir, lanNames(cfg))
 		if err != nil {
 			return dataError(err)
 		}
