@@ -55,6 +55,40 @@ failing input lands in the package's `testdata/fuzz/`, where `go test`
 replays it from then on: commit it with the fix. Add a target when you
 add such a parser.
 
+## Continuous integration
+
+Run `make check` locally before pushing, and batch related fixes into a single
+push instead of pushing small fixups one at a time. Superseded pull request
+runs are cancelled automatically, but batching pushes avoids wasted runner
+minutes.
+
+Required checks (`ci.yml`) are never gated by path filters: the test suite
+reads documentation files (`docs/coverage.md`, `docs/services/*.md`,
+`docs/inventory.md`), so even Markdown-only changes can break a required check.
+Path filters are kept only on non-required workflows (`codeql.yml`,
+`examples.yml`, `action.yml`, `service.yml`).
+
+`ci.yml` runs on every push to `main` because the `main` ruleset does not
+require pull request branches to be up to date before merging (`strict: false`),
+so post-merge CI verifies the merge commit itself. `codeql.yml` keeps its `main`
+push trigger as well. `release.yml` calls `ci.yml` as a reusable workflow (with
+`contents: read`) before building or publishing binaries and images, so the
+exact tagged commit passes full CI before anything is published. Only
+`examples.yml` and `action.yml` move from `push: main` to nightly schedules
+(alongside `fuzz.yml`), skipping runs when `main` has not changed since the
+last successful scheduled run; their path-filtered pull request runs cover what
+changed.
+
+| Workflow | Pull requests | Scheduled / `main` | Manual |
+| --- | --- | --- | --- |
+| `ci.yml` | Every PR (no path filter; reports required checks `lint`, `test`, `image`, `sdk`). | Every push to `main`, and called by `release.yml` on version tags. | `workflow_dispatch` |
+| `codeql.yml` | Code PRs (ignores `**/*.md`, `LICENSE`, `.github/ISSUE_TEMPLATE/**`). | Every push to `main` and weekly (`04:41 UTC` Monday). | — |
+| `examples.yml` | PRs touching `examples/**`, `action.yml`, `cmd/**`, `internal/**`, or the workflow. | Nightly (`02:37 UTC`), skipped when `main` has not changed since the last successful scheduled run. | `workflow_dispatch` |
+| `action.yml` | PRs touching `action.yml`, `cmd/**`, `internal/app/**`, or the workflow. | Nightly (`02:51 UTC`), skipped when `main` has not changed since the last successful scheduled run. | `workflow_dispatch` |
+| `service.yml` | PRs touching `internal/service/**`, `internal/app/service*`, `internal/app/activation.go`, `internal/core/config/**`, `internal/tlsca/**`, or the workflow. | — | `workflow_dispatch` |
+| `fuzz.yml` | — | Nightly (`03:17 UTC`), five minutes per target, skipped when `main` is unchanged. | `workflow_dispatch` |
+| `release.yml` | — | Version tags (`v*.*.*`); runs `ci.yml` before building and publishing. | — |
+
 ## Code conventions
 
 - Standard Go layout; application code lives under `internal/`.
