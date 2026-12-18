@@ -392,3 +392,150 @@ func TestUninstallPrintWithoutRoot(t *testing.T) {
 		t.Errorf("-print must not run commands, got: %+v", env.cmds)
 	}
 }
+
+func TestUninstallRefusesUntrustedMarkerFields(t *testing.T) {
+	t.Run("systemd", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			opts   UninstallOptions
+			mutate func(*Marker)
+		}{
+			{
+				name: "state_dir root on purge",
+				opts: UninstallOptions{Purge: true, Yes: true},
+				mutate: func(m *Marker) {
+					m.StateDir = "/"
+				},
+			},
+			{
+				name: "non-empty log_dir on linux purge",
+				opts: UninstallOptions{Purge: true, Yes: true},
+				mutate: func(m *Marker) {
+					m.LogDir = "/var/log"
+				},
+			},
+			{
+				name: "foreign file on plain uninstall",
+				opts: UninstallOptions{},
+				mutate: func(m *Marker) {
+					m.Files = append(m.Files, "/etc/foreign.conf")
+				},
+			},
+			{
+				name: "foreign file on purge",
+				opts: UninstallOptions{Purge: true, Yes: true},
+				mutate: func(m *Marker) {
+					m.Files = append(m.Files, "/etc/foreign.conf")
+				},
+			},
+			{
+				name: "foreign user on purge",
+				opts: UninstallOptions{Purge: true, Yes: true},
+				mutate: func(m *Marker) {
+					m.User = "root"
+				},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				env := newFakeLinuxEnv(t)
+				m := seedInstalledSystemd(t, env, true)
+				env.writeFile("/etc/foreign.conf", []byte("keep me"), 0o644)
+
+				tc.mutate(&m)
+				raw, err := m.Marshal()
+				if err != nil {
+					t.Fatal(err)
+				}
+				env.writeFile(MarkerPath, raw, 0o644)
+
+				_, _, err = Uninstall(context.Background(), env.sys, tc.opts)
+				if err == nil {
+					t.Fatalf("Uninstall() succeeded for %s, want KindData error", tc.name)
+				}
+				var se *Error
+				if !errors.As(err, &se) || se.Kind != KindData {
+					t.Fatalf("err = %T (%v), want *Error KindData", err, err)
+				}
+				if len(env.cmds) != 0 {
+					t.Errorf("refused uninstall ran commands: %+v", env.cmds)
+				}
+				for _, p := range []string{LinuxUnitPath, LinuxSocketPath, LinuxLANSocketPath, LinuxStateDir, MarkerPath, "/etc/foreign.conf"} {
+					if _, statErr := env.sys.Lstat(p); statErr != nil {
+						t.Errorf("refused uninstall removed %s: %v", p, statErr)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("launchd", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			opts   UninstallOptions
+			mutate func(*Marker)
+		}{
+			{
+				name: "state_dir root on purge",
+				opts: UninstallOptions{Purge: true, Yes: true},
+				mutate: func(m *Marker) {
+					m.StateDir = "/"
+				},
+			},
+			{
+				name: "wrong log_dir on purge",
+				opts: UninstallOptions{Purge: true, Yes: true},
+				mutate: func(m *Marker) {
+					m.LogDir = "/Library/Logs"
+				},
+			},
+			{
+				name: "foreign file on plain uninstall",
+				opts: UninstallOptions{},
+				mutate: func(m *Marker) {
+					m.Files = append(m.Files, "/Library/LaunchDaemons/com.other.plist")
+				},
+			},
+			{
+				name: "foreign user on purge",
+				opts: UninstallOptions{Purge: true, Yes: true},
+				mutate: func(m *Marker) {
+					m.User = "admin"
+				},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				env := newFakeLinuxEnv(t)
+				m := seedInstalledLaunchd(t, env)
+				env.writeFile("/Library/LaunchDaemons/com.other.plist", []byte("keep me"), 0o644)
+
+				tc.mutate(&m)
+				raw, err := m.Marshal()
+				if err != nil {
+					t.Fatal(err)
+				}
+				env.writeFile(MarkerPath, raw, 0o644)
+
+				_, _, err = Uninstall(context.Background(), env.sys, tc.opts)
+				if err == nil {
+					t.Fatalf("Uninstall() succeeded for %s, want KindData error", tc.name)
+				}
+				var se *Error
+				if !errors.As(err, &se) || se.Kind != KindData {
+					t.Fatalf("err = %T (%v), want *Error KindData", err, err)
+				}
+				if len(env.cmds) != 0 {
+					t.Errorf("refused uninstall ran commands: %+v", env.cmds)
+				}
+				for _, p := range []string{DarwinPlistPath, DarwinStateDir, DarwinLogDir, MarkerPath, "/Library/LaunchDaemons/com.other.plist"} {
+					if _, statErr := env.sys.Lstat(p); statErr != nil {
+						t.Errorf("refused uninstall removed %s: %v", p, statErr)
+					}
+				}
+			})
+		}
+	})
+}

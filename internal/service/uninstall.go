@@ -55,11 +55,8 @@ func Uninstall(ctx context.Context, s *System, opts UninstallOptions) (*Uninstal
 		return nil, nil, err
 	}
 
-	if m.Platform != PlatformSystemd && m.Platform != PlatformLaunchd {
-		return nil, nil, &Error{
-			Kind: KindData,
-			Err:  fmt.Errorf("unsupported service platform %q in %s", m.Platform, MarkerPath),
-		}
+	if err := validateUninstallMarker(m); err != nil {
+		return nil, nil, err
 	}
 
 	removePaths := append([]string(nil), m.Files...)
@@ -347,6 +344,60 @@ func Uninstall(ctx context.Context, s *System, opts UninstallOptions) (*Uninstal
 	}
 
 	return res, nil, nil
+}
+
+func validateUninstallMarker(m Marker) error {
+	var (
+		wantUser     string
+		wantStateDir string
+		wantLogDir   string
+		allowedFiles []string
+	)
+	switch m.Platform {
+	case PlatformSystemd:
+		wantUser = LinuxUser
+		wantStateDir = LinuxStateDir
+		wantLogDir = ""
+		allowedFiles = []string{LinuxUnitPath, LinuxSocketPath, LinuxLANSocketPath}
+	case PlatformLaunchd:
+		wantUser = DarwinUser
+		wantStateDir = DarwinStateDir
+		wantLogDir = DarwinLogDir
+		allowedFiles = []string{DarwinPlistPath}
+	default:
+		return &Error{
+			Kind: KindData,
+			Err:  fmt.Errorf("unsupported service platform %q in %s", m.Platform, MarkerPath),
+		}
+	}
+
+	if m.User != wantUser {
+		return &Error{
+			Kind: KindData,
+			Err:  fmt.Errorf("the service marker %s cannot be trusted: user %q does not match expected %q", MarkerPath, m.User, wantUser),
+		}
+	}
+	if m.StateDir != wantStateDir {
+		return &Error{
+			Kind: KindData,
+			Err:  fmt.Errorf("the service marker %s cannot be trusted: state_dir %q does not match expected %q", MarkerPath, m.StateDir, wantStateDir),
+		}
+	}
+	if m.LogDir != wantLogDir {
+		return &Error{
+			Kind: KindData,
+			Err:  fmt.Errorf("the service marker %s cannot be trusted: log_dir %q does not match expected %q", MarkerPath, m.LogDir, wantLogDir),
+		}
+	}
+	for _, f := range m.Files {
+		if !slices.Contains(allowedFiles, f) {
+			return &Error{
+				Kind: KindData,
+				Err:  fmt.Errorf("the service marker %s cannot be trusted: file %q is not a managed %s path", MarkerPath, f, m.Platform),
+			}
+		}
+	}
+	return nil
 }
 
 func isSystemdUnitMissing(stderr []byte) bool {
