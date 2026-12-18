@@ -77,7 +77,7 @@ func hostRegion(hostport string) string {
 // received is the URL as the client sent it, before any /{service}
 // prefix was stripped, for enforcement: signatures may cover either.
 func (s *Server) dispatch(m *mounted, w http.ResponseWriter, r *http.Request, received *url.URL) {
-	if hasEmptyProjectID(m, r) {
+	if hasInvalidProjectID(m, r) {
 		apierr.Write(w, r, apierr.StyleFlat, errNoSuchAPI)
 		return
 	}
@@ -104,11 +104,16 @@ func (s *Server) dispatch(m *mounted, w http.ResponseWriter, r *http.Request, re
 	m.handler.ServeHTTP(w, r)
 }
 
-// hasEmptyProjectID reports whether r matches a project-scoped route of m
-// whose {project_id} path segment is empty (for example POST /v1//vpcs).
-// Chi allows empty mid-path parameters; rejecting them here answers 404
-// APIGW.0101 for every service before any service handler runs.
-func hasEmptyProjectID(m *mounted, r *http.Request) bool {
+// projectParamKeys are the route parameter names that carry a project ID.
+var projectParamKeys = []string{"project_id", "project", "projectID"}
+
+// hasInvalidProjectID reports whether r matches a project-scoped route of m
+// whose project ID path segment is not a valid project ID (C-025b-1): empty
+// (POST /v1//vpcs), or holding anything outside [0-9A-Za-z_-] once decoded,
+// such as a space, "/", "." or a control byte, which would otherwise reach
+// the store's scope key. Such requests answer 404 APIGW.0101 for every
+// service before any service handler runs.
+func hasInvalidProjectID(m *mounted, r *http.Request) bool {
 	mux, ok := m.handler.(*chi.Mux)
 	if !ok {
 		return false
@@ -117,14 +122,38 @@ func hasEmptyProjectID(m *mounted, r *http.Request) bool {
 	if routePath == "" {
 		routePath = r.URL.Path
 	}
-	if !strings.Contains(routePath, "//") {
-		return false
-	}
 	rctx := chi.NewRouteContext()
 	if mux.Find(rctx, r.Method, routePath) == "" {
 		return false
 	}
-	return slices.Contains(rctx.URLParams.Keys, "project_id") && rctx.URLParam("project_id") == ""
+	for i, key := range rctx.URLParams.Keys {
+		if !slices.Contains(projectParamKeys, key) {
+			continue
+		}
+		v, err := url.PathUnescape(rctx.URLParams.Values[i])
+		if err != nil || !validProjectID(v) {
+			return true
+		}
+	}
+	return false
+}
+
+// validProjectID accepts 1 to 64 characters from [0-9A-Za-z_-]. Huawei
+// Cloud project IDs are 32 lowercase hex characters; the wider set keeps
+// working any ID a client already uses.
+func validProjectID(s string) bool {
+	if s == "" || len(s) > 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= '0' && c <= '9', c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c == '-', c == '_':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // byHost resolves a service from a Huawei-style endpoint host name:

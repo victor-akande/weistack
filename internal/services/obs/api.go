@@ -75,16 +75,15 @@ func (s *Service) fail(c *call, op string, err error) {
 	if errors.Is(err, sigcheck.ErrPayloadHash) {
 		err = errContentSHA256Mismatch
 	}
+	if errors.Is(err, store.ErrInvalidScope) {
+		err = apierr.ErrNoSuchAPI
+	}
 	var e *apierr.Error
 	if !errors.As(err, &e) {
-		if errors.Is(err, store.ErrInvalidScope) {
-			e = apierr.ErrNoSuchAPI
-		} else {
-			s.log.ErrorContext(c.r.Context(), "obs operation failed", "operation", op, "error", err)
-			// Internal failures use the S3 code clients expect.
-			e = apierr.New(http.StatusInternalServerError, "InternalError",
-				"We encountered an internal error. Please try again.")
-		}
+		s.log.ErrorContext(c.r.Context(), "obs operation failed", "operation", op, "error", err)
+		// Internal failures use the S3 code clients expect.
+		e = apierr.New(http.StatusInternalServerError, "InternalError",
+			"We encountered an internal error. Please try again.")
 	}
 	c.w.Header().Set(c.dialect.prefix()+"error-code", e.Code)
 	c.w.Header().Set(c.dialect.prefix()+"error-message", e.Message)
