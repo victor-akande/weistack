@@ -10,6 +10,18 @@ exceed a real account's quota fails against WeiStack first.
 weistack -quotas vpc.vpc=500,elb.loadbalancer=-1
 ```
 
+On Windows PowerShell:
+
+```powershell
+weistack -quotas "vpc.vpc=500,elb.loadbalancer=-1"
+```
+
+On Windows PowerShell:
+
+```powershell
+weistack -quotas vpc.vpc=500,elb.loadbalancer=-1
+```
+
 or `WEISTACK_QUOTAS=vpc.vpc=500,elb.loadbalancer=-1`. `-1` is unlimited. An
 unknown key stops WeiStack at startup. Four limits have flags of their own,
 which `-quotas` does not accept: `-ecs-max-servers` (`ecs.instances`),

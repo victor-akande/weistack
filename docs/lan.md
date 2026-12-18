@@ -108,7 +108,7 @@ weistack -lan -persist -lan-names nas.example.lan,192.168.1.20
 On Windows PowerShell:
 
 ```powershell
-weistack -lan -persist -lan-names nas.example.lan,192.168.1.20
+weistack -lan -persist -lan-names "nas.example.lan,192.168.1.20"
 ```
 
 The names are fixed when the CA is created. WeiStack warns at start when
@@ -122,7 +122,7 @@ weistack ca rotate lan -lan-names nas.example.lan,192.168.1.0/24
 On Windows PowerShell:
 
 ```powershell
-weistack ca rotate lan -lan-names nas.example.lan,192.168.1.0/24
+weistack ca rotate lan -lan-names "nas.example.lan,192.168.1.0/24"
 ```
 
 Then restart WeiStack, and trust the new LAN CA on the other machines. An

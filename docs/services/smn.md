@@ -243,6 +243,22 @@ weistack -smn-allow "hooks.example.com,*.webhooks.example.com,203.0.113.10"
 WEISTACK_SMN_ALLOW="hooks.example.com,notify.{region}.example.com" weistack
 ```
 
+On Windows PowerShell:
+
+```powershell
+weistack -smn-allow "hooks.example.com,*.webhooks.example.com,203.0.113.10"
+$env:WEISTACK_SMN_ALLOW = "hooks.example.com,notify.{region}.example.com"
+weistack
+```
+
+On Windows PowerShell:
+
+```powershell
+weistack -smn-allow "hooks.example.com,*.webhooks.example.com,203.0.113.10"
+$env:WEISTACK_SMN_ALLOW = "hooks.example.com,notify.{region}.example.com"
+weistack
+```
+
 The following addresses are **always refused**, even when `-smn-allow`
 matches the host:
 
