@@ -33,7 +33,7 @@ const (
 	DefaultPort           = 8780
 	DefaultRegion         = "ap-southeast-1"
 	DefaultLifecycleDelay = 2 * time.Second
-	// DefaultLogFormat picks text at a terminal and JSON otherwise.
+	// DefaultLogFormat picks pretty at a terminal and JSON otherwise.
 	DefaultLogFormat = "auto"
 	// DefaultOutput is the default format of one-shot CLI commands.
 	DefaultOutput       = "text"
@@ -122,7 +122,7 @@ type Config struct {
 	LifecycleDelay time.Duration
 	// LogLevel is the minimum level logged.
 	LogLevel slog.Level
-	// LogFormat is "json", "text" or "auto" (text at a terminal).
+	// LogFormat is "json", "text", "pretty" or "auto" (pretty at a terminal).
 	LogFormat string
 	// Output is the format of one-shot CLI commands: "text" or "json".
 	Output string
@@ -245,7 +245,7 @@ func defineFlags(fs *flag.FlagSet, env *envReader, cfg *Config, raw *rawFlags) {
 		"per-project limits as key=value,... (-1 is unlimited), for example vpc.vpc=500,elb.loadbalancer=-1; see docs/quotas.md")
 	fs.DurationVar(&cfg.LifecycleDelay, "lifecycle-delay", env.duration("LIFECYCLE_DELAY", DefaultLifecycleDelay), "duration of asynchronous state transitions (0 is instant)")
 	fs.StringVar(&raw.logLevel, "log-level", env.str("LOG_LEVEL", "info"), "log level: debug, info, warn or error")
-	fs.StringVar(&cfg.LogFormat, "log-format", env.str("LOG_FORMAT", DefaultLogFormat), "log format: json, text, or auto for text at a terminal")
+	fs.StringVar(&cfg.LogFormat, "log-format", env.str("LOG_FORMAT", DefaultLogFormat), "log format: json, text, pretty, or auto for pretty at a terminal")
 	fs.StringVar(&cfg.Output, "output", env.str("OUTPUT", DefaultOutput), "command output format: text or json")
 	fs.StringVar(&raw.proxyDomains, "proxy-domains", env.str("PROXY_DOMAINS", "myhuaweicloud.com"), "domains answered when WeiStack is used as an HTTPS proxy")
 	fs.StringVar(&raw.proxyBypass, "proxy-bypass", env.str("PROXY_BYPASS", strings.Join(DefaultProxyBypass, ",")),
@@ -430,9 +430,9 @@ func (c Config) Validate() error {
 		errs = append(errs, errors.New("the administrator's keys must be 8 to 128 letters and digits"))
 	}
 	switch c.LogFormat {
-	case "json", "text", "auto":
+	case "json", "text", "pretty", "auto":
 	default:
-		errs = append(errs, fmt.Errorf("log format %q must be json, text or auto", c.LogFormat))
+		errs = append(errs, fmt.Errorf("log format %q must be json, text, pretty or auto", c.LogFormat))
 	}
 	switch c.Output {
 	case OutputText, OutputJSON:
