@@ -88,6 +88,8 @@ type Env struct {
 	// banner overrides terminal detection, width, and clock for the
 	// start-up banner in tests.
 	banner *bannerHooks
+	// doctor overrides the OS and HTTP client for weistack doctor in tests.
+	doctor *doctorHooks
 }
 
 func (e Env) stdinReader() io.Reader {
@@ -226,6 +228,8 @@ func Run(ctx context.Context, env Env) error {
 			return mcpCommand(ctx, env)
 		case "service":
 			return serviceCommand(ctx, env)
+		case "doctor":
+			return doctorCommand(ctx, env)
 		}
 	}
 

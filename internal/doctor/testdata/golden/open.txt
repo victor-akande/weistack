@@ -1,0 +1,14 @@
+WeiStack isolation for user alice, checked 2026-12-18T14:30:00Z
+level: Open
+scope: direct access and the listed privilege routes
+  fail  ca-key-open        cannot run: service marker /etc/weistack/service.json: file does not exist
+  fail  vault-key-open     cannot run: service marker /etc/weistack/service.json: file does not exist
+  fail  db-open            cannot run: service marker /etc/weistack/service.json: file does not exist
+  fail  data-list          cannot run: service marker /etc/weistack/service.json: file does not exist
+  fail  state-write        cannot run: service marker /etc/weistack/service.json: file does not exist
+  fail  server-environ     opened /proc/4321/environ for reading
+  fail  server-ptrace      caller uid 1001 matches server uid 1001
+  pass  core-dumps         LimitCORE=0 and no readable WeiStack core in /var/lib/systemd/coredump
+  fail  server-process     cannot run: service marker /etc/weistack/service.json: file does not exist
+doctor checks direct routes. It cannot rule out a kernel exploit, a root
+compromise or a misconfigured backup. See docs/isolation.md.
