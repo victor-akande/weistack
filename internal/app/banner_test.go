@@ -987,12 +987,18 @@ func TestServeBannerNoDuplicateLines(t *testing.T) {
 		}
 	})
 
-	t.Run("stdout piped suppresses banner and leaves stdout unchanged", func(t *testing.T) {
+	t.Run("stdout piped keeps the stderr banner and leaves stdout unchanged", func(t *testing.T) {
 		t.Parallel()
 		_, stdoutStr, frames := runCase(t, false, true, nil)
 
-		if len(frames) != 0 {
-			t.Fatalf("expected no visual banner when stdout is piped, got %q", strings.Join(frames, ""))
+		// C-028-2: the banner follows its stderr conditions, so the person
+		// at the terminal still sees the ready and isolation lines.
+		if len(frames) == 0 {
+			t.Fatal("expected the visual banner on stderr when only stdout is piped")
+		}
+		final := frames[len(frames)-1]
+		if !strings.Contains(final, "ready on") || !strings.Contains(final, "isolation:") {
+			t.Errorf("banner lacks the ready or isolation line:\n%s", final)
 		}
 		if strings.Contains(stdoutStr, "Project ID") || strings.Contains(stdoutStr, "is ready on") {
 			t.Errorf("unexpected plain block when stdout is piped:\n%s", stdoutStr)

@@ -489,7 +489,9 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 			"address", lanAddr, "urls", lanURLs(p), "clients", cfg.LANClients)
 	}
 	stdoutTerm := env.isTerminal(env.Stdout)
-	showBanner := stdoutTerm && shouldShowBanner(env.Stderr, env.Getenv, cfg.Output, env.isTerminal)
+	// The banner follows its own stderr conditions (C-028-2); the plain block
+	// drops its ready and isolation lines only when both are on screen.
+	showBanner := shouldShowBanner(env.Stderr, env.Getenv, cfg.Output, env.isTerminal)
 	if stdoutTerm && cfg.Output != config.OutputJSON {
 		if showBanner {
 			printBannerBody(env.Stdout, cfg, ln.Addr().String(), lanAddr, projectID, account, admin)
