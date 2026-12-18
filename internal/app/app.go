@@ -422,15 +422,6 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 	if env.OnLAN != nil && lanAddr != "" {
 		env.OnLAN(bound[len(bound)-1][0].Addr())
 	}
-	// Start-up leaves garbage (parsed catalogues, migrations, compiled
-	// patterns) that Go does not collect while the server idles, so an
-	// idle emulator would hold it for minutes. Return it now: idle memory
-	// is then what WeiStack keeps, and it is the same from run to run.
-	debug.FreeOSMemory()
-	if env.OnReady != nil {
-		env.OnReady(ln.Addr())
-	}
-
 	// Revoked agents are retired once their sessions have expired; the
 	// sweep stops before the audit log closes.
 	agentsCtx, stopAgents := context.WithCancel(ctx)
@@ -441,6 +432,16 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 	if smnSvc := smnOf(services); smnSvc != nil {
 		stopSMN := smnSvc.Start(ctx, smnRuntime(ln.Addr(), lanAddr, cfg.LAN, bound, []*tlsca.Authority{ca, lanCA}, auditLog, injected))
 		defer stopSMN()
+	}
+
+	// Start-up leaves garbage (parsed catalogues, migrations, compiled
+	// patterns, system cert pool) that Go does not collect while the
+	// server idles, so an idle emulator would hold it for minutes. Return
+	// it now: idle memory is then what WeiStack keeps, and it is the same
+	// from run to run.
+	debug.FreeOSMemory()
+	if env.OnReady != nil {
+		env.OnReady(ln.Addr())
 	}
 
 	serveErr := make(chan error, 8)
