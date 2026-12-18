@@ -23,6 +23,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/victor-akande/weistack/internal/version"
 )
 
 type recordedCmd struct {
@@ -804,4 +806,390 @@ func TestManagedWritesRefuseSymlinks(t *testing.T) {
 			t.Fatalf("expected created directory %s, info=%v err=%v", MarkerDir, info, err)
 		}
 	})
+}
+
+type fakeDarwinEnv struct {
+	*fakeLinuxEnv
+	loaded              bool
+	bootingOut          bool
+	bootoutPollsLeft    int
+	bootoutStuck        bool
+	bootstrapFailErr    error
+	bootstrapFailStderr string
+	userCreated         bool
+}
+
+func newFakeDarwinEnv(t *testing.T) *fakeDarwinEnv {
+	t.Helper()
+	base := newFakeLinuxEnv(t)
+	base.sys.GOOS = "darwin"
+	base.sys.Executable = func() (string, error) {
+		return defaultDarwinBinary, nil
+	}
+
+	base.mkdir("/bin", 0o755)
+	base.mkdir("/usr/bin", 0o755)
+	base.mkdir("/usr/local/libexec/weistack", 0o755)
+	base.mkdir("/Library/LaunchDaemons", 0o755)
+	base.mkdir("/Library/Application Support/WeiStack", 0o700)
+	base.mkdir("/Library/Logs/WeiStack", 0o700)
+	base.writeFile("/bin/launchctl", []byte("#!/bin/sh\n"), 0o755)
+	base.writeFile("/usr/bin/dscl", []byte("#!/bin/sh\n"), 0o755)
+	base.writeFile(defaultDarwinBinary, []byte("fake-darwin-weistack-binary-v1"), 0o755)
+
+	proxyCA := makeTestCertPEM(t, "WeiStack Proxy CA")
+	lanCA := makeTestCertPEM(t, "WeiStack LAN CA")
+	base.serviceFile[DarwinStateDir+"/tls/ca.pem"] = proxyCA
+	base.serviceFile[DarwinStateDir+"/tls/lan-ca.pem"] = lanCA
+
+	d := &fakeDarwinEnv{fakeLinuxEnv: base}
+	base.failCmd = func(cmdPath string, args []string) ([]byte, []byte, error, bool) {
+		switch cmdPath {
+		case "/bin/launchctl":
+			if len(args) == 0 {
+				return nil, nil, nil, false
+			}
+			switch args[0] {
+			case "print":
+				if d.bootingOut && !d.bootoutStuck {
+					if d.bootoutPollsLeft > 0 {
+						d.bootoutPollsLeft--
+						return []byte("system/com.weistack.weistack = {\n}\n"), nil, nil, true
+					}
+					d.loaded = false
+					d.bootingOut = false
+				}
+				if d.loaded {
+					return []byte("system/com.weistack.weistack = {\n}\n"), nil, nil, true
+				}
+				return nil, []byte("Could not find service \"com.weistack.weistack\" in domain for system\n"), errors.New("exit status 113"), true
+			case "bootout":
+				if !d.loaded {
+					return nil, []byte("Boot-out failed: 3: No such process\n"), errors.New("exit status 3"), true
+				}
+				d.bootingOut = true
+				if !d.bootoutStuck && d.bootoutPollsLeft == 0 {
+					d.loaded = false
+					d.bootingOut = false
+				}
+				return nil, nil, nil, true
+			case "enable":
+				return nil, nil, nil, true
+			case "bootstrap":
+				if d.bootstrapFailErr != nil {
+					return nil, []byte(d.bootstrapFailStderr), d.bootstrapFailErr, true
+				}
+				if d.loaded {
+					return nil, []byte("Bootstrap failed: 5: Input/output error\n"), errors.New("exit status 5"), true
+				}
+				d.loaded = true
+				return nil, nil, nil, true
+			}
+		case "/usr/bin/dscl":
+			if len(args) >= 3 && args[0] == "." {
+				switch args[1] {
+				case "-list":
+					if args[2] == "/Users" {
+						out := "root 0\n"
+						if d.userCreated {
+							out += "_weistack 850\n"
+						}
+						return []byte(out), nil, nil, true
+					}
+					if args[2] == "/Groups" {
+						out := "wheel 0\n"
+						if d.userCreated {
+							out += "_weistack 850\n"
+						}
+						return []byte(out), nil, nil, true
+					}
+				case "-create":
+					if args[2] == "/Users/"+DarwinUser {
+						d.userCreated = true
+					}
+					return nil, nil, nil, true
+				case "-read":
+					if len(args) >= 4 && args[2] == "/Users/"+DarwinUser && args[3] == "UserShell" {
+						return []byte("UserShell: /usr/bin/false\n"), nil, nil, true
+					}
+					if len(args) >= 4 && args[3] == "PrimaryGroupID" {
+						return []byte("PrimaryGroupID: 850\n"), nil, nil, true
+					}
+				}
+			}
+		}
+		return nil, nil, nil, false
+	}
+	return d
+}
+
+func (d *fakeDarwinEnv) applyInstall(ctx context.Context, serverFlags []string) (*InstallResult, error) {
+	cfg, normFlags, err := ParseServerFlags(serverFlags)
+	if err != nil {
+		return nil, err
+	}
+	binaryPath, binarySHA, err := d.sys.CheckBinary()
+	if err != nil {
+		return nil, err
+	}
+	var (
+		existingMarker    Marker
+		hasExistingMarker bool
+	)
+	if m, mErr := d.sys.ReadMarker(MarkerPath); mErr == nil {
+		existingMarker = m
+		hasExistingMarker = true
+	} else if !errors.Is(mErr, os.ErrNotExist) {
+		return nil, mErr
+	}
+
+	now := d.sys.Now().UTC().Truncate(time.Second)
+	finalMarker := Marker{
+		Format:       MarkerFormat,
+		Version:      version.Version,
+		Platform:     PlatformLaunchd,
+		User:         DarwinUser,
+		UID:          850,
+		GID:          850,
+		StateDir:     DarwinStateDir,
+		LogDir:       DarwinLogDir,
+		Binary:       binaryPath,
+		BinarySHA256: binarySHA,
+		Files:        []string{DarwinPlistPath},
+		Port:         cfg.Port,
+		LAN:          cfg.LAN,
+		LANPort:      cfg.LANPort,
+		IPv6Loopback: d.sys.HasIPv6Loopback(),
+		Region:       cfg.Region,
+		ProxyDomains: cfg.ProxyDomains,
+		ProxyBypass:  cfg.ProxyBypass,
+		ServerFlags:  normFlags,
+		Installed:    now,
+		Updated:      now,
+	}
+	if hasExistingMarker {
+		finalMarker.Installed = existingMarker.Installed
+		if finalMarker.EqualContent(existingMarker) {
+			finalMarker.Updated = existingMarker.Updated
+		}
+	}
+	plistBytes, err := RenderLaunchdPlist(finalMarker)
+	if err != nil {
+		return nil, err
+	}
+	markerBytes, err := finalMarker.Marshal()
+	if err != nil {
+		return nil, err
+	}
+	return applyLaunchdInstall(
+		ctx,
+		d.sys,
+		"/bin/launchctl",
+		cfg,
+		existingMarker,
+		hasExistingMarker,
+		finalMarker,
+		plistBytes,
+		markerBytes,
+		0,
+		0,
+	)
+}
+
+func TestDarwinInstallIdempotentNoChange(t *testing.T) {
+	env := newFakeDarwinEnv(t)
+
+	// First install: job is not loaded yet, so enable + bootstrap run.
+	res1, err := env.applyInstall(context.Background(), []string{"-lan"})
+	if err != nil {
+		t.Fatalf("first darwin install error: %v", err)
+	}
+	for _, f := range res1.Files {
+		if f.Change != "created" {
+			t.Errorf("first install file %s change = %q, want created", f.Path, f.Change)
+		}
+	}
+	if !env.hasCmd("/bin/launchctl", "print", darwinJobTarget) {
+		t.Errorf("expected launchctl print check, got cmds: %+v", env.cmds)
+	}
+	if !env.hasCmd("/bin/launchctl", "enable", darwinJobTarget) {
+		t.Errorf("expected launchctl enable on fresh install, got cmds: %+v", env.cmds)
+	}
+	if !env.hasCmd("/bin/launchctl", "bootstrap", "system", DarwinPlistPath) {
+		t.Errorf("expected launchctl bootstrap on fresh install, got cmds: %+v", env.cmds)
+	}
+	if env.hasCmd("/bin/launchctl", "bootout", darwinJobTarget) {
+		t.Errorf("unexpected launchctl bootout on fresh install, got cmds: %+v", env.cmds)
+	}
+
+	// Second install at a later timestamp with no change: job is already loaded
+	// and plist/binary are unchanged, so do not bootout or bootstrap; report
+	// unchanged and run proof.
+	env.now = env.now.Add(time.Hour)
+	env.cmds = nil
+	env.provedAddrs = nil
+
+	res2, err := env.applyInstall(context.Background(), []string{"-lan"})
+	if err != nil {
+		t.Fatalf("second darwin install error: %v", err)
+	}
+	for _, f := range res2.Files {
+		if f.Change != "unchanged" {
+			t.Errorf("second install file %s change = %q, want unchanged", f.Path, f.Change)
+		}
+	}
+	if !env.hasCmd("/bin/launchctl", "print", darwinJobTarget) {
+		t.Errorf("expected launchctl print check on second install, got cmds: %+v", env.cmds)
+	}
+	if env.hasCmd("/bin/launchctl", "bootout", darwinJobTarget) {
+		t.Errorf("unexpected launchctl bootout on unchanged install, got cmds: %+v", env.cmds)
+	}
+	if env.hasCmd("/bin/launchctl", "bootstrap", "system", DarwinPlistPath) {
+		t.Errorf("unexpected launchctl bootstrap on unchanged install, got cmds: %+v", env.cmds)
+	}
+	if !reflect.DeepEqual(env.provedAddrs, []string{"127.0.0.1:8780", "[::1]:8780"}) {
+		t.Errorf("proved addrs = %v, want [127.0.0.1:8780 [::1]:8780]", env.provedAddrs)
+	}
+	m, err := env.sys.ReadMarker(MarkerPath)
+	if err != nil {
+		t.Fatalf("ReadMarker() error: %v", err)
+	}
+	wantTime := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	if !m.Installed.Equal(wantTime) || !m.Updated.Equal(wantTime) {
+		t.Errorf("marker timestamps changed on no-op install: installed=%s updated=%s", m.Installed, m.Updated)
+	}
+}
+
+func TestDarwinInstallChangedPlist(t *testing.T) {
+	t.Run("changed plist waits for bootout then bootstraps", func(t *testing.T) {
+		env := newFakeDarwinEnv(t)
+
+		if _, err := env.applyInstall(context.Background(), nil); err != nil {
+			t.Fatalf("first darwin install error: %v", err)
+		}
+
+		// Simulate launchd taking two print polls to finish unloading after bootout.
+		env.now = env.now.Add(time.Hour)
+		env.cmds = nil
+		env.provedAddrs = nil
+		env.bootoutPollsLeft = 2
+
+		res2, err := env.applyInstall(context.Background(), []string{"-lan"})
+		if err != nil {
+			t.Fatalf("second darwin install with changed plist error: %v", err)
+		}
+		for _, f := range res2.Files {
+			if f.Change != "updated" {
+				t.Errorf("file %s change = %q, want updated", f.Path, f.Change)
+			}
+		}
+
+		wantSubcmds := []string{"print", "bootout", "print", "print", "print", "enable", "bootstrap"}
+		var gotSubcmds []string
+		for _, c := range env.cmds {
+			if c.Path == "/bin/launchctl" && len(c.Args) > 0 {
+				gotSubcmds = append(gotSubcmds, c.Args[0])
+			}
+		}
+		if !slices.Equal(gotSubcmds, wantSubcmds) {
+			t.Errorf("launchctl subcommand sequence = %v, want %v", gotSubcmds, wantSubcmds)
+		}
+		if !reflect.DeepEqual(env.provedAddrs, []string{"127.0.0.1:8780", "[::1]:8780"}) {
+			t.Errorf("proved addrs = %v, want [127.0.0.1:8780 [::1]:8780]", env.provedAddrs)
+		}
+	})
+
+	t.Run("changed binary with identical plist still reloads", func(t *testing.T) {
+		env := newFakeDarwinEnv(t)
+
+		if _, err := env.applyInstall(context.Background(), []string{"-lan"}); err != nil {
+			t.Fatalf("first darwin install error: %v", err)
+		}
+
+		// Replace the binary bytes in place while keeping flags identical.
+		env.writeFile(defaultDarwinBinary, []byte("fake-darwin-weistack-binary-v2"), 0o755)
+		env.now = env.now.Add(time.Hour)
+		env.cmds = nil
+		env.provedAddrs = nil
+
+		res2, err := env.applyInstall(context.Background(), []string{"-lan"})
+		if err != nil {
+			t.Fatalf("second darwin install with changed binary error: %v", err)
+		}
+		if len(res2.Files) != 2 || res2.Files[0].Change != "unchanged" || res2.Files[1].Change != "updated" {
+			t.Errorf("unexpected file changes on binary upgrade: %+v", res2.Files)
+		}
+		if !env.hasCmd("/bin/launchctl", "bootout", darwinJobTarget) {
+			t.Errorf("expected bootout when binary changed, got cmds: %+v", env.cmds)
+		}
+		if !env.hasCmd("/bin/launchctl", "bootstrap", "system", DarwinPlistPath) {
+			t.Errorf("expected bootstrap when binary changed, got cmds: %+v", env.cmds)
+		}
+	})
+}
+
+func TestDarwinInstallBootoutTimeout(t *testing.T) {
+	env := newFakeDarwinEnv(t)
+
+	if _, err := env.applyInstall(context.Background(), nil); err != nil {
+		t.Fatalf("first darwin install error: %v", err)
+	}
+
+	env.cmds = nil
+	env.provedAddrs = nil
+	env.bootoutStuck = true
+
+	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+
+	_, err := env.applyInstall(ctx, []string{"-lan"})
+	if err == nil {
+		t.Fatal("expected install to fail when bootout times out")
+	}
+	var se *Error
+	if !errors.As(err, &se) {
+		t.Fatalf("err = %T (%v), want *Error", err, err)
+	}
+	if se.Kind != KindInternal {
+		t.Errorf("Kind = %v, want KindInternal", se.Kind)
+	}
+	if !strings.Contains(se.Hint, darwinLogPath) {
+		t.Errorf("Hint = %q, want mention of %s", se.Hint, darwinLogPath)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v, want context.DeadlineExceeded", err)
+	}
+	if !env.hasCmd("/bin/launchctl", "bootout", darwinJobTarget) {
+		t.Errorf("expected launchctl bootout before timeout, got cmds: %+v", env.cmds)
+	}
+	if env.hasCmd("/bin/launchctl", "bootstrap", "system", DarwinPlistPath) {
+		t.Errorf("bootstrap must not run after bootout timeout, got cmds: %+v", env.cmds)
+	}
+	if len(env.provedAddrs) != 0 {
+		t.Errorf("proof must not run after bootout timeout, got provedAddrs: %v", env.provedAddrs)
+	}
+}
+
+func TestDarwinInstallBootstrapFailureKindInternal(t *testing.T) {
+	env := newFakeDarwinEnv(t)
+	env.bootstrapFailErr = errors.New("exit status 5")
+	env.bootstrapFailStderr = "Bootstrap failed: 5: Input/output error\n"
+
+	_, err := env.applyInstall(context.Background(), nil)
+	if err == nil {
+		t.Fatal("expected install to fail when launchctl bootstrap fails")
+	}
+	var se *Error
+	if !errors.As(err, &se) {
+		t.Fatalf("err = %T (%v), want *Error", err, err)
+	}
+	if se.Kind != KindInternal {
+		t.Errorf("Kind = %v, want KindInternal (not KindData)", se.Kind)
+	}
+	if !strings.Contains(se.Hint, darwinLogPath) {
+		t.Errorf("Hint = %q, want mention of %s", se.Hint, darwinLogPath)
+	}
+	if _, readErr := env.sys.ReadMarker(MarkerPath); readErr != nil {
+		t.Errorf("marker must be kept when bootstrap fails, ReadMarker error: %v", readErr)
+	}
 }
