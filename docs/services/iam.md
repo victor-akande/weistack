@@ -415,12 +415,6 @@ On Windows PowerShell:
 Invoke-RestMethod -Method Post -Uri "http://localhost:8780/_weistack/accounts" -ContentType 'application/json' -Body '{"name": "partner"}' | ConvertTo-Json -Depth 10
 ```
 
-On Windows PowerShell:
-
-```powershell
-Invoke-RestMethod -Method Post -Uri "http://localhost:8780/_weistack/accounts" -ContentType 'application/json' -Body '{"name": "partner"}' | ConvertTo-Json -Depth 10
-```
-
 ```json
 {
   "account": {"id": "…", "name": "partner", "primary": false, "project_id": "…"},
