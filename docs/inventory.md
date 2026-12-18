@@ -11,6 +11,13 @@ weistack admin GET inventory
 curl -s 'http://127.0.0.1:8780/_weistack/inventory?type=ecs.cloudservers'
 ```
 
+On Windows PowerShell:
+
+```powershell
+weistack admin GET inventory
+Invoke-RestMethod "http://127.0.0.1:8780/_weistack/inventory?type=ecs.cloudservers" | ConvertTo-Json -Depth 10
+```
+
 Under `-iam=enforce`, and always over `-lan`, it answers only the
 administrator, as all of the admin API does: `weistack admin` signs the
 call.

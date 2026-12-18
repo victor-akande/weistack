@@ -269,6 +269,14 @@ weistack audit tail -n 20
 weistack audit tail -follow -output json
 ```
 
+On Windows PowerShell:
+
+```powershell
+weistack audit verify -data-dir "$env:LOCALAPPDATA\weistack"
+weistack audit tail -n 20
+weistack audit tail -follow -output json
+```
+
 **`weistack audit verify [-data-dir DIR] [-output json]`** checks every
 record, the chain between them and between segments, and each
 checkpoint's MAC. It reads the files without taking the log's lock, so it
