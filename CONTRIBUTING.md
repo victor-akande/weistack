@@ -55,6 +55,23 @@ failing input lands in the package's `testdata/fuzz/`, where `go test`
 replays it from then on: commit it with the fix. Add a target when you
 add such a parser.
 
+## Continuous integration
+
+Run `make check` locally before pushing, and batch related fixes into a single
+push instead of pushing small fixups one at a time. Superseded pull request
+runs are cancelled automatically, but batching pushes avoids wasted runner
+minutes.
+
+| Workflow | Pull requests | Scheduled / `main` | Manual |
+| --- | --- | --- | --- |
+| `ci.yml` | Every PR. Docs-only PRs (`docs/**`, `**/*.md`, `.handoff/**`, `LICENSE`, `.github/ISSUE_TEMPLATE/**`) skip the expensive steps while still reporting every required check (`lint`, `test`, `image`, `sdk`). | Nightly (`02:23 UTC`), skipped when `main` has not changed since the last successful scheduled run. | `workflow_dispatch` |
+| `codeql.yml` | Code PRs (ignores the same docs-only paths). | Every push to `main` and weekly (`04:41 UTC` Monday). | — |
+| `examples.yml` | PRs touching `examples/**`, `action.yml`, `cmd/**`, `internal/**`, or the workflow. | Nightly (`02:37 UTC`), skipped when `main` is unchanged. | `workflow_dispatch` |
+| `action.yml` | PRs touching `action.yml`, `cmd/**`, `internal/app/**`, or the workflow. | Nightly (`02:51 UTC`), skipped when `main` is unchanged. | `workflow_dispatch` |
+| `service.yml` | PRs touching `internal/service/**`, `internal/app/service*`, `internal/app/activation.go`, `internal/core/config/**`, `internal/tlsca/**`, or the workflow. | — | `workflow_dispatch` |
+| `fuzz.yml` | — | Nightly (`03:17 UTC`), five minutes per target, skipped when `main` is unchanged. | `workflow_dispatch` |
+| `release.yml` | — | Version tags (`v*`). | — |
+
 ## Code conventions
 
 - Standard Go layout; application code lives under `internal/`.
