@@ -1,0 +1,270 @@
+name: Service
+
+on:
+  pull_request:
+    paths:
+      - "internal/service/**"
+      - "internal/app/service*"
+      - "internal/app/activation.go"
+      - "internal/core/config/**"
+      - "internal/tlsca/**"
+      - ".github/workflows/service.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  GO_VERSION: "1.27.5"
+
+jobs:
+  linux:
+    name: linux (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Check runner assumptions
+        run: |
+          systemctl --version
+          ver=$(systemctl --version | head -n 1 | awk '{print $2}' | sed 's/[^0-9].*//')
+          test "$ver" -ge 247
+          sudo -n true
+
+      - name: Build and install binary
+        run: |
+          go build -o weistack ./cmd/weistack
+          sudo install -m 0755 weistack /usr/local/bin/weistack
+
+      - name: Dry-run install (-print)
+        run: sudo /usr/local/bin/weistack service install -print
+
+      - name: Install service with -lan
+        run: |
+          sudo /usr/local/bin/weistack service install -- -lan
+          systemctl is-active weistack.service weistack.socket weistack-lan.socket
+
+      - name: Check unit security exposure
+        run: |
+          line=$(systemd-analyze security weistack.service | tail -n 1)
+          echo "$line" | tee -a "$GITHUB_STEP_SUMMARY"
+          score=$(echo "$line" | grep -oE '[0-9]+\.[0-9]+' | head -n 1)
+          test -n "$score"
+          if [ "${{ matrix.os }}" = "ubuntu-22.04" ]; then
+            awk -v s="$score" -v max="2.5" 'BEGIN { exit (s <= max) ? 0 : 1 }'
+          fi
+
+      - name: Verify install idempotence
+        run: |
+          out=$(sudo /usr/local/bin/weistack service install -output json -- -lan)
+          echo "$out"
+          echo "$out" | jq -e '(.files | length) > 0 and all(.files[]; .change == "unchanged")'
+
+      - name: Verify socket prevents port squatting when service stops
+        run: |
+          sudo systemctl stop weistack.service
+          rc=0
+          out=$(timeout 3 python3 -m http.server 8780 --bind 127.0.0.1 2>&1) || rc=$?
+          echo "$out"
+          if [ "$rc" -eq 0 ] || [ "$rc" -eq 124 ]; then
+            echo "unexpectedly bound 127.0.0.1:8780 while weistack.socket is active (rc=$rc)"
+            exit 1
+          fi
+          sudo systemctl start weistack.service
+          systemctl is-active weistack.service
+
+      - name: Verify failing service keeps sockets active
+        run: |
+          sudo mkdir -p /etc/systemd/system/weistack.service.d
+          printf '[Service]\nExecStart=\nExecStart=/bin/false\n' | sudo tee /etc/systemd/system/weistack.service.d/fail.conf >/dev/null
+          sudo systemctl daemon-reload
+          sudo systemctl restart weistack.service || true
+          python3 -c '
+          import socket, time
+          s = socket.create_connection(("127.0.0.1", 8780), timeout=5)
+          time.sleep(10)
+          s.close()
+          ' || true
+          if systemctl is-failed --quiet weistack.socket; then
+            echo "weistack.socket entered failed state"
+            exit 1
+          fi
+          rc=0
+          out=$(timeout 3 python3 -m http.server 8780 --bind 127.0.0.1 2>&1) || rc=$?
+          echo "$out"
+          if [ "$rc" -eq 0 ] || [ "$rc" -eq 124 ]; then
+            echo "unexpectedly bound 127.0.0.1:8780 while service was failing (rc=$rc)"
+            exit 1
+          fi
+          sudo rm -rf /etc/systemd/system/weistack.service.d
+          sudo systemctl daemon-reload
+          sudo systemctl restart weistack.service
+          systemctl is-active weistack.service weistack.socket weistack-lan.socket
+
+      - name: Uninstall with -purge -yes
+        run: |
+          sudo /usr/local/bin/weistack service uninstall -purge -yes
+          if id weistack >/dev/null 2>&1; then
+            echo "user weistack still exists after purge"
+            exit 1
+          fi
+          test ! -e /var/lib/weistack
+          test ! -e /etc/systemd/system/weistack.service
+          test ! -e /etc/systemd/system/weistack.socket
+          test ! -e /etc/systemd/system/weistack-lan.socket
+          test ! -e /etc/weistack/service.json
+
+  linux-adopt:
+    name: linux-adopt (ubuntu-22.04)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Check runner assumptions
+        run: |
+          systemctl --version
+          ver=$(systemctl --version | head -n 1 | awk '{print $2}' | sed 's/[^0-9].*//')
+          test "$ver" -ge 247
+          sudo -n true
+
+      - name: Build and install binary
+        run: |
+          go build -o weistack ./cmd/weistack
+          sudo install -m 0755 weistack /usr/local/bin/weistack
+
+      - name: Install published example unit and verify adoption
+        run: |
+          sudo useradd --system --user-group --home-dir /var/lib/weistack --no-create-home --shell /usr/sbin/nologin weistack
+          git show 5bad5a2:examples/web-app/weistack.service | sudo tee /etc/systemd/system/weistack.service >/dev/null
+          sudo systemctl daemon-reload
+          sudo systemctl enable --now weistack.service
+          for i in $(seq 1 50); do
+            if curl -fsS http://127.0.0.1:8780/_weistack/health >/dev/null; then
+              ok=1
+              break
+            fi
+            sleep 0.2
+          done
+          test "${ok:-}" = 1
+          before=$(sudo -u weistack /usr/local/bin/weistack admin GET services -tls-dir /var/lib/weistack/tls | jq -er .project_id)
+          test -n "$before"
+
+          sudo /usr/local/bin/weistack service install
+          systemctl is-active weistack.service weistack.socket weistack-lan.socket
+          ls /etc/systemd/system/weistack.service.bak.* >/dev/null
+
+          after=$(sudo -u weistack /usr/local/bin/weistack admin GET services -tls-dir /var/lib/weistack/tls | jq -er .project_id)
+          test "$before" = "$after"
+
+      - name: Uninstall with -purge -yes
+        run: |
+          sudo /usr/local/bin/weistack service uninstall -purge -yes
+          if id weistack >/dev/null 2>&1; then
+            echo "user weistack still exists after purge"
+            exit 1
+          fi
+          test ! -e /var/lib/weistack
+          test ! -e /etc/weistack/service.json
+
+  macos:
+    name: macos
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Check runner assumptions and binary directory
+        run: |
+          sw_vers
+          sudo -n true
+          sudo install -d -o root -g wheel -m 0755 /usr/local/libexec/weistack
+          owner=$(stat -f '%u' /usr/local)
+          mode=$(stat -f '%Lp' /usr/local)
+          if [ "$owner" != "0" ]; then
+            echo "/usr/local is owned by UID $owner, not root (0); P3 binary check would refuse it"
+            exit 1
+          fi
+          if [ $(( 8#$mode & 8#022 )) -ne 0 ]; then
+            echo "/usr/local has mode $mode (group- or other-writable); P3 binary check would refuse it"
+            exit 1
+          fi
+
+      - name: Build and install binary
+        run: |
+          go build -o weistack ./cmd/weistack
+          sudo install -o root -g wheel -m 0755 weistack /usr/local/libexec/weistack/weistack
+
+      - name: Dry-run install (-print)
+        run: sudo /usr/local/libexec/weistack/weistack service install -print
+
+      - name: Install service with -lan and lint plist
+        run: |
+          sudo /usr/local/libexec/weistack/weistack service install -- -lan
+          plutil -lint /Library/LaunchDaemons/com.weistack.weistack.plist
+
+      - name: Verify install idempotence
+        run: |
+          out=$(sudo /usr/local/libexec/weistack/weistack service install -output json -- -lan)
+          echo "$out"
+          echo "$out" | jq -e '(.files | length) > 0 and all(.files[]; .change == "unchanged")'
+
+      - name: Verify WEISTACK_REQUIRE_LOOPBACK refuses partial loopback bind
+        run: |
+          sudo launchctl bootout system/com.weistack.weistack
+          python3 -m http.server 8780 --bind ::1 >/dev/null 2>&1 &
+          squatter_pid=$!
+          trap 'kill "$squatter_pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS -g http://[::1]:8780/ >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.2
+          done
+          sudo launchctl bootstrap system /Library/LaunchDaemons/com.weistack.weistack.plist
+          sleep 3
+          if curl -fsS http://127.0.0.1:8780/_weistack/health >/dev/null 2>&1; then
+            echo "daemon served on 127.0.0.1 despite [::1]:8780 being occupied"
+            exit 1
+          fi
+          kill "$squatter_pid" 2>/dev/null || true
+          wait "$squatter_pid" 2>/dev/null || true
+          trap - EXIT
+          sudo launchctl bootout system/com.weistack.weistack || true
+          sudo launchctl bootstrap system /Library/LaunchDaemons/com.weistack.weistack.plist
+
+      - name: Uninstall with -purge -yes
+        run: |
+          sudo /usr/local/libexec/weistack/weistack service uninstall -purge -yes
+          if dscl . -read /Users/_weistack >/dev/null 2>&1; then
+            echo "user _weistack still exists after purge"
+            exit 1
+          fi
+          if dscl . -read /Groups/_weistack >/dev/null 2>&1; then
+            echo "group _weistack still exists after purge"
+            exit 1
+          fi
+          test ! -e /Library/LaunchDaemons/com.weistack.weistack.plist
+          test ! -e "/Library/Application Support/WeiStack"
+          test ! -e /Library/Logs/WeiStack
+          test ! -e /etc/weistack/service.json
