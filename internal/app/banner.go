@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/service"
@@ -123,6 +124,39 @@ func ansiStyle(color bool, code, s string) string {
 	return code + s + ansiReset
 }
 
+// sanitizeBannerText strips ESC, C0 control bytes (0x00-0x1F), DEL (0x7F),
+// and C1 control bytes/runes (0x80-0x9F / U+0080-U+009F) from a banner field.
+func sanitizeBannerText(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 {
+			raw := s[i]
+			i++
+			if raw >= 0x80 && raw <= 0x9F {
+				continue
+			}
+			b.WriteByte(raw)
+			continue
+		}
+		i += size
+		if r <= 0x1F || r == 0x7F || (r >= 0x80 && r <= 0x9F) {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func sanitizeBannerSpec(spec bannerSpec) bannerSpec {
+	return bannerSpec{
+		Version:    sanitizeBannerText(spec.Version),
+		StatusLine: sanitizeBannerText(spec.StatusLine),
+		DetailLine: sanitizeBannerText(spec.DetailLine),
+	}
+}
+
 func bannerBoxTop(color bool) string {
 	return "    " + ansiStyle(color, ansiDim, "╭───────────╮")
 }
@@ -148,6 +182,7 @@ func bannerWithSide(left, right string) string {
 }
 
 func bannerStaticLines(spec bannerSpec, color bool) [7]string {
+	spec = sanitizeBannerSpec(spec)
 	title := ansiStyle(color, ansiBold, "WeiStack "+spec.Version)
 	sub := ansiStyle(color, ansiDim, bannerSubtitle)
 	status := ansiStyle(color, ansiGreen, spec.StatusLine)
@@ -163,6 +198,7 @@ func bannerStaticLines(spec bannerSpec, color bool) [7]string {
 }
 
 func bannerFrames(spec bannerSpec, color bool) [3][7]string {
+	spec = sanitizeBannerSpec(spec)
 	status := ansiStyle(color, ansiGreen, spec.StatusLine)
 	return [3][7]string{
 		{
@@ -216,6 +252,7 @@ func renderBannerStatic(spec bannerSpec, color bool) string {
 // renderBannerNarrow returns the single-line fallback for terminals narrower
 // than 60 columns.
 func renderBannerNarrow(spec bannerSpec, color bool) string {
+	spec = sanitizeBannerSpec(spec)
 	layers := "▓▒░"
 	if color {
 		layers = ansiBlue + "▓" + ansiCyan + "▒" + ansiBrightCyan + "░" + ansiReset

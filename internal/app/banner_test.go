@@ -15,6 +15,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/victor-akande/weistack/internal/core/agents"
 	"github.com/victor-akande/weistack/internal/core/config"
@@ -120,6 +121,88 @@ func TestBannerGolden(t *testing.T) {
 			DetailLine: isolationBannerLine(view),
 		}
 		assertNoForbiddenWords(t, "visual banner", renderBannerStatic(s, false), false)
+	}
+}
+
+func assertNoBannerControlChars(t *testing.T, label, s string) {
+	t.Helper()
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 {
+			raw := s[i]
+			if raw >= 0x80 && raw <= 0x9F {
+				t.Errorf("%s contains raw C1 byte 0x%02x: %q", label, raw, s)
+			}
+			i++
+			continue
+		}
+		if r <= 0x1F || r == 0x7F || (r >= 0x80 && r <= 0x9F) {
+			t.Errorf("%s contains control rune U+%04X: %q", label, r, s)
+		}
+		i += size
+	}
+}
+
+func TestBannerSanitizesControlBytes(t *testing.T) {
+	t.Parallel()
+
+	spec := bannerSpec{
+		Version:    "0.7.0\x1b[2J\r\x00\x7f\u0080\u009b\x9b",
+		StatusLine: "ready\x1b[2J\r\n on http://127.0.0.1:8780\x7f\u009f",
+		DetailLine: "isolation: Open\x1b[2J\r\t\u0085\x80",
+	}
+
+	for i, line := range bannerStaticLines(spec, false) {
+		assertNoBannerControlChars(t, "static line", line)
+		if strings.Contains(line, "\x1b") || strings.Contains(line, "\r") {
+			t.Errorf("static line %d retained ESC or CR: %q", i, line)
+		}
+	}
+
+	staticNoColor := renderBannerStatic(spec, false)
+	staticColor := renderBannerStatic(spec, true)
+	if got := ansiSGRRE.ReplaceAllString(staticColor, ""); got != staticNoColor {
+		t.Errorf("stripped coloured static banner != uncoloured static banner\nwant: %q\ngot:  %q", staticNoColor, got)
+	}
+	for _, want := range []string{"WeiStack 0.7.0[2J", "ready[2J on http://127.0.0.1:8780", "isolation: Open[2J"} {
+		if !strings.Contains(staticNoColor, want) {
+			t.Errorf("static banner missing sanitized text %q:\n%s", want, staticNoColor)
+		}
+	}
+
+	narrowNoColor := renderBannerNarrow(spec, false)
+	assertNoBannerControlChars(t, "narrow line", strings.TrimSuffix(narrowNoColor, "\n"))
+	narrowColor := renderBannerNarrow(spec, true)
+	if got := ansiSGRRE.ReplaceAllString(narrowColor, ""); got != narrowNoColor {
+		t.Errorf("stripped coloured narrow banner != uncoloured narrow banner\nwant: %q\ngot:  %q", narrowNoColor, got)
+	}
+
+	for f, frame := range bannerFrames(spec, false) {
+		for l, line := range frame {
+			assertNoBannerControlChars(t, "animation frame line", line)
+			if strings.Contains(line, "\x1b") || strings.Contains(line, "\r") {
+				t.Errorf("frame %d line %d retained ESC or CR: %q", f, l, line)
+			}
+		}
+	}
+
+	// Verify every C0 byte (0x00-0x1F), DEL (0x7F), C1 rune (U+0080-U+009F),
+	// and raw C1 byte (0x80-0x9F) is stripped.
+	var dirty strings.Builder
+	dirty.WriteString("A")
+	for b := byte(0x00); b <= 0x1F; b++ {
+		dirty.WriteByte(b)
+	}
+	dirty.WriteByte(0x7F)
+	for r := rune(0x80); r <= 0x9F; r++ {
+		dirty.WriteRune(r)
+	}
+	for b := byte(0x80); b <= 0x9F; b++ {
+		dirty.WriteByte(b)
+	}
+	dirty.WriteString("B")
+	if got := sanitizeBannerText(dirty.String()); got != "AB" {
+		t.Errorf("sanitizeBannerText(all controls) = %q, want %q", got, "AB")
 	}
 }
 
