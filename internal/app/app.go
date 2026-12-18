@@ -85,6 +85,9 @@ type Env struct {
 	service *serviceRuntime
 	// stdin overrides os.Stdin in tests.
 	stdin io.Reader
+	// banner overrides terminal detection, width, and clock for the
+	// start-up banner in tests.
+	banner *bannerHooks
 }
 
 func (e Env) stdinReader() io.Reader {
@@ -92,6 +95,13 @@ func (e Env) stdinReader() io.Reader {
 		return e.stdin
 	}
 	return os.Stdin
+}
+
+func (e Env) isTerminal(w io.Writer) bool {
+	if e.banner != nil && e.banner.isTerminal != nil {
+		return e.banner.isTerminal(w)
+	}
+	return isTerminal(w)
 }
 
 func extractServiceFlag(args []string) (hasService bool, stripped []string, err error) {
@@ -478,7 +488,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		log.Info("serving other machines over HTTPS (-lan); every request needs valid credentials",
 			"address", lanAddr, "urls", lanURLs(p), "clients", cfg.LANClients)
 	}
-	if isTerminal(env.Stdout) {
+	if env.isTerminal(env.Stdout) && cfg.Output != config.OutputJSON {
 		printBanner(env.Stdout, cfg, iso, ln.Addr().String(), lanAddr, projectID, account, admin)
 	}
 	if env.OnLAN != nil && lanAddr != "" {
@@ -512,6 +522,26 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 			go func() { serveErr <- servers[i].Serve(l) }()
 		}
 	}
+
+	bannerCtx, stopBanner := context.WithCancel(ctx)
+	bannerDone := make(chan struct{})
+	go func() {
+		defer close(bannerDone)
+		showStartupBanner(bannerCtx, env, cfg.Output, bannerSpec{
+			Version:    version.Version,
+			StatusLine: "ready on http://" + ln.Addr().String(),
+			DetailLine: isolationBannerLine(iso),
+		}, true)
+	}()
+	defer func() {
+		stopBanner()
+		t := time.NewTimer(bannerShutdownWait)
+		defer t.Stop()
+		select {
+		case <-bannerDone:
+		case <-t.C:
+		}
+	}()
 
 	select {
 	case err := <-serveErr:

@@ -11,11 +11,17 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/service"
+	"github.com/victor-akande/weistack/internal/version"
 )
 
-// newServiceSystem builds the service.System used by CLI subcommands. Tests
-// override it to inject a fake OS without touching the host.
-var newServiceSystem = service.RealSystem
+// newServiceSystem, runServiceInstall, and runServiceUninstall wire the service
+// package into CLI subcommands. Tests override them to inject a fake OS without
+// touching the host.
+var (
+	newServiceSystem    = service.RealSystem
+	runServiceInstall   = service.Install
+	runServiceUninstall = service.Uninstall
+)
 
 func serviceError(err error) error {
 	if err == nil {
@@ -134,7 +140,7 @@ func serviceInstallCommand(ctx context.Context, env Env) error {
 		return err
 	}
 
-	res, plan, err := service.Install(ctx, newServiceSystem(), service.InstallOptions{
+	res, plan, err := runServiceInstall(ctx, newServiceSystem(), service.InstallOptions{
 		Force:       force,
 		Print:       printOnly,
 		ServerFlags: serverFlags,
@@ -157,11 +163,16 @@ func serviceInstallCommand(ctx context.Context, env Env) error {
 	if outFmt == config.OutputJSON {
 		return writeJSON(env.Stdout, res)
 	}
-	if env.Stdout == nil {
-		return nil
+	if env.Stdout != nil {
+		if _, err = io.WriteString(env.Stdout, service.FormatInstallText(res)); err != nil {
+			return err
+		}
 	}
-	_, err = io.WriteString(env.Stdout, service.FormatInstallText(res))
-	return err
+	showStartupBanner(ctx, env, outFmt, bannerSpec{
+		Version:    version.Version,
+		StatusLine: serviceInstallBannerStatus(res),
+	}, false)
+	return nil
 }
 
 func serviceUninstallCommand(ctx context.Context, env Env) error {
@@ -201,7 +212,7 @@ func serviceUninstallCommand(ctx context.Context, env Env) error {
 		return err
 	}
 
-	res, plan, err := service.Uninstall(ctx, newServiceSystem(), service.UninstallOptions{
+	res, plan, err := runServiceUninstall(ctx, newServiceSystem(), service.UninstallOptions{
 		Purge:         purge,
 		Yes:           yes,
 		PurgeUnreadOK: purgeUnreadOK,
@@ -225,9 +236,14 @@ func serviceUninstallCommand(ctx context.Context, env Env) error {
 	if outFmt == config.OutputJSON {
 		return writeJSON(env.Stdout, res)
 	}
-	if env.Stdout == nil {
-		return nil
+	if env.Stdout != nil {
+		if _, err = io.WriteString(env.Stdout, service.FormatUninstallText(res)); err != nil {
+			return err
+		}
 	}
-	_, err = io.WriteString(env.Stdout, service.FormatUninstallText(res))
-	return err
+	showStartupBanner(ctx, env, outFmt, bannerSpec{
+		Version:    version.Version,
+		StatusLine: serviceUninstallBannerStatus(purge),
+	}, false)
+	return nil
 }

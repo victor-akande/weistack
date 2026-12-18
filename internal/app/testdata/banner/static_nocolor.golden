@@ -1,0 +1,7 @@
+    ╭───────────╮
+    │ ░░░░░░░░░ │   WeiStack 0.7.0
+    ├───────────┤   Huawei Cloud, emulated on your machine
+    │ ▒▒▒▒▒▒▒▒▒ │
+    ├───────────┤   ready on https://127.0.0.1:8443
+    │ ▓▓▓▓▓▓▓▓▓ │   isolation: Checked, unverified (run weistack doctor as each agent's OS user)
+    ╰───────────╯
