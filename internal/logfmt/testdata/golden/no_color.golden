@@ -1,0 +1,7 @@
+23:55:15  POST    /vpc/v1//vpcs                 CreateVpc     500   47 ms
+          ✗ store: invalid scope "ap-southeast-1//vpc.vpc"   (request f6001b36…)
+23:55:33  GET     /_weistack/services           ListServices  200   10 ms
+23:55:34  POST    /vpc/v1/26c7…71e/vpcs         CreateVpc     200    7 ms
+23:55:35  GET     /vpc/v1/26c7…71e/vpcs/missing  ShowVpc       404    3 ms
+23:55:36  WARN  using an in-memory CA  error="permission denied"
+23:55:37  ERROR  backup failed  error="disk full"
