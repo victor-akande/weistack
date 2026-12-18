@@ -47,7 +47,8 @@ type System struct {
 	EvalSymlinks      func(path string) (string, error)
 	ReadFile          func(path string) ([]byte, error)
 	ReadServiceFileFn func(path string, uid uint32) ([]byte, error)
-	WriteFile         func(path string, data []byte, perm fs.FileMode) error
+	WriteFile          func(path string, data []byte, perm fs.FileMode) error
+	WriteExclusiveFile func(path string, data []byte, perm fs.FileMode, uid, gid int) error
 	MkdirAll          func(path string, perm fs.FileMode) error
 	Chown             func(path string, uid, gid int) error
 	Chmod             func(path string, perm fs.FileMode) error
@@ -75,7 +76,8 @@ func RealSystem() *System {
 		EvalSymlinks:      filepath.EvalSymlinks,
 		ReadFile:          os.ReadFile,
 		ReadServiceFileFn: ReadServiceFile,
-		WriteFile:         os.WriteFile,
+		WriteFile:          os.WriteFile,
+		WriteExclusiveFile: writeExclusiveFile,
 		MkdirAll:          os.MkdirAll,
 		Chown:             chown,
 		Chmod:             os.Chmod,

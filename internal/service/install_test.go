@@ -70,6 +70,10 @@ func makeTestCertPEM(t *testing.T, cn string) []byte {
 func newFakeLinuxEnv(t *testing.T) *fakeLinuxEnv {
 	t.Helper()
 	root := t.TempDir()
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	e := &fakeLinuxEnv{
 		t:           t,
 		root:        root,
@@ -119,10 +123,18 @@ func newFakeLinuxEnv(t *testing.T) *fakeLinuxEnv {
 		},
 		EvalSymlinks: func(p string) (string, error) {
 			hp := e.hostPath(p)
-			if _, err := os.Lstat(hp); err != nil {
+			resolved, err := filepath.EvalSymlinks(hp)
+			if err != nil {
 				return "", err
 			}
-			return path.Clean(p), nil
+			rel, err := filepath.Rel(resolvedRoot, resolved)
+			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return resolved, nil
+			}
+			if rel == "." {
+				return "/", nil
+			}
+			return "/" + filepath.ToSlash(rel), nil
 		},
 		ReadFile: func(p string) ([]byte, error) {
 			return os.ReadFile(e.hostPath(p))
@@ -140,6 +152,9 @@ func newFakeLinuxEnv(t *testing.T) *fakeLinuxEnv {
 				return err
 			}
 			return os.WriteFile(hp, data, perm)
+		},
+		WriteExclusiveFile: func(p string, data []byte, perm fs.FileMode, _, _ int) error {
+			return writeExclusiveFile(e.hostPath(p), data, perm, -1, -1)
 		},
 		MkdirAll: func(p string, perm fs.FileMode) error {
 			return os.MkdirAll(e.hostPath(p), perm)
@@ -634,4 +649,159 @@ func TestInstallPreV07LANFallback(t *testing.T) {
 	if !strings.Contains(txt, wantLine) {
 		t.Errorf("FormatInstallText missing pre-v0.7 LAN line:\n%s", txt)
 	}
+}
+
+func TestManagedWritesRefuseSymlinks(t *testing.T) {
+	t.Run("symlink at managed file path refused and target untouched", func(t *testing.T) {
+		env := newFakeLinuxEnv(t)
+		env.mkdir("/opt/victim", 0o755)
+		targetContent := []byte(GeneratedHeader + "\noriginal-victim-content\n")
+		env.writeFile("/opt/victim/target", targetContent, 0o600)
+
+		if err := os.Symlink(env.hostPath("/opt/victim/target"), env.hostPath(LinuxUnitPath)); err != nil {
+			t.Fatal(err)
+		}
+
+		_, err := writeManagedFile(env.sys, LinuxUnitPath, []byte("new-content"), 0o644, 0, 0)
+		if err == nil {
+			t.Fatal("writeManagedFile() succeeded on symlink target")
+		}
+		var se *Error
+		if !errors.As(err, &se) || se.Kind != KindData {
+			t.Fatalf("err = %T (%v), want *Error KindData", err, err)
+		}
+		got, err := os.ReadFile(env.hostPath("/opt/victim/target"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, targetContent) {
+			t.Errorf("symlink target was modified: got %q, want %q", got, targetContent)
+		}
+
+		if runtime.GOOS == "linux" {
+			_, _, err := Install(context.Background(), env.sys, InstallOptions{})
+			if err == nil {
+				t.Fatal("Install() succeeded with symlink at managed unit path")
+			}
+			if !errors.As(err, &se) || se.Kind != KindData {
+				t.Fatalf("Install() err = %T (%v), want *Error KindData", err, err)
+			}
+			got, err = os.ReadFile(env.hostPath("/opt/victim/target"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, targetContent) {
+				t.Errorf("Install() modified symlink target: got %q, want %q", got, targetContent)
+			}
+		}
+	})
+
+	t.Run("non-regular file at managed path refused", func(t *testing.T) {
+		env := newFakeLinuxEnv(t)
+		env.mkdir(LinuxUnitPath, 0o755)
+
+		_, err := writeManagedFile(env.sys, LinuxUnitPath, []byte("new-content"), 0o644, 0, 0)
+		if err == nil {
+			t.Fatal("writeManagedFile() succeeded on directory at managed path")
+		}
+		var se *Error
+		if !errors.As(err, &se) || se.Kind != KindData {
+			t.Fatalf("err = %T (%v), want *Error KindData", err, err)
+		}
+	})
+
+	t.Run("symlinked managed directory refused and target untouched", func(t *testing.T) {
+		env := newFakeLinuxEnv(t)
+		env.mkdir("/opt/victim-dir", 0o700)
+		env.writeFile("/opt/victim-dir/sentinel", []byte("untouched"), 0o600)
+
+		if err := os.RemoveAll(env.hostPath(MarkerDir)); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(env.hostPath("/opt/victim-dir"), env.hostPath(MarkerDir)); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := ensureRootDir(env.sys, MarkerDir, 0o755, 0, 0); err == nil {
+			t.Fatal("ensureRootDir() succeeded on symlinked directory")
+		} else {
+			var se *Error
+			if !errors.As(err, &se) || se.Kind != KindData {
+				t.Fatalf("ensureRootDir() err = %T (%v), want *Error KindData", err, err)
+			}
+		}
+
+		if _, err := writeManagedFile(env.sys, MarkerPath, []byte(`{"format":1}`), 0o644, 0, 0); err == nil {
+			t.Fatal("writeManagedFile() succeeded inside symlinked directory")
+		} else {
+			var se *Error
+			if !errors.As(err, &se) || se.Kind != KindData {
+				t.Fatalf("writeManagedFile() err = %T (%v), want *Error KindData", err, err)
+			}
+		}
+
+		if runtime.GOOS == "linux" {
+			if _, _, err := Install(context.Background(), env.sys, InstallOptions{}); err == nil {
+				t.Fatal("Install() succeeded with symlinked marker directory")
+			} else {
+				var se *Error
+				if !errors.As(err, &se) || se.Kind != KindData {
+					t.Fatalf("Install() err = %T (%v), want *Error KindData", err, err)
+				}
+			}
+		}
+
+		// Target directory mode and contents must remain untouched.
+		info, err := os.Lstat(env.hostPath("/opt/victim-dir"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o700 {
+			t.Errorf("symlink target dir mode changed to %04o, want 0700", info.Mode().Perm())
+		}
+		entries, err := os.ReadDir(env.hostPath("/opt/victim-dir"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 1 || entries[0].Name() != "sentinel" {
+			t.Errorf("symlink target dir contents changed: %v", entries)
+		}
+	})
+
+	t.Run("symlinked parent to writable directory refused before MkdirAll", func(t *testing.T) {
+		env := newFakeLinuxEnv(t)
+		env.mkdir("/tmp/untrusted", 0o777)
+		if err := os.RemoveAll(env.hostPath("/etc/systemd")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(env.hostPath("/tmp/untrusted"), env.hostPath("/etc/systemd")); err != nil {
+			t.Fatal(err)
+		}
+
+		err := ensureRootDir(env.sys, "/etc/systemd/system", 0o755, 0, 0)
+		if err == nil {
+			t.Fatal("ensureRootDir() succeeded through writable symlinked ancestor")
+		}
+		var se *Error
+		if !errors.As(err, &se) || se.Kind != KindData {
+			t.Fatalf("err = %T (%v), want *Error KindData", err, err)
+		}
+		if _, statErr := os.Lstat(env.hostPath("/tmp/untrusted/system")); !errors.Is(statErr, os.ErrNotExist) {
+			t.Errorf("ensureRootDir() created subdirectory inside untrusted target: statErr=%v", statErr)
+		}
+	})
+
+	t.Run("creates missing directory when ancestors are root-owned", func(t *testing.T) {
+		env := newFakeLinuxEnv(t)
+		if err := os.RemoveAll(env.hostPath(MarkerDir)); err != nil {
+			t.Fatal(err)
+		}
+		if err := ensureRootDir(env.sys, MarkerDir, 0o755, 0, 0); err != nil {
+			t.Fatalf("ensureRootDir() failed on missing dir with safe ancestors: %v", err)
+		}
+		info, err := os.Lstat(env.hostPath(MarkerDir))
+		if err != nil || !info.IsDir() {
+			t.Fatalf("expected created directory %s, info=%v err=%v", MarkerDir, info, err)
+		}
+	})
 }

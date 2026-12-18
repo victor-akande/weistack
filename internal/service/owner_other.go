@@ -2,7 +2,10 @@
 
 package service
 
-import "errors"
+import (
+	"errors"
+	"io/fs"
+)
 
 var errUnsupportedPlatform = errors.New("weistack service supports Linux (systemd) and macOS (launchd)")
 
@@ -23,5 +26,9 @@ func euid() int {
 }
 
 func chown(string, int, int) error {
+	return &Error{Kind: KindData, Err: errUnsupportedPlatform}
+}
+
+func writeExclusiveFile(string, []byte, fs.FileMode, int, int) error {
 	return &Error{Kind: KindData, Err: errUnsupportedPlatform}
 }

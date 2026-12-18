@@ -3,6 +3,8 @@ package service
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -134,44 +136,148 @@ func checkProofDomainAvailable(domains []string, bypass []*hostpattern.Pattern) 
 }
 
 func ensureRootDir(s *System, dir string, perm fs.FileMode, uid, gid int) error {
-	if err := s.MkdirAll(dir, perm); err != nil {
-		return &Error{Kind: KindData, Err: fmt.Errorf("creating directory %s: %w", dir, err)}
+	cleanDir := path.Clean(dir)
+	if cleanDir == "" || !strings.HasPrefix(cleanDir, "/") {
+		return &Error{Kind: KindData, Err: fmt.Errorf("directory path %q must be absolute", dir)}
 	}
-	if err := s.Chown(dir, uid, gid); err != nil {
-		return &Error{Kind: KindData, Err: fmt.Errorf("setting owner on %s: %w", dir, err)}
+
+	meta, err := s.Lstat(cleanDir)
+	switch {
+	case err == nil:
+		if meta.Mode&fs.ModeSymlink != 0 {
+			return &Error{Kind: KindData, Err: fmt.Errorf("%s is a symlink; refusing to use it as a managed directory", cleanDir)}
+		}
+		if !meta.Mode.IsDir() {
+			return &Error{Kind: KindData, Err: fmt.Errorf("%s is not a directory", cleanDir)}
+		}
+		if _, err := s.CheckRootOwnedChain(cleanDir); err != nil {
+			return err
+		}
+	case errors.Is(err, os.ErrNotExist):
+		ancestor := path.Dir(cleanDir)
+		for {
+			_, aErr := s.Lstat(ancestor)
+			if aErr == nil {
+				break
+			}
+			if !errors.Is(aErr, os.ErrNotExist) {
+				return &Error{Kind: KindData, Err: fmt.Errorf("inspecting %s: %w", ancestor, aErr)}
+			}
+			parent := path.Dir(ancestor)
+			if parent == ancestor {
+				return &Error{Kind: KindData, Err: fmt.Errorf("inspecting %s: %w", ancestor, aErr)}
+			}
+			ancestor = parent
+		}
+		if _, err := s.CheckRootOwnedChain(ancestor); err != nil {
+			return err
+		}
+		if err := s.MkdirAll(cleanDir, perm); err != nil {
+			return &Error{Kind: KindData, Err: fmt.Errorf("creating directory %s: %w", cleanDir, err)}
+		}
+		meta, err = s.Lstat(cleanDir)
+		if err != nil {
+			return &Error{Kind: KindData, Err: fmt.Errorf("inspecting %s: %w", cleanDir, err)}
+		}
+		if meta.Mode&fs.ModeSymlink != 0 {
+			return &Error{Kind: KindData, Err: fmt.Errorf("%s is a symlink; refusing to use it as a managed directory", cleanDir)}
+		}
+		if !meta.Mode.IsDir() {
+			return &Error{Kind: KindData, Err: fmt.Errorf("%s is not a directory", cleanDir)}
+		}
+		if _, err := s.CheckRootOwnedChain(cleanDir); err != nil {
+			return err
+		}
+	default:
+		return &Error{Kind: KindData, Err: fmt.Errorf("inspecting %s: %w", cleanDir, err)}
 	}
-	if err := s.Chmod(dir, perm); err != nil {
-		return &Error{Kind: KindData, Err: fmt.Errorf("setting mode on %s: %w", dir, err)}
+
+	if err := s.Chown(cleanDir, uid, gid); err != nil {
+		return &Error{Kind: KindData, Err: fmt.Errorf("setting owner on %s: %w", cleanDir, err)}
+	}
+	if err := s.Chmod(cleanDir, perm); err != nil {
+		return &Error{Kind: KindData, Err: fmt.Errorf("setting mode on %s: %w", cleanDir, err)}
 	}
 	return nil
 }
 
 func writeManagedFile(s *System, filePath string, content []byte, perm fs.FileMode, uid, gid int) (string, error) {
-	existing, err := s.ReadFile(filePath)
-	existed := false
-	if err == nil {
-		existed = true
-		if bytes.Equal(existing, content) {
-			meta, statErr := s.Lstat(filePath)
-			if statErr == nil && meta.Mode.IsRegular() &&
-				meta.UID == s.RootUID &&
-				(s.RootUID != 0 || meta.GID == uint32(gid)) && //nolint:gosec // root GID is 0
-				meta.Mode.Perm() == perm {
-				return "unchanged", nil
-			}
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", &Error{Kind: KindData, Err: fmt.Errorf("reading %s: %w", filePath, err)}
+	cleanPath := path.Clean(filePath)
+	if cleanPath == "" || !strings.HasPrefix(cleanPath, "/") {
+		return "", &Error{Kind: KindData, Err: fmt.Errorf("file path %q must be absolute", filePath)}
 	}
 
-	if err := s.WriteFile(filePath, content, perm); err != nil {
-		return "", &Error{Kind: KindData, Err: fmt.Errorf("writing %s: %w", filePath, err)}
+	dir := path.Dir(cleanPath)
+	base := path.Base(cleanPath)
+	dirMeta, err := s.Lstat(dir)
+	if err != nil {
+		return "", &Error{Kind: KindData, Err: fmt.Errorf("inspecting directory %s: %w", dir, err)}
 	}
-	if err := s.Chown(filePath, uid, gid); err != nil {
-		return "", &Error{Kind: KindData, Err: fmt.Errorf("setting owner on %s: %w", filePath, err)}
+	if dirMeta.Mode&fs.ModeSymlink != 0 {
+		return "", &Error{Kind: KindData, Err: fmt.Errorf("%s is a symlink; refusing to write %s", dir, cleanPath)}
 	}
-	if err := s.Chmod(filePath, perm); err != nil {
-		return "", &Error{Kind: KindData, Err: fmt.Errorf("setting mode on %s: %w", filePath, err)}
+	if !dirMeta.Mode.IsDir() {
+		return "", &Error{Kind: KindData, Err: fmt.Errorf("%s is not a directory", dir)}
+	}
+	resolvedDir, err := s.CheckRootOwnedChain(dir)
+	if err != nil {
+		return "", err
+	}
+
+	target := path.Join(resolvedDir, base)
+	meta, err := s.Lstat(target)
+	existed := false
+	switch {
+	case err == nil:
+		if meta.Mode&fs.ModeSymlink != 0 {
+			return "", &Error{Kind: KindData, Err: fmt.Errorf("%s is a symlink; refusing to overwrite", cleanPath)}
+		}
+		if !meta.Mode.IsRegular() {
+			return "", &Error{Kind: KindData, Err: fmt.Errorf("%s is not a regular file", cleanPath)}
+		}
+		existed = true
+		existing, readErr := s.ReadFile(target)
+		if readErr != nil {
+			return "", &Error{Kind: KindData, Err: fmt.Errorf("reading %s: %w", cleanPath, readErr)}
+		}
+		if bytes.Equal(existing, content) &&
+			meta.UID == s.RootUID &&
+			(s.RootUID != 0 || meta.GID == uint32(gid)) && //nolint:gosec // root GID is 0
+			meta.Mode.Perm() == perm {
+			return "unchanged", nil
+		}
+	case errors.Is(err, os.ErrNotExist):
+		// Fresh file.
+	default:
+		return "", &Error{Kind: KindData, Err: fmt.Errorf("inspecting %s: %w", cleanPath, err)}
+	}
+
+	if s.WriteExclusiveFile == nil {
+		return "", &Error{Kind: KindInternal, Err: errors.New("WriteExclusiveFile is not configured")}
+	}
+	var tmpPath string
+	var writeErr error
+	for range 8 {
+		var rnd [8]byte
+		if _, err := rand.Read(rnd[:]); err != nil {
+			return "", &Error{Kind: KindInternal, Err: fmt.Errorf("generating temporary filename for %s: %w", cleanPath, err)}
+		}
+		tmpPath = path.Join(resolvedDir, "."+base+".tmp."+hex.EncodeToString(rnd[:]))
+		writeErr = s.WriteExclusiveFile(tmpPath, content, perm, uid, gid)
+		if writeErr == nil {
+			break
+		}
+		if !errors.Is(writeErr, os.ErrExist) {
+			return "", &Error{Kind: KindData, Err: fmt.Errorf("writing %s: %w", cleanPath, writeErr)}
+		}
+	}
+	if writeErr != nil {
+		return "", &Error{Kind: KindData, Err: fmt.Errorf("writing %s: %w", cleanPath, writeErr)}
+	}
+
+	if err := s.Rename(tmpPath, target); err != nil {
+		_ = s.Remove(tmpPath)
+		return "", &Error{Kind: KindData, Err: fmt.Errorf("installing %s: %w", cleanPath, err)}
 	}
 	if existed {
 		return "updated", nil

@@ -88,3 +88,37 @@ func euid() int {
 func chown(path string, uid, gid int) error {
 	return os.Chown(path, uid, gid)
 }
+
+func writeExclusiveFile(path string, data []byte, perm fs.FileMode, uid, gid int) (err error) {
+	fd, err := unix.Open(path, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, uint32(perm.Perm()))
+	if err != nil {
+		return &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	if fd < 0 {
+		return fmt.Errorf("open %s: invalid file descriptor %d", path, fd)
+	}
+	f := os.NewFile(uintptr(fd), path)
+	defer func() {
+		if cerr := f.Close(); cerr != nil && err == nil {
+			err = cerr
+		}
+		if err != nil {
+			_ = os.Remove(path)
+		}
+	}()
+	if _, err = f.Write(data); err != nil {
+		return err
+	}
+	if uid >= 0 || gid >= 0 {
+		if err = f.Chown(uid, gid); err != nil {
+			return err
+		}
+	}
+	if err = f.Chmod(perm.Perm()); err != nil {
+		return err
+	}
+	if err = f.Sync(); err != nil {
+		return err
+	}
+	return nil
+}
