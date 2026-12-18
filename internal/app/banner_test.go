@@ -623,50 +623,100 @@ func TestServeBannerNeverBlocksServing(t *testing.T) {
 func TestServeJSONOutputPrintsNoBanner(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	stdout := &safeBuffer{}
-	stderr := &frameRecorder{}
-	ready := make(chan net.Addr, 1)
-	bannerDone := make(chan struct{})
-	runDone := make(chan error, 1)
-
-	envMap := map[string]string{
-		"WEISTACK_PORT":            "0",
-		"WEISTACK_LIFECYCLE_DELAY": "0",
-		"WEISTACK_TLS_DIR":         t.TempDir(),
+	cases := []struct {
+		name string
+		args []string
+		env  map[string]string
+	}{
+		{
+			name: "flag",
+			args: []string{"-output", "json"},
+		},
+		{
+			name: "env",
+			env:  map[string]string{"WEISTACK_OUTPUT": "json"},
+		},
 	}
 
-	go func() {
-		runDone <- Run(ctx, Env{
-			Args:    []string{"-output", "json"},
-			Getenv:  func(k string) string { return envMap[k] },
-			Stdout:  stdout,
-			Stderr:  stderr,
-			OnReady: func(a net.Addr) { ready <- a },
-			banner: &bannerHooks{
-				isTerminal: func(io.Writer) bool { return true },
-				termWidth:  func(io.Writer, func(string) string) int { return 80 },
-				onDone:     func() { close(bannerDone) },
-			},
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			stdout := &safeBuffer{}
+			stderr := &frameRecorder{}
+			ready := make(chan net.Addr, 1)
+			bannerDone := make(chan struct{})
+			runDone := make(chan error, 1)
+
+			envMap := map[string]string{
+				"WEISTACK_PORT":            "0",
+				"WEISTACK_LIFECYCLE_DELAY": "0",
+				"WEISTACK_TLS_DIR":         t.TempDir(),
+			}
+			for k, v := range tc.env {
+				envMap[k] = v
+			}
+
+			var termMu sync.Mutex
+			stdoutChecked := false
+
+			go func() {
+				runDone <- Run(ctx, Env{
+					Args:    tc.args,
+					Getenv:  func(k string) string { return envMap[k] },
+					Stdout:  stdout,
+					Stderr:  stderr,
+					OnReady: func(a net.Addr) { ready <- a },
+					banner: &bannerHooks{
+						isTerminal: func(w io.Writer) bool {
+							if w == stdout {
+								termMu.Lock()
+								stdoutChecked = true
+								termMu.Unlock()
+							}
+							return true
+						},
+						termWidth: func(io.Writer, func(string) string) int { return 80 },
+						onDone:    func() { close(bannerDone) },
+					},
+				})
+			}()
+
+			select {
+			case <-ready:
+			case err := <-runDone:
+				t.Fatalf("emulator exited: %v", err)
+			case <-time.After(10 * time.Second):
+				t.Fatal("emulator did not become ready")
+			}
+			<-bannerDone
+			cancel()
+			if err := <-runDone; err != nil {
+				t.Fatalf("Run returned %v", err)
+			}
+			termMu.Lock()
+			checked := stdoutChecked
+			termMu.Unlock()
+			if !checked {
+				t.Fatal("expected stdout terminal check to run")
+			}
+			if got := stderr.String(); got != "" {
+				t.Fatalf("expected no banner bytes on stderr in JSON mode, got %q", got)
+			}
+			raw := strings.TrimSpace(stdout.String())
+			if raw == "" {
+				t.Fatal("expected JSON log lines on stdout, got empty output")
+			}
+			for i, line := range strings.Split(raw, "\n") {
+				var obj map[string]any
+				if err := json.Unmarshal([]byte(line), &obj); err != nil {
+					t.Errorf("stdout line %d is not JSON: %v\nline=%q", i+1, err, line)
+				}
+			}
 		})
-	}()
-
-	select {
-	case <-ready:
-	case err := <-runDone:
-		t.Fatalf("emulator exited: %v", err)
-	case <-time.After(10 * time.Second):
-		t.Fatal("emulator did not become ready")
-	}
-	<-bannerDone
-	cancel()
-	if err := <-runDone; err != nil {
-		t.Fatalf("Run returned %v", err)
-	}
-	if got := stderr.String(); got != "" {
-		t.Fatalf("expected no banner bytes with -output json, got %q", got)
 	}
 }
 

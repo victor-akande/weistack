@@ -97,6 +97,13 @@ func (e Env) stdinReader() io.Reader {
 	return os.Stdin
 }
 
+func (e Env) isTerminal(w io.Writer) bool {
+	if e.banner != nil && e.banner.isTerminal != nil {
+		return e.banner.isTerminal(w)
+	}
+	return isTerminal(w)
+}
+
 func extractServiceFlag(args []string) (hasService bool, stripped []string, err error) {
 	stripped = make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
@@ -481,7 +488,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		log.Info("serving other machines over HTTPS (-lan); every request needs valid credentials",
 			"address", lanAddr, "urls", lanURLs(p), "clients", cfg.LANClients)
 	}
-	if isTerminal(env.Stdout) {
+	if env.isTerminal(env.Stdout) && cfg.Output != config.OutputJSON {
 		printBanner(env.Stdout, cfg, iso, ln.Addr().String(), lanAddr, projectID, account, admin)
 	}
 	if env.OnLAN != nil && lanAddr != "" {
