@@ -129,7 +129,7 @@ func newServiceTestHarness(t *testing.T, port int, lan bool) *serviceTestHarness
 				return service.FileMeta{}, os.ErrNotExist
 			}
 		},
-		Stat: func(p string) (service.FileMeta, error) {
+		Stat: func(_ string) (service.FileMeta, error) {
 			return service.FileMeta{}, os.ErrNotExist
 		},
 		EvalSymlinks: func(p string) (string, error) { return p, nil },

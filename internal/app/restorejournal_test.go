@@ -793,7 +793,9 @@ func TestRestoreLockConcurrencyAndDaemon(t *testing.T) {
 				case <-ready:
 					stopNew = func() {
 						cancel()
-						<-done
+						if runErr := <-done; runErr != nil {
+							t.Errorf("restarted daemon error: %v", runErr)
+						}
 					}
 				case runErr := <-done:
 					cancel()

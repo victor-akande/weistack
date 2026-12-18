@@ -377,7 +377,7 @@ func reconcile(dir string, sp spec) (*Authority, error) {
 	}
 
 	return nil, fmt.Errorf(
-		"tlsca: no valid CA pair in %s (live: %v; %s: %v; %s: %v)",
+		"tlsca: no valid CA pair in %s (live: %w; %s: %w; %s: %w)",
 		dir, liveErr, sp.nextDir, nextErr, sp.prevDir, prevErr,
 	)
 }

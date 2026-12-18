@@ -471,15 +471,16 @@ func parseServiceArgs(stripped []string, isChild bool, m service.Marker) (parsed
 			return parsedServiceArgs{}, usageError(errors.New("backup -service requires - as FILE (or -out FILE)"))
 		}
 	case "restore":
-		if res.reviewStamp != "" {
+		switch {
+		case res.reviewStamp != "":
 			if len(positionals) > 0 {
 				return parsedServiceArgs{}, usageError(fmt.Errorf("restore -service -review takes no FILE argument (got %q)", positionals[0]))
 			}
-		} else if isChild && res.step == "review" {
+		case isChild && res.step == "review":
 			if len(positionals) > 1 || (len(positionals) == 1 && positionals[0] != "-") {
 				return parsedServiceArgs{}, usageError(errors.New("restore -service requires - as FILE (read the archive from stdin)"))
 			}
-		} else if len(positionals) != 1 || positionals[0] != "-" {
+		case len(positionals) != 1 || positionals[0] != "-":
 			return parsedServiceArgs{}, usageError(errors.New("restore -service requires - as FILE (read the archive from stdin)"))
 		}
 	}
@@ -565,7 +566,7 @@ func runServiceMode(ctx context.Context, env Env, stripped []string) error {
 
 	uid := serviceGetUID()
 	isParent := uid == int(sys.RootUID)
-	isChild := !isParent && uid >= 0 && uint32(uid) == m.UID
+	isChild := !isParent && uid >= 0 && uint64(uid) == uint64(m.UID)
 	if !isParent && !isChild {
 		return dataError(fmt.Errorf("-service needs root: sudo %s %s", m.Binary, strings.Join(env.Args, " ")))
 	}
@@ -903,7 +904,7 @@ func checkDroppedRoot(gid uint32) error {
 		return fmt.Errorf("the switch to the service user did not drop root: reading groups: %w", err)
 	}
 	for _, g := range groups {
-		if g < 0 || uint32(g) != gid {
+		if g < 0 || uint64(g) != uint64(gid) {
 			return fmt.Errorf("the switch to the service user did not drop root: unexpected supplementary group %d", g)
 		}
 	}
