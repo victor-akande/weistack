@@ -1,0 +1,556 @@
+//go:build linux
+
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/victor-akande/weistack/internal/core/config"
+	"github.com/victor-akande/weistack/internal/version"
+)
+
+const (
+	systemdBootedDir     = "/run/systemd/system"
+	systemdMinVersion    = 247
+	systemdUnitDir       = "/etc/systemd/system"
+	defaultSystemctlPath = "/usr/bin/systemctl"
+	defaultUseraddPath   = "/usr/sbin/useradd"
+	defaultLinuxBinary   = "/usr/local/bin/weistack"
+)
+
+func parseSystemdVersion(out []byte) (int, error) {
+	first, _, _ := strings.Cut(string(out), "\n")
+	fields := strings.Fields(first)
+	if len(fields) < 2 || fields[0] != "systemd" {
+		return 0, fmt.Errorf("unexpected systemctl --version output %q", strings.TrimSpace(first))
+	}
+	numStr := fields[1]
+	end := 0
+	for end < len(numStr) && numStr[end] >= '0' && numStr[end] <= '9' {
+		end++
+	}
+	if end == 0 {
+		return 0, fmt.Errorf("cannot parse systemd version from %q", fields[1])
+	}
+	v, err := strconv.Atoi(numStr[:end])
+	if err != nil {
+		return 0, fmt.Errorf("cannot parse systemd version from %q: %w", fields[1], err)
+	}
+	return v, nil
+}
+
+func checkSystemd(ctx context.Context, s *System) (string, int, error) {
+	meta, err := s.Stat(systemdBootedDir)
+	if err != nil || !meta.Mode.IsDir() {
+		return "", 0, &Error{
+			Kind: KindData,
+			Err:  fmt.Errorf("systemd is not PID 1 (%s is missing or not a directory)", systemdBootedDir),
+		}
+	}
+	systemctl, err := s.FindTool("systemctl")
+	if err != nil {
+		return "", 0, err
+	}
+	out, stderr, err := s.Run(ctx, systemctl, "--version")
+	if err != nil {
+		return "", 0, &Error{
+			Kind: KindData,
+			Err:  fmt.Errorf("running %s --version: %s: %w", systemctl, strings.TrimSpace(string(stderr)), err),
+		}
+	}
+	ver, err := parseSystemdVersion(out)
+	if err != nil {
+		return "", 0, &Error{Kind: KindData, Err: err}
+	}
+	if ver < systemdMinVersion {
+		return "", ver, &Error{
+			Kind: KindData,
+			Err:  fmt.Errorf("systemd %d is too old (need %d or later for ProtectProc=invisible)", ver, systemdMinVersion),
+		}
+	}
+	return systemctl, ver, nil
+}
+
+func installPlatform(
+	ctx context.Context,
+	s *System,
+	opts InstallOptions,
+	cfg config.Config,
+	normFlags []string,
+) (*InstallResult, *PrintPlan, error) {
+	var checks []CheckResult
+	addCheck := func(name string, err error, okDetail string) error {
+		if err != nil {
+			if opts.Print {
+				checks = append(checks, CheckResult{Name: name, OK: false, Detail: err.Error()})
+				return nil
+			}
+			return err
+		}
+		if opts.Print {
+			checks = append(checks, CheckResult{Name: name, OK: true, Detail: okDetail})
+		}
+		return nil
+	}
+
+	// 1. Root check.
+	exeForHint, _ := s.Executable()
+	if exeForHint == "" {
+		exeForHint = defaultLinuxBinary
+	}
+	rootHint := fmt.Sprintf("run it as root: sudo %s service install", exeForHint)
+	isRoot := s.EUID() == int(s.RootUID)
+	if !isRoot {
+		if !opts.Print {
+			return nil, nil, &Error{
+				Kind: KindData,
+				Hint: rootHint,
+				Err:  errors.New("weistack service install must run as root"),
+			}
+		}
+		checks = append(checks, CheckResult{
+			Name:   "root",
+			OK:     false,
+			Detail: fmt.Sprintf("not running as root (%s)", rootHint),
+		})
+	} else if opts.Print {
+		checks = append(checks, CheckResult{Name: "root", OK: true, Detail: "running as root"})
+	}
+
+	// 2. systemd PID 1 and version >= 247.
+	systemctlPath, sdVer, sdErr := checkSystemd(ctx, s)
+	if err := addCheck("systemd", sdErr, fmt.Sprintf("systemd %d (%s)", sdVer, systemctlPath)); err != nil {
+		return nil, nil, err
+	}
+	if systemctlPath == "" {
+		systemctlPath = defaultSystemctlPath
+	}
+
+	// 3. Container check.
+	if err := addCheck("container", s.CheckNotInContainer(ctx), "not running in a container"); err != nil {
+		return nil, nil, err
+	}
+
+	// 4. Binary check.
+	binaryPath, binarySHA, binErr := s.CheckBinary()
+	if err := addCheck("binary", binErr, binaryPath); err != nil {
+		return nil, nil, err
+	}
+	if binaryPath == "" {
+		binaryPath = exeForHint
+		if CheckWord(binaryPath) != nil {
+			binaryPath = defaultLinuxBinary
+		}
+	}
+
+	// 5. Inspect existing unit for managed/adoption/unmanaged before finalizing flags.
+	var (
+		adopting     bool
+		keptFlags    []string
+		forceBackups []string
+		unitErr      error
+		unitDetail   = "no existing unit"
+	)
+	unitData, readUnitErr := s.ReadFile(LinuxUnitPath)
+	switch {
+	case readUnitErr == nil:
+		switch {
+		case IsManagedUnit(unitData):
+			unitDetail = "managed unit will be updated in place"
+		case IsPublishedExample(unitData):
+			adopting = true
+			unitDetail = "published example unit will be adopted"
+			if len(opts.ServerFlags) == 0 {
+				extras, extErr := ExtractExampleExtras(unitData)
+				if extErr != nil {
+					unitErr = extErr
+				} else {
+					adoptedCfg, adoptedFlags, parseErr := ParseServerFlags(extras)
+					if parseErr != nil {
+						unitErr = parseErr
+					} else {
+						cfg = adoptedCfg
+						normFlags = adoptedFlags
+						keptFlags = append([]string(nil), adoptedFlags...)
+					}
+				}
+			}
+		default:
+			if opts.Force {
+				forceBackups = append(forceBackups, LinuxUnitPath)
+				unitDetail = "unmanaged unit will be backed up and replaced (-force)"
+			} else {
+				unitErr = &Error{
+					Kind: KindData,
+					Err:  fmt.Errorf("existing unit %s was not written by weistack service install; pass -force to back it up and replace it", LinuxUnitPath),
+				}
+			}
+		}
+	case errors.Is(readUnitErr, os.ErrNotExist):
+		// Fresh unit.
+	default:
+		unitErr = &Error{Kind: KindData, Err: fmt.Errorf("reading %s: %w", LinuxUnitPath, readUnitErr)}
+	}
+	if err := addCheck("unit", unitErr, unitDetail); err != nil {
+		return nil, nil, err
+	}
+
+	// 6. Existing socket files check.
+	socketPaths := []string{LinuxSocketPath}
+	if cfg.LAN {
+		socketPaths = append(socketPaths, LinuxLANSocketPath)
+	}
+	var sockErr error
+	for _, sp := range socketPaths {
+		data, err := s.ReadFile(sp)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			sockErr = &Error{Kind: KindData, Err: fmt.Errorf("reading %s: %w", sp, err)}
+			break
+		}
+		if !IsManagedUnit(data) {
+			if opts.Force {
+				forceBackups = append(forceBackups, sp)
+			} else {
+				sockErr = &Error{
+					Kind: KindData,
+					Err:  fmt.Errorf("existing socket %s was not written by weistack service install; pass -force to back it up and replace it", sp),
+				}
+				break
+			}
+		}
+	}
+	if err := addCheck("sockets", sockErr, "socket units ready"); err != nil {
+		return nil, nil, err
+	}
+
+	// 7. Proof host domain availability check.
+	bypass, bypassErr := compileBypassPatterns(cfg.ProxyBypass)
+	var proofHost string
+	var proofErr error
+	if bypassErr != nil {
+		proofErr = bypassErr
+	} else {
+		proofHost, proofErr = checkProofDomainAvailable(cfg.ProxyDomains, bypass)
+	}
+	if err := addCheck("proof-host", proofErr, proofHost); err != nil {
+		return nil, nil, err
+	}
+
+	// 8. Existing service user check.
+	existingUser, userExists, userErr := lookupServiceUser(ctx, s)
+	userDetail := fmt.Sprintf("user %s will be created", LinuxUser)
+	if userExists && existingUser != nil {
+		userDetail = fmt.Sprintf("user %s (uid %d, gid %d) exists", existingUser.Name, existingUser.UID, existingUser.GID)
+	}
+	if err := addCheck("user", userErr, userDetail); err != nil {
+		return nil, nil, err
+	}
+
+	// Check useradd tool if user does not exist yet.
+	var useraddPath string
+	if !userExists {
+		var uaErr error
+		useraddPath, uaErr = s.FindTool("useradd")
+		if err := addCheck("useradd", uaErr, useraddPath); err != nil {
+			return nil, nil, err
+		}
+		if useraddPath == "" {
+			useraddPath = defaultUseraddPath
+		}
+	}
+
+	// 9. Existing marker check.
+	var (
+		existingMarker    Marker
+		hasExistingMarker bool
+	)
+	m, markerErr := s.ReadMarker(MarkerPath)
+	switch {
+	case markerErr == nil:
+		existingMarker = m
+		hasExistingMarker = true
+		if err := addCheck("marker", nil, fmt.Sprintf("existing marker at %s", MarkerPath)); err != nil {
+			return nil, nil, err
+		}
+	case errors.Is(markerErr, os.ErrNotExist):
+		if err := addCheck("marker", nil, "no existing marker (fresh install)"); err != nil {
+			return nil, nil, err
+		}
+	default:
+		if err := addCheck("marker", markerErr, ""); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	// Determine whether -lan is being dropped (step 7a).
+	dropLAN := hasExistingMarker && !cfg.LAN &&
+		(existingMarker.LAN || slices.Contains(existingMarker.Files, LinuxLANSocketPath))
+
+	// Build candidate marker and rendered files.
+	now := s.Now().UTC().Truncate(time.Second)
+	stamp := now.Format("20060102T150405Z")
+	ipv6 := s.HasIPv6Loopback()
+
+	managedFiles := []string{LinuxUnitPath, LinuxSocketPath}
+	if cfg.LAN {
+		managedFiles = append(managedFiles, LinuxLANSocketPath)
+	}
+
+	buildMarker := func(uid, gid uint32) Marker {
+		mk := Marker{
+			Format:       MarkerFormat,
+			Version:      version.Version,
+			Platform:     PlatformSystemd,
+			User:         LinuxUser,
+			UID:          uid,
+			GID:          gid,
+			StateDir:     LinuxStateDir,
+			Binary:       binaryPath,
+			BinarySHA256: binarySHA,
+			Files:        managedFiles,
+			Port:         cfg.Port,
+			LAN:          cfg.LAN,
+			LANPort:      cfg.LANPort,
+			IPv6Loopback: ipv6,
+			Region:       cfg.Region,
+			ProxyDomains: cfg.ProxyDomains,
+			ProxyBypass:  cfg.ProxyBypass,
+			ServerFlags:  normFlags,
+			Installed:    now,
+			Updated:      now,
+		}
+		if hasExistingMarker {
+			mk.Installed = existingMarker.Installed
+			if mk.EqualContent(existingMarker) {
+				mk.Updated = existingMarker.Updated
+			}
+		}
+		return mk
+	}
+
+	var initUID, initGID uint32
+	if userExists && existingUser != nil {
+		initUID = existingUser.UID
+		initGID = existingUser.GID
+	}
+	plannedMarker := buildMarker(initUID, initGID)
+
+	socketBytes, err := RenderSystemdSocket(cfg.Port, ipv6)
+	if err != nil {
+		return nil, nil, err
+	}
+	var lanSocketBytes []byte
+	if cfg.LAN {
+		lanSocketBytes, err = RenderSystemdLANSocket(cfg.LANPort)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	serviceBytes, err := RenderSystemdService(plannedMarker)
+	if err != nil {
+		return nil, nil, err
+	}
+	markerBytes, err := plannedMarker.Marshal()
+	if err != nil {
+		return nil, nil, err
+	}
+
+	// Build -print plan and return without mutating anything.
+	if opts.Print {
+		planned := []PlannedFile{
+			{Path: LinuxSocketPath, Owner: "root", Group: "root", Mode: "0644", Content: string(socketBytes)},
+		}
+		if cfg.LAN {
+			planned = append(planned, PlannedFile{
+				Path: LinuxLANSocketPath, Owner: "root", Group: "root", Mode: "0644", Content: string(lanSocketBytes),
+			})
+		}
+		planned = append(planned,
+			PlannedFile{Path: LinuxUnitPath, Owner: "root", Group: "root", Mode: "0644", Content: string(serviceBytes)},
+			PlannedFile{Path: MarkerPath, Owner: "root", Group: "root", Mode: "0644", Content: string(markerBytes)},
+		)
+
+		removeList := []string{}
+		if dropLAN {
+			removeList = append(removeList, LinuxLANSocketPath)
+		}
+
+		cmds := [][]string{}
+		if !userExists {
+			cmds = append(cmds, linuxUserCreateArgs(useraddPath))
+		}
+		if adopting {
+			cmds = append(cmds, []string{systemctlPath, "stop", "weistack.service"})
+		}
+		if dropLAN {
+			cmds = append(cmds,
+				[]string{systemctlPath, "disable", "--now", "weistack-lan.socket"},
+				[]string{systemctlPath, "daemon-reload"},
+			)
+		}
+		cmds = append(cmds,
+			[]string{systemctlPath, "daemon-reload"},
+			[]string{systemctlPath, "enable", "--now", "weistack.socket"},
+		)
+		if cfg.LAN {
+			cmds = append(cmds, []string{systemctlPath, "enable", "--now", "weistack-lan.socket"})
+		}
+		cmds = append(cmds, []string{systemctlPath, "enable", "weistack.service"})
+		if hasExistingMarker && !adopting {
+			cmds = append(cmds, []string{systemctlPath, "restart", "weistack.service"})
+		} else {
+			cmds = append(cmds, []string{systemctlPath, "start", "weistack.service"})
+		}
+
+		if checks == nil {
+			checks = []CheckResult{}
+		}
+		return nil, &PrintPlan{
+			Files:    planned,
+			Remove:   removeList,
+			Commands: cmds,
+			Checks:   checks,
+		}, nil
+	}
+
+	// Real install execution.
+	// Step 2: Ensure service user exists.
+	svcUser, err := ensureServiceUser(ctx, s)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	// Rebuild marker with actual UID/GID.
+	finalMarker := buildMarker(svcUser.UID, svcUser.GID)
+	markerBytes, err = finalMarker.Marshal()
+	if err != nil {
+		return nil, nil, err
+	}
+
+	// Adoption: stop existing example service and back up unit.
+	var adoptedBackup string
+	if adopting {
+		if err := runTool(ctx, s, systemctlPath, "stop", "weistack.service"); err != nil {
+			return nil, nil, err
+		}
+		adoptedBackup = LinuxUnitPath + ".bak." + stamp
+		if err := s.Rename(LinuxUnitPath, adoptedBackup); err != nil {
+			return nil, nil, &Error{
+				Kind: KindData,
+				Err:  fmt.Errorf("backing up %s to %s: %w", LinuxUnitPath, adoptedBackup, err),
+			}
+		}
+	}
+
+	// Back up any unmanaged unit/socket files when -force is set.
+	for _, p := range forceBackups {
+		bak := p + ".bak." + stamp
+		if err := s.Rename(p, bak); err != nil {
+			return nil, nil, &Error{
+				Kind: KindData,
+				Err:  fmt.Errorf("backing up %s to %s: %w", p, bak, err),
+			}
+		}
+	}
+
+	// Step 7a: Drop LAN socket when removing -lan.
+	var removed []string
+	if dropLAN {
+		if err := runTool(ctx, s, systemctlPath, "disable", "--now", "weistack-lan.socket"); err != nil {
+			return nil, nil, err
+		}
+		if err := s.Remove(LinuxLANSocketPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, nil, &Error{
+				Kind: KindData,
+				Err:  fmt.Errorf("removing %s: %w", LinuxLANSocketPath, err),
+			}
+		}
+		removed = append(removed, LinuxLANSocketPath)
+		if err := runTool(ctx, s, systemctlPath, "daemon-reload"); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	rootUID := int(s.RootUID)
+	rootGID := 0
+	if s.RootUID != 0 {
+		rootGID = rootUID
+	}
+
+	// Ensure unit and marker directories exist with root ownership.
+	if err := ensureRootDir(s, systemdUnitDir, 0o755, rootUID, rootGID); err != nil {
+		return nil, nil, err
+	}
+	if err := ensureRootDir(s, path.Dir(MarkerPath), 0o755, rootUID, rootGID); err != nil {
+		return nil, nil, err
+	}
+
+	// Steps 3, 4, 6: Write sockets, service unit, and marker (marker before start).
+	var fileChanges []FileChange
+	writeFile := func(p string, data []byte) error {
+		change, err := writeManagedFile(s, p, data, 0o644, rootUID, rootGID)
+		if err != nil {
+			return err
+		}
+		fileChanges = append(fileChanges, FileChange{Path: p, Change: change})
+		return nil
+	}
+
+	if err := writeFile(LinuxSocketPath, socketBytes); err != nil {
+		return nil, nil, err
+	}
+	if cfg.LAN {
+		if err := writeFile(LinuxLANSocketPath, lanSocketBytes); err != nil {
+			return nil, nil, err
+		}
+	}
+	if err := writeFile(LinuxUnitPath, serviceBytes); err != nil {
+		return nil, nil, err
+	}
+	if err := writeFile(MarkerPath, markerBytes); err != nil {
+		return nil, nil, err
+	}
+
+	// Step 7: Reload, enable, and start/restart. Marker is kept if any step fails.
+	if err := runTool(ctx, s, systemctlPath, "daemon-reload"); err != nil {
+		return nil, nil, err
+	}
+	if err := runTool(ctx, s, systemctlPath, "enable", "--now", "weistack.socket"); err != nil {
+		return nil, nil, err
+	}
+	if cfg.LAN {
+		if err := runTool(ctx, s, systemctlPath, "enable", "--now", "weistack-lan.socket"); err != nil {
+			return nil, nil, err
+		}
+	}
+	if err := runTool(ctx, s, systemctlPath, "enable", "weistack.service"); err != nil {
+		return nil, nil, err
+	}
+	if hasExistingMarker && !adopting {
+		if err := runTool(ctx, s, systemctlPath, "restart", "weistack.service"); err != nil {
+			return nil, nil, err
+		}
+	} else {
+		if err := runTool(ctx, s, systemctlPath, "start", "weistack.service"); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	// Steps 8 & 9: Proof and report.
+	res, err := proveAndCollectResult(ctx, s, finalMarker, cfg, fileChanges, adoptedBackup, removed, keptFlags)
+	if err != nil {
+		return nil, nil, err
+	}
+	return res, nil, nil
+}

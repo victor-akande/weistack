@@ -1,0 +1,124 @@
+{
+  "files": [
+    {
+      "path": "/etc/systemd/system/weistack.socket",
+      "owner": "root",
+      "group": "root",
+      "mode": "0644",
+      "content": "# weistack-service v1: written by weistack service install; changes are overwritten\n[Unit]\nDescription=WeiStack loopback port\nDocumentation=https://github.com/victor-akande/weistack/blob/main/docs/service.md\n\n[Socket]\nListenStream=127.0.0.1:8780\nListenStream=[::1]:8780\nBindIPv6Only=ipv6-only\nFileDescriptorName=loopback\nService=weistack.service\nTriggerLimitIntervalSec=0\n\n[Install]\nWantedBy=sockets.target\n"
+    },
+    {
+      "path": "/etc/systemd/system/weistack-lan.socket",
+      "owner": "root",
+      "group": "root",
+      "mode": "0644",
+      "content": "# weistack-service v1: written by weistack service install; changes are overwritten\n[Unit]\nDescription=WeiStack LAN port (-lan)\nDocumentation=https://github.com/victor-akande/weistack/blob/main/docs/service.md\n\n[Socket]\nListenStream=8781\nBindIPv6Only=both\nFileDescriptorName=lan\nService=weistack.service\nTriggerLimitIntervalSec=0\n\n[Install]\nWantedBy=sockets.target\n"
+    },
+    {
+      "path": "/etc/systemd/system/weistack.service",
+      "owner": "root",
+      "group": "root",
+      "mode": "0644",
+      "content": "# weistack-service v1: written by weistack service install; changes are overwritten\n[Unit]\nDescription=WeiStack, a local Huawei Cloud emulator\nDocumentation=https://github.com/victor-akande/weistack/blob/main/docs/service.md\nRequires=weistack.socket weistack-lan.socket\nAfter=weistack.socket weistack-lan.socket network-online.target\nWants=network-online.target\nStartLimitIntervalSec=0\n\n[Service]\nUser=weistack\nGroup=weistack\nExecStart=/usr/local/bin/weistack -persist -iam=enforce -log-format=json -data-dir=/var/lib/weistack/data -tls-dir=/var/lib/weistack/tls -proxy-passthrough=none -lan\nSockets=weistack.socket weistack-lan.socket\nEnvironment=WEISTACK_REQUIRE_SOCKETS=1\nRestart=on-failure\nRestartSec=2\nStateDirectory=weistack\nStateDirectoryMode=0700\nUMask=0077\nLimitCORE=0\n\nNoNewPrivileges=yes\nProtectSystem=strict\nProtectHome=yes\nPrivateTmp=yes\nPrivateDevices=yes\nProtectKernelTunables=yes\nProtectKernelModules=yes\nProtectKernelLogs=yes\nProtectControlGroups=yes\nProtectClock=yes\nProtectHostname=yes\nProtectProc=invisible\nRestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK\nRestrictNamespaces=yes\nRestrictRealtime=yes\nRestrictSUIDSGID=yes\nRemoveIPC=yes\nLockPersonality=yes\nMemoryDenyWriteExecute=yes\nSystemCallArchitectures=native\nSystemCallFilter=@system-service\nSystemCallErrorNumber=EPERM\nCapabilityBoundingSet=\n\n[Install]\nWantedBy=multi-user.target\n"
+    },
+    {
+      "path": "/etc/weistack/service.json",
+      "owner": "root",
+      "group": "root",
+      "mode": "0644",
+      "content": "{\n  \"format\": 1,\n  \"version\": \"dev\",\n  \"platform\": \"systemd\",\n  \"user\": \"weistack\",\n  \"uid\": 0,\n  \"gid\": 0,\n  \"state_dir\": \"/var/lib/weistack\",\n  \"binary\": \"/usr/local/bin/weistack\",\n  \"binary_sha256\": \"7cf74cffe648e463d6fd49a93888741bb49fe2d70c1fe7e6c910bde8d9934f8f\",\n  \"files\": [\n    \"/etc/systemd/system/weistack.service\",\n    \"/etc/systemd/system/weistack.socket\",\n    \"/etc/systemd/system/weistack-lan.socket\"\n  ],\n  \"port\": 8780,\n  \"lan\": true,\n  \"lan_port\": 8781,\n  \"ipv6_loopback\": true,\n  \"region\": \"ap-southeast-1\",\n  \"proxy_domains\": [\n    \"myhuaweicloud.com\"\n  ],\n  \"proxy_bypass\": [\n    \"{region}-hwcloudcli.obs.{region}.myhuaweicloud.com\",\n    \"apiexplorer.*.myhuaweicloud.com\"\n  ],\n  \"server_flags\": [\n    \"-lan\"\n  ],\n  \"installed\": \"2026-12-16T10:00:00Z\",\n  \"updated\": \"2026-12-16T10:00:00Z\"\n}\n"
+    }
+  ],
+  "remove": [],
+  "commands": [
+    [
+      "/usr/sbin/useradd",
+      "--system",
+      "--user-group",
+      "--home-dir",
+      "/var/lib/weistack",
+      "--no-create-home",
+      "--shell",
+      "/usr/sbin/nologin",
+      "weistack"
+    ],
+    [
+      "/usr/bin/systemctl",
+      "daemon-reload"
+    ],
+    [
+      "/usr/bin/systemctl",
+      "enable",
+      "--now",
+      "weistack.socket"
+    ],
+    [
+      "/usr/bin/systemctl",
+      "enable",
+      "--now",
+      "weistack-lan.socket"
+    ],
+    [
+      "/usr/bin/systemctl",
+      "enable",
+      "weistack.service"
+    ],
+    [
+      "/usr/bin/systemctl",
+      "start",
+      "weistack.service"
+    ]
+  ],
+  "checks": [
+    {
+      "name": "root",
+      "ok": true,
+      "detail": "running as root"
+    },
+    {
+      "name": "systemd",
+      "ok": true,
+      "detail": "systemd 255 (/usr/bin/systemctl)"
+    },
+    {
+      "name": "container",
+      "ok": true,
+      "detail": "not running in a container"
+    },
+    {
+      "name": "binary",
+      "ok": true,
+      "detail": "/usr/local/bin/weistack"
+    },
+    {
+      "name": "unit",
+      "ok": true,
+      "detail": "no existing unit"
+    },
+    {
+      "name": "sockets",
+      "ok": true,
+      "detail": "socket units ready"
+    },
+    {
+      "name": "proof-host",
+      "ok": true,
+      "detail": "weistack.myhuaweicloud.com"
+    },
+    {
+      "name": "user",
+      "ok": true,
+      "detail": "user weistack will be created"
+    },
+    {
+      "name": "useradd",
+      "ok": true,
+      "detail": "/usr/sbin/useradd"
+    },
+    {
+      "name": "marker",
+      "ok": true,
+      "detail": "no existing marker (fresh install)"
+    }
+  ]
+}
