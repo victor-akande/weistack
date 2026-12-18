@@ -157,6 +157,8 @@ func Run(ctx context.Context, env Env) error {
 			return agentCommand(ctx, env)
 		case "mcp":
 			return mcpCommand(ctx, env)
+		case "service":
+			return serviceCommand(ctx, env)
 		}
 	}
 
