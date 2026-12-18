@@ -66,7 +66,7 @@ func doctorCommand(ctx context.Context, env Env) error {
 		return usageError(fmt.Errorf("-require %q must be checked or separated", requireLvl))
 	}
 
-	if strings.TrimSpace(serverURL) != "" {
+	if serverURL != "" {
 		if _, err := doctor.HealthURL(serverURL); err != nil {
 			return usageError(err)
 		}

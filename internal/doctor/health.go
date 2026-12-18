@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -74,6 +75,8 @@ func DefaultURL(sys System) string {
 }
 
 // HealthURL validates rawURL and returns the full /_weistack/health endpoint URL.
+// Only http or https URLs targeting a loopback host (127.0.0.0/8, ::1, or
+// localhost) with no userinfo are accepted.
 func HealthURL(rawURL string) (string, error) {
 	trimmed := strings.TrimSpace(rawURL)
 	if trimmed == "" {
@@ -81,13 +84,19 @@ func HealthURL(rawURL string) (string, error) {
 	}
 	u, err := url.Parse(trimmed)
 	if err != nil {
-		return "", fmt.Errorf("invalid server URL %q: %w", rawURL, err)
+		return "", errors.New("invalid server URL")
+	}
+	if u.User != nil {
+		return "", errors.New("invalid server URL: userinfo is not allowed")
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return "", fmt.Errorf("invalid server URL %q: scheme must be http or https", rawURL)
 	}
-	if u.Host == "" {
+	if u.Host == "" || u.Hostname() == "" {
 		return "", fmt.Errorf("invalid server URL %q: host is required", rawURL)
+	}
+	if !isLoopbackHost(u.Hostname()) {
+		return "", fmt.Errorf("invalid server URL %q: host must be loopback (127.0.0.0/8, ::1, or localhost)", rawURL)
 	}
 	p := strings.TrimRight(u.Path, "/")
 	if !strings.HasSuffix(p, healthPath) {
@@ -100,9 +109,46 @@ func HealthURL(rawURL string) (string, error) {
 	return u.String(), nil
 }
 
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil || addr.Zone() != "" || addr.Is4In6() {
+		return false
+	}
+	return addr.IsLoopback()
+}
+
 func defaultHTTPClient() *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil
+	dialer := &net.Dialer{Timeout: CommandTimeout}
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+		if err != nil {
+			return nil, err
+		}
+		var lastErr error
+		for _, ip := range ips {
+			if !ip.IsLoopback() {
+				return nil, fmt.Errorf("refusing non-loopback address %s for %s", ip, host)
+			}
+			conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+			if dialErr == nil {
+				return conn, nil
+			}
+			lastErr = dialErr
+		}
+		if lastErr != nil {
+			return nil, lastErr
+		}
+		return nil, fmt.Errorf("no loopback address found for %s", host)
+	}
 	return &http.Client{
 		Transport: tr,
 		Timeout:   CommandTimeout,

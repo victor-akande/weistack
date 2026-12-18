@@ -224,9 +224,19 @@ func TestDoctorCLIUsageAndHelp(t *testing.T) {
 		{"-output", "yaml"},
 		{"-require", "isolated"},
 		{"-url", "not-a-url"},
+		{"-url", "   "},
+		{"-url", "ftp://127.0.0.1:8780"},
+		{"-url", "http://example.com:8780"},
+		{"-url", "http://192.168.1.10:8780"},
+		{"-url", "http://user:topsecret@127.0.0.1:8780"},
+		{"-url", "http://user@localhost:8780"},
 	} {
-		if r := runDoctorMain(t, sys, nil, nil, args...); r.code != 2 || r.stdout != "" {
+		r := runDoctorMain(t, sys, nil, nil, args...)
+		if r.code != 2 || r.stdout != "" {
 			t.Fatalf("doctor %v (text) = %+v, want exit 2", args, r)
+		}
+		if strings.Contains(r.stderr, "topsecret") {
+			t.Fatalf("doctor %v leaked URL secret in stderr: %q", args, r.stderr)
 		}
 	}
 

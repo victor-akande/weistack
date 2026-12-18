@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/victor-akande/weistack/internal/service"
@@ -58,17 +59,34 @@ func TestHealthURL(t *testing.T) {
 		{"http://127.0.0.1:8780", "http://127.0.0.1:8780/_weistack/health", false},
 		{"http://127.0.0.1:8780/", "http://127.0.0.1:8780/_weistack/health", false},
 		{"http://127.0.0.1:8780/_weistack/health", "http://127.0.0.1:8780/_weistack/health", false},
+		{"http://127.255.255.254:8780", "http://127.255.255.254:8780/_weistack/health", false},
+		{"http://[::1]:8780", "http://[::1]:8780/_weistack/health", false},
 		{"https://localhost:8781/", "https://localhost:8781/_weistack/health", false},
+		{"http://LOCALHOST:8780", "http://LOCALHOST:8780/_weistack/health", false},
 		{"", "", true},
+		{"   ", "", true},
 		{"ftp://127.0.0.1:8780", "", true},
 		{"http:///no-host", "", true},
 		{"127.0.0.1:8780", "", true},
+		{"http://example.com:8780", "", true},
+		{"https://192.168.1.10:8780", "", true},
+		{"http://10.0.0.1:8780", "", true},
+		{"http://0.0.0.0:8780", "", true},
+		{"http://[::]:8780", "", true},
+		{"http://[::ffff:127.0.0.1]:8780", "", true},
+		{"http://localhost.evil.com:8780", "", true},
+		{"http://foo.localhost:8780", "", true},
+		{"http://user:topsecret@127.0.0.1:8780", "", true},
+		{"http://user@localhost:8780", "", true},
+		{"http://@127.0.0.1:8780", "", true},
 	}
 	for _, tc := range cases {
 		got, err := HealthURL(tc.in)
 		if tc.wantErr {
 			if err == nil {
 				t.Errorf("HealthURL(%q) = %q, want error", tc.in, got)
+			} else if strings.Contains(err.Error(), "topsecret") {
+				t.Errorf("HealthURL(%q) error leaked credentials: %v", tc.in, err)
 			}
 			continue
 		}
@@ -208,6 +226,37 @@ func TestFetchHealth(t *testing.T) {
 		_, err := FetchHealth(ctx, ts.Client(), ts.URL)
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("FetchHealth with cancelled ctx = %v, want context.Canceled", err)
+		}
+	})
+
+	t.Run("rejects userinfo and remote URLs without sending requests or credentials", func(t *testing.T) {
+		t.Parallel()
+		var hit bool
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "" || r.Header.Get("Proxy-Authorization") != "" || r.Header.Get("Cookie") != "" {
+				t.Errorf("unexpected credential header in request: %v", r.Header)
+			}
+			hit = true
+			_, _ = w.Write([]byte(`{"status":"ok","isolation":{"server_view":"Checked","separated_user":false}}`))
+		}))
+		t.Cleanup(ts.Close)
+
+		credURL := strings.Replace(ts.URL, "http://", "http://alice:topsecret@", 1)
+		if _, err := FetchHealth(context.Background(), ts.Client(), credURL); err == nil {
+			t.Fatal("FetchHealth accepted credential-bearing URL, want error")
+		}
+		if hit {
+			t.Fatal("FetchHealth sent request for credential-bearing URL")
+		}
+		if _, err := FetchHealth(context.Background(), nil, "http://example.com:8780"); err == nil {
+			t.Fatal("FetchHealth accepted remote URL, want error")
+		}
+		// Valid loopback call succeeds with default client and sends no credentials.
+		if _, err := FetchHealth(context.Background(), nil, ts.URL); err != nil {
+			t.Fatalf("FetchHealth with default client on loopback failed: %v", err)
+		}
+		if !hit {
+			t.Fatal("expected valid loopback request to reach server")
 		}
 	})
 }
