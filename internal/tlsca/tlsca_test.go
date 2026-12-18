@@ -217,3 +217,76 @@ func TestConcurrentLoadCreatesOneCA(t *testing.T) {
 		t.Errorf("the directory holds %d files, want the certificate and the key", len(entries))
 	}
 }
+
+func TestCertPermitsAgreesWithPermits(t *testing.T) {
+	t.Parallel()
+	proxyCA, err := Load("", "example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lanCA, err := LoadLAN("", []string{"10.0.0.5", "192.168.1.0/24", "fd00::1", "nas.lan", "nas"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unconstrained := &Authority{cert: &x509.Certificate{}}
+	dotConstrained := &Authority{cert: &x509.Certificate{PermittedDNSDomains: []string{".sub.example"}}}
+
+	hosts := []string{
+		"vpc.ap-southeast-1.myhuaweicloud.com",
+		"VPC.AP-SOUTHEAST-1.MYHUAWEICLOUD.COM.",
+		"myhuaweicloud.com",
+		"api.example.test",
+		"localhost",
+		"ecs.localhost",
+		"127.0.0.1",
+		"127.8.9.10",
+		"::1",
+		"[::1]",
+		"example.com",
+		"myhuaweicloud.com.evil.example",
+		"evilmyhuaweicloud.com",
+		"victor-pc",
+		"8.8.8.8",
+		"2001:db8::1",
+		"mypc.local",
+		"nas.home.arpa",
+		"box.lan",
+		"nas.lan",
+		"a.nas.lan",
+		"nas",
+		"svc.internal",
+		"192.168.1.5",
+		"10.0.0.5",
+		"10.0.0.1",
+		"172.16.4.4",
+		"100.64.1.1",
+		"169.254.1.1",
+		"fd00::1",
+		"fd12::1",
+		"fe80::1",
+		"sub.example",
+		"a.sub.example",
+	}
+
+	for _, tc := range []struct {
+		name string
+		ca   *Authority
+	}{
+		{"proxy", proxyCA},
+		{"lan", lanCA},
+		{"unconstrained", unconstrained},
+		{"dot-constrained", dotConstrained},
+	} {
+		for _, h := range hosts {
+			got := CertPermits(tc.ca.cert, h)
+			want := tc.ca.Permits(h)
+			if got != want {
+				t.Errorf("%s: CertPermits(%q) = %v, Permits(%q) = %v", tc.name, h, got, h, want)
+			}
+		}
+	}
+
+	if CertPermits(nil, "myhuaweicloud.com") {
+		t.Error("CertPermits(nil, ...) = true, want false")
+	}
+}

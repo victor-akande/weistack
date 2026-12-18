@@ -1,0 +1,219 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/victor-akande/weistack/internal/core/config"
+	"github.com/victor-akande/weistack/internal/service"
+)
+
+// newServiceSystem builds the service.System used by CLI subcommands. Tests
+// override it to inject a fake OS without touching the host.
+var newServiceSystem = service.RealSystem
+
+func serviceError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var se *service.Error
+	if errors.As(err, &se) {
+		switch se.Kind {
+		case service.KindUsage:
+			return &exitError{kind: "usage", code: exitUsage, hint: se.Hint, err: se}
+		case service.KindUnreachable:
+			return &exitError{kind: "unreachable", code: exitUnreachable, hint: se.Hint, err: se}
+		case service.KindData:
+			return &exitError{kind: "data", code: exitData, hint: se.Hint, err: se}
+		default:
+			return &exitError{kind: "internal", code: exitInternal, hint: se.Hint, err: se}
+		}
+	}
+	return &exitError{kind: "internal", code: exitInternal, err: err}
+}
+
+func defaultServiceOutput(env Env) string {
+	if env.Getenv != nil {
+		if v := strings.TrimSpace(env.Getenv(config.EnvPrefix + "OUTPUT")); v != "" {
+			return v
+		}
+	}
+	return config.DefaultOutput
+}
+
+func validateServiceOutput(out string) (string, error) {
+	norm := strings.ToLower(strings.TrimSpace(out))
+	switch norm {
+	case config.OutputText, config.OutputJSON:
+		return norm, nil
+	default:
+		return "", usageError(fmt.Errorf("output format %q must be text or json", out))
+	}
+}
+
+func serviceCommand(ctx context.Context, env Env) error {
+	if len(env.Args) < 2 {
+		return usageError(errors.New("usage: weistack service install|uninstall [flags]"))
+	}
+	switch env.Args[1] {
+	case "-h", "--help", "help":
+		if env.Stderr != nil {
+			_, _ = io.WriteString(env.Stderr,
+				"Usage:\n"+
+					"  weistack service install [-force] [-print] [-output text|json] [-- SERVER FLAGS]\n"+
+					"  weistack service uninstall [-purge -yes] [-print] [-output text|json]\n",
+			)
+		}
+		return nil
+	case "install":
+		return serviceInstallCommand(ctx, env)
+	case "uninstall":
+		return serviceUninstallCommand(ctx, env)
+	default:
+		return usageError(fmt.Errorf("unknown service subcommand %q (expected install or uninstall)", env.Args[1]))
+	}
+}
+
+func splitDoubleDash(args []string) (before, after []string) {
+	for i, a := range args {
+		if a == "--" {
+			return args[:i], args[i+1:]
+		}
+	}
+	return args, nil
+}
+
+func serviceInstallCommand(ctx context.Context, env Env) error {
+	cmdArgs, serverFlags := splitDoubleDash(env.Args[2:])
+
+	var (
+		buf       bytes.Buffer
+		force     bool
+		printOnly bool
+		output    string
+	)
+	fs := flag.NewFlagSet("weistack service install", flag.ContinueOnError)
+	fs.SetOutput(&buf)
+	fs.BoolVar(&force, "force", false, "back up and replace an unmanaged unit or plist")
+	fs.BoolVar(&printOnly, "print", false, "print planned files, commands, and checks without making changes")
+	fs.StringVar(&output, "output", defaultServiceOutput(env), "command output format: text or json")
+
+	if err := fs.Parse(cmdArgs); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			if env.Stderr != nil {
+				_, _ = env.Stderr.Write(buf.Bytes())
+			}
+			return nil
+		}
+		if detectOutputMode(env.Args, env.Getenv) != config.OutputJSON && env.Stderr != nil {
+			_, _ = env.Stderr.Write(buf.Bytes())
+		}
+		return usageError(err)
+	}
+	if fs.NArg() > 0 {
+		return usageError(fmt.Errorf("unexpected argument %q (pass server flags after --)", fs.Arg(0)))
+	}
+	outFmt, err := validateServiceOutput(output)
+	if err != nil {
+		return err
+	}
+
+	res, plan, err := service.Install(ctx, newServiceSystem(), service.InstallOptions{
+		Force:       force,
+		Print:       printOnly,
+		ServerFlags: serverFlags,
+	})
+	if err != nil {
+		return serviceError(err)
+	}
+
+	if printOnly {
+		if outFmt == config.OutputJSON {
+			return writeJSON(env.Stdout, plan)
+		}
+		if env.Stdout == nil {
+			return nil
+		}
+		_, err = io.WriteString(env.Stdout, service.FormatPrintText(plan))
+		return err
+	}
+
+	if outFmt == config.OutputJSON {
+		return writeJSON(env.Stdout, res)
+	}
+	if env.Stdout == nil {
+		return nil
+	}
+	_, err = io.WriteString(env.Stdout, service.FormatInstallText(res))
+	return err
+}
+
+func serviceUninstallCommand(ctx context.Context, env Env) error {
+	var (
+		buf       bytes.Buffer
+		purge     bool
+		yes       bool
+		printOnly bool
+		output    string
+	)
+	fs := flag.NewFlagSet("weistack service uninstall", flag.ContinueOnError)
+	fs.SetOutput(&buf)
+	fs.BoolVar(&purge, "purge", false, "also remove state directory, log directory, service user, and marker (requires -yes)")
+	fs.BoolVar(&yes, "yes", false, "confirm destructive removal with -purge")
+	fs.BoolVar(&printOnly, "print", false, "print planned removals, commands, and checks without making changes")
+	fs.StringVar(&output, "output", defaultServiceOutput(env), "command output format: text or json")
+
+	if err := fs.Parse(env.Args[2:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			if env.Stderr != nil {
+				_, _ = env.Stderr.Write(buf.Bytes())
+			}
+			return nil
+		}
+		if detectOutputMode(env.Args, env.Getenv) != config.OutputJSON && env.Stderr != nil {
+			_, _ = env.Stderr.Write(buf.Bytes())
+		}
+		return usageError(err)
+	}
+	if fs.NArg() > 0 {
+		return usageError(fmt.Errorf("unexpected argument %q", fs.Arg(0)))
+	}
+	outFmt, err := validateServiceOutput(output)
+	if err != nil {
+		return err
+	}
+
+	res, plan, err := service.Uninstall(ctx, newServiceSystem(), service.UninstallOptions{
+		Purge: purge,
+		Yes:   yes,
+		Print: printOnly,
+	})
+	if err != nil {
+		return serviceError(err)
+	}
+
+	if printOnly {
+		if outFmt == config.OutputJSON {
+			return writeJSON(env.Stdout, plan)
+		}
+		if env.Stdout == nil {
+			return nil
+		}
+		_, err = io.WriteString(env.Stdout, service.FormatPrintText(plan))
+		return err
+	}
+
+	if outFmt == config.OutputJSON {
+		return writeJSON(env.Stdout, res)
+	}
+	if env.Stdout == nil {
+		return nil
+	}
+	_, err = io.WriteString(env.Stdout, service.FormatUninstallText(res))
+	return err
+}

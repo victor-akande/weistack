@@ -1,0 +1,133 @@
+checks:
+  [ok] root: running as root
+  [ok] systemd: systemd 255 (/usr/bin/systemctl)
+  [ok] container: not running in a container
+  [ok] binary: /usr/local/bin/weistack
+  [ok] unit: no existing unit
+  [ok] sockets: socket units ready
+  [ok] proof-host: weistack.myhuaweicloud.com
+  [ok] user: user weistack will be created
+  [ok] useradd: /usr/sbin/useradd
+  [ok] marker: no existing marker (fresh install)
+files:
+--- /etc/systemd/system/weistack.socket (root:root 0644) ---
+# weistack-service v1: written by weistack service install; changes are overwritten
+[Unit]
+Description=WeiStack loopback port
+Documentation=https://github.com/victor-akande/weistack/blob/main/docs/service.md
+
+[Socket]
+ListenStream=127.0.0.1:8780
+ListenStream=[::1]:8780
+BindIPv6Only=ipv6-only
+FileDescriptorName=loopback
+Service=weistack.service
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=sockets.target
+--- /etc/systemd/system/weistack-lan.socket (root:root 0644) ---
+# weistack-service v1: written by weistack service install; changes are overwritten
+[Unit]
+Description=WeiStack LAN port (-lan)
+Documentation=https://github.com/victor-akande/weistack/blob/main/docs/service.md
+
+[Socket]
+ListenStream=8781
+BindIPv6Only=both
+FileDescriptorName=lan
+Service=weistack.service
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=sockets.target
+--- /etc/systemd/system/weistack.service (root:root 0644) ---
+# weistack-service v1: written by weistack service install; changes are overwritten
+[Unit]
+Description=WeiStack, a local Huawei Cloud emulator
+Documentation=https://github.com/victor-akande/weistack/blob/main/docs/service.md
+Requires=weistack.socket weistack-lan.socket
+After=weistack.socket weistack-lan.socket network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=weistack
+Group=weistack
+ExecStart=/usr/local/bin/weistack -persist -iam=enforce -log-format=json -data-dir=/var/lib/weistack/data -tls-dir=/var/lib/weistack/tls -proxy-passthrough=none -lan
+Sockets=weistack.socket weistack-lan.socket
+Environment=WEISTACK_REQUIRE_SOCKETS=1
+Restart=on-failure
+RestartSec=2
+StateDirectory=weistack
+StateDirectoryMode=0700
+UMask=0077
+LimitCORE=0
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RemoveIPC=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target
+--- /etc/weistack/service.json (root:root 0644) ---
+{
+  "format": 1,
+  "version": "dev",
+  "platform": "systemd",
+  "user": "weistack",
+  "uid": 0,
+  "gid": 0,
+  "state_dir": "/var/lib/weistack",
+  "binary": "/usr/local/bin/weistack",
+  "binary_sha256": "7cf74cffe648e463d6fd49a93888741bb49fe2d70c1fe7e6c910bde8d9934f8f",
+  "files": [
+    "/etc/systemd/system/weistack.service",
+    "/etc/systemd/system/weistack.socket",
+    "/etc/systemd/system/weistack-lan.socket"
+  ],
+  "port": 8780,
+  "lan": true,
+  "lan_port": 8781,
+  "ipv6_loopback": true,
+  "region": "ap-southeast-1",
+  "proxy_domains": [
+    "myhuaweicloud.com"
+  ],
+  "proxy_bypass": [
+    "{region}-hwcloudcli.obs.{region}.myhuaweicloud.com",
+    "apiexplorer.*.myhuaweicloud.com"
+  ],
+  "server_flags": [
+    "-lan"
+  ],
+  "installed": "2026-12-16T10:00:00Z",
+  "updated": "2026-12-16T10:00:00Z"
+}
+commands:
+  /usr/sbin/useradd --system --user-group --home-dir /var/lib/weistack --no-create-home --shell /usr/sbin/nologin weistack
+  /usr/bin/systemctl daemon-reload
+  /usr/bin/systemctl enable --now weistack.socket
+  /usr/bin/systemctl enable --now weistack-lan.socket
+  /usr/bin/systemctl enable weistack.service
+  /usr/bin/systemctl start weistack.service

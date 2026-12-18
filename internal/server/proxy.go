@@ -60,21 +60,27 @@ func newProxy(opts ProxyOptions, handler http.Handler, log *slog.Logger) *proxy 
 	return &proxy{opts: opts, handler: handler, log: log, tunnels: map[*http.Server]struct{}{}}
 }
 
-// intercepts reports whether host belongs to an emulated domain and is
-// not bypassed.
-func (p *proxy) intercepts(host string) bool {
+// Intercepts reports whether host belongs to one of domains and is not
+// bypassed by any pattern in bypass.
+func Intercepts(domains []string, bypass []*hostpattern.Pattern, host string) bool {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
-	for _, b := range p.opts.Bypass {
+	for _, b := range bypass {
 		if b.Match(host) {
 			return false
 		}
 	}
-	for _, d := range p.opts.Domains {
+	for _, d := range domains {
 		if host == d || strings.HasSuffix(host, "."+d) {
 			return true
 		}
 	}
 	return false
+}
+
+// intercepts reports whether host belongs to an emulated domain and is
+// not bypassed.
+func (p *proxy) intercepts(host string) bool {
+	return Intercepts(p.opts.Domains, p.opts.Bypass, host)
 }
 
 func (p *proxy) mayPassThrough(remoteAddr string) bool {
