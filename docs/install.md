@@ -62,13 +62,21 @@ make build
 ./bin/weistack version
 ```
 
-## As a service
+## Run as a service
 
-To run WeiStack as a long-lived service on a Linux machine, for a team or
-for other machines on your network, use the hardened systemd unit from the
-web-app example: [weistack.service](../examples/web-app/weistack.service).
-Step 1 of [that guide](../examples/web-app/README.md) installs it, and
-[Other machines](lan.md) explains `-lan`.
+To run WeiStack as a long-lived system service under its own dedicated OS
+user, on Linux (systemd) or macOS (launchd), place the binary in a
+root-owned directory and run `service install`:
+
+```bash
+sudo install -m 0755 weistack /usr/local/bin/weistack
+/usr/local/bin/weistack service install -print -- -lan   # preview without root
+sudo /usr/local/bin/weistack service install -- -lan
+```
+
+See [Running as a service](service.md) for the full guide (including macOS
+binary placement, operator commands with `-service`, backup and restore, CA
+rotation and uninstall), and [Other machines](lan.md) for `-lan`.
 
 ## In GitHub Actions
 
