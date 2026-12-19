@@ -3,17 +3,11 @@
 package doctor
 
 import (
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"syscall"
 	"testing"
 )
-
-func isSymlinkWalkErr(err error) bool {
-	return errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENOTDIR)
-}
 
 func TestUnixProbesRefuseSymlinks(t *testing.T) {
 	t.Parallel()
@@ -40,16 +34,16 @@ func TestUnixProbesRefuseSymlinks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := openReadOnlyUnix(linkFile); !isSymlinkWalkErr(err) {
+	if err := openReadOnlyUnix(linkFile); !isSymlinkPathError(err) {
 		t.Fatalf("openReadOnlyUnix(symlink) = %v, want ELOOP or ENOTDIR", err)
 	}
-	if _, err := readFileUnix(linkFile); !isSymlinkWalkErr(err) {
+	if _, err := readFileUnix(linkFile); !isSymlinkPathError(err) {
 		t.Fatalf("readFileUnix(symlink) = %v, want ELOOP or ENOTDIR", err)
 	}
-	if _, err := openDirUnix(linkDir); !isSymlinkWalkErr(err) {
+	if _, err := openDirUnix(linkDir); !isSymlinkPathError(err) {
 		t.Fatalf("openDirUnix(symlink) = %v, want ELOOP or ENOTDIR", err)
 	}
-	if err := accessWriteUnix(linkDir); !isSymlinkWalkErr(err) {
+	if err := accessWriteUnix(linkDir); !isSymlinkPathError(err) {
 		t.Fatalf("accessWriteUnix(symlink) = %v, want ELOOP or ENOTDIR", err)
 	}
 

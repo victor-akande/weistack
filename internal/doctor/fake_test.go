@@ -180,41 +180,112 @@ func (f *fakeFS) resolvePath(p, op string, uid uint32, gids []uint32, followLast
 	return cur, e, nil
 }
 
-func (f *fakeFS) openReadOnly(p string, uid uint32, gids []uint32) error {
-	p = path.Clean(p)
-	if e, ok := f.files[p]; ok && e.openErr != nil {
-		return e.openErr
+// walkNoFollow models the Unix openat component walk: it starts at "/" and
+// refuses any symlink or non-directory intermediate component with ENOTDIR,
+// returning the final path and entry without following a final symlink.
+func (f *fakeFS) walkNoFollow(p, op string, uid uint32, gids []uint32) (string, *fakeEntry, error) {
+	if !strings.HasPrefix(p, "/") {
+		return "", nil, &os.PathError{Op: op, Path: p, Err: syscall.EINVAL}
 	}
-	_, e, err := f.resolvePath(p, "open", uid, gids, false)
+	var segs []string
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "" || seg == "." {
+			continue
+		}
+		if seg == ".." {
+			return "", nil, &os.PathError{Op: op, Path: p, Err: syscall.EINVAL}
+		}
+		segs = append(segs, seg)
+	}
+	cur := "/"
+	curEntry, ok := f.files["/"]
+	if !ok {
+		return "", nil, &os.PathError{Op: op, Path: "/", Err: syscall.ENOENT}
+	}
+	if !curEntry.isDir {
+		return "", nil, &os.PathError{Op: op, Path: "/", Err: syscall.ENOTDIR}
+	}
+	if len(segs) == 0 {
+		return "/", curEntry, nil
+	}
+	for _, seg := range segs[:len(segs)-1] {
+		if !hasPerm(curEntry, uid, gids, 0o1) {
+			return "", nil, &os.PathError{Op: op, Path: cur, Err: syscall.EACCES}
+		}
+		next := path.Join(cur, seg)
+		e, exists := f.files[next]
+		if !exists {
+			return "", nil, &os.PathError{Op: op, Path: next, Err: syscall.ENOENT}
+		}
+		if e.mode&fs.ModeSymlink != 0 || !e.isDir {
+			return "", nil, &os.PathError{Op: op, Path: next, Err: syscall.ENOTDIR}
+		}
+		cur = next
+		curEntry = e
+	}
+	if !hasPerm(curEntry, uid, gids, 0o1) {
+		return "", nil, &os.PathError{Op: op, Path: path.Join(cur, segs[len(segs)-1]), Err: syscall.EACCES}
+	}
+	finalPath := path.Join(cur, segs[len(segs)-1])
+	e, exists := f.files[finalPath]
+	if !exists {
+		return "", nil, &os.PathError{Op: op, Path: finalPath, Err: syscall.ENOENT}
+	}
+	return finalPath, e, nil
+}
+
+// symlinkComponent returns the first path component in p that is modeled as a
+// symlink in fakeFS, if any.
+func (f *fakeFS) symlinkComponent(p string) (string, bool) {
+	if f == nil || !strings.HasPrefix(p, "/") {
+		return "", false
+	}
+	cur := ""
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "" || seg == "." {
+			continue
+		}
+		cur += "/" + seg
+		if e, ok := f.files[cur]; ok && e.mode&fs.ModeSymlink != 0 {
+			return cur, true
+		}
+	}
+	return "", false
+}
+
+func (f *fakeFS) openReadOnly(p string, uid uint32, gids []uint32) error {
+	resolved, e, err := f.walkNoFollow(p, "open", uid, gids)
 	if err != nil {
 		return err
 	}
+	if e.openErr != nil {
+		return e.openErr
+	}
 	if e.mode&fs.ModeSymlink != 0 {
-		return &os.PathError{Op: "open", Path: p, Err: syscall.ELOOP}
+		return &os.PathError{Op: "open", Path: resolved, Err: syscall.ELOOP}
 	}
 	if !hasPerm(e, uid, gids, 0o4) {
-		return &os.PathError{Op: "open", Path: p, Err: syscall.EACCES}
+		return &os.PathError{Op: "open", Path: resolved, Err: syscall.EACCES}
 	}
 	return nil
 }
 
 func (f *fakeFS) openDir(p string, uid uint32, gids []uint32) ([]string, error) {
-	p = path.Clean(p)
-	if e, ok := f.files[p]; ok && e.openDirErr != nil {
-		return nil, e.openDirErr
-	}
-	resolved, e, err := f.resolvePath(p, "open", uid, gids, false)
+	resolved, e, err := f.walkNoFollow(p, "open", uid, gids)
 	if err != nil {
 		return nil, err
 	}
+	if e.openDirErr != nil {
+		return nil, e.openDirErr
+	}
 	if e.mode&fs.ModeSymlink != 0 {
-		return nil, &os.PathError{Op: "open", Path: p, Err: syscall.ELOOP}
+		return nil, &os.PathError{Op: "open", Path: resolved, Err: syscall.ELOOP}
 	}
 	if !e.isDir {
-		return nil, &os.PathError{Op: "open", Path: p, Err: syscall.ENOTDIR}
+		return nil, &os.PathError{Op: "open", Path: resolved, Err: syscall.ENOTDIR}
 	}
 	if !hasPerm(e, uid, gids, 0o4) || !hasPerm(e, uid, gids, 0o1) {
-		return nil, &os.PathError{Op: "open", Path: p, Err: syscall.EACCES}
+		return nil, &os.PathError{Op: "open", Path: resolved, Err: syscall.EACCES}
 	}
 	if e.entries != nil {
 		out := append([]string(nil), e.entries...)
@@ -235,40 +306,38 @@ func (f *fakeFS) openDir(p string, uid uint32, gids []uint32) ([]string, error) 
 }
 
 func (f *fakeFS) accessWrite(p string, uid uint32, gids []uint32) error {
-	p = path.Clean(p)
-	if e, ok := f.files[p]; ok && e.accessErr != nil {
-		return e.accessErr
-	}
-	_, e, err := f.resolvePath(p, "access", uid, gids, false)
+	resolved, e, err := f.walkNoFollow(p, "access", uid, gids)
 	if err != nil {
 		return err
 	}
+	if e.accessErr != nil {
+		return e.accessErr
+	}
 	if e.mode&fs.ModeSymlink != 0 {
-		return &os.PathError{Op: "access", Path: p, Err: syscall.ELOOP}
+		return &os.PathError{Op: "access", Path: resolved, Err: syscall.ELOOP}
 	}
 	if !hasPerm(e, uid, gids, 0o2) {
-		return &os.PathError{Op: "access", Path: p, Err: syscall.EACCES}
+		return &os.PathError{Op: "access", Path: resolved, Err: syscall.EACCES}
 	}
 	return nil
 }
 
 func (f *fakeFS) readFile(p string, uid uint32, gids []uint32) ([]byte, error) {
-	p = path.Clean(p)
-	if e, ok := f.files[p]; ok && e.readErr != nil {
-		return nil, e.readErr
-	}
-	_, e, err := f.resolvePath(p, "open", uid, gids, false)
+	resolved, e, err := f.walkNoFollow(p, "open", uid, gids)
 	if err != nil {
 		return nil, err
 	}
+	if e.readErr != nil {
+		return nil, e.readErr
+	}
 	if e.mode&fs.ModeSymlink != 0 {
-		return nil, &os.PathError{Op: "open", Path: p, Err: syscall.ELOOP}
+		return nil, &os.PathError{Op: "open", Path: resolved, Err: syscall.ELOOP}
 	}
 	if e.isDir {
-		return nil, &os.PathError{Op: "read", Path: p, Err: syscall.EISDIR}
+		return nil, &os.PathError{Op: "read", Path: resolved, Err: syscall.EISDIR}
 	}
 	if !hasPerm(e, uid, gids, 0o4) {
-		return nil, &os.PathError{Op: "open", Path: p, Err: syscall.EACCES}
+		return nil, &os.PathError{Op: "open", Path: resolved, Err: syscall.EACCES}
 	}
 	return append([]byte(nil), e.data...), nil
 }
@@ -291,13 +360,12 @@ func (f *fakeFS) stat(p string, uid uint32, gids []uint32) (FileStat, error) {
 }
 
 func (f *fakeFS) lstat(p string, uid uint32, gids []uint32) (FileStat, error) {
-	p = path.Clean(p)
-	if e, ok := f.files[p]; ok && e.lstatErr != nil {
-		return FileStat{}, e.lstatErr
-	}
-	_, e, err := f.resolvePath(p, "lstat", uid, gids, false)
+	_, e, err := f.walkNoFollow(p, "lstat", uid, gids)
 	if err != nil {
 		return FileStat{}, err
+	}
+	if e.lstatErr != nil {
+		return FileStat{}, e.lstatErr
 	}
 	return FileStat{
 		Mode:  e.mode,
@@ -522,6 +590,13 @@ func (s *fakeSystem) gids() []uint32 {
 }
 
 func (s *fakeSystem) OpenReadOnly(p string) error {
+	if sym, ok := s.fs.symlinkComponent(p); ok {
+		errNo := syscall.ENOTDIR
+		if sym == path.Clean(p) {
+			errNo = syscall.ELOOP
+		}
+		return &os.PathError{Op: "open", Path: sym, Err: errNo}
+	}
 	if s.proc != nil {
 		if handled, err := s.proc.handleOpenReadOnly(p); handled {
 			return err
@@ -539,6 +614,13 @@ func (s *fakeSystem) AccessWrite(p string) error {
 }
 
 func (s *fakeSystem) ReadFile(p string) ([]byte, error) {
+	if sym, ok := s.fs.symlinkComponent(p); ok {
+		errNo := syscall.ENOTDIR
+		if sym == path.Clean(p) {
+			errNo = syscall.ELOOP
+		}
+		return nil, &os.PathError{Op: "open", Path: sym, Err: errNo}
+	}
 	if s.proc != nil {
 		if handled, data, err := s.proc.handleReadFile(p); handled {
 			return data, err

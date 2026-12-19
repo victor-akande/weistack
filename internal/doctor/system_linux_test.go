@@ -7,8 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/victor-akande/weistack/internal/service"
 )
 
 func TestLinuxOpenatWalkRefusesSymlinkedIntermediateDir(t *testing.T) {
@@ -55,20 +58,32 @@ func TestLinuxOpenatWalkRefusesSymlinkedIntermediateDir(t *testing.T) {
 	}
 
 	// Every walk-based operation must refuse with ELOOP or ENOTDIR.
-	if err := sys.OpenReadOnly(filePath); !isSymlinkWalkErr(err) {
+	if err := sys.OpenReadOnly(filePath); !isSymlinkPathError(err) {
 		t.Fatalf("OpenReadOnly(%s) after symlink swap = %v, want ELOOP or ENOTDIR", filePath, err)
 	}
-	if _, err := sys.ReadFile(filePath); !isSymlinkWalkErr(err) {
+	if _, err := sys.ReadFile(filePath); !isSymlinkPathError(err) {
 		t.Fatalf("ReadFile(%s) after symlink swap = %v, want ELOOP or ENOTDIR", filePath, err)
 	}
-	if _, err := sys.OpenDir(dirB); !isSymlinkWalkErr(err) {
+	if _, err := sys.OpenDir(dirB); !isSymlinkPathError(err) {
 		t.Fatalf("OpenDir(%s) after symlink swap = %v, want ELOOP or ENOTDIR", dirB, err)
 	}
-	if err := sys.AccessWrite(dirB); !isSymlinkWalkErr(err) {
+	if err := sys.AccessWrite(dirB); !isSymlinkPathError(err) {
 		t.Fatalf("AccessWrite(%s) after symlink swap = %v, want ELOOP or ENOTDIR", dirB, err)
 	}
-	if _, err := sys.Lstat(filePath); !isSymlinkWalkErr(err) {
+	if _, err := sys.Lstat(filePath); !isSymlinkPathError(err) {
 		t.Fatalf("Lstat(%s) after symlink swap = %v, want ELOOP or ENOTDIR", filePath, err)
+	}
+
+	// End-to-end doctor checks against the real Linux system fail on the symlinked intermediate component.
+	marker := service.Marker{StateDir: dirB}
+	for _, c := range []Check{
+		checkOpenRefused(sys, "ca-key-open", filePath, ""),
+		checkDataList(sys, marker, nil),
+		checkStateWrite(sys, marker, nil),
+	} {
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "path component is a symlink") {
+			t.Errorf("%s against real symlinked dir/a = %+v, want fail with path component is a symlink", c.ID, c)
+		}
 	}
 
 	// Verify permission denied is preserved on a real non-symlink path (non-root only).
