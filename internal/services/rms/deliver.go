@@ -3,6 +3,7 @@ package rms
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -144,7 +145,15 @@ func (s *Service) deliverAll(ctx context.Context) {
 			continue
 		}
 		if err := s.deliverAccount(ctx, t); err != nil && ctx.Err() == nil {
-			s.Logger.WarnContext(ctx, "config delivery failed; it is retried after the next capture", "account_id", t.AccountID, "error", err)
+			// Only the stage and position are logged: an error's text
+			// can carry request data (topic URNs, SMN's own errors).
+			stage, seq := "reading the recorder's store", uint64(0)
+			var pf publishFailure
+			if errors.As(err, &pf) {
+				stage, seq = "publishing to the topic", pf.seq
+			}
+			s.Logger.WarnContext(ctx, "config delivery failed; it is retried after the next capture",
+				"stage", stage, "commit_seq", seq)
 		}
 	}
 }
@@ -184,7 +193,7 @@ func (s *Service) deliverAccount(ctx context.Context, t recorder.Tracker) error 
 				return err
 			}
 			if _, err := s.Publisher.Publish(ctx, ch.RegionID, ch.ProjectID, ch.TopicURN, msg.NotificationType, string(raw)); err != nil {
-				return fmt.Errorf("publishing commit_seq %d: %w", h.CommitSeq, err)
+				return publishFailure{seq: h.CommitSeq, err: err}
 			}
 		}
 		if err := s.rec.SetDeliveryCursor(ctx, account, recorder.ChannelSMN, h.CommitSeq); err != nil {
@@ -193,6 +202,17 @@ func (s *Service) deliverAccount(ctx context.Context, t recorder.Tracker) error 
 	}
 	return nil
 }
+
+// publishFailure is a delivery that the publisher refused.
+type publishFailure struct {
+	seq uint64
+	err error
+}
+
+func (f publishFailure) Error() string {
+	return fmt.Sprintf("publishing commit_seq %d: %v", f.seq, f.err)
+}
+func (f publishFailure) Unwrap() error { return f.err }
 
 // notifications are a history item's messages: its change, then one per
 // relation change.
