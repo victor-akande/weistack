@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/victor-akande/weistack/internal/core/reqctx"
+	"github.com/victor-akande/weistack/internal/core/store"
 )
 
 func TestWriteStyles(t *testing.T) {
@@ -286,5 +287,12 @@ func TestGapsAndFullDataHaveHints(t *testing.T) {
 	}
 	if ErrDataFull.Hint == "" || Internal(ErrDataFull) != ErrDataFull {
 		t.Error("ErrDataFull lost its hint or its identity")
+	}
+	if ErrNoSuchAPI.Hint == "" || Internal(store.ErrInvalidScope) != ErrNoSuchAPI {
+		t.Error("store.ErrInvalidScope did not map to ErrNoSuchAPI")
+	}
+	wrappedScope := fmt.Errorf("listing vpcs: %w", store.ErrInvalidScope)
+	if got := From(wrappedScope); got != ErrNoSuchAPI || got.Status != http.StatusNotFound || got.Code != "APIGW.0101" {
+		t.Errorf("From(wrapped store.ErrInvalidScope) = %+v, want 404 APIGW.0101", got)
 	}
 }

@@ -191,15 +191,16 @@ func TestPrettyLogEndToEnd(t *testing.T) {
 		t.Fatalf("GET /_weistack/services = %d, want 200", status)
 	}
 
-	// Trigger a 500 with an operation-failed ERROR (invalid empty project_id scope).
+	// A malformed project ID is a client error (404 APIGW.0101, #269). The
+	// 5xx failure line and its pairing are covered by the logfmt goldens.
 	res, err := http.Post("http://"+inst.addr+"/vpc/v1//vpcs", "application/json",
 		strings.NewReader(`{"vpc": {"name": "bad", "cidr": "192.168.0.0/16"}}`))
 	if err != nil {
 		t.Fatalf("POST /vpc/v1//vpcs: %v", err)
 	}
 	res.Body.Close()
-	if res.StatusCode != http.StatusInternalServerError {
-		t.Fatalf("POST /vpc/v1//vpcs = %d, want 500", res.StatusCode)
+	if res.StatusCode != http.StatusNotFound {
+		t.Fatalf("POST /vpc/v1//vpcs = %d, want 404", res.StatusCode)
 	}
 	reqID := res.Header.Get("X-Request-Id")
 	if len(reqID) < 8 {
@@ -224,9 +225,7 @@ func TestPrettyLogEndToEnd(t *testing.T) {
 		"GET     /_weistack/services",
 		"ListServices",
 		"POST    /vpc/v1//vpcs",
-		"CreateVpc",
-		"          ✗ ",
-		"(request " + reqID[:8] + "…)",
+		"404",
 		"  shutting down  timeout=",
 		"  stopped",
 	} {
