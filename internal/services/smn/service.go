@@ -56,19 +56,19 @@ type Deps struct {
 
 // Service is the SMN emulator.
 type Service struct {
-	store    store.Store
-	ids      *ids.Generator
-	log      *slog.Logger
+	store store.Store
+	ids   *ids.Generator
+	log   *slog.Logger
 	// interfaceAddrs lists this machine's addresses; nil is
 	// net.InterfaceAddrs. Tests inject a failure (#243).
 	interfaceAddrs func() ([]net.Addr, error)
-	vault    *vault.Vault
-	quotas   quota.Limits
-	dir      *identity.Directory
-	guard    *guard
-	resolver Resolver
-	dial     func(ctx context.Context, network, addr string) (net.Conn, error)
-	clock    lifecycle.Clock
+	vault          *vault.Vault
+	quotas         quota.Limits
+	dir            *identity.Directory
+	guard          *guard
+	resolver       Resolver
+	dial           func(ctx context.Context, network, addr string) (net.Conn, error)
+	clock          lifecycle.Clock
 
 	rtMu sync.RWMutex
 	rt   Runtime
