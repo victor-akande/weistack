@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -254,7 +255,7 @@ type credentialsOutput struct {
 
 // credentialsFlags takes credentials's own flag, -create, out of args,
 // leaving the configuration flags.
-func credentialsFlags(args []string) (create bool, rest []string, err error) {
+func credentialsFlags(args []string) (create, powershell bool, rest []string, err error) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
@@ -272,26 +273,35 @@ func credentialsFlags(args []string) (create bool, rest []string, err error) {
 			continue
 		}
 		name, value, hasValue := strings.Cut(trimmed, "=")
-		if name == "create" {
-			create = true
+		if name == "create" || name == "powershell" {
+			on := true
 			if hasValue {
-				if create, err = strconv.ParseBool(value); err != nil {
-					return false, nil, fmt.Errorf("invalid value %q for -create", value)
+				if on, err = strconv.ParseBool(value); err != nil {
+					return false, false, nil, fmt.Errorf("invalid value %q for -%s", value, name)
 				}
+			}
+			if name == "create" {
+				create = on
+			} else {
+				powershell = on
 			}
 			continue
 		}
 		rest = append(rest, a)
 	}
-	return create, rest, nil
+	return create, powershell, rest, nil
 }
 
 // printCredentials writes the administrator's credentials as shell
 // exports, for the SDKs and Terraform:
 //
 //	eval "$(weistack credentials)"
+//
+// or, with -powershell, as PowerShell assignments:
+//
+//	weistack credentials -powershell | Out-String | Invoke-Expression
 func printCredentials(env Env) error {
-	create, rest, err := credentialsFlags(env.Args[1:])
+	create, powershell, rest, err := credentialsFlags(env.Args[1:])
 	if err != nil {
 		return usageError(err)
 	}
@@ -299,6 +309,7 @@ func printCredentials(env Env) error {
 	if help {
 		if env.Stderr != nil {
 			fmt.Fprintln(env.Stderr, "  -create\n    \tcreate administrator keys if none exist yet")
+			fmt.Fprintln(env.Stderr, "  -powershell\n    \tprint PowerShell assignments ($env:...) instead of POSIX shell exports")
 		}
 		return nil
 	}
@@ -352,8 +363,27 @@ func printCredentials(env Env) error {
 			"a WeiStack started before with another -tls-dir does not know them. "+
 			"To print a running WeiStack's keys, give -tls-dir the directory it was started with.")
 	}
-	_, err = fmt.Fprintf(env.Stdout,
-		"export HUAWEICLOUD_SDK_AK=%[1]s HUAWEICLOUD_SDK_SK=%[2]s\nexport HW_ACCESS_KEY=%[1]s HW_SECRET_KEY=%[2]s\n",
-		creds.AccessKey, creds.SecretKey)
+	shell := "posix"
+	if powershell {
+		shell = "powershell"
+	}
+	_, err = io.WriteString(env.Stdout, credentialsExports(shell, creds))
 	return err
+}
+
+// credentialsExports is the shell code that sets the SDKs' credential
+// variables, POSIX by default (scripts and the GitHub Action parse it, Git
+// Bash included) or PowerShell, so the output can be pasted or piped
+// (eval, Invoke-Expression) as it is.
+func credentialsExports(shell string, creds identity.Credentials) string {
+	if shell == "powershell" {
+		// A single-quoted PowerShell string is literal; a quote in it is
+		// doubled, so a key set with -admin-secret-key cannot inject code.
+		ak := strings.ReplaceAll(creds.AccessKey, "'", "''")
+		sk := strings.ReplaceAll(creds.SecretKey, "'", "''")
+		return fmt.Sprintf("$env:HUAWEICLOUD_SDK_AK = '%[1]s'; $env:HUAWEICLOUD_SDK_SK = '%[2]s'\n"+
+			"$env:HW_ACCESS_KEY = '%[1]s'; $env:HW_SECRET_KEY = '%[2]s'\n", ak, sk)
+	}
+	return fmt.Sprintf("export HUAWEICLOUD_SDK_AK=%[1]s HUAWEICLOUD_SDK_SK=%[2]s\nexport HW_ACCESS_KEY=%[1]s HW_SECRET_KEY=%[2]s\n",
+		creds.AccessKey, creds.SecretKey)
 }

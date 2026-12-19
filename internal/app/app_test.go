@@ -625,9 +625,9 @@ func TestBannerAndLogFormat(t *testing.T) {
 		"ready on http://127.0.0.1:8780",
 		"isolation: Open (any request is accepted; see weistack doctor)",
 		"0123456789abcdef0123456789abcdef", "new on every start",
-		"export HTTPS_PROXY=http://127.0.0.1:8780", "http://127.0.0.1:8780/_weistack/ca",
+		proxyLine(bannerShell, "http://127.0.0.1:8780"), "http://127.0.0.1:8780/_weistack/ca",
 		"/vpc/v1/0123456789abcdef0123456789abcdef/vpcs", "docs/getting-started.md",
-		"weistack  fedcba9876543210fedcba9876543210", "ADMINKEY000000000000  ADMINSECRET0000000000000000000000000000000  (weistack credentials)",
+		"weistack  fedcba9876543210fedcba9876543210", "ADMINKEY000000000000  (secret: weistack credentials)",
 	} {
 		if !strings.Contains(buf.String(), want) {
 			t.Errorf("banner lacks %q:\n%s", want, buf.String())

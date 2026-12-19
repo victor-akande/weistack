@@ -45,11 +45,20 @@ At a terminal, WeiStack prints readable logs and a short banner:
 ```
   WeiStack v0.1.0 is ready on http://127.0.0.1:8780
 
-    Project ID   342f3054dce5eea9034ea3a9858b7f83  (new on every start; -persist keeps it)
-    As a proxy   export HTTPS_PROXY=http://127.0.0.1:8780
-    Trust its CA curl -o weistack-ca.pem http://127.0.0.1:8780/_weistack/ca
+    Project ID    342f3054dce5eea9034ea3a9858b7f83  (new on every start; -persist keeps it)
+    Admin keys    HPUA...  (secret: weistack credentials)
+    As a proxy    export HTTPS_PROXY=http://127.0.0.1:8780
+    Trust its CA  curl -o weistack-ca.pem http://127.0.0.1:8780/_weistack/ca
     ...
 ```
+
+On Windows the banner prints the PowerShell form of the same commands
+(`$env:HTTPS_PROXY = ...`, `Invoke-WebRequest ... -OutFile`,
+`Import-Certificate ... -CertStoreLocation Cert:\CurrentUser\Root`).
+
+The banner shows the administrator's access key but never its secret, so a
+pasted or screenshotted banner gives nothing away. `weistack credentials`
+prints both.
 
 Every request a client makes names a **project ID**. Without `-persist`, a
 new one is generated at every start, so fetch it again after a restart (see
