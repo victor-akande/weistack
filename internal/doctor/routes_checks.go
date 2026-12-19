@@ -140,12 +140,92 @@ func checkSudo(ctx context.Context, sys System) Check {
 
 	lower := strings.ToLower(string(stdout) + "\n" + string(stderr))
 	if isSudoPasswordPrompt(lower) {
-		return failCheck(id, "sudo -n -l prompted for a password (counts as a rule)", removeSudoFix)
+		return sudoPromptCheck(ctx, sys)
 	}
 	if isSudoNoRules(lower) {
 		return passCheck(id, "sudo -n true refused; sudo -n -l lists no rules")
 	}
 	return cannotRunCheck(id, fmt.Sprintf("sudo -n -l failed unexpectedly: %s", summarizeCmdErr(stderr, stdout, err)), "")
+}
+
+// sudoPromptCheck decides a password prompt from sudo -n -l (D1, checked
+// by Copilot 041). Older sudo (Ubuntu 22.04) and macOS ask a user for a
+// password before saying it has no rules, so a prompt alone proves
+// nothing either way. It passes only when both premises hold: the user is
+// in no privileged group, and the user's own password is unusable, so no
+// password-guarded rule can be satisfied. Anything unreadable is
+// "cannot run", never a pass.
+func sudoPromptCheck(ctx context.Context, sys System) Check {
+	const id = "sudo"
+	const prompt = "sudo -n -l prompted for a password"
+	if g := checkGroups(sys); g.Status != StatusPass {
+		return failCheck(id, prompt+" and the user is in a privileged group (counts as a rule)", removeSudoFix)
+	}
+	state, detail := passwordState(ctx, sys)
+	switch state {
+	case passwordUnusable:
+		return passCheck(id, prompt+"; no privileged group and "+detail+", so no rule can be satisfied (rerun doctor after giving the user a password or a sudo rule)")
+	case passwordUsable:
+		return failCheck(id, prompt+" and "+detail+" (counts as a rule)", removeSudoFix+", or lock the user's password")
+	default:
+		return cannotRunCheck(id, prompt+"; cannot tell whether the user's password is usable: "+detail, "")
+	}
+}
+
+type pwState int
+
+const (
+	passwordUnknown pwState = iota
+	passwordUnusable
+	passwordUsable
+)
+
+// passwordState reports whether the invoking user has a password sudo
+// could accept, without root: passwd -S on Linux (status L is locked, NP
+// empty, P set), the account record's AuthenticationAuthority on macOS
+// (no ShadowHash or Kerberos entry means no password to authenticate).
+func passwordState(ctx context.Context, sys System) (pwState, string) {
+	_, name, err := sys.CurrentUser()
+	if err != nil {
+		return passwordUnknown, fmt.Sprintf("reading current user: %v", err)
+	}
+	switch sys.GOOS() {
+	case "linux":
+		stdout, stderr, err := sys.Run(ctx, "passwd", "-S")
+		if err != nil {
+			return passwordUnknown, "passwd -S: " + summarizeCmdErr(stderr, stdout, err)
+		}
+		fields := strings.Fields(string(stdout))
+		if len(fields) < 2 || fields[0] != name {
+			return passwordUnknown, fmt.Sprintf("passwd -S answered %q", strings.TrimSpace(string(stdout)))
+		}
+		switch fields[1] {
+		case "L", "LK":
+			return passwordUnusable, "its password is locked (passwd -S)"
+		case "P", "PS":
+			return passwordUsable, "it has a password (passwd -S)"
+		case "NP":
+			return passwordUsable, "it has an empty password (passwd -S)"
+		}
+		return passwordUnknown, fmt.Sprintf("passwd -S status %q", fields[1])
+	case "darwin":
+		stdout, stderr, err := sys.Run(ctx, "dscl", ".", "-read", "/Users/"+name, "AuthenticationAuthority")
+		out := string(stdout) + string(stderr)
+		if err != nil {
+			if strings.Contains(out, "No such key: AuthenticationAuthority") {
+				return passwordUnusable, "it has no password (no AuthenticationAuthority)"
+			}
+			return passwordUnknown, "dscl: " + summarizeCmdErr(stderr, stdout, err)
+		}
+		if strings.Contains(out, ";DisabledUser;") {
+			return passwordUnusable, "the account is disabled (DisabledUser)"
+		}
+		if strings.Contains(out, ";ShadowHash;") || strings.Contains(out, ";Kerberosv5;") {
+			return passwordUsable, "it has a password (AuthenticationAuthority)"
+		}
+		return passwordUnknown, fmt.Sprintf("AuthenticationAuthority %q", strings.TrimSpace(out))
+	}
+	return passwordUnknown, "unsupported OS " + sys.GOOS()
 }
 
 func checkDoas(ctx context.Context, sys System) Check {

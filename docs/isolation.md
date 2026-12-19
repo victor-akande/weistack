@@ -86,9 +86,16 @@ runs.
 **Privilege routes,** ways the user could become root or the service
 user:
 
+Give the agent a user with **no usable password**: `useradd` creates one
+with a locked password, and a macOS user created with `dscl` and no
+`passwd` has none. Older sudo (Ubuntu 22.04) and macOS ask for a password
+before saying a user has no rules, so doctor can only rule out a
+password-guarded sudo rule when there is no password to give it. If you
+later set a password or add a sudo rule, run doctor again.
+
 | Route | Fails when |
 |---|---|
-| `sudo` | `sudo -n true` succeeds, or `sudo -n -l` lists rules or asks for a password |
+| `sudo` | `sudo -n true` succeeds, or `sudo -n -l` lists rules, or it asks for a password while the user is in a privileged group or has a usable password (`passwd -S` on Linux, the account's `AuthenticationAuthority` on macOS). If the password state cannot be read, the check cannot run |
 | `doas` | `doas -n true` succeeds (no `doas` installed passes) |
 | `polkit` | `pkcheck` allows running programs as root or managing systemd units (no polkit installed passes) |
 | `container-sockets` | the user can connect to Docker, Podman, containerd, CRI-O, LXD or Incus (no socket passes) |
