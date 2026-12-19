@@ -531,3 +531,84 @@ func TestParseScope(t *testing.T) {
 		}
 	}
 }
+
+func TestUpdateTxRollbackAndAppendSequence(t *testing.T) {
+	t.Parallel()
+	eachStore(t, func(t *testing.T, s Store) {
+		hist := Scope{Region: Global, ProjectID: "acct-1", Kind: "rms.history"}
+		state := Scope{Region: Global, ProjectID: "acct-1", Kind: "rms.state"}
+
+		// First tx commits 2 appended items and 1 state record.
+		err := s.UpdateTx(ctx, func(tx Tx) error {
+			if _, err := tx.Put(state, "k1", []byte("v1")); err != nil {
+				return err
+			}
+			for i := range 2 {
+				rec, err := tx.Append(hist, func(seq uint64) (string, []byte, error) {
+					return fmt.Sprintf("%020d", seq), []byte(fmt.Sprintf("item-%d", seq)), nil
+				})
+				if err != nil {
+					return err
+				}
+				if rec.Seq != uint64(i+1) {
+					t.Errorf("Append seq = %d, want %d", rec.Seq, i+1)
+				}
+			}
+			// Reads inside the same tx see uncommitted writes.
+			got, err := tx.Get(state, "k1")
+			if err != nil || string(got.Data) != "v1" {
+				t.Errorf("tx.Get(k1) = %+v, %v", got, err)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("first UpdateTx: %v", err)
+		}
+
+		// Aborted tx rolls back writes, deletes, and sequence allocations.
+		boom := errors.New("abort")
+		err = s.UpdateTx(ctx, func(tx Tx) error {
+			if err := tx.Delete(state, "k1"); err != nil {
+				return err
+			}
+			if _, err := tx.Put(state, "k2", []byte("v2")); err != nil {
+				return err
+			}
+			if _, err := tx.Append(hist, func(seq uint64) (string, []byte, error) {
+				return fmt.Sprintf("%020d", seq), []byte("rolled-back"), nil
+			}); err != nil {
+				return err
+			}
+			return boom
+		})
+		if !errors.Is(err, boom) {
+			t.Fatalf("aborted UpdateTx err = %v, want %v", err, boom)
+		}
+
+		if got, err := s.Get(ctx, state, "k1"); err != nil || string(got.Data) != "v1" {
+			t.Fatalf("k1 after rollback = %+v, %v", got, err)
+		}
+		if _, err := s.Get(ctx, state, "k2"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("k2 leaked after rollback: %v", err)
+		}
+
+		// Next tx must get seq 3 (no gap from the rolled-back append).
+		var gotSeq uint64
+		err = s.UpdateTx(ctx, func(tx Tx) error {
+			rec, err := tx.Append(hist, func(seq uint64) (string, []byte, error) {
+				gotSeq = seq
+				return fmt.Sprintf("%020d", seq), []byte("item-3"), nil
+			})
+			if err != nil {
+				return err
+			}
+			if rec.Seq != 3 {
+				t.Errorf("rec.Seq = %d, want 3", rec.Seq)
+			}
+			return nil
+		})
+		if err != nil || gotSeq != 3 {
+			t.Fatalf("post-rollback Append seq = %d, err = %v; want 3, nil", gotSeq, err)
+		}
+	})
+}
