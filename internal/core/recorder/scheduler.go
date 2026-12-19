@@ -44,6 +44,9 @@ func timerChan(t Timer) <-chan time.Time {
 // capture schedules exactly one more. With no account recording, a capture
 // returns without collecting the inventory (A5).
 func (r *Recorder) Run(ctx context.Context) {
+	// What a previous run could not deliver goes out now, not at the
+	// next capture (C-042-2).
+	r.runHooks(ctx)
 	sweep := r.clock.NewTicker(r.sweepInterval)
 	defer sweep.Stop()
 	var debounce, followUp Timer

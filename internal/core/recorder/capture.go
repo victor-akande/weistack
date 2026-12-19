@@ -145,6 +145,10 @@ type Recorder struct {
 	pendingMutations int
 	pendingRequestID string
 
+	// hookMu guards hooks, run after every successful CaptureAll.
+	hookMu sync.Mutex
+	hooks  []func(context.Context)
+
 	// kick wakes Run after a mutation (Notify); it holds at most one
 	// signal, so mutations during a capture coalesce into one re-run.
 	kick chan struct{}
@@ -275,6 +279,7 @@ func (r *Recorder) captureAllWithRequest(ctx context.Context, singleRequestID st
 			out.HasTransitional = true
 		}
 	}
+	r.runHooks(ctx)
 	return out, nil
 }
 

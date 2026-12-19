@@ -53,7 +53,7 @@ func TestEmptyProjectIDAllServices(t *testing.T) {
 	gen := ids.NewSeeded(1)
 
 	services, hosted, err := buildServices(t.Context(), cfg, project, t.TempDir(), st, nil,
-		eng, gen, log, identity.NewDirectory(acct, adm), vlt, audit.DirReader(t.TempDir()))
+		eng, gen, log, identity.NewDirectory(acct, adm), vlt, audit.DirReader(t.TempDir()), audit.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

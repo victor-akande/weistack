@@ -252,6 +252,45 @@ func (s *Service) Trusts(ctx context.Context, accountID, agencyID string, caller
 	return policydoc.Evaluate(req, []policydoc.Source{{Name: a.Name, Policy: pol}}).Allowed
 }
 
+// AgencyTrustsService reports whether an account's agency, found by path
+// and name, exists and is delegated to a cloud service: a classic agency
+// whose trust_domain_name is classicName (op_svc_<service>), a trust
+// agency whose policy lets one of principals assume it, or a
+// service-linked agency of one of principals. Config's delivery checks
+// its agency with it before each delivery (C3a, B1.3).
+func (s *Service) AgencyTrustsService(ctx context.Context, accountID, pathName, classicName string, principals ...string) (exists, trusts bool) {
+	acct, ok := s.dir.AccountByID(accountID)
+	if !ok {
+		return false, false
+	}
+	a, ok := s.agencyAt(withAccount(ctx, acct), pathName)
+	if !ok {
+		return false, false
+	}
+	switch {
+	case a.ServicePrincipal != "":
+		for _, p := range principals {
+			if strings.EqualFold(a.ServicePrincipal, p) {
+				return true, true
+			}
+		}
+		return true, false
+	case a.Classic:
+		return true, strings.EqualFold(a.TrustDomainName, classicName)
+	}
+	pol, err := policydoc.ParseTrust([]byte(a.TrustPolicy))
+	if err != nil {
+		return true, false
+	}
+	for _, p := range principals {
+		req := policydoc.Request{Action: "sts:agencies:assume", Caller: &policydoc.Caller{Service: p}}
+		if policydoc.Evaluate(req, []policydoc.Source{{Name: a.Name, Policy: pol}}).Allowed {
+			return true, true
+		}
+	}
+	return true, false
+}
+
 // AgencyPrincipal is who a session of an assumed agency acts as.
 func (s *Service) AgencyPrincipal(ctx context.Context, accountID, agencyID, session string) (identity.Principal, bool) {
 	acct, ok := s.dir.AccountByID(accountID)

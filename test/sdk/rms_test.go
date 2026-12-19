@@ -1,6 +1,7 @@
 package sdk
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/huaweicloud/huaweicloud-sdk-go-obs/obs"
 	"github.com/huaweicloud/huaweicloud-sdk-go-v3/core/auth/global"
@@ -17,6 +19,7 @@ import (
 	rmsv1 "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/rms/v1"
 	rms "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/rms/v1/model"
 	rmsregion "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/rms/v1/region"
+	smn "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/smn/v2/model"
 	vpc "github.com/huaweicloud/huaweicloud-sdk-go-v3/services/vpc/v2/model"
 )
 
@@ -221,4 +224,94 @@ func TestConfig(t *testing.T) {
 	}
 	_, err = c.DeleteTrackerConfig(&rms.DeleteTrackerConfigRequest{})
 	wantError(t, err, http.StatusNotFound, "RMS.00010091")
+}
+
+// TestConfigSMNDelivery: a recorder with an SMN channel sends each change
+// to the topic's subscribers as Huawei's ResourceChanged notification
+// [user-rms_06_0301], through a real HTTP subscription (C3a).
+func TestConfigSMNDelivery(t *testing.T) {
+	t.Parallel()
+	suffix := strings.ToLower(rand.Text()[:6])
+	acct := addAccount(t, "sdk-config-smn-"+suffix)
+	c := rmsAs(t, acct.AK, acct.SK)
+	i3, _ := iamClientsAs(t, acct.AK, acct.SK)
+	s := smnIn(t, acct.AK, acct.SK, acct.ProjectID)
+
+	// The topic, with a confirmed HTTP subscriber.
+	rc := newSMNTestReceiver(t)
+	topic, err := s.CreateTopic(&smn.CreateTopicRequest{Body: &smn.CreateTopicRequestBody{Name: "config-" + suffix}})
+	if err != nil {
+		t.Fatalf("CreateTopic = %v", err)
+	}
+	if _, err := s.AddSubscription(&smn.AddSubscriptionRequest{TopicUrn: *topic.TopicUrn,
+		Body: &smn.AddSubscriptionRequestBody{Protocol: "http", Endpoint: rc.srv.URL}}); err != nil {
+		t.Fatalf("AddSubscription = %v", err)
+	}
+	confirm := rc.waitFor(t, 1, 10*time.Second)
+	subURL, _ := confirm.Fields["subscribe_url"].(string)
+	res, err := http.Get(subURL) //nolint:noctx // a test against the local emulator
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+
+	// The agency Config acts as, and the recorder.
+	agency, err := i3.CreateAgency(&iam.CreateAgencyRequest{Body: &iam.CreateAgencyRequestBody{Agency: &iam.CreateAgencyOption{
+		Name: "rms_tracker_agency", DomainId: acct.ID, TrustDomainName: ptr("op_svc_rms"),
+	}}})
+	if err != nil {
+		t.Fatalf("CreateAgency = %v", err)
+	}
+	t.Cleanup(func() { _, _ = i3.DeleteAgency(&iam.DeleteAgencyRequest{AgencyId: agency.Agency.Id}) })
+	if _, err := c.CreateTrackerConfig(&rms.CreateTrackerConfigRequest{Body: &rms.TrackerConfigBody{
+		Channel: &rms.ChannelConfigBody{Smn: &rms.TrackerSmnChannelConfigBody{
+			RegionId: region, ProjectId: acct.ProjectID, TopicUrn: *topic.TopicUrn,
+		}},
+		Selector:   &rms.SelectorConfigBody{AllSupported: false, ResourceTypes: []string{"vpc.vpcs"}},
+		AgencyName: "rms_tracker_agency",
+	}}); err != nil {
+		t.Fatalf("CreateTrackerConfig = %v", err)
+	}
+	t.Cleanup(func() { _, _ = c.DeleteTrackerConfig(&rms.DeleteTrackerConfigRequest{}) })
+
+	// A VPC is created: the subscriber hears about it.
+	v := vpcIn(t, acct.AK, acct.SK, acct.ProjectID)
+	created, err := v.CreateVpc(&vpc.CreateVpcRequest{Body: &vpc.CreateVpcRequestBody{Vpc: &vpc.CreateVpcOption{
+		Name: ptr("config-smn-" + suffix), Cidr: ptr("10.30.0.0/16"),
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Vpc.Id
+	t.Cleanup(func() { _, _ = v.DeleteVpc(&vpc.DeleteVpcRequest{VpcId: id}) })
+	eventually(t, "the VPC to be OK", func() bool {
+		got, err := v.ShowVpc(&vpc.ShowVpcRequest{VpcId: id})
+		return err == nil && got.Vpc.Status.Value() == "OK"
+	})
+	configCapture(t)
+
+	got := rc.waitFor(t, 2, 15*time.Second)
+	if got.Fields["subject"] != "ResourceChanged" {
+		t.Fatalf("subject = %v, want ResourceChanged: %s", got.Fields["subject"], got.Raw)
+	}
+	text, _ := got.Fields["message"].(string)
+	var n struct {
+		Type   string `json:"notification_type"`
+		Domain string `json:"domain_id"`
+		Detail struct {
+			ResourceID   string `json:"resource_id"`
+			ResourceType string `json:"resource_type"`
+			EventType    string `json:"event_type"`
+			Resource     struct {
+				Name string `json:"name"`
+			} `json:"resource"`
+		} `json:"detail"`
+	}
+	if err := json.Unmarshal([]byte(text), &n); err != nil {
+		t.Fatalf("message is not the notification JSON: %v: %q", err, text)
+	}
+	if n.Type != "ResourceChanged" || n.Domain != acct.ID || n.Detail.ResourceID != id || n.Detail.ResourceType != "vpc.vpcs" ||
+		n.Detail.EventType != "CREATE" || n.Detail.Resource.Name != "config-smn-"+suffix {
+		t.Fatalf("notification = %+v", n)
+	}
 }

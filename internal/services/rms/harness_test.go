@@ -104,6 +104,12 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	return newEnvWith(t, nil)
+}
+
+// newEnvWith is newEnv with the service's Deps changed by opt first.
+func newEnvWith(t *testing.T, opt func(*Deps)) *env {
+	t.Helper()
 	cfg, err := config.Load(nil, func(string) string { return "" }, io.Discard)
 	if err != nil {
 		t.Fatal(err)
@@ -121,12 +127,16 @@ func newEnv(t *testing.T) *env {
 	if err := dir.AddAccount(identity.Account{ID: otherID, Name: "other"}, creds()); err != nil {
 		t.Fatal(err)
 	}
-	svc, err := New(Deps{
+	deps := Deps{
 		Logger: log, Accounts: dir, ProjectOwner: projectOwner, Region: testRegion,
 		Buckets:  fakeBuckets{"ours": acctID, "theirs": otherID, "keyless": ""},
 		Topics:   fakeTopics{topicURN: {testRegion, testProject}, otherURN: {testRegion, otherProj}},
 		Agencies: fakeAgencies{acctID + "/rms_tracker_agency": ""},
-	})
+	}
+	if opt != nil {
+		opt(&deps)
+	}
+	svc, err := New(deps)
 	if err != nil {
 		t.Fatal(err)
 	}
