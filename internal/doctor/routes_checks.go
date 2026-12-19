@@ -1,0 +1,832 @@
+package doctor
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"os/user"
+	"path"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"github.com/victor-akande/weistack/internal/service"
+)
+
+const (
+	removeSudoFix             = "remove sudo rules for the invoking user"
+	removeDoasFix             = "remove doas rules for the invoking user"
+	removePolkitFix           = "remove polkit rules granting elevated actions to the invoking user"
+	removeContainerSocketsFix = "restrict access to container runtime sockets or remove the invoking user from container groups"
+	removeGroupsFix           = "remove the invoking user from privileged groups"
+	devKVMPath                = "/dev/kvm"
+)
+
+var (
+	linuxDoasPaths = []string{
+		"/usr/bin/doas",
+		"/usr/local/bin/doas",
+		"/bin/doas",
+	}
+	linuxPolkitActions = []string{
+		"org.freedesktop.policykit.exec",
+		"org.freedesktop.systemd1.manage-units",
+	}
+	linuxContainerSockets = []string{
+		"/var/run/docker.sock",
+		"/run/podman/podman.sock",
+		"/run/containerd/containerd.sock",
+		"/var/run/crio/crio.sock",
+		"/var/snap/lxd/common/lxd/unix.socket",
+		"/var/lib/incus/unix.socket",
+	}
+	darwinContainerSockets = []string{
+		"/var/run/docker.sock",
+	}
+	linuxPrivilegedGroups = []string{
+		"docker",
+		"lxd",
+		"incus",
+		"disk",
+		"wheel",
+		"sudo",
+		"admin",
+	}
+	darwinPrivilegedGroups = []string{
+		"admin",
+		"wheel",
+	}
+)
+
+// exitCoder is implemented by *exec.ExitError as well as test fake exit errors.
+type exitCoder interface {
+	ExitCode() int
+}
+
+func isExitError(err error) bool {
+	_, ok := exitCodeOf(err)
+	return ok
+}
+
+func exitCodeOf(err error) (int, bool) {
+	if err == nil {
+		return 0, false
+	}
+	var ec exitCoder
+	if !errors.As(err, &ec) {
+		return 0, false
+	}
+	return ec.ExitCode(), true
+}
+
+func summarizeCmdErr(stderr, stdout []byte, err error) string {
+	for _, b := range [][]byte{stderr, stdout} {
+		if msg := strings.TrimSpace(string(b)); msg != "" {
+			if nl := strings.IndexByte(msg, '\n'); nl >= 0 {
+				msg = strings.TrimSpace(msg[:nl])
+			}
+			if msg != "" {
+				return msg
+			}
+		}
+	}
+	if err != nil {
+		return err.Error()
+	}
+	return "unknown error"
+}
+
+func isSudoPasswordPrompt(lower string) bool {
+	return strings.Contains(lower, "password is required") ||
+		strings.Contains(lower, "password:") ||
+		strings.Contains(lower, "askpass") ||
+		strings.Contains(lower, "terminal is required")
+}
+
+func isSudoNoRules(lower string) bool {
+	return strings.Contains(lower, "may not run sudo") ||
+		strings.Contains(lower, "not allowed to run sudo") ||
+		strings.Contains(lower, "not in the sudoers")
+}
+
+func checkSudo(ctx context.Context, sys System) Check {
+	const id = "sudo"
+	switch sys.GOOS() {
+	case "linux", "darwin":
+	default:
+		return cannotRunCheck(id, fmt.Sprintf("unsupported OS %s", sys.GOOS()), "")
+	}
+
+	_, _, err := sys.Run(ctx, "sudo", "-n", "true")
+	if err == nil {
+		return failCheck(id, "sudo -n true succeeded", removeSudoFix)
+	}
+	if !isExitError(err) {
+		return cannotRunCheck(id, fmt.Sprintf("sudo -n true: %v", err), "")
+	}
+
+	stdout, stderr, err := sys.Run(ctx, "sudo", "-n", "-l")
+	if err == nil {
+		return failCheck(id, "sudo -n -l succeeded and listed sudo rules", removeSudoFix)
+	}
+	if !isExitError(err) {
+		return cannotRunCheck(id, fmt.Sprintf("sudo -n -l: %v", err), "")
+	}
+
+	lower := strings.ToLower(string(stdout) + "\n" + string(stderr))
+	if isSudoPasswordPrompt(lower) {
+		return failCheck(id, "sudo -n -l prompted for a password (counts as a rule)", removeSudoFix)
+	}
+	if isSudoNoRules(lower) {
+		return passCheck(id, "sudo -n true refused; sudo -n -l lists no rules")
+	}
+	return cannotRunCheck(id, fmt.Sprintf("sudo -n -l failed unexpectedly: %s", summarizeCmdErr(stderr, stdout, err)), "")
+}
+
+func checkDoas(ctx context.Context, sys System) Check {
+	const id = "doas"
+	switch sys.GOOS() {
+	case "darwin":
+		return passCheck(id, "not applicable on macOS")
+	case "linux":
+	default:
+		return cannotRunCheck(id, fmt.Sprintf("unsupported OS %s", sys.GOOS()), "")
+	}
+
+	seen := make(map[string]bool, len(linuxDoasPaths)+1)
+	var refused []string
+
+	probe := func(bin string, allowAbsent bool) (Check, bool) {
+		if bin == "" {
+			return Check{}, false
+		}
+		clean := path.Clean(bin)
+		if seen[clean] {
+			return Check{}, false
+		}
+		seen[clean] = true
+		_, _, err := sys.Run(ctx, bin, "-n", "true")
+		if err == nil {
+			return failCheck(id, fmt.Sprintf("%s -n true succeeded", bin), removeDoasFix), true
+		}
+		if allowAbsent && (errors.Is(err, os.ErrNotExist) || errors.Is(err, exec.ErrNotFound)) {
+			return Check{}, false
+		}
+		if isExitError(err) {
+			refused = append(refused, bin)
+			return Check{}, false
+		}
+		return cannotRunCheck(id, fmt.Sprintf("%s -n true: %v", bin, err), ""), true
+	}
+
+	for _, p := range linuxDoasPaths {
+		if chk, done := probe(p, true); done {
+			return chk
+		}
+	}
+
+	lp, err := sys.LookPath("doas")
+	if err != nil {
+		if !errors.Is(err, exec.ErrNotFound) && !errors.Is(err, os.ErrNotExist) {
+			return cannotRunCheck(id, fmt.Sprintf("looking up doas in PATH: %v", err), "")
+		}
+	} else if chk, done := probe(lp, false); done {
+		return chk
+	}
+
+	if len(refused) == 0 {
+		return passCheck(id, "doas not found")
+	}
+	return passCheck(id, fmt.Sprintf("doas -n true refused (%s)", strings.Join(refused, ", ")))
+}
+
+func isPolkitAllowedOutput(lower string) bool {
+	return strings.Contains(lower, "auth_self") ||
+		strings.Contains(lower, "auth-allowed") ||
+		strings.Contains(lower, "auth_allowed")
+}
+
+func isPolkitCmdError(lower string) bool {
+	return strings.Contains(lower, "error getting authority") ||
+		strings.Contains(lower, "error checking for authorization") ||
+		strings.Contains(lower, "error initializing authority") ||
+		strings.Contains(lower, "could not connect") ||
+		strings.Contains(lower, "cannot connect") ||
+		strings.Contains(lower, "remote exception") ||
+		strings.Contains(lower, "unknown option") ||
+		strings.Contains(lower, "usage:")
+}
+
+func checkPolkit(ctx context.Context, sys System) Check {
+	const id = "polkit"
+	switch sys.GOOS() {
+	case "darwin":
+		return passCheck(id, "not applicable on macOS")
+	case "linux":
+	default:
+		return cannotRunCheck(id, fmt.Sprintf("unsupported OS %s", sys.GOOS()), "")
+	}
+
+	pid := sys.PID()
+	if pid <= 0 {
+		return cannotRunCheck(id, fmt.Sprintf("invalid process ID %d", pid), "")
+	}
+	pidStr := strconv.Itoa(pid)
+
+	for _, action := range linuxPolkitActions {
+		stdout, stderr, err := sys.Run(ctx, "pkcheck", "--action-id", action, "--process", pidStr)
+		if err == nil {
+			return failCheck(id, fmt.Sprintf("pkcheck allowed %s", action), removePolkitFix)
+		}
+		code, ok := exitCodeOf(err)
+		if !ok {
+			return cannotRunCheck(id, fmt.Sprintf("pkcheck %s: %v", action, err), "")
+		}
+
+		lower := strings.ToLower(string(stdout) + "\n" + string(stderr))
+		if isPolkitAllowedOutput(lower) {
+			return failCheck(id, fmt.Sprintf("pkcheck %s permits auth_self or auth-allowed (%s)", action, summarizeCmdErr(stderr, stdout, err)), removePolkitFix)
+		}
+		if (code != 1 && code != 2) || isPolkitCmdError(lower) {
+			return cannotRunCheck(id, fmt.Sprintf("pkcheck %s failed unexpectedly (exit %d): %s", action, code, summarizeCmdErr(stderr, stdout, err)), "")
+		}
+	}
+
+	return passCheck(id, "pkcheck refused org.freedesktop.policykit.exec and org.freedesktop.systemd1.manage-units")
+}
+
+func checkContainerSockets(ctx context.Context, sys System) Check {
+	const id = "container-sockets"
+	var sockets []string
+	switch sys.GOOS() {
+	case "linux":
+		sockets = linuxContainerSockets
+	case "darwin":
+		sockets = darwinContainerSockets
+	default:
+		return cannotRunCheck(id, fmt.Sprintf("unsupported OS %s", sys.GOOS()), "")
+	}
+
+	var (
+		refused  []string
+		firstErr string
+	)
+	for _, sock := range sockets {
+		err := sys.DialUnix(ctx, sock)
+		if err == nil {
+			return failCheck(id, fmt.Sprintf("connected to %s", sock), removeContainerSocketsFix)
+		}
+		switch {
+		case isPermissionDenied(err), errors.Is(err, syscall.ECONNREFUSED):
+			refused = append(refused, sock)
+		case errors.Is(err, os.ErrNotExist), errors.Is(err, syscall.ENOENT):
+			// Absent socket counts as pass.
+		default:
+			if firstErr == "" {
+				firstErr = fmt.Sprintf("dial %s: %v", sock, err)
+			}
+		}
+	}
+	if firstErr != "" {
+		return cannotRunCheck(id, firstErr, "")
+	}
+	if len(refused) == 0 {
+		return passCheck(id, "no container runtime sockets present")
+	}
+	return passCheck(id, fmt.Sprintf("container socket connect refused (%s)", strings.Join(refused, ", ")))
+}
+
+func resolveEffectiveGroupNames(sys System) (names []string, firstLookupErr string, err error) {
+	gids, err := sys.EffectiveGroups()
+	if err != nil {
+		return nil, "", fmt.Errorf("reading effective groups: %w", err)
+	}
+	seenGID := make(map[int]bool, len(gids))
+	seenName := make(map[string]bool, len(gids))
+	for _, gid := range gids {
+		if seenGID[gid] {
+			continue
+		}
+		seenGID[gid] = true
+		name, lookupErr := sys.LookupGroupName(gid)
+		if lookupErr != nil {
+			var unknown user.UnknownGroupIdError
+			if errors.As(lookupErr, &unknown) {
+				continue
+			}
+			if firstLookupErr == "" {
+				firstLookupErr = fmt.Sprintf("looking up group %d: %v", gid, lookupErr)
+			}
+			continue
+		}
+		if name != "" && !seenName[name] {
+			seenName[name] = true
+			names = append(names, name)
+		}
+	}
+	return names, firstLookupErr, nil
+}
+
+func checkGroups(sys System) Check {
+	const id = "groups"
+	var privileged []string
+	switch sys.GOOS() {
+	case "linux":
+		privileged = linuxPrivilegedGroups
+	case "darwin":
+		privileged = darwinPrivilegedGroups
+	default:
+		return cannotRunCheck(id, fmt.Sprintf("unsupported OS %s", sys.GOOS()), "")
+	}
+
+	names, firstLookupErr, err := resolveEffectiveGroupNames(sys)
+	if err != nil {
+		return cannotRunCheck(id, err.Error(), "")
+	}
+
+	var matched []string
+	for _, name := range names {
+		if slices.Contains(privileged, name) {
+			matched = append(matched, name)
+		}
+	}
+	if len(matched) > 0 {
+		sort.Strings(matched)
+		return failCheck(id, fmt.Sprintf("member of privileged groups: %s", strings.Join(matched, ", ")), removeGroupsFix)
+	}
+	if firstLookupErr != "" {
+		return cannotRunCheck(id, firstLookupErr, "")
+	}
+	return passCheck(id, fmt.Sprintf("not a member of privileged groups (%s)", strings.Join(privileged, ", ")))
+}
+
+func checkGroupsNote(sys System) Check {
+	const id = "groups-note"
+	switch sys.GOOS() {
+	case "darwin":
+		return passCheck(id, "not applicable on macOS")
+	case "linux":
+	default:
+		return passCheck(id, fmt.Sprintf("not applicable on %s", sys.GOOS()))
+	}
+
+	names, firstLookupErr, err := resolveEffectiveGroupNames(sys)
+	if err != nil {
+		return passCheck(id, fmt.Sprintf("note unavailable: %v", err))
+	}
+
+	var inJournal, inAdm, inKVM bool
+	for _, name := range names {
+		switch name {
+		case "systemd-journal":
+			inJournal = true
+		case "adm":
+			inAdm = true
+		case "kvm":
+			inKVM = true
+		}
+	}
+
+	var notes []string
+	if inAdm {
+		notes = append(notes, "adm")
+	}
+	if inKVM {
+		kvmErr := sys.AccessWrite(devKVMPath)
+		switch {
+		case kvmErr == nil:
+			notes = append(notes, "kvm (writable /dev/kvm)")
+		case isPermissionDenied(kvmErr), errors.Is(kvmErr, os.ErrNotExist), errors.Is(kvmErr, syscall.ENOENT):
+			// /dev/kvm is absent or not writable; do not emit kvm note.
+		default:
+			notes = append(notes, fmt.Sprintf("kvm (/dev/kvm check failed: %v)", kvmErr))
+		}
+	}
+	if inJournal {
+		notes = append(notes, "systemd-journal")
+	}
+
+	if len(notes) > 0 {
+		if firstLookupErr != "" {
+			return passCheck(id, fmt.Sprintf("note: member of %s (group lookup warning: %s)", strings.Join(notes, ", "), firstLookupErr))
+		}
+		return passCheck(id, fmt.Sprintf("note: member of %s", strings.Join(notes, ", ")))
+	}
+	if firstLookupErr != "" {
+		return passCheck(id, fmt.Sprintf("note unavailable: %s", firstLookupErr))
+	}
+	return passCheck(id, "no notable supplementary groups (systemd-journal, adm, kvm)")
+}
+
+const (
+	removeFileCapsFix     = "remove the file capability (setcap -r) or make the file non-executable for the invoking user"
+	removeSetIDFix        = "remove the setuid/setgid bit from files no package owns (chmod u-s,g-s)"
+	lockServiceAccountFix = "reinstall the service so its account has a nologin shell and no readable authorized_keys"
+	capabilityXattr       = "security.capability"
+)
+
+var (
+	linuxCapRoots    = []string{"/usr", "/bin", "/sbin", "/opt", "/usr/local"}
+	linuxSetIDRoots  = []string{"/usr", "/bin", "/sbin", "/opt", "/usr/local"}
+	darwinSetIDRoots = []string{"/usr/local", "/opt", "/Applications"}
+
+	// dangerousCaps are the capability bits that reach the service's files or
+	// process (§4.2 file-capabilities): chown, dac_override, dac_read_search,
+	// fowner, setgid, setuid, sys_ptrace and sys_admin.
+	dangerousCaps = map[uint]string{
+		0:  "cap_chown",
+		1:  "cap_dac_override",
+		2:  "cap_dac_read_search",
+		3:  "cap_fowner",
+		6:  "cap_setgid",
+		7:  "cap_setuid",
+		19: "cap_sys_ptrace",
+		21: "cap_sys_admin",
+	}
+)
+
+// parseFileCaps decodes a security.capability xattr (VFS_CAP revisions 1-3)
+// and returns the union of the permitted and inheritable sets of the low 32
+// capabilities; every capability doctor looks for is below 32.
+func parseFileCaps(data []byte) (uint32, error) {
+	if len(data) < 4 {
+		return 0, fmt.Errorf("capability xattr too short (%d bytes)", len(data))
+	}
+	le := func(b []byte) uint32 { return uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24 }
+	magic := le(data[0:4])
+	switch magic & 0xFF000000 {
+	case 0x01000000, 0x02000000, 0x03000000:
+	default:
+		return 0, fmt.Errorf("unknown capability xattr revision 0x%08x", magic)
+	}
+	if len(data) < 12 {
+		return 0, fmt.Errorf("capability xattr too short (%d bytes)", len(data))
+	}
+	return le(data[4:8]) | le(data[8:12]), nil
+}
+
+// canExecute reports whether the invoking user may execute a file with st,
+// from the mode bits alone (the kernel's rule for a non-root caller).
+func canExecute(st FileStat, uid int, gids []int) bool {
+	perm := st.Mode.Perm()
+	if uid == 0 {
+		return perm&0o111 != 0
+	}
+	if int64(uid) == int64(st.UID) {
+		return perm&0o100 != 0
+	}
+	if slices.Contains(gids, int(st.GID)) {
+		return perm&0o010 != 0
+	}
+	return perm&0o001 != 0
+}
+
+// walkSkippable reports whether a walk error only means the invoking user
+// cannot reach that subtree (so it cannot reach the files inside it either),
+// or that an entry vanished during the walk.
+func walkSkippable(err error) bool {
+	return isPermissionDenied(err) || errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT)
+}
+
+func checkFileCapabilities(sys System) Check {
+	const id = "file-capabilities"
+	switch sys.GOOS() {
+	case "darwin":
+		return passCheck(id, "not applicable on macOS (no file capabilities)")
+	case "linux":
+	default:
+		return cannotRunCheck(id, fmt.Sprintf("unsupported OS %s", sys.GOOS()), "")
+	}
+
+	uid, _, err := sys.CurrentUser()
+	if err != nil {
+		return cannotRunCheck(id, fmt.Sprintf("reading current user: %v", err), "")
+	}
+	gids, err := sys.EffectiveGroups()
+	if err != nil {
+		return cannotRunCheck(id, fmt.Sprintf("reading effective groups: %v", err), "")
+	}
+	roots := append([]string(nil), linuxCapRoots...)
+	if home, homeErr := sys.UserHomeDir(); homeErr == nil && home != "" {
+		roots = append(roots, home)
+	}
+
+	var (
+		found    []string
+		firstErr string
+		files    int
+		readable int
+	)
+	seen := map[string]bool{}
+	for _, root := range roots {
+		walkErr := sys.WalkDir(root, func(p string, st FileStat, err error) error {
+			if err != nil {
+				if walkSkippable(err) {
+					if st.IsDir || p == root {
+						return fs.SkipDir
+					}
+					return nil
+				}
+				if firstErr == "" {
+					firstErr = fmt.Sprintf("walking %s: %v", p, err)
+				}
+				return nil
+			}
+			if st.IsDir {
+				if seen[p] {
+					return fs.SkipDir
+				}
+				seen[p] = true
+				return nil
+			}
+			if !st.Mode.IsRegular() || seen[p] {
+				return nil
+			}
+			seen[p] = true
+			files++
+			data, xerr := sys.GetXattr(p, capabilityXattr)
+			switch {
+			case xerr == nil:
+				readable++
+			case errors.Is(xerr, syscall.ENODATA):
+				readable++
+				return nil
+			case errors.Is(xerr, syscall.ENOTSUP), errors.Is(xerr, syscall.EOPNOTSUPP):
+				// Unreadable is not proof of absence (C-032-1).
+				if firstErr == "" {
+					firstErr = fmt.Sprintf("%s unreadable on %s: %v", capabilityXattr, p, xerr)
+				}
+				return nil
+			case walkSkippable(xerr):
+				readable++
+				return nil
+			default:
+				if firstErr == "" {
+					firstErr = fmt.Sprintf("reading %s on %s: %v", capabilityXattr, p, xerr)
+				}
+				return nil
+			}
+			set, perr := parseFileCaps(data)
+			if perr != nil {
+				if firstErr == "" {
+					firstErr = fmt.Sprintf("%s: %v", p, perr)
+				}
+				return nil
+			}
+			if !canExecute(st, uid, gids) {
+				return nil
+			}
+			var caps []string
+			for bit, name := range dangerousCaps {
+				if set&(1<<bit) != 0 {
+					caps = append(caps, name)
+				}
+			}
+			if len(caps) > 0 {
+				sort.Strings(caps)
+				found = append(found, fmt.Sprintf("%s (%s)", p, strings.Join(caps, ",")))
+			}
+			return nil
+		})
+		if walkErr != nil && !errors.Is(walkErr, fs.SkipDir) && !walkSkippable(walkErr) && firstErr == "" {
+			firstErr = fmt.Sprintf("walking %s: %v", root, walkErr)
+		}
+	}
+
+	if len(found) > 0 {
+		sort.Strings(found)
+		return failCheck(id, "executable files with file capabilities: "+strings.Join(found, "; "), removeFileCapsFix)
+	}
+	if firstErr != "" {
+		return cannotRunCheck(id, firstErr, "")
+	}
+	if files > 0 && readable == 0 {
+		return cannotRunCheck(id, fmt.Sprintf("%s xattrs unreadable on every file checked", capabilityXattr), "")
+	}
+	return passCheck(id, fmt.Sprintf("no executable file grants a dangerous capability (%d files checked)", files))
+}
+
+// collectSetID walks roots and returns every regular file with the setuid or
+// setgid bit, deduplicated and sorted.
+func collectSetID(sys System, roots []string) ([]string, string) {
+	var (
+		out      []string
+		firstErr string
+	)
+	seen := map[string]bool{}
+	for _, root := range roots {
+		walkErr := sys.WalkDir(root, func(p string, st FileStat, err error) error {
+			if err != nil {
+				if walkSkippable(err) {
+					if st.IsDir || p == root {
+						return fs.SkipDir
+					}
+					return nil
+				}
+				if firstErr == "" {
+					firstErr = fmt.Sprintf("walking %s: %v", p, err)
+				}
+				return nil
+			}
+			if st.IsDir {
+				if seen[p] {
+					return fs.SkipDir
+				}
+				seen[p] = true
+				return nil
+			}
+			if !st.Mode.IsRegular() || seen[p] {
+				return nil
+			}
+			seen[p] = true
+			if st.Mode&(fs.ModeSetuid|fs.ModeSetgid) != 0 {
+				out = append(out, p)
+			}
+			return nil
+		})
+		if walkErr != nil && !errors.Is(walkErr, fs.SkipDir) && !walkSkippable(walkErr) && firstErr == "" {
+			firstErr = fmt.Sprintf("walking %s: %v", root, walkErr)
+		}
+	}
+	sort.Strings(out)
+	return out, firstErr
+}
+
+// usrMergeAlias returns the other spelling of p on a merged-/usr system
+// (/usr/bin/x <-> /bin/x, /usr/sbin/x <-> /sbin/x), or "".
+func usrMergeAlias(p string) string {
+	for _, d := range []string{"/bin/", "/sbin/"} {
+		if rest, ok := strings.CutPrefix(p, "/usr"+d); ok {
+			return d + rest
+		}
+		if rest, ok := strings.CutPrefix(p, d); ok {
+			return "/usr" + d + rest
+		}
+	}
+	return ""
+}
+
+// packageOwned asks the package manager whether p belongs to a package.
+// It returns (owned, error text); a non-exit error is a cannot-run.
+func packageOwned(ctx context.Context, sys System, manager, p string) (bool, string) {
+	candidates := []string{p}
+	if alias := usrMergeAlias(p); alias != "" {
+		candidates = append(candidates, alias)
+	}
+	for _, c := range candidates {
+		var args []string
+		if path.Base(manager) == "dpkg" {
+			args = []string{"-S", c}
+		} else {
+			args = []string{"-qf", c}
+		}
+		_, stderr, err := sys.Run(ctx, manager, args...)
+		if err == nil {
+			return true, ""
+		}
+		if !isExitError(err) {
+			return false, fmt.Sprintf("%s %s: %s", path.Base(manager), c, summarizeCmdErr(stderr, nil, err))
+		}
+	}
+	return false, ""
+}
+
+func checkSetIDBinaries(ctx context.Context, sys System) Check {
+	const id = "setid-binaries"
+	switch sys.GOOS() {
+	case "darwin":
+		files, firstErr := collectSetID(sys, darwinSetIDRoots)
+		if len(files) > 0 {
+			return failCheck(id, "setuid/setgid files outside the sealed system volume: "+strings.Join(files, ", "), removeSetIDFix)
+		}
+		if firstErr != "" {
+			return cannotRunCheck(id, firstErr, "")
+		}
+		return passCheck(id, "no setuid/setgid files in /usr/local, /opt or /Applications")
+	case "linux":
+	default:
+		return cannotRunCheck(id, fmt.Sprintf("unsupported OS %s", sys.GOOS()), "")
+	}
+
+	files, firstErr := collectSetID(sys, linuxSetIDRoots)
+	if firstErr != "" {
+		return cannotRunCheck(id, firstErr, "")
+	}
+	if len(files) == 0 {
+		return passCheck(id, "no setuid/setgid files found")
+	}
+
+	var manager string
+	for _, m := range []string{"dpkg", "rpm"} {
+		if p, err := sys.LookPath(m); err == nil {
+			manager = p
+			break
+		}
+	}
+	if manager == "" {
+		return cannotRunCheck(id, fmt.Sprintf("%d setuid/setgid files found but neither dpkg nor rpm is available to check ownership", len(files)), "")
+	}
+
+	var unowned []string
+	for _, f := range files {
+		owned, errText := packageOwned(ctx, sys, manager, f)
+		if errText != "" {
+			return cannotRunCheck(id, errText, "")
+		}
+		if !owned {
+			unowned = append(unowned, f)
+		}
+	}
+	if len(unowned) > 0 {
+		return failCheck(id, "setuid/setgid files in no package: "+strings.Join(unowned, ", "), removeSetIDFix)
+	}
+	return passCheck(id, fmt.Sprintf("all %d setuid/setgid files belong to packages", len(files)))
+}
+
+func isLockedShell(shell string) bool {
+	switch path.Base(strings.TrimSpace(shell)) {
+	case "nologin", "false":
+		return true
+	}
+	return false
+}
+
+func checkServiceAccount(ctx context.Context, sys System, marker service.Marker, markerErr error) Check {
+	const id = "service-account"
+	if markerErr != nil {
+		return cannotRunCheck(id, fmt.Sprintf("service marker %s: %v", service.MarkerPath, markerErr), reinstallServiceFix)
+	}
+	account := strings.TrimSpace(marker.User)
+	if account == "" {
+		return cannotRunCheck(id, fmt.Sprintf("service marker %s has empty user", service.MarkerPath), reinstallServiceFix)
+	}
+
+	switch sys.GOOS() {
+	case "darwin":
+		stdout, stderr, err := sys.Run(ctx, "/usr/bin/dscl", ".", "-read", "/Users/"+account, "UserShell")
+		if err != nil {
+			return cannotRunCheck(id, "dscl: "+summarizeCmdErr(stderr, stdout, err), "")
+		}
+		shell, ok := strings.CutPrefix(strings.TrimSpace(string(stdout)), "UserShell:")
+		if !ok {
+			return cannotRunCheck(id, fmt.Sprintf("unexpected dscl output %q", strings.TrimSpace(string(stdout))), "")
+		}
+		if !isLockedShell(shell) {
+			return failCheck(id, fmt.Sprintf("%s has login shell %s", account, strings.TrimSpace(shell)), lockServiceAccountFix)
+		}
+		return passCheck(id, fmt.Sprintf("%s has shell %s", account, strings.TrimSpace(shell)))
+	case "linux":
+	default:
+		return cannotRunCheck(id, fmt.Sprintf("unsupported OS %s", sys.GOOS()), "")
+	}
+
+	stdout, stderr, err := sys.Run(ctx, "getent", "passwd", account)
+	if err != nil {
+		return cannotRunCheck(id, "getent passwd: "+summarizeCmdErr(stderr, stdout, err), "")
+	}
+	line := strings.TrimSpace(strings.SplitN(string(stdout), "\n", 2)[0])
+	fields := strings.Split(line, ":")
+	if len(fields) != 7 || fields[0] != account {
+		return cannotRunCheck(id, fmt.Sprintf("unexpected getent passwd output %q", line), "")
+	}
+	home, shell := fields[5], fields[6]
+	if !isLockedShell(shell) {
+		return failCheck(id, fmt.Sprintf("%s has login shell %s", account, shell), lockServiceAccountFix)
+	}
+	if home == "" || !strings.HasPrefix(home, "/") {
+		return passCheck(id, fmt.Sprintf("%s has shell %s and no home directory", account, shell))
+	}
+	keys := path.Join(home, ".ssh", "authorized_keys")
+	openErr := sys.OpenReadOnly(keys)
+	switch {
+	case openErr == nil:
+		return failCheck(id, fmt.Sprintf("%s is readable", keys), lockServiceAccountFix)
+	case isSymlinkPathError(openErr):
+		return failCheck(id, symlinkPathDetail(openErr, keys), lockServiceAccountFix)
+	case isPermissionDenied(openErr), errors.Is(openErr, os.ErrNotExist), errors.Is(openErr, syscall.ENOENT), errors.Is(openErr, syscall.ENOTDIR):
+		return passCheck(id, fmt.Sprintf("%s has shell %s; authorized_keys not readable", account, shell))
+	default:
+		return cannotRunCheck(id, fmt.Sprintf("open %s: %v", keys, openErr), "")
+	}
+}
+
+// runRouteChecks runs the §4.2 privilege-route checks in Routes order
+// (groups-note follows groups; server-process is a direct check).
+func runRouteChecks(ctx context.Context, sys System, marker service.Marker, markerErr error) []Check {
+	return []Check{
+		checkSudo(ctx, sys),
+		checkDoas(ctx, sys),
+		checkPolkit(ctx, sys),
+		checkContainerSockets(ctx, sys),
+		checkGroups(sys),
+		checkGroupsNote(sys),
+		checkFileCapabilities(sys),
+		checkSetIDBinaries(ctx, sys),
+		checkServiceAccount(ctx, sys, marker, markerErr),
+	}
+}

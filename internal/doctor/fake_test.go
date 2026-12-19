@@ -2,10 +2,12 @@ package doctor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/user"
 	"path"
 	"slices"
 	"sort"
@@ -17,15 +19,29 @@ import (
 	"github.com/victor-akande/weistack/internal/service"
 )
 
+// fakeExitError simulates a command exiting with a non-zero exit status.
+type fakeExitError struct {
+	code int
+}
+
+func (e fakeExitError) Error() string { return fmt.Sprintf("exit status %d", e.code) }
+func (e fakeExitError) ExitCode() int { return e.code }
+
+const fakeModeBits = fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky
+
 // fakeEntry represents a file, directory, or symlink in fakeFS.
 type fakeEntry struct {
 	mode       fs.FileMode
 	uid        uint32
 	gid        uint32
+	dev        uint64
+	ino        uint64
 	isDir      bool
 	linkTarget string
 	data       []byte
 	entries    []string // optional explicit directory entries
+	xattrs     map[string][]byte
+	xattrErr   error
 	openErr    error
 	openDirErr error
 	accessErr  error
@@ -36,24 +52,38 @@ type fakeEntry struct {
 
 // fakeFS is an in-memory POSIX mode/owner filesystem table for doctor tests.
 type fakeFS struct {
-	files map[string]*fakeEntry
+	files    map[string]*fakeEntry
+	nextIno  uint64
+	xattrErr error // global xattr error override (e.g. syscall.EOPNOTSUPP)
 }
 
 func newFakeFS() *fakeFS {
 	return &fakeFS{
 		files: map[string]*fakeEntry{
-			"/": {mode: fs.ModeDir | 0o755, uid: 0, gid: 0, isDir: true},
+			"/": {mode: fs.ModeDir | 0o755, uid: 0, gid: 0, dev: 1, ino: 1, isDir: true},
 		},
+		nextIno: 2,
 	}
+}
+
+func (f *fakeFS) allocIno() uint64 {
+	if f.nextIno == 0 {
+		f.nextIno = 2
+	}
+	ino := f.nextIno
+	f.nextIno++
+	return ino
 }
 
 func (f *fakeFS) addDir(p string, mode fs.FileMode, uid, gid uint32) {
 	p = path.Clean(p)
 	f.ensureParents(p)
 	f.files[p] = &fakeEntry{
-		mode:  fs.ModeDir | (mode & fs.ModePerm),
+		mode:  fs.ModeDir | (mode & fakeModeBits),
 		uid:   uid,
 		gid:   gid,
+		dev:   1,
+		ino:   f.allocIno(),
 		isDir: true,
 	}
 }
@@ -62,12 +92,30 @@ func (f *fakeFS) addFile(p string, mode fs.FileMode, uid, gid uint32, data []byt
 	p = path.Clean(p)
 	f.ensureParents(p)
 	f.files[p] = &fakeEntry{
-		mode:  mode & fs.ModePerm,
+		mode:  mode & fakeModeBits,
 		uid:   uid,
 		gid:   gid,
+		dev:   1,
+		ino:   f.allocIno(),
 		isDir: false,
 		data:  append([]byte(nil), data...),
 	}
+}
+
+func (f *fakeFS) addSetIDFile(p string, mode fs.FileMode, uid, gid uint32) {
+	f.addFile(p, mode, uid, gid, []byte("ELF"))
+}
+
+func (f *fakeFS) setXattr(p, attr string, val []byte) {
+	p = path.Clean(p)
+	e, ok := f.files[p]
+	if !ok {
+		panic("setXattr on missing fakeFS path: " + p)
+	}
+	if e.xattrs == nil {
+		e.xattrs = map[string][]byte{}
+	}
+	e.xattrs[attr] = append([]byte(nil), val...)
 }
 
 func (f *fakeFS) addSymlink(p, target string, uid, gid uint32) {
@@ -77,6 +125,8 @@ func (f *fakeFS) addSymlink(p, target string, uid, gid uint32) {
 		mode:       fs.ModeSymlink | 0o777,
 		uid:        uid,
 		gid:        gid,
+		dev:        1,
+		ino:        f.allocIno(),
 		linkTarget: target,
 	}
 }
@@ -94,6 +144,8 @@ func (f *fakeFS) ensureParents(p string) {
 		mode:  fs.ModeDir | 0o755,
 		uid:   0,
 		gid:   0,
+		dev:   1,
+		ino:   f.allocIno(),
 		isDir: true,
 	}
 }
@@ -355,6 +407,8 @@ func (f *fakeFS) stat(p string, uid uint32, gids []uint32) (FileStat, error) {
 		Mode:  e.mode,
 		UID:   e.uid,
 		GID:   e.gid,
+		Dev:   e.dev,
+		Ino:   e.ino,
 		IsDir: e.isDir,
 	}, nil
 }
@@ -371,8 +425,93 @@ func (f *fakeFS) lstat(p string, uid uint32, gids []uint32) (FileStat, error) {
 		Mode:  e.mode,
 		UID:   e.uid,
 		GID:   e.gid,
+		Dev:   e.dev,
+		Ino:   e.ino,
 		IsDir: e.isDir,
 	}, nil
+}
+
+func (f *fakeFS) entryStat(e *fakeEntry) FileStat {
+	return FileStat{
+		Mode:  e.mode,
+		UID:   e.uid,
+		GID:   e.gid,
+		Dev:   e.dev,
+		Ino:   e.ino,
+		IsDir: e.isDir,
+	}
+}
+
+func (f *fakeFS) walkDir(root string, uid uint32, gids []uint32, fn func(string, FileStat, error) error) error {
+	cleanRoot := path.Clean(root)
+	e, ok := f.files[cleanRoot]
+	if !ok {
+		return fn(cleanRoot, FileStat{}, &os.PathError{Op: "lstat", Path: cleanRoot, Err: syscall.ENOENT})
+	}
+	if e.lstatErr != nil {
+		return fn(cleanRoot, FileStat{}, e.lstatErr)
+	}
+	return f.walkNode(cleanRoot, e, uid, gids, fn)
+}
+
+func (f *fakeFS) walkNode(p string, e *fakeEntry, uid uint32, gids []uint32, fn func(string, FileStat, error) error) error {
+	st := f.entryStat(e)
+	if !e.isDir || e.mode&fs.ModeSymlink != 0 {
+		return fn(p, st, nil)
+	}
+	if err := fn(p, st, nil); err != nil {
+		if errors.Is(err, fs.SkipDir) {
+			return nil
+		}
+		return err
+	}
+	if e.openDirErr != nil {
+		if err := fn(p, st, e.openDirErr); err != nil && !errors.Is(err, fs.SkipDir) {
+			return err
+		}
+		return nil
+	}
+	if !hasPerm(e, uid, gids, 0o4) || !hasPerm(e, uid, gids, 0o1) {
+		if err := fn(p, st, &os.PathError{Op: "open", Path: p, Err: syscall.EACCES}); err != nil && !errors.Is(err, fs.SkipDir) {
+			return err
+		}
+		return nil
+	}
+	var children []string
+	for k := range f.files {
+		if k == p {
+			continue
+		}
+		if path.Dir(k) == p {
+			children = append(children, k)
+		}
+	}
+	sort.Strings(children)
+	for _, child := range children {
+		ce := f.files[child]
+		if err := f.walkNode(child, ce, uid, gids, fn); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f *fakeFS) getXattr(p, attr string, uid uint32, gids []uint32) ([]byte, error) {
+	if f.xattrErr != nil {
+		return nil, f.xattrErr
+	}
+	_, e, err := f.walkNoFollow(p, "lgetxattr", uid, gids)
+	if err != nil {
+		return nil, err
+	}
+	if e.xattrErr != nil {
+		return nil, e.xattrErr
+	}
+	val, ok := e.xattrs[attr]
+	if !ok {
+		return nil, syscall.ENODATA
+	}
+	return append([]byte(nil), val...), nil
 }
 
 // fakeProcess holds per-PID state for fakeProc.
@@ -522,15 +661,20 @@ type fakeRunResult struct {
 	err    error
 }
 
-// fakeRun maps exact command lines (or a custom handler) to canned results.
+// fakeRun maps exact command lines (or a custom handler) to canned results,
+// and simulates LookPath lookups.
 type fakeRun struct {
-	commands map[string]fakeRunResult
-	handler  func(ctx context.Context, name string, args ...string) ([]byte, []byte, error)
+	commands    map[string]fakeRunResult
+	handler     func(ctx context.Context, name string, args ...string) ([]byte, []byte, error)
+	paths       map[string]string
+	lookPathErr map[string]error
 }
 
 func newFakeRun() *fakeRun {
 	return &fakeRun{
-		commands: map[string]fakeRunResult{},
+		commands:    map[string]fakeRunResult{},
+		paths:       map[string]string{},
+		lookPathErr: map[string]error{},
 	}
 }
 
@@ -540,6 +684,33 @@ func (r *fakeRun) set(cmdLine string, stdout, stderr string, err error) {
 		stderr: []byte(stderr),
 		err:    err,
 	}
+}
+
+func (r *fakeRun) setPath(name, resolved string) {
+	if r.paths == nil {
+		r.paths = map[string]string{}
+	}
+	r.paths[name] = resolved
+}
+
+func (r *fakeRun) setPathErr(name string, err error) {
+	if r.lookPathErr == nil {
+		r.lookPathErr = map[string]error{}
+	}
+	r.lookPathErr[name] = err
+}
+
+func (r *fakeRun) lookPath(file string) (string, error) {
+	if r == nil {
+		return "", &exec.Error{Name: file, Err: exec.ErrNotFound}
+	}
+	if err, ok := r.lookPathErr[file]; ok {
+		return "", err
+	}
+	if p, ok := r.paths[file]; ok {
+		return p, nil
+	}
+	return "", &exec.Error{Name: file, Err: exec.ErrNotFound}
 }
 
 func (r *fakeRun) run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
@@ -557,12 +728,76 @@ func (r *fakeRun) run(ctx context.Context, name string, args ...string) ([]byte,
 	return append([]byte(nil), res.stdout...), append([]byte(nil), res.stderr...), res.err
 }
 
-// fakeSystem composes fakeFS, fakeProc, and fakeRun to implement System.
+// fakeNet simulates Unix domain socket connect probes.
+type fakeNet struct {
+	sockets map[string]error
+}
+
+func newFakeNet() *fakeNet {
+	return &fakeNet{
+		sockets: map[string]error{},
+	}
+}
+
+func (n *fakeNet) setSocket(socketPath string, err error) {
+	if n.sockets == nil {
+		n.sockets = map[string]error{}
+	}
+	n.sockets[socketPath] = err
+}
+
+func (n *fakeNet) dialUnix(_ context.Context, socketPath string) error {
+	if n == nil {
+		return &os.PathError{Op: "dial", Path: socketPath, Err: syscall.ENOENT}
+	}
+	if err, ok := n.sockets[socketPath]; ok {
+		return err
+	}
+	return &os.PathError{Op: "dial", Path: socketPath, Err: syscall.ENOENT}
+}
+
+// fakeIDs simulates effective group lists, group name lookups, home directory,
+// and invoking PID.
+type fakeIDs struct {
+	groups         []int
+	groupsErr      error
+	groupNames     map[int]string
+	groupLookupErr map[int]error
+	homeDir        string
+	homeErr        error
+	pid            int
+}
+
+func newFakeIDs(primaryGID int, groupName, homeDir string) *fakeIDs {
+	return &fakeIDs{
+		groups:         []int{primaryGID},
+		groupNames:     map[int]string{primaryGID: groupName},
+		groupLookupErr: map[int]error{},
+		homeDir:        homeDir,
+		pid:            1234,
+	}
+}
+
+func (i *fakeIDs) addGroup(gid int, name string) {
+	if !slices.Contains(i.groups, gid) {
+		i.groups = append(i.groups, gid)
+	}
+	if i.groupNames == nil {
+		i.groupNames = map[int]string{}
+	}
+	if name != "" {
+		i.groupNames[gid] = name
+	}
+}
+
+// fakeSystem composes fakeFS, fakeProc, fakeRun, fakeNet, and fakeIDs to implement System.
 type fakeSystem struct {
 	goos      string
 	fs        *fakeFS
 	proc      *fakeProc
 	runner    *fakeRun
+	net       *fakeNet
+	ids       *fakeIDs
 	marker    service.Marker
 	markerErr error
 	now       time.Time
@@ -583,6 +818,15 @@ func (s *fakeSystem) uid() uint32 {
 }
 
 func (s *fakeSystem) gids() []uint32 {
+	if s.ids != nil && len(s.ids.groups) > 0 {
+		out := make([]uint32, 0, len(s.ids.groups))
+		for _, g := range s.ids.groups {
+			if g >= 0 {
+				out = append(out, uint32(g))
+			}
+		}
+		return out
+	}
 	if s.proc == nil {
 		return nil
 	}
@@ -648,8 +892,24 @@ func (s *fakeSystem) Lstat(p string) (FileStat, error) {
 	return s.fs.lstat(clean, s.uid(), s.gids())
 }
 
+func (s *fakeSystem) WalkDir(root string, fn func(string, FileStat, error) error) error {
+	return s.fs.walkDir(root, s.uid(), s.gids(), fn)
+}
+
+func (s *fakeSystem) GetXattr(p, attr string) ([]byte, error) {
+	return s.fs.getXattr(p, attr, s.uid(), s.gids())
+}
+
 func (s *fakeSystem) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
 	return s.runner.run(ctx, name, args...)
+}
+
+func (s *fakeSystem) LookPath(file string) (string, error) {
+	return s.runner.lookPath(file)
+}
+
+func (s *fakeSystem) DialUnix(ctx context.Context, socketPath string) error {
+	return s.net.dialUnix(ctx, socketPath)
 }
 
 func (s *fakeSystem) CurrentUser() (int, string, error) {
@@ -659,11 +919,60 @@ func (s *fakeSystem) CurrentUser() (int, string, error) {
 	return s.proc.uid, s.proc.username, s.proc.userErr
 }
 
+func (s *fakeSystem) UserHomeDir() (string, error) {
+	if s.ids != nil {
+		if s.ids.homeErr != nil {
+			return "", s.ids.homeErr
+		}
+		return s.ids.homeDir, nil
+	}
+	if s.proc != nil && s.proc.username != "" {
+		return "/home/" + s.proc.username, nil
+	}
+	return "", nil
+}
+
+func (s *fakeSystem) EffectiveGroups() ([]int, error) {
+	if s.ids != nil {
+		if s.ids.groupsErr != nil {
+			return nil, s.ids.groupsErr
+		}
+		return append([]int(nil), s.ids.groups...), nil
+	}
+	if s.proc != nil && len(s.proc.gids) > 0 {
+		out := make([]int, len(s.proc.gids))
+		for i, g := range s.proc.gids {
+			out[i] = int(g)
+		}
+		return out, nil
+	}
+	return []int{}, nil
+}
+
+func (s *fakeSystem) LookupGroupName(gid int) (string, error) {
+	if s.ids != nil {
+		if err, ok := s.ids.groupLookupErr[gid]; ok {
+			return "", err
+		}
+		if name, ok := s.ids.groupNames[gid]; ok {
+			return name, nil
+		}
+	}
+	return "", user.UnknownGroupIdError(strconv.Itoa(gid))
+}
+
 func (s *fakeSystem) EffectiveCaps() (uint64, error) {
 	if s.proc == nil {
 		return 0, nil
 	}
 	return s.proc.capEff, s.proc.capErr
+}
+
+func (s *fakeSystem) PID() int {
+	if s.ids != nil && s.ids.pid > 0 {
+		return s.ids.pid
+	}
+	return 1234
 }
 
 func (s *fakeSystem) ReadMarker() (service.Marker, error) {

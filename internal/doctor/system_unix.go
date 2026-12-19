@@ -3,12 +3,17 @@
 package doctor
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"os"
+	"os/exec"
 	"os/user"
+	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -147,19 +152,45 @@ func accessWriteUnix(path string) error {
 		return &os.PathError{Op: "access", Path: path, Err: syscall.ELOOP}
 	}
 
+	// A directory (the state directory) is checked through a descriptor held
+	// from the same no-follow walk: faccessat(fd, ".") resolves nothing by
+	// name, so no symlink can be swapped in between the check and the
+	// decision (C-024-2 follow-up).
+	if unixStatMode(st)&unix.S_IFMT == unix.S_IFDIR {
+		fd, openErr := unix.Openat(dirfd, base, unix.O_NOFOLLOW|walkDirOpenFlags, 0)
+		if isPermissionDenied(openErr) {
+			// macOS opens directories O_RDONLY: a write-only directory
+			// (mode -wx) cannot be opened but may still be writable, so ask
+			// by name without following a final symlink.
+			if err := unix.Faccessat(dirfd, base, unix.W_OK, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+				return &os.PathError{Op: "access", Path: path, Err: err}
+			}
+			return nil
+		}
+		if openErr != nil {
+			return &os.PathError{Op: "access", Path: path, Err: openErr}
+		}
+		defer func() { _ = unix.Close(fd) }()
+		var held unix.Stat_t
+		if err := unix.Fstat(fd, &held); err != nil {
+			return &os.PathError{Op: "access", Path: path, Err: err}
+		}
+		if unixStatDev(held) != unixStatDev(st) || held.Ino != st.Ino {
+			return &os.PathError{Op: "access", Path: path, Err: errStateDirChanged}
+		}
+		if err := unix.Faccessat(fd, ".", unix.W_OK, 0); err != nil {
+			return &os.PathError{Op: "access", Path: path, Err: err}
+		}
+		return nil
+	}
+
 	err = unix.Faccessat(dirfd, base, unix.W_OK, unix.AT_SYMLINK_NOFOLLOW)
-	fallback := false
 	if errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EOPNOTSUPP) {
-		fallback = true
-		err = unix.Faccessat(dirfd, base, unix.W_OK, 0)
+		// No symlink-safe faccessat for a non-directory: refuse to decide by
+		// following the name.
+		return &os.PathError{Op: "access", Path: path, Err: err}
 	}
 	if err != nil {
-		if fallback && isPermissionDenied(err) {
-			var st2 unix.Stat_t
-			if serr := unix.Fstatat(dirfd, base, &st2, unix.AT_SYMLINK_NOFOLLOW); serr == nil && unixStatMode(st2)&unix.S_IFMT == unix.S_IFLNK {
-				return &os.PathError{Op: "access", Path: path, Err: syscall.ELOOP}
-			}
-		}
 		return &os.PathError{Op: "access", Path: path, Err: err}
 	}
 	return nil
@@ -217,6 +248,8 @@ func fileStatFromUnixStat(st unix.Stat_t) FileStat {
 		Mode:  mode,
 		UID:   st.Uid,
 		GID:   st.Gid,
+		Dev:   unixStatDev(st),
+		Ino:   st.Ino,
 		IsDir: raw&unix.S_IFMT == unix.S_IFDIR,
 	}
 }
@@ -230,8 +263,75 @@ func fileStatFromInfo(op, path string, info fs.FileInfo) (FileStat, error) {
 		Mode:  info.Mode(),
 		UID:   st.Uid,
 		GID:   st.Gid,
+		Dev:   syscallStatDev(st),
+		Ino:   st.Ino,
 		IsDir: info.IsDir(),
 	}, nil
+}
+
+func lookPathUnix(file string) (string, error) {
+	return exec.LookPath(file)
+}
+
+func dialUnix(ctx context.Context, socketPath string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	dialCtx, cancel := context.WithTimeout(ctx, CommandTimeout)
+	defer cancel()
+
+	var d net.Dialer
+	conn, err := d.DialContext(dialCtx, "unix", socketPath)
+	if err != nil {
+		return err
+	}
+	_ = conn.Close()
+	return nil
+}
+
+func effectiveGroupsUnix() ([]int, error) {
+	groups, err := os.Getgroups()
+	if err != nil {
+		return nil, err
+	}
+	egid := os.Getegid()
+	if !slices.Contains(groups, egid) {
+		groups = append(groups, egid)
+	}
+	return groups, nil
+}
+
+func lookupGroupNameUnix(gid int) (string, error) {
+	g, err := user.LookupGroupId(strconv.Itoa(gid))
+	if err != nil {
+		return "", err
+	}
+	return g.Name, nil
+}
+
+func walkDirUnix(root string, fn func(path string, st FileStat, err error) error) error {
+	return filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return fn(p, FileStat{}, walkErr)
+		}
+		info, err := d.Info()
+		if err != nil {
+			return fn(p, FileStat{}, err)
+		}
+		st, err := fileStatFromInfo("lstat", p, info)
+		if err != nil {
+			return fn(p, FileStat{}, err)
+		}
+		return fn(p, st, nil)
+	})
+}
+
+func userHomeDirUnix() (string, error) {
+	uid := os.Geteuid()
+	if u, err := user.LookupId(strconv.Itoa(uid)); err == nil && u.HomeDir != "" {
+		return u.HomeDir, nil
+	}
+	return os.UserHomeDir()
 }
 
 func currentUserUnix() (int, string, error) {

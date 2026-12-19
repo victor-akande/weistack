@@ -70,8 +70,24 @@ func (windowsSystem) Lstat(path string) (FileStat, error) {
 	}, nil
 }
 
+func (windowsSystem) WalkDir(string, func(string, FileStat, error) error) error {
+	return errWindowsUnsupported
+}
+
+func (windowsSystem) GetXattr(string, string) ([]byte, error) {
+	return nil, errWindowsUnsupported
+}
+
 func (windowsSystem) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
 	return runWithTimeout(ctx, CommandTimeout, name, args...)
+}
+
+func (windowsSystem) LookPath(string) (string, error) {
+	return "", errWindowsUnsupported
+}
+
+func (windowsSystem) DialUnix(context.Context, string) error {
+	return errWindowsUnsupported
 }
 
 func (windowsSystem) CurrentUser() (int, string, error) {
@@ -82,7 +98,15 @@ func (windowsSystem) CurrentUser() (int, string, error) {
 	return -1, name, nil
 }
 
+func (windowsSystem) UserHomeDir() (string, error) { return os.UserHomeDir() }
+
+func (windowsSystem) EffectiveGroups() ([]int, error) { return nil, errWindowsUnsupported }
+
+func (windowsSystem) LookupGroupName(int) (string, error) { return "", errWindowsUnsupported }
+
 func (windowsSystem) EffectiveCaps() (uint64, error) { return 0, nil }
+
+func (windowsSystem) PID() int { return os.Getpid() }
 
 func (windowsSystem) ReadMarker() (service.Marker, error) {
 	return service.Marker{}, errWindowsUnsupported

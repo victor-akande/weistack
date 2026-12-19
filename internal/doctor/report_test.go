@@ -83,11 +83,11 @@ func TestReportGoldens(t *testing.T) {
 	}{
 		{
 			name:      "checked_separated",
-			makeSys:   func() *fakeSystem { return isolatedLinuxFake(false) },
+			makeSys:   func() *fakeSystem { return withPassingRoutes(isolatedLinuxFake(false)) },
 			url:       checkedSepSrv.URL,
 			client:    checkedSepSrv.Client(),
 			wantLevel: LevelChecked,
-			wantSep:   false,
+			wantSep:   true,
 			wantReach: true,
 		},
 		{
@@ -183,8 +183,8 @@ func TestReportGoldens(t *testing.T) {
 				t.Errorf("text report missing closing paragraph")
 			}
 
-			if rep.RoutesComplete || !strings.Contains(jsonBuf.String(), `"routes_complete":false`) {
-				t.Errorf("JSON report must include \"routes_complete\":false:\n%s", jsonBuf.String())
+			if strings.Contains(jsonBuf.String(), "routes_complete") {
+				t.Errorf("JSON report must not include routes_complete:\n%s", jsonBuf.String())
 			}
 
 			assertGolden(t, tc.name+".txt", textBuf.Bytes())
@@ -196,24 +196,24 @@ func TestReportGoldens(t *testing.T) {
 func TestReportSeparationPreconditionsAndMeets(t *testing.T) {
 	t.Parallel()
 
-	t.Run("separated always false while privilege routes are not complete", func(t *testing.T) {
+	t.Run("separated true when every direct and route check passes", func(t *testing.T) {
 		t.Parallel()
 		srv := newHealthTestServer(t, LevelChecked, true, 4321)
 		rep := Run(context.Background(), Options{
-			System:     isolatedLinuxFake(false),
+			System:     withPassingRoutes(isolatedLinuxFake(false)),
 			HTTPClient: srv.Client(),
 			URL:        srv.URL,
 		})
-		if rep.Level != LevelChecked || rep.Separated {
-			t.Fatalf("got level=%q sep=%v, want Checked/false", rep.Level, rep.Separated)
+		if rep.Level != LevelChecked || !rep.Separated {
+			t.Fatalf("got level=%q sep=%v, want Checked/true", rep.Level, rep.Separated)
 		}
 		for _, c := range rep.Checks {
 			if c.Status != StatusPass {
-				t.Fatalf("expected all direct checks to pass, got %+v", c)
+				t.Fatalf("expected all checks to pass, got %+v", c)
 			}
 		}
-		if !rep.Meets(RequireNone) || !rep.Meets(RequireChecked) || rep.Meets(RequireSeparated) {
-			t.Fatalf("unexpected Meets results while routes incomplete: none=%v checked=%v sep=%v",
+		if !rep.Meets(RequireNone) || !rep.Meets(RequireChecked) || !rep.Meets(RequireSeparated) {
+			t.Fatalf("unexpected Meets results for a separated report: none=%v checked=%v sep=%v",
 				rep.Meets(RequireNone), rep.Meets(RequireChecked), rep.Meets(RequireSeparated))
 		}
 	})

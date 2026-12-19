@@ -40,8 +40,9 @@ func TestRoutesVersionAndList(t *testing.T) {
 	if RoutesVersion != 1 {
 		t.Fatalf("RoutesVersion = %d, want 1", RoutesVersion)
 	}
-	if !slices.Equal(Routes, []string{"server-process"}) {
-		t.Fatalf("Routes = %v, want [server-process]", Routes)
+	want := []string{"sudo", "doas", "polkit", "container-sockets", "groups", "file-capabilities", "setid-binaries", "service-account", "server-process"}
+	if !slices.Equal(Routes, want) {
+		t.Fatalf("Routes = %v, want the nine §4.2 routes %v", Routes, want)
 	}
 }
 
