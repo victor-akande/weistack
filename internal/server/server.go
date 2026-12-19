@@ -310,6 +310,11 @@ func New(opts Options) (*Server, error) {
 	if s.recorder, err = s.newRecorder(opts); err != nil {
 		return nil, fmt.Errorf("server: %w", err)
 	}
+	for _, name := range s.names {
+		if c, ok := s.services[name].svc.(ConfigReader); ok {
+			c.BindConfig(s.inventory, s.recorder)
+		}
+	}
 	if (s.cfg.IAM == config.IAMEnforce || s.cfg.LAN) && s.dir == nil {
 		return nil, errors.New("server: enforcing credentials needs a Directory")
 	}

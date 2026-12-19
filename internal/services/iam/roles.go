@@ -101,13 +101,13 @@ func readOnly(services ...string) []systemStatement {
 
 // tenantServices are the services of the account-wide roles Tenant
 // Administrator and Tenant Guest, which cover every service but IAM.
-var tenantServices = []string{"ecs", "evs", "ims", "vpc", "eip", "obs", "rds", "eps", "nat", "elb", "kms", "kps", "csms", "cts", "smn"}
+var tenantServices = []string{"ecs", "evs", "ims", "vpc", "eip", "obs", "rds", "eps", "nat", "elb", "kms", "kps", "csms", "cts", "smn", "rms"}
 
 // tenantGuest is Tenant Guest's statements: the reads of every service
 // but IAM. Their get and list actions cover most; the rest are OBS's
-// headBucket and CTS's tracker searches (List actions named filter and
-// count).
-var tenantGuest = append(readOnly(tenantServices...), allow("obs:bucket:headBucket", "cts:resource:filter", "cts:resource:count")...)
+// headBucket, CTS's tracker searches (List actions named filter and
+// count) and Config's relations (rms:resources:summarize).
+var tenantGuest = append(readOnly(tenantServices...), allow("obs:bucket:headBucket", "cts:resource:filter", "cts:resource:count", "rms:resources:summarize")...)
 
 // OBS's documented permissions (usermanual-permissions iam_01_0001,
 // and the statement of Huawei's policy example in iam_01_0019).

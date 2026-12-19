@@ -1,0 +1,8 @@
+{
+  "source": "docs",
+  "status": 400,
+  "body": {
+    "error_code": "RMS.00010009",
+    "error_msg": "The max length of id must be less than or equal to 512."
+  }
+}

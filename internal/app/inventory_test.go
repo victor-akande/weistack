@@ -116,9 +116,11 @@ func TestEveryServiceReports(t *testing.T) {
 		mounted[svc.Name()] = svc
 		rep, ok := svc.(inventory.Reporter)
 		switch svc.Name() {
-		case "sts", "eps":
+		case "sts", "eps", "rms":
+			// STS and EPS keep no resources; Config's recorder is not a
+			// resource type Config itself lists.
 			if ok {
-				t.Errorf("service %q implements inventory.Reporter; stateless service must not report", svc.Name())
+				t.Errorf("service %q implements inventory.Reporter; it has no resources to report", svc.Name())
 			}
 		default:
 			if !ok {

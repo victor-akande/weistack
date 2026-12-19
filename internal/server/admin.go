@@ -66,6 +66,7 @@ func (s *Server) newAdmin() http.Handler {
 		}
 		if s.recorder != nil {
 			admin("CaptureConfig").Post("/config/capture", s.adminOp(s.handleConfigCapture))
+			admin("ListConfigHistory").Get("/config/history", s.adminOp(s.handleConfigHistory))
 		}
 		if s.cfg.Metrics {
 			admin("Metrics").Get("/metrics", s.adminOp(s.handleMetrics))

@@ -1,0 +1,8 @@
+{
+  "source": "docs",
+  "status": 400,
+  "body": {
+    "error_code": "RMS.00010008",
+    "error_msg": "domainId is illegal."
+  }
+}

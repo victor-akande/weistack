@@ -241,6 +241,8 @@ Every header can be read by pages in a browser (CORS).
 | `GET /_weistack/accounts` | Every account: the primary one and those added |
 | `POST /_weistack/accounts` | Add an account, `{"name": "partner"}`; returns its root user's keys |
 | `GET /_weistack/audit` | The [audit log](audit.md)'s events, newest first, filtered by `since`, `until`, `request_id`, `trace_id`, `principal`, `resource_id`, `operation`, `outcome` and `kind`, paged with `limit` and `marker` |
+| `POST /_weistack/config/capture` | Run one Config capture now, for every account with a resource recorder, and return when it is written, so a test reads history without waiting (see [Config](services/rms.md)) |
+| `GET /_weistack/config/history` | An account's recorded Config history as WeiStack stores it, oldest first, with what Huawei's history API does not show: `commit_seq`, `generation_id`, `source` and the `request_id` of the change that triggered the capture. Filtered by `account_id` (default: the primary account) and `resource_id`, paged with `after` (a `commit_seq`) and `limit` (1 to 1000) |
 | `GET /_weistack/metrics` | Prometheus metrics (only with `-metrics`) |
 | `GET`, `POST`, `DELETE /_weistack/faults` | List, add and clear injected faults; `DELETE /_weistack/faults/{id}` removes one (see [Injecting faults](faults.md)) |
 

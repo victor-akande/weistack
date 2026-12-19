@@ -1,0 +1,8 @@
+{
+  "source": "docs",
+  "status": 400,
+  "body": {
+    "error_code": "RMS.00010019",
+    "error_msg": "The size of enterprise project array must be between 1 and 10."
+  }
+}

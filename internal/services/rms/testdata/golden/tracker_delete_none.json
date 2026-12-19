@@ -1,0 +1,8 @@
+{
+  "source": "docs",
+  "status": 404,
+  "body": {
+    "error_code": "RMS.00010091",
+    "error_msg": "The tracker-config is not enabled."
+  }
+}

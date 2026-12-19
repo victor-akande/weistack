@@ -10,7 +10,7 @@ var serviceTypes = map[string]string{
 	"ecs": "ECS", "evs": "EVS", "ims": "IMS",
 	"vpc": "VPC", "eip": "EIP", "nat": "NAT", "elb": "ELB",
 	"obs": "OBS", "rds": "RDS",
-	"iam": "IAM", "sts": "IAM", "eps": "EPS", "cts": "CTS",
+	"iam": "IAM", "sts": "IAM", "eps": "EPS", "cts": "CTS", "rms": "RMS",
 	"kms": "DEW", "csms": "DEW", "kps": "DEW",
 }
 

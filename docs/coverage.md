@@ -21,6 +21,7 @@ A request for anything else answers `501 WeiStack.0501`. The pages under
 | [NAT](#nat) | v2 (public), v3 (private, tags) | 73 |
 | [OBS](#obs) | S3-compatible | 31 |
 | [RDS](#rds) | v3 | 15 |
+| [RMS](#rms) | v1 (resources, relations, history, the resource recorder) | 20 |
 | [SMN](#smn) | v2 | 30 |
 | [STS](#sts) | v5 (caller identity, authorization messages, assuming agencies) | 3 |
 | [VPC](#vpc) | v1, v3 | 81 |
@@ -596,6 +597,33 @@ Endpoint: `rds.{region}.myhuaweicloud.com`. Details: [RDS](services/rds.md).
 | `GET` | `/v3/{project_id}/jobs` | `rds:task:listAll` |
 | `GET` | `/v3/{project_id}/quotas` | `rds:instance:listQuotas` |
 | `GET` | `/v3/{project_id}/tags` | `rds:tag:list` |
+
+## RMS
+
+Endpoint: `rms.{region}.myhuaweicloud.com`.
+
+| Method | Path | IAM action |
+| --- | --- | --- |
+| `GET` | `/v1/resource-manager/domains/{domain_id}/all-resources/count` | `rms:resources:list` |
+| `GET` | `/v1/resource-manager/domains/{domain_id}/all-resources/summary` | `rms:resources:list` |
+| `GET` | `/v1/resource-manager/domains/{domain_id}/all-resources/tags` | `rms:resources:list` |
+| `GET` | `/v1/resource-manager/domains/{domain_id}/all-resources/{resource_id}/relations` | `rms:resources:getRelation` |
+| `GET` | `/v1/resource-manager/domains/{domain_id}/all-resources/{resource_id}` | `rms:resources:get` |
+| `GET` | `/v1/resource-manager/domains/{domain_id}/all-resources` | `rms:resources:list` |
+| `GET` | `/v1/resource-manager/domains/{domain_id}/provider/{provider}/type/{type}/resources/{resource_id}` | `rms:resources:get` |
+| `GET` | `/v1/resource-manager/domains/{domain_id}/provider/{provider}/type/{type}/resources` | `rms:resources:list` |
+| `GET` | `/v1/resource-manager/domains/{domain_id}/providers` | None needed |
+| `GET` | `/v1/resource-manager/domains/{domain_id}/regions` | None needed |
+| `GET` | `/v1/resource-manager/domains/{domain_id}/resources/{resource_id}/history` | `rms:resources:getHistory` |
+| `GET` | `/v1/resource-manager/domains/{domain_id}/resources/{resource_id}/relations` | `rms:resources:summarize` |
+| `GET` | `/v1/resource-manager/domains/{domain_id}/tracked-resources/count` | `rms:resources:list` |
+| `GET` | `/v1/resource-manager/domains/{domain_id}/tracked-resources/summary` | `rms:resources:list` |
+| `GET` | `/v1/resource-manager/domains/{domain_id}/tracked-resources/tags` | `rms:resources:list` |
+| `GET` | `/v1/resource-manager/domains/{domain_id}/tracked-resources/{resource_id}` | `rms:resources:get` |
+| `GET` | `/v1/resource-manager/domains/{domain_id}/tracked-resources` | `rms:resources:list` |
+| `DELETE` | `/v1/resource-manager/domains/{domain_id}/tracker-config` | `rms:trackerConfig:delete` |
+| `GET` | `/v1/resource-manager/domains/{domain_id}/tracker-config` | `rms:trackerConfig:get` |
+| `PUT` | `/v1/resource-manager/domains/{domain_id}/tracker-config` | `rms:trackerConfig:put` |
 
 ## SMN
 

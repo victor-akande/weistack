@@ -53,6 +53,7 @@ import (
 	"github.com/victor-akande/weistack/internal/services/nat"
 	"github.com/victor-akande/weistack/internal/services/obs"
 	"github.com/victor-akande/weistack/internal/services/rds"
+	"github.com/victor-akande/weistack/internal/services/rms"
 	"github.com/victor-akande/weistack/internal/services/smn"
 	"github.com/victor-akande/weistack/internal/services/sts"
 	"github.com/victor-akande/weistack/internal/services/vpc"
@@ -875,11 +876,18 @@ func buildServices(
 	if err != nil {
 		return nil, nil, err
 	}
+	rmsSvc, err := rms.New(rms.Deps{
+		Logger: log, Accounts: directory, ProjectOwner: iamSvc.ProjectOwner,
+		Buckets: obsSvc, Topics: smnSvc, Agencies: iamSvc, Region: cfg.Region,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
 	hosted := map[string][]inventory.Reporter{
 		"vpc": {eipSvc},
 		"kms": {kpsSvc, csmsSvc},
 	}
-	return []server.Service{vpcSvc, natSvc, elbSvc, imsSvc, ecsSvc, evsSvc, obsSvc, rdsSvc, iamSvc, stsSvc, epsSvc, kmsSvc, ctsSvc, smnSvc}, hosted, nil
+	return []server.Service{vpcSvc, natSvc, elbSvc, imsSvc, ecsSvc, evsSvc, obsSvc, rdsSvc, iamSvc, stsSvc, epsSvc, kmsSvc, ctsSvc, smnSvc, rmsSvc}, hosted, nil
 }
 
 // ctsBuckets is OBS as CTS's trackers use it.

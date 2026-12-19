@@ -1,0 +1,26 @@
+{
+  "source": "docs",
+  "status": 200,
+  "body": {
+    "channel": {
+      "smn": {
+        "region_id": "ap-southeast-1",
+        "project_id": "0123456789abcdef0123456789abcdef",
+        "topic_urn": "urn:smn:ap-southeast-1:0123456789abcdef0123456789abcdef:config-changes"
+      },
+      "obs": {
+        "bucket_name": "ours",
+        "bucket_prefix": "config",
+        "region_id": "ap-southeast-1"
+      }
+    },
+    "selector": {
+      "all_supported": true,
+      "resource_types": []
+    },
+    "retention_period_in_days": 30,
+    "agency_name": "rms_tracker_agency",
+    "domain_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+    "frozen_status": null
+  }
+}

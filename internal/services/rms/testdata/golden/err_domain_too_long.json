@@ -1,0 +1,8 @@
+{
+  "source": "docs",
+  "status": 400,
+  "body": {
+    "error_code": "RMS.00010007",
+    "error_msg": "The max length of domainId must be less than or equal to 36."
+  }
+}

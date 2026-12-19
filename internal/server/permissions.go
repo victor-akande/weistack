@@ -26,7 +26,7 @@ const maxPermissionActions = 500
 
 // globalServices are the services whose actions are checked without a
 // project, as their routes declare (authz.ServiceOptions.Global).
-var globalServices = map[string]bool{"iam": true, "sts": true, "obs": true, "eps": true}
+var globalServices = map[string]bool{"iam": true, "sts": true, "obs": true, "eps": true, "rms": true}
 
 var errPermissionsBody = apierr.New(http.StatusBadRequest, "WeiStack.0400",
 	"the body must be a JSON object with actions, a list of 1 to 500 IAM actions, and optionally project_id")

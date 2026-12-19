@@ -1,0 +1,39 @@
+{
+  "source": "docs",
+  "status": 200,
+  "body": {
+    "items": [
+      {
+        "domain_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "resource_id": "vpc-1",
+        "resource_type": "vpc.vpcs",
+        "capture_time": "<string>",
+        "status": "ResourceChanged.DELETE",
+        "relations": [],
+        "resource": {
+          "id": "vpc-1",
+          "name": "prod-2",
+          "provider": "vpc",
+          "type": "vpcs",
+          "region_id": "ap-southeast-1",
+          "project_id": "0123456789abcdef0123456789abcdef",
+          "project_name": "ap-southeast-1",
+          "ep_id": "0",
+          "ep_name": "default",
+          "checksum": "<string>",
+          "created": "2026-12-01T08:00:00Z",
+          "updated": "2026-12-01T08:00:00Z",
+          "provisioning_state": "Succeeded",
+          "tags": {
+            "env": "prod"
+          },
+          "properties": {}
+        }
+      }
+    ],
+    "page_info": {
+      "current_count": 1,
+      "next_marker": "cG9zOjE"
+    }
+  }
+}

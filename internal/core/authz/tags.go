@@ -91,6 +91,10 @@ type Request struct {
 	Resources []Resource
 	// Tags are the request's tags; nil or empty: it passes none.
 	Tags []RequestTag
+	// Keys are the request's service condition keys, such as
+	// rms:TrackerBucketName, by name; a key the request does not supply
+	// is left out.
+	Keys map[string][]string
 }
 
 // CheckRequest is Check for routes whose actions supply g:RequestTag or
@@ -103,7 +107,7 @@ func CheckRequest(r *http.Request, name string, req Request) error {
 		notChecked(r, a.Name)
 		return nil
 	}
-	return checkIn(r, a, req.Resources, nil, req.Tags)
+	return checkIn(r, a, req.Resources, nil, req.Tags, req.Keys)
 }
 
 // needsTagKeys reports which tag keys the sources refer to.
