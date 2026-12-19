@@ -1,1 +1,3 @@
-23:55:15  GET      200   12 ms  ShowSecurityGroupRu…  /vpc/v1/…roup-rule-segment
+23:55:15  GET      200   12 ms  ShowSecurityGroupRule
+          /vpc/v1/26c7…71e/security-groups/0123…def/rules/
+          very-long-security-group-rule-segment

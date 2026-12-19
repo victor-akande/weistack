@@ -331,15 +331,22 @@ func (h *PrettyHandler) handleRequest(ctx context.Context, r slog.Record, attrs 
 
 	// Every column has a fixed width, and the path, the one value with
 	// no useful bound, comes last: however long a path or an operation,
-	// the columns stay aligned from one line to the next (#285).
+	// the columns stay aligned from one line to the next (#285). Nothing
+	// is cut (#292): an operation longer than its column is written in
+	// full and ends the line, and a path that does not fit the space left
+	// moves to continuation lines under the time column, wrapped at the
+	// terminal's width.
 	ts := formatTime(r.Time, h.state.opts.Location)
 	methodPadded := padRight(truncateWithEllipsis(sanitizeSingleLine(method), maxMethodCols), methodWidth)
-	termW := h.width()
+	// Below minRequestWidth the fixed columns alone would not fit, so the
+	// layout is computed as for that width (C-037-1).
+	termW := max(h.width(), minRequestWidth)
 	opW := maxOperationCols
 	if termW < wideTerminal {
 		opW = narrowOperationCols
 	}
-	opPadded := padRight(truncateWithEllipsis(escapeNonASCII(sanitizeSingleLine(op)), opW), opW)
+	opText := truncateWithEllipsis(escapeNonASCII(sanitizeSingleLine(op)), maxOperationText)
+	pathText := shortenHexSegments(escapeNonASCII(sanitizeSingleLine(path)))
 
 	statusPlain := fmt.Sprintf("%3d", status)
 	statusStyled := styleStatus(status, statusPlain, h.state.opts.Color)
@@ -347,7 +354,8 @@ func (h *PrettyHandler) handleRequest(ctx context.Context, r slog.Record, attrs 
 
 	fixedW := len(ts) + 2 + methodWidth + 2 + len(statusPlain) + 2 + latencyWidth + 2 + opW + 2
 	maxPath := max(termW-fixedW, minPathFloor)
-	shortPath := truncateMiddle(shortenHexSegments(escapeNonASCII(sanitizeSingleLine(path))), maxPath)
+	opFits := utf8.RuneCountInString(opText) <= opW
+	pathFits := opFits && utf8.RuneCountInString(pathText) <= maxPath
 
 	var b strings.Builder
 	b.WriteString(ts)
@@ -358,10 +366,17 @@ func (h *PrettyHandler) handleRequest(ctx context.Context, r slog.Record, attrs 
 	b.WriteString("  ")
 	b.WriteString(latPadded)
 	b.WriteString("  ")
-	b.WriteString(opPadded)
-	b.WriteString("  ")
-	b.WriteString(shortPath)
+	if pathFits {
+		b.WriteString(padRight(opText, opW))
+		b.WriteString("  ")
+		b.WriteString(pathText)
+	} else {
+		b.WriteString(opText)
+	}
 	b.WriteByte('\n')
+	if !pathFits && pathText != "" {
+		writeContinuation(&b, pathText, termW-len(contIndent))
+	}
 
 	h.state.mu.Lock()
 	defer h.state.mu.Unlock()
@@ -479,6 +494,28 @@ func writeWrappedToken(b *strings.Builder, token string, col, width int) int {
 		return col + tokW
 	}
 	return writeWrappedWords(b, token, col, width)
+}
+
+// writeContinuation writes text on lines of at most width characters, each
+// indented under the time column, breaking after a "/" where it can.
+func writeContinuation(b *strings.Builder, text string, width int) {
+	r := []rune(text)
+	for len(r) > 0 {
+		n := len(r)
+		if n > width {
+			n = width
+			for i := width - 1; i > 0; i-- {
+				if r[i] == '/' {
+					n = i + 1
+					break
+				}
+			}
+		}
+		b.WriteString(contIndent)
+		b.WriteString(string(r[:n]))
+		b.WriteByte('\n')
+		r = r[n:]
+	}
 }
 
 func formatFailureLine(errText, reqID string) string {
@@ -852,27 +889,18 @@ func padLeft(s string, width int) string {
 const (
 	maxMethodCols    = 7
 	maxOperationCols = 26
+	// maxOperationText bounds an operation written in full past its
+	// column: above the longest real name (43), so no real one is cut,
+	// while a hostile or broken one cannot flood the terminal (C-026-2).
+	maxOperationText = 48
+	// minRequestWidth is the narrowest width the request layout uses: the
+	// fixed columns, a narrow operation column and a short path.
+	minRequestWidth = 60
 	// narrowOperationCols is the operation column below wideTerminal
 	// columns, so an 80-column terminal keeps room for the path.
 	narrowOperationCols = 20
 	wideTerminal        = 100
 )
-
-// truncateMiddle shortens a path to maxCols with "…" in its middle,
-// keeping its start (the service and project) and its end (the resource),
-// the parts a reader looks for.
-func truncateMiddle(s string, maxCols int) string {
-	r := []rune(s)
-	if len(r) <= maxCols {
-		return s
-	}
-	if maxCols <= 1 {
-		return "…"
-	}
-	head := (maxCols - 1) / 3
-	tail := maxCols - 1 - head
-	return string(r[:head]) + "…" + string(r[len(r)-tail:])
-}
 
 // sanitizeSingleLine strips terminal control characters (ESC, C0, DEL, C1)
 // and collapses line breaks and tabs into single spaces.

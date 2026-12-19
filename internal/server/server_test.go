@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/auth"
 	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/core/httpx"
@@ -884,4 +885,58 @@ func TestEmptyProjectID(t *testing.T) {
 			t.Fatalf("eps list: status %d called=%v", res.StatusCode, epsCalled)
 		}
 	})
+}
+
+// TestEmptyTrailingIDIsNotAGap checks #289: a path that ends in "/" where
+// the same method serves one item (GET /vpc/v1/things/, with GET
+// /v1/things/{id} served), as a script with an empty ID variable builds it,
+// answers 404 APIGW.0101 with a hint, not 501 "does not implement". Other
+// trailing slashes stay gaps (C-038-1, C-038-2).
+func TestEmptyTrailingIDIsNotAGap(t *testing.T) {
+	t.Parallel()
+
+	ran := false
+	svc := &routeFunc{name: "vpc", routes: func(r chi.Router) {
+		r.Get("/v1/things", func(w http.ResponseWriter, _ *http.Request) { ran = true; w.WriteHeader(http.StatusOK) })
+		r.Get("/v1/things/{id}", func(w http.ResponseWriter, _ *http.Request) { ran = true; w.WriteHeader(http.StatusOK) })
+		r.Delete("/v1/things/{id}", func(w http.ResponseWriter, _ *http.Request) { ran = true; w.WriteHeader(http.StatusNoContent) })
+		r.Post("/v1/echo", func(w http.ResponseWriter, _ *http.Request) { ran = true; w.WriteHeader(http.StatusOK) })
+	}}
+	h := newHarness(t, nil, svc)
+	for _, tc := range []struct {
+		method, path string
+		want         int
+	}{
+		{http.MethodGet, "/vpc/v1/things/", http.StatusNotFound},
+		{http.MethodDelete, "/vpc/v1/things/", http.StatusNotFound},
+		{http.MethodPut, "/vpc/v1/things/", http.StatusNotImplemented},    // no PUT item route
+		{http.MethodGet, "/vpc/v1/things///", http.StatusNotImplemented},  // several slashes
+		{http.MethodGet, "/vpc/v1/things%2F/", http.StatusNotImplemented}, // an encoded slash
+		{http.MethodGet, "/vpc/v1/echo/", http.StatusNotImplemented},      // a collection with no item route
+		{http.MethodGet, "/vpc/v1/not-a-real-operation/", http.StatusNotImplemented},
+	} {
+		ran = false
+		res := h.do(t, tc.method, tc.path, nil, host("localhost"))
+		if res.StatusCode != tc.want {
+			t.Errorf("%s %s: status = %d, want %d", tc.method, tc.path, res.StatusCode, tc.want)
+			continue
+		}
+		if ran {
+			t.Errorf("%s %s: a handler ran", tc.method, tc.path)
+		}
+		var body struct {
+			Code string `json:"error_code"`
+		}
+		readJSON(t, res, &body)
+		wantCode, wantHint := "WeiStack.0501", ""
+		if tc.want == http.StatusNotFound {
+			wantCode, wantHint = "APIGW.0101", "empty"
+		}
+		if body.Code != wantCode {
+			t.Errorf("%s %s: error_code = %q, want %s", tc.method, tc.path, body.Code, wantCode)
+		}
+		if hint := res.Header.Get(apierr.HintHeader); wantHint != "" && !strings.Contains(hint, wantHint) {
+			t.Errorf("%s %s: hint = %q, want one naming an empty ID", tc.method, tc.path, hint)
+		}
+	}
 }
