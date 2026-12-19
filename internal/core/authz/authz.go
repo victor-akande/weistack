@@ -386,6 +386,32 @@ func CheckDependency(r *http.Request, service, name string, resources ...Resourc
 // (with Check), once the body says which action it is.
 func Defer() func(http.Handler) http.Handler { return Public() }
 
+// DeferActions is Defer for a route whose handler checks one of several
+// actions, chosen by the body (ECS's BatchAction is start, stop or
+// reboot). Like DeferAction, without a gate it records them all, so the
+// operations catalogue names each and an agent searching for "reboot"
+// finds the route (#221); with a gate it records nothing, and the
+// handler's own check records the action it took.
+func DeferActions(names ...string) func(http.Handler) http.Handler {
+	as := make([]string, len(names))
+	for i, n := range names {
+		as[i] = actions.MustLookup(n).Name
+	}
+	public := Public()
+	return func(next http.Handler) http.Handler {
+		next = public(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if GateFrom(r.Context()) == nil {
+				info := reqctx.From(r.Context())
+				for _, a := range as {
+					info.AddAction(a)
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
 // DeferAction is Defer for a route with one action, which its handler
 // checks with CheckRequest (#178, Rule H). Without a gate it records the
 // action, as Action would, so the operations catalogue, built by running
