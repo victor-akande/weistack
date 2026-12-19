@@ -28,6 +28,23 @@ with the administrator's keys, and take the flags it was started with
 (`-port`, `-host`, `-tls-dir`, ...) anywhere on the line. `-output json`
 prints the agent as JSON.
 
+## Run the agent as its own OS user
+
+An agent identity limits what the agent can do **through the API**. To
+stop it going around the API (reading WeiStack's keys or database from
+disk), run WeiStack as a [system service](service.md) and the agent as
+a different, unprivileged OS user. Then check, as that user, before the
+agent starts:
+
+```sh
+sudo -u agentuser weistack doctor -require separated
+```
+
+It exits 0 only when the agent's user cannot reach WeiStack's files or
+process and holds none of the privilege routes doctor checks.
+[Isolation](isolation.md) explains each check and what `separated` does
+and does not prove.
+
 ## What `create` makes
 
 `weistack agent create NAME` makes, through the IAM API, so that each

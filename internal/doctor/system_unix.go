@@ -51,6 +51,9 @@ func walkParentDir(op, targetPath string) (int, string, error) {
 	if err != nil {
 		return -1, "", &os.PathError{Op: op, Path: targetPath, Err: err}
 	}
+	if err := walkSupported(); err != nil {
+		return -1, "", &os.PathError{Op: op, Path: targetPath, Err: err}
+	}
 
 	dirfd, err := unix.Open("/", walkDirOpenFlags, 0)
 	if err != nil {

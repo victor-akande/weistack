@@ -12,7 +12,7 @@ scope: direct access and the listed privilege routes
   fail  server-process     cannot run: service marker /etc/weistack/service.json: file does not exist
   fail  sudo               cannot run: sudo -n true: exec: "sudo": executable file not found in $PATH
   pass  doas               doas not found
-  fail  polkit             cannot run: pkcheck org.freedesktop.policykit.exec: exec: "pkcheck": executable file not found in $PATH
+  pass  polkit             polkit is not installed (no pkcheck, no polkitd)
   pass  container-sockets  no container runtime sockets present
   pass  groups             not a member of privileged groups (docker, lxd, incus, disk, wheel, sudo, admin)
   pass  groups-note        no notable supplementary groups (systemd-journal, adm, kvm)

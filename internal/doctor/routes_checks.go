@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -140,12 +141,93 @@ func checkSudo(ctx context.Context, sys System) Check {
 
 	lower := strings.ToLower(string(stdout) + "\n" + string(stderr))
 	if isSudoPasswordPrompt(lower) {
-		return failCheck(id, "sudo -n -l prompted for a password (counts as a rule)", removeSudoFix)
+		return sudoPromptCheck(ctx, sys)
 	}
 	if isSudoNoRules(lower) {
 		return passCheck(id, "sudo -n true refused; sudo -n -l lists no rules")
 	}
 	return cannotRunCheck(id, fmt.Sprintf("sudo -n -l failed unexpectedly: %s", summarizeCmdErr(stderr, stdout, err)), "")
+}
+
+// sudoPromptCheck decides a password prompt from sudo -n -l (D1, checked
+// by Copilot 041). Older sudo (Ubuntu 22.04) and macOS ask a user for a
+// password before saying it has no rules, so a prompt alone proves
+// nothing either way. It passes only when both premises hold: the user is
+// in no privileged group, and the user's own password is unusable, so no
+// password-guarded rule can be satisfied. Anything unreadable is
+// "cannot run", never a pass.
+func sudoPromptCheck(ctx context.Context, sys System) Check {
+	const id = "sudo"
+	const prompt = "sudo -n -l prompted for a password"
+	if g := checkGroups(sys); g.Status != StatusPass {
+		return failCheck(id, prompt+" and the user is in a privileged group (counts as a rule)", removeSudoFix)
+	}
+	state, detail := passwordState(ctx, sys)
+	switch state {
+	case passwordUnusable:
+		return passCheck(id, prompt+"; no privileged group and "+detail+", so no rule can be satisfied (rerun doctor after giving the user a password or a sudo rule)")
+	case passwordUsable:
+		return failCheck(id, prompt+" and "+detail+" (counts as a rule)", removeSudoFix+", or lock the user's password")
+	default:
+		return cannotRunCheck(id, prompt+"; cannot tell whether the user's password is usable: "+detail, "")
+	}
+}
+
+type pwState int
+
+const (
+	passwordUnknown pwState = iota
+	passwordUnusable
+	passwordUsable
+)
+
+// passwordState reports whether the invoking user has a password sudo
+// could accept, without root: passwd -S on Linux (status L is locked, NP
+// empty, P set), the account record's AuthenticationAuthority on macOS
+// (no ShadowHash or Kerberos entry means no password to authenticate).
+func passwordState(ctx context.Context, sys System) (pwState, string) {
+	_, name, err := sys.CurrentUser()
+	if err != nil {
+		return passwordUnknown, fmt.Sprintf("reading current user: %v", err)
+	}
+	switch sys.GOOS() {
+	case "linux":
+		stdout, stderr, err := sys.Run(ctx, "passwd", "-S")
+		if err != nil {
+			return passwordUnknown, "passwd -S: " + summarizeCmdErr(stderr, stdout, err)
+		}
+		fields := strings.Fields(string(stdout))
+		if len(fields) < 2 || fields[0] != name {
+			return passwordUnknown, fmt.Sprintf("passwd -S answered %q", strings.TrimSpace(string(stdout)))
+		}
+		switch fields[1] {
+		case "L", "LK":
+			return passwordUnusable, "its password is locked (passwd -S)"
+		case "P", "PS":
+			return passwordUsable, "it has a password (passwd -S)"
+		case "NP":
+			return passwordUsable, "it has an empty password (passwd -S)"
+		}
+		return passwordUnknown, fmt.Sprintf("passwd -S status %q", fields[1])
+	case "darwin":
+		stdout, stderr, err := sys.Run(ctx, "dscl", ".", "-read", "/Users/"+name, "AuthenticationAuthority")
+		out := string(stdout) + string(stderr)
+		// dscl reports a missing key on either stream, with exit 0 or not.
+		if strings.Contains(out, "No such key: AuthenticationAuthority") {
+			return passwordUnusable, "it has no password (no AuthenticationAuthority)"
+		}
+		if err != nil {
+			return passwordUnknown, "dscl: " + summarizeCmdErr(stderr, stdout, err)
+		}
+		if strings.Contains(out, ";DisabledUser;") {
+			return passwordUnusable, "the account is disabled (DisabledUser)"
+		}
+		if strings.Contains(out, ";ShadowHash;") || strings.Contains(out, ";Kerberosv5;") {
+			return passwordUsable, "it has a password (AuthenticationAuthority)"
+		}
+		return passwordUnknown, fmt.Sprintf("AuthenticationAuthority %q", strings.TrimSpace(out))
+	}
+	return passwordUnknown, "unsupported OS " + sys.GOOS()
 }
 
 func checkDoas(ctx context.Context, sys System) Check {
@@ -222,6 +304,32 @@ func isPolkitCmdError(lower string) bool {
 		strings.Contains(lower, "usage:")
 }
 
+// linuxPolkitDaemons are where distributions install the polkit daemon.
+var linuxPolkitDaemons = []string{
+	"/usr/lib/polkit-1/polkitd",
+	"/usr/libexec/polkitd",
+	"/usr/libexec/polkit-1/polkitd",
+	"/usr/lib/policykit-1/polkitd",
+}
+
+// polkitAbsent decides the polkit route when pkcheck is not installed.
+// pkcheck ships with the daemon, so with no daemon either there is no
+// polkit route at all: pass, as doas and container sockets treat absence.
+// A daemon without pkcheck cannot be checked: fail (cannot run).
+func polkitAbsent(sys System, id string) Check {
+	for _, p := range linuxPolkitDaemons {
+		_, err := sys.Lstat(p)
+		switch {
+		case err == nil:
+			return cannotRunCheck(id, fmt.Sprintf("pkcheck is not installed but the polkit daemon %s is", p), "")
+		case errors.Is(err, os.ErrNotExist), errors.Is(err, syscall.ENOENT), errors.Is(err, syscall.ENOTDIR):
+		default:
+			return cannotRunCheck(id, fmt.Sprintf("lstat %s: %v", p, err), "")
+		}
+	}
+	return passCheck(id, "polkit is not installed (no pkcheck, no polkitd)")
+}
+
 func checkPolkit(ctx context.Context, sys System) Check {
 	const id = "polkit"
 	switch sys.GOOS() {
@@ -240,6 +348,9 @@ func checkPolkit(ctx context.Context, sys System) Check {
 
 	for _, action := range linuxPolkitActions {
 		stdout, stderr, err := sys.Run(ctx, "pkcheck", "--action-id", action, "--process", pidStr)
+		if errors.Is(err, exec.ErrNotFound) {
+			return polkitAbsent(sys, id)
+		}
 		if err == nil {
 			return failCheck(id, fmt.Sprintf("pkcheck allowed %s", action), removePolkitFix)
 		}
@@ -493,7 +604,7 @@ func walkSkippable(err error) bool {
 	return isPermissionDenied(err) || errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT)
 }
 
-func checkFileCapabilities(sys System) Check {
+func checkFileCapabilities(ctx context.Context, sys System) Check {
 	const id = "file-capabilities"
 	switch sys.GOOS() {
 	case "darwin":
@@ -518,6 +629,7 @@ func checkFileCapabilities(sys System) Check {
 
 	var (
 		found    []string
+		helpers  []capHelper
 		firstErr string
 		files    int
 		readable int
@@ -589,6 +701,10 @@ func checkFileCapabilities(sys System) Check {
 			}
 			if len(caps) > 0 {
 				sort.Strings(caps)
+				if h, ok := knownCapHelper(p, set); ok {
+					helpers = append(helpers, h)
+					return nil
+				}
 				found = append(found, fmt.Sprintf("%s (%s)", p, strings.Join(caps, ",")))
 			}
 			return nil
@@ -598,6 +714,20 @@ func checkFileCapabilities(sys System) Check {
 		}
 	}
 
+	var verified []string
+	for _, h := range helpers {
+		ok, detail := verifyCapHelper(ctx, sys, h)
+		switch {
+		case ok:
+			verified = append(verified, h.Path)
+		case detail == "":
+			found = append(found, h.Path+" (not as its package installed it)")
+		default:
+			if firstErr == "" {
+				firstErr = detail
+			}
+		}
+	}
 	if len(found) > 0 {
 		sort.Strings(found)
 		return failCheck(id, "executable files with file capabilities: "+strings.Join(found, "; "), removeFileCapsFix)
@@ -608,7 +738,116 @@ func checkFileCapabilities(sys System) Check {
 	if files > 0 && readable == 0 {
 		return cannotRunCheck(id, fmt.Sprintf("%s xattrs unreadable on every file checked", capabilityXattr), "")
 	}
-	return passCheck(id, fmt.Sprintf("no executable file grants a dangerous capability (%d files checked)", files))
+	detail := fmt.Sprintf("no executable file grants a dangerous capability (%d files checked)", files)
+	if len(verified) > 0 {
+		detail = fmt.Sprintf("no executable file grants a dangerous capability, apart from %s, verified as its package installed it (%d files checked)",
+			strings.Join(verified, ", "), files)
+	}
+	return passCheck(id, detail)
+}
+
+// capHelper is a distribution helper that ships with dangerous file
+// capabilities by design (D2, Copilot 041's alternative). It passes only
+// at its exact path, owned by its package, unmodified by the package
+// manager's verification, and with no capability beyond those listed.
+type capHelper struct {
+	Path, Manager, Package string
+	Caps                   uint32
+}
+
+// snapConfineCaps is the dangerous capability set snapd gives
+// snap-confine (seen on Ubuntu 22.04 and 24.04). A file with fewer of
+// these, or with capabilities outside dangerousCaps, passes the same
+// gate: neither reaches the service beyond what this set already does,
+// by the route's own definition (C-043-3). The package verification is
+// what proves the file is snapd's.
+const snapConfineCaps = 1<<0 | 1<<1 | 1<<2 | 1<<3 | 1<<6 | 1<<7 | 1<<19 | 1<<21
+
+var knownCapHelpers = []capHelper{
+	{Path: "/usr/lib/snapd/snap-confine", Manager: "dpkg", Package: "snapd", Caps: snapConfineCaps},
+	{Path: "/usr/libexec/snapd/snap-confine", Manager: "rpm", Package: "snap-confine", Caps: snapConfineCaps},
+}
+
+// knownCapHelper finds p among the known helpers, if its dangerous
+// capabilities stay within the helper's set.
+func knownCapHelper(p string, set uint32) (capHelper, bool) {
+	var dangerous uint32
+	for bit := range dangerousCaps {
+		dangerous |= 1 << bit
+	}
+	for _, h := range knownCapHelpers {
+		if h.Path == p && set&dangerous&^h.Caps == 0 {
+			return h, true
+		}
+	}
+	return capHelper{}, false
+}
+
+// verifyCapHelper checks that h's package owns it and that the package
+// manager finds it unmodified. ok false with an empty detail is a
+// failure; a detail says why the check could not run.
+func verifyCapHelper(ctx context.Context, sys System, h capHelper) (ok bool, detail string) {
+	manager, err := sys.LookPath(h.Manager)
+	if err != nil {
+		return false, fmt.Sprintf("%s has file capabilities and %s is not available to verify it", h.Path, h.Manager)
+	}
+	var owner, verify []string
+	if h.Manager == "dpkg" {
+		owner, verify = []string{"-S", h.Path}, []string{"--verify", h.Package}
+	} else {
+		owner, verify = []string{"-qf", "--queryformat", "%{NAME}", h.Path}, []string{"-V", h.Package}
+	}
+	stdout, stderr, err := sys.Run(ctx, manager, owner...)
+	if err != nil {
+		if isExitError(err) {
+			return false, "" // in no package: not the helper it looks like
+		}
+		return false, fmt.Sprintf("%s %s: %s", h.Manager, strings.Join(owner, " "), summarizeCmdErr(stderr, stdout, err))
+	}
+	pkg := strings.TrimSpace(string(stdout))
+	if h.Manager == "dpkg" {
+		pkg, _, _ = strings.Cut(pkg, ":")
+	}
+	if pkg != h.Package {
+		return false, ""
+	}
+	// Both verifiers print one line per changed file and exit non-zero
+	// when anything in the package changed. Every line must be one of
+	// those, and nothing may go to stderr (a file it could not read, a
+	// localized message): otherwise the helper is not proven untouched,
+	// and the check cannot run (C-043-2).
+	stdout, stderr, err = sys.Run(ctx, manager, verify...)
+	cmd := h.Manager + " " + strings.Join(verify, " ")
+	if err != nil && !isExitError(err) {
+		return false, fmt.Sprintf("%s: %s", cmd, summarizeCmdErr(stderr, stdout, err))
+	}
+	if msg := strings.TrimSpace(string(stderr)); msg != "" {
+		return false, fmt.Sprintf("%s reported: %s", cmd, firstLine(msg))
+	}
+	for _, line := range strings.Split(string(stdout), "\n") {
+		line = strings.TrimRight(line, "\r")
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		m := verifyLine.FindStringSubmatch(line)
+		if m == nil {
+			return false, fmt.Sprintf("%s printed a line doctor cannot read: %q", cmd, firstLine(line))
+		}
+		if m[1] == h.Path {
+			return false, ""
+		}
+	}
+	return true, ""
+}
+
+// verifyLine is one changed-file line of dpkg --verify or rpm -V: a
+// result field ("??5??????", "S.5....T.", or "missing"), an optional
+// attribute letter (c for a configuration file), and the absolute path.
+var verifyLine = regexp.MustCompile(`^(?:[.?A-Za-z0-9]{8,9}|missing)\s+(?:[a-z]\s+)?(/.*)$`)
+
+func firstLine(s string) string {
+	line, _, _ := strings.Cut(s, "\n")
+	return line
 }
 
 // collectSetID walks roots and returns every regular file with the setuid or
@@ -825,7 +1064,7 @@ func runRouteChecks(ctx context.Context, sys System, marker service.Marker, mark
 		checkContainerSockets(ctx, sys),
 		checkGroups(sys),
 		checkGroupsNote(sys),
-		checkFileCapabilities(sys),
+		checkFileCapabilities(ctx, sys),
 		checkSetIDBinaries(ctx, sys),
 		checkServiceAccount(ctx, sys, marker, markerErr),
 	}

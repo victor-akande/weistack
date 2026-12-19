@@ -62,18 +62,6 @@ func TestCheckSudo(t *testing.T) {
 			}
 		})
 
-		t.Run(goos+"/fail when sudo -n -l prompts for password", func(t *testing.T) {
-			t.Parallel()
-			sys := &fakeSystem{goos: goos, fs: newFakeFS(), proc: newFakeProc(1001, "alice"), runner: newFakeRun()}
-			sys.runner.set("sudo -n true", "", "sudo: a password is required\n", fakeExitError{code: 1})
-			sys.runner.set("sudo -n -l", "", "sudo: a password is required\n", fakeExitError{code: 1})
-
-			c := checkSudo(context.Background(), sys)
-			if c.Status != StatusFail || !strings.Contains(c.Detail, "password") {
-				t.Fatalf("got %+v, want fail on password prompt", c)
-			}
-		})
-
 		t.Run(goos+"/cannot run when sudo missing", func(t *testing.T) {
 			t.Parallel()
 			sys := &fakeSystem{goos: goos, fs: newFakeFS(), proc: newFakeProc(1001, "alice"), runner: newFakeRun()}
@@ -117,6 +105,57 @@ func TestCheckSudo(t *testing.T) {
 			c := checkSudo(context.Background(), sys)
 			if c.Status != StatusFail || !strings.Contains(c.Detail, "cannot run") {
 				t.Fatalf("got %+v, want fail (cannot run)", c)
+			}
+		})
+	}
+}
+
+// TestSudoPasswordPrompt covers D1 (Copilot 041): a prompt passes only
+// with no privileged group and an unusable password; unknown is cannot run.
+func TestSudoPasswordPrompt(t *testing.T) {
+	t.Parallel()
+	type tc struct {
+		name, goos  string
+		admin       bool
+		cmd, out    string
+		errOut      string
+		cmdErr      error
+		want        string
+		wantContain string
+	}
+	pw := "passwd -S"
+	ds := "dscl . -read /Users/alice AuthenticationAuthority"
+	exit1 := fakeExitError{code: 1}
+	for _, c := range []tc{
+		{"linux locked", "linux", false, pw, "alice L 12/19/2026 0 99999 7 -1\n", "", nil, StatusPass, "locked"},
+		{"linux has password", "linux", false, pw, "alice P 12/19/2026 0 99999 7 -1\n", "", nil, StatusFail, "has a password"},
+		{"linux empty password", "linux", false, pw, "alice NP 12/19/2026 0 99999 7 -1\n", "", nil, StatusFail, "empty password"},
+		{"linux other user's line", "linux", false, pw, "bob L 12/19/2026 0 99999 7 -1\n", "", nil, StatusFail, "cannot run"},
+		{"linux passwd fails", "linux", false, pw, "", "passwd: permission denied\n", exit1, StatusFail, "cannot run"},
+		{"linux locked but admin group", "linux", true, pw, "alice L 12/19/2026 0 99999 7 -1\n", "", nil, StatusFail, "privileged group"},
+		{"darwin no authority", "darwin", false, ds, "", "No such key: AuthenticationAuthority\n", exit1, StatusPass, "no password"},
+		{"darwin no authority, exit 0", "darwin", false, ds, "No such key: AuthenticationAuthority\n", "", nil, StatusPass, "no password"},
+		{"darwin disabled", "darwin", false, ds, "AuthenticationAuthority: ;DisabledUser;;ShadowHash;HASHLIST:<SALTED-SHA512-PBKDF2>\n", "", nil, StatusPass, "disabled"},
+		{"darwin shadow hash", "darwin", false, ds, "AuthenticationAuthority: ;ShadowHash;HASHLIST:<SALTED-SHA512-PBKDF2>\n", "", nil, StatusFail, "has a password"},
+		{"darwin unknown", "darwin", false, ds, "AuthenticationAuthority: ;LocalCachedUser;\n", "", nil, StatusFail, "cannot run"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			sys := &fakeSystem{goos: c.goos, fs: newFakeFS(), proc: newFakeProc(1001, "alice"), runner: newFakeRun(),
+				ids: newFakeIDs(1001, "alice", "/home/alice")}
+			if c.admin {
+				if c.goos == "linux" {
+					sys.ids.addGroup(27, "sudo")
+				} else {
+					sys.ids.addGroup(80, "admin")
+				}
+			}
+			sys.runner.set("sudo -n true", "", "sudo: a password is required\n", exit1)
+			sys.runner.set("sudo -n -l", "", "sudo: a password is required\n", exit1)
+			sys.runner.set(c.cmd, c.out, c.errOut, c.cmdErr)
+			got := checkSudo(context.Background(), sys)
+			if got.Status != c.want || !strings.Contains(got.Detail, c.wantContain) {
+				t.Fatalf("got %+v, want %s containing %q", got, c.want, c.wantContain)
 			}
 		})
 	}
@@ -278,6 +317,25 @@ func TestCheckPolkit(t *testing.T) {
 		manageCmd = "pkcheck --action-id org.freedesktop.systemd1.manage-units --process 4321"
 	)
 
+	t.Run("linux/pass when neither pkcheck nor polkitd is installed", func(t *testing.T) {
+		t.Parallel()
+		sys := newLinuxPolkitSys()
+		c := checkPolkit(context.Background(), sys)
+		if c.Status != StatusPass || !strings.Contains(c.Detail, "not installed") {
+			t.Fatalf("got %+v, want pass", c)
+		}
+	})
+
+	t.Run("linux/cannot run when polkitd exists without pkcheck", func(t *testing.T) {
+		t.Parallel()
+		sys := newLinuxPolkitSys()
+		sys.fs.addFile("/usr/libexec/polkitd", 0o755, 0, 0, []byte("ELF"))
+		c := checkPolkit(context.Background(), sys)
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "/usr/libexec/polkitd") {
+			t.Fatalf("got %+v, want fail (cannot run)", c)
+		}
+	})
+
 	t.Run("linux/pass when both actions refused with exit 1", func(t *testing.T) {
 		t.Parallel()
 		sys := newLinuxPolkitSys()
@@ -345,15 +403,6 @@ func TestCheckPolkit(t *testing.T) {
 		c := checkPolkit(context.Background(), sys)
 		if c.Status != StatusFail || !strings.Contains(c.Detail, "auth-allowed") || c.Fix == "" {
 			t.Fatalf("got %+v, want fail on auth-allowed", c)
-		}
-	})
-
-	t.Run("linux/cannot run when pkcheck missing", func(t *testing.T) {
-		t.Parallel()
-		sys := newLinuxPolkitSys()
-		c := checkPolkit(context.Background(), sys)
-		if c.Status != StatusFail || !strings.Contains(c.Detail, "cannot run") {
-			t.Fatalf("got %+v, want fail (cannot run)", c)
 		}
 	})
 

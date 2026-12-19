@@ -72,7 +72,7 @@ func TestCheckFileCapabilities(t *testing.T) {
 
 	t.Run("linux/pass when no file has a capability", func(t *testing.T) {
 		t.Parallel()
-		c := checkFileCapabilities(newCapSys())
+		c := checkFileCapabilities(context.Background(), newCapSys())
 		if c.Status != StatusPass || c.Fix != "" {
 			t.Fatalf("got %+v, want pass", c)
 		}
@@ -84,7 +84,7 @@ func TestCheckFileCapabilities(t *testing.T) {
 			sys := newCapSys()
 			sys.fs.addFile("/usr/bin/tool", 0o755, 0, 0, []byte("ELF"))
 			sys.fs.setXattr("/usr/bin/tool", capabilityXattr, capXattr(1<<bit, 0))
-			c := checkFileCapabilities(sys)
+			c := checkFileCapabilities(context.Background(), sys)
 			if c.Status != StatusFail || !strings.Contains(c.Detail, name) || c.Fix == "" {
 				t.Fatalf("got %+v, want fail naming %s", c, name)
 			}
@@ -96,7 +96,7 @@ func TestCheckFileCapabilities(t *testing.T) {
 		sys := newCapSys()
 		sys.fs.addFile("/home/alice/bin/x", 0o700, 1001, 1001, []byte("ELF"))
 		sys.fs.setXattr("/home/alice/bin/x", capabilityXattr, capXattr(0, 1<<7))
-		c := checkFileCapabilities(sys)
+		c := checkFileCapabilities(context.Background(), sys)
 		if c.Status != StatusFail || !strings.Contains(c.Detail, "cap_setuid") {
 			t.Fatalf("got %+v, want fail", c)
 		}
@@ -107,7 +107,7 @@ func TestCheckFileCapabilities(t *testing.T) {
 		sys := newCapSys()
 		sys.fs.addFile("/usr/bin/ping", 0o755, 0, 0, []byte("ELF"))
 		sys.fs.setXattr("/usr/bin/ping", capabilityXattr, capXattr(1<<13, 0)) // cap_net_raw
-		if c := checkFileCapabilities(sys); c.Status != StatusPass {
+		if c := checkFileCapabilities(context.Background(), sys); c.Status != StatusPass {
 			t.Fatalf("got %+v, want pass", c)
 		}
 	})
@@ -117,7 +117,7 @@ func TestCheckFileCapabilities(t *testing.T) {
 		sys := newCapSys()
 		sys.fs.addFile("/usr/bin/svc", 0o750, 0, 999, []byte("ELF"))
 		sys.fs.setXattr("/usr/bin/svc", capabilityXattr, capXattr(1<<19, 0))
-		if c := checkFileCapabilities(sys); c.Status != StatusPass {
+		if c := checkFileCapabilities(context.Background(), sys); c.Status != StatusPass {
 			t.Fatalf("got %+v, want pass", c)
 		}
 	})
@@ -126,7 +126,7 @@ func TestCheckFileCapabilities(t *testing.T) {
 		t.Parallel()
 		sys := newCapSys()
 		sys.fs.xattrErr = syscall.EOPNOTSUPP
-		c := checkFileCapabilities(sys)
+		c := checkFileCapabilities(context.Background(), sys)
 		if c.Status != StatusFail || !strings.Contains(c.Detail, "unreadable") {
 			t.Fatalf("got %+v, want fail (cannot run)", c)
 		}
@@ -137,7 +137,7 @@ func TestCheckFileCapabilities(t *testing.T) {
 		sys := newCapSys()
 		sys.fs.addFile("/usr/bin/odd", 0o755, 0, 0, []byte("ELF"))
 		sys.fs.files["/usr/bin/odd"].xattrErr = syscall.EOPNOTSUPP
-		c := checkFileCapabilities(sys)
+		c := checkFileCapabilities(context.Background(), sys)
 		if c.Status != StatusFail || !strings.Contains(c.Detail, "unreadable") {
 			t.Fatalf("got %+v, want fail (cannot run)", c)
 		}
@@ -147,7 +147,7 @@ func TestCheckFileCapabilities(t *testing.T) {
 		t.Parallel()
 		sys := newCapSys()
 		sys.fs.xattrErr = syscall.EIO
-		if c := checkFileCapabilities(sys); c.Status != StatusFail {
+		if c := checkFileCapabilities(context.Background(), sys); c.Status != StatusFail {
 			t.Fatalf("got %+v, want fail (cannot run)", c)
 		}
 	})
@@ -156,7 +156,7 @@ func TestCheckFileCapabilities(t *testing.T) {
 		t.Parallel()
 		sys := newCapSys()
 		sys.ids.groupsErr = errors.New("boom")
-		if c := checkFileCapabilities(sys); c.Status != StatusFail {
+		if c := checkFileCapabilities(context.Background(), sys); c.Status != StatusFail {
 			t.Fatalf("got %+v, want fail (cannot run)", c)
 		}
 	})
@@ -165,7 +165,7 @@ func TestCheckFileCapabilities(t *testing.T) {
 		t.Parallel()
 		sys := newCapSys()
 		sys.goos = "darwin"
-		if c := checkFileCapabilities(sys); c.Status != StatusPass {
+		if c := checkFileCapabilities(context.Background(), sys); c.Status != StatusPass {
 			t.Fatalf("got %+v, want pass", c)
 		}
 	})
@@ -412,4 +412,90 @@ func TestReportSeparatedNeedsEveryRoute(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestFileCapabilitiesKnownHelper covers D2 (Copilot 041's alternative):
+// snap-confine passes only at its path, owned by snapd, unmodified, with
+// no capability beyond snapd's set.
+func TestFileCapabilitiesKnownHelper(t *testing.T) {
+	t.Parallel()
+	const p = "/usr/lib/snapd/snap-confine"
+	exit1 := fakeExitError{code: 1}
+	setup := func(caps uint32) *fakeSystem {
+		sys := newCapSys()
+		sys.fs.addDir("/usr/lib", 0o755, 0, 0)
+		sys.fs.addDir("/usr/lib/snapd", 0o755, 0, 0)
+		sys.fs.addFile(p, 0o755, 0, 0, []byte("ELF"))
+		sys.fs.setXattr(p, capabilityXattr, capXattr(caps, 0))
+		sys.runner.setPath("dpkg", "/usr/bin/dpkg")
+		sys.runner.set("/usr/bin/dpkg -S "+p, "snapd: "+p+"\n", "", nil)
+		sys.runner.set("/usr/bin/dpkg --verify snapd", "", "", nil)
+		return sys
+	}
+	for _, tc := range []struct {
+		name   string
+		caps   uint32
+		mutate func(*fakeSystem)
+		want   string
+		detail string
+	}{
+		{"verified passes", snapConfineCaps, nil, StatusPass, "verified as its package installed it"},
+		{"modified fails", snapConfineCaps, func(s *fakeSystem) {
+			s.runner.set("/usr/bin/dpkg --verify snapd", "??5??????   "+p+"\n", "", exit1)
+		}, StatusFail, "not as its package installed it"},
+		{"another file of the package modified still passes", snapConfineCaps, func(s *fakeSystem) {
+			s.runner.set("/usr/bin/dpkg --verify snapd", "??5?????? c /etc/apparmor.d/usr.lib.snapd.snap-confine.real\n", "", exit1)
+		}, StatusPass, "verified"},
+		{"owned by another package fails", snapConfineCaps, func(s *fakeSystem) {
+			s.runner.set("/usr/bin/dpkg -S "+p, "evil: "+p+"\n", "", nil)
+		}, StatusFail, "not as its package installed it"},
+		{"in no package fails", snapConfineCaps, func(s *fakeSystem) {
+			s.runner.set("/usr/bin/dpkg -S "+p, "", "dpkg-query: no path found\n", exit1)
+		}, StatusFail, "not as its package installed it"},
+		{"no dpkg cannot run", snapConfineCaps, func(s *fakeSystem) {
+			s.runner.setPathErr("dpkg", errors.New("not found"))
+		}, StatusFail, "cannot run"},
+		{"an unreadable verifier line cannot run", snapConfineCaps, func(s *fakeSystem) {
+			s.runner.set("/usr/bin/dpkg --verify snapd", "Datei geändert: "+p+"\n", "", exit1)
+		}, StatusFail, "cannot run"},
+		{"verifier warnings on stderr cannot run, even with exit 0", snapConfineCaps, func(s *fakeSystem) {
+			s.runner.set("/usr/bin/dpkg --verify snapd", "", "dpkg: warning: cannot open /usr/lib/snapd/x: Permission denied\n", nil)
+		}, StatusFail, "cannot run"},
+		{"a missing helper fails", snapConfineCaps, func(s *fakeSystem) {
+			s.runner.set("/usr/bin/dpkg --verify snapd", "missing     "+p+"\n", "", exit1)
+		}, StatusFail, "not as its package installed it"},
+		{"verify error cannot run", snapConfineCaps, func(s *fakeSystem) {
+			s.runner.set("/usr/bin/dpkg --verify snapd", "", "dpkg: error: cannot access archive\n", fakeExitError{code: 2})
+		}, StatusFail, "cannot run"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			sys := setup(tc.caps)
+			if tc.mutate != nil {
+				tc.mutate(sys)
+			}
+			c := checkFileCapabilities(context.Background(), sys)
+			if c.Status != tc.want || !strings.Contains(c.Detail, tc.detail) {
+				t.Fatalf("got %+v, want %s containing %q", c, tc.want, tc.detail)
+			}
+		})
+	}
+
+	t.Run("a harmless extra capability still passes", func(t *testing.T) {
+		t.Parallel()
+		sys := setup(snapConfineCaps | 1<<13) // cap_net_raw
+		if c := checkFileCapabilities(context.Background(), sys); c.Status != StatusPass {
+			t.Fatalf("got %+v, want pass", c)
+		}
+	})
+
+	t.Run("the same file elsewhere fails", func(t *testing.T) {
+		t.Parallel()
+		sys := newCapSys()
+		sys.fs.addFile("/usr/bin/snap-confine", 0o755, 0, 0, []byte("ELF"))
+		sys.fs.setXattr("/usr/bin/snap-confine", capabilityXattr, capXattr(snapConfineCaps, 0))
+		if c := checkFileCapabilities(context.Background(), sys); c.Status != StatusFail {
+			t.Fatalf("got %+v, want fail", c)
+		}
+	})
 }
