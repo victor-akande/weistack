@@ -287,6 +287,19 @@ var all = []Action{
 	{"obs:object:abortMultipartUpload", nil, Write, "object"},
 	{"obs:object:listMultipartUploadParts", nil, List, "object"},
 
+	// Config (RMS): support.huaweicloud.com/intl/en-us/usermanual-permissions/iam_11_0089.html.
+	// rms:resources:summarize has no row of its own there; the relations
+	// API (api-rms rms_04_0301) and the classic table (rms_05_0200)
+	// document it, as List.
+	{"rms:resources:list", nil, List, ""},
+	{"rms:resources:get", nil, Read, ""},
+	{"rms:resources:summarize", nil, List, ""},
+	{"rms:resources:getRelation", nil, List, ""},
+	{"rms:resources:getHistory", nil, List, ""},
+	{"rms:trackerConfig:get", nil, Read, ""},
+	{"rms:trackerConfig:put", nil, Write, ""},
+	{"rms:trackerConfig:delete", nil, Write, ""},
+
 	// CTS: support.huaweicloud.com/intl/en-us/api-cts/cts_api_1005.html
 	// (classic) and the identity policy table, which has every action;
 	// the classic and IAM 5.0 names are the same, so there are no

@@ -1,0 +1,8 @@
+{
+  "source": "docs",
+  "status": 400,
+  "body": {
+    "error_code": "RMS.00010016",
+    "error_msg": "The size of region id array must be between 1 and 10."
+  }
+}

@@ -38,6 +38,8 @@ func (noGrants) Grants(context.Context, identity.Principal, authz.Scope) (authz.
 // route must refuse such a principal with 403. A route added without an
 // action fails this test.
 var openRoutes = map[string]string{
+	"rms GET /v1/resource-manager/domains/{domain_id}/providers":         "documented: no permission needed",
+	"rms GET /v1/resource-manager/domains/{domain_id}/regions":           "documented: no permission needed",
 	"iam GET /v3/auth/domains":                                           "documented: no permission needed",
 	"iam GET /v3/auth/projects":                                          "documented: no permission needed",
 	"iam GET /v3/projects/{project_id}":                                  "documented: no permission needed",

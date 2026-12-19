@@ -440,3 +440,22 @@ func (s *Service) reportTemplate(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
+// TopicProject returns the region and project of the topic a URN names,
+// if the topic exists, for services that send to SMN topics (Config's
+// resource recorder). Which account owns the project is the caller's
+// check.
+func (s *Service) TopicProject(ctx context.Context, rawURN string) (region, projectID string, ok bool, err error) {
+	region, projectID, name, valid := parseTopicURN(rawURN)
+	if !valid {
+		return "", "", false, nil
+	}
+	_, err = s.topics(Tenant{Region: region, ProjectID: projectID}).Get(ctx, name)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, err
+	}
+	return region, projectID, true, nil
+}

@@ -1,0 +1,34 @@
+{
+  "source": "docs",
+  "status": 200,
+  "body": [
+    {
+      "provider": "ims",
+      "types": [
+        {
+          "type": "images",
+          "regions": [
+            {
+              "region_id": "ap-southeast-1",
+              "count": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "provider": "vpc",
+      "types": [
+        {
+          "type": "publicips",
+          "regions": [
+            {
+              "region_id": "ap-southeast-1",
+              "count": 1
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

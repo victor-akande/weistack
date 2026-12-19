@@ -1,0 +1,8 @@
+{
+  "source": "docs",
+  "status": 400,
+  "body": {
+    "error_code": "RMS.00010027",
+    "error_msg": "The maximum value of offset must be less than or equal to 1000."
+  }
+}

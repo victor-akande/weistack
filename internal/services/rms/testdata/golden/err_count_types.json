@@ -1,0 +1,8 @@
+{
+  "source": "docs",
+  "status": 400,
+  "body": {
+    "error_code": "RMS.00010013",
+    "error_msg": "The size of resource type array must be between 1 and 100."
+  }
+}

@@ -11,22 +11,29 @@ import (
 )
 
 // newInventory joins the enabled services that report resources, and
-// the reporters hosted on them. A hosted reporter must name a service
+// the reporters hosted on them, each service with its types. A hosted reporter must name a service
 // WeiStack has; it is left out while that service is disabled.
 func (s *Server) newInventory(hosted map[string][]inventory.Reporter, known map[string]bool) (*inventory.Inventory, error) {
-	var reporters []inventory.Reporter
 	for host := range hosted {
 		if !known[host] {
 			return nil, fmt.Errorf("inventory reporters hosted on unknown service %q", host)
 		}
 	}
+	// Each service is a group with the types it reports, so a capture
+	// that sees none of a type knows they are gone rather than unknown
+	// (A3): the last VPC's deletion is recorded.
+	var groups []inventory.ReporterGroup
 	for _, name := range s.names {
+		var reporters []inventory.Reporter
 		if rep, ok := s.services[name].svc.(inventory.Reporter); ok {
 			reporters = append(reporters, rep)
 		}
 		reporters = append(reporters, hosted[name]...)
+		if len(reporters) > 0 {
+			groups = append(groups, inventory.ReporterGroup{Name: name, Types: inventory.TypesForService(name), Reporters: reporters})
+		}
 	}
-	o := inventory.Options{Reporters: reporters}
+	o := inventory.Options{Groups: groups}
 	if s.accounts != nil {
 		o.Owner = s.accounts.ProjectOwner
 	}

@@ -1,0 +1,19 @@
+{
+  "source": "docs",
+  "status": 200,
+  "body": {
+    "relations": [
+      {
+        "relation_type": "isContainedIn",
+        "from_resource_type": "vpc.publicips",
+        "to_resource_type": "vpc.vpcs",
+        "from_resource_id": "eip-1",
+        "to_resource_id": "vpc-1"
+      }
+    ],
+    "page_info": {
+      "current_count": 1,
+      "next_marker": null
+    }
+  }
+}

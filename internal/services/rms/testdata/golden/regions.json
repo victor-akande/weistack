@@ -1,0 +1,16 @@
+{
+  "source": "docs",
+  "status": 200,
+  "body": {
+    "value": [
+      {
+        "region_id": "ap-southeast-1",
+        "display_name": "ap-southeast-1"
+      }
+    ],
+    "page_info": {
+      "current_count": 1,
+      "next_marker": null
+    }
+  }
+}

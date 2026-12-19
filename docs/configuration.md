@@ -69,6 +69,8 @@ weistack
 | `-audit-sync` | `WEISTACK_AUDIT_SYNC` | off | Write each [audit](audit.md) event to disk (fsync) before its request finishes, in place of batches every 200 ms |
 | `-audit-retention` | `WEISTACK_AUDIT_RETENTION` | `720h` (30 days) | How long the [audit log](audit.md) keeps events, as a Go duration such as `720h` (`30d` does not parse). At least `168h` |
 | `-audit-accept-loss` | `WEISTACK_AUDIT_ACCEPT_LOSS` | off | Start even though the [audit log](audit.md#the-anchor) was deleted, cut or rewritten since the last run, recording the loss in the log. For one start, not to keep on |
+| `-config-interval` | `WEISTACK_CONFIG_INTERVAL` | `5m0s` | How often the [Config](services/rms.md) resource recorder sweeps for changes no request made, besides the capture that follows each change |
+| `-config-retention-max` | `WEISTACK_CONFIG_RETENTION_MAX` | `0` | Most days the [Config](services/rms.md) recorder keeps history, whatever a recorder's `retention_period_in_days` asks; `0` is no cap |
 | `-agent-rate` | `WEISTACK_AGENT_RATE` | `10` | Requests per second each [AI agent](agents.md) may make, all its sessions together, with a burst of twice that; over it, `429 APIGW.0308` with `Retry-After`. `0` is no limit |
 | `-agent-trip` | `WEISTACK_AGENT_TRIP` | `20/5m0s` | Suspend an [AI agent](agents.md) after this many denials of its sessions within this time, as `COUNT/DURATION`; `0` never does |
 
@@ -241,6 +243,8 @@ Every header can be read by pages in a browser (CORS).
 | `GET /_weistack/accounts` | Every account: the primary one and those added |
 | `POST /_weistack/accounts` | Add an account, `{"name": "partner"}`; returns its root user's keys |
 | `GET /_weistack/audit` | The [audit log](audit.md)'s events, newest first, filtered by `since`, `until`, `request_id`, `trace_id`, `principal`, `resource_id`, `operation`, `outcome` and `kind`, paged with `limit` and `marker` |
+| `POST /_weistack/config/capture` | Run one Config capture now, for every account with a resource recorder, and return when it is written, so a test reads history without waiting (see [Config](services/rms.md)) |
+| `GET /_weistack/config/history` | An account's recorded Config history as WeiStack stores it, oldest first, with what Huawei's history API does not show: `commit_seq`, `generation_id`, `source` and the `request_id` of the change that triggered the capture. Filtered by `account_id` (default: the primary account) and `resource_id`, paged with `after` (a `commit_seq`) and `limit` (1 to 1000) |
 | `GET /_weistack/metrics` | Prometheus metrics (only with `-metrics`) |
 | `GET`, `POST`, `DELETE /_weistack/faults` | List, add and clear injected faults; `DELETE /_weistack/faults/{id}` removes one (see [Injecting faults](faults.md)) |
 

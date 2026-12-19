@@ -328,7 +328,7 @@ func Action(name string, resources ...ResourceFunc) func(http.Handler) http.Hand
 						res = append(res, x)
 					}
 				}
-				if err := checkIn(r, a, res, nil, nil); err != nil {
+				if err := checkIn(r, a, res, nil, nil, nil); err != nil {
 					write(w, r, err)
 					return
 				}
@@ -362,7 +362,7 @@ func Check(r *http.Request, name string, resources ...Resource) error {
 		notChecked(r, a.Name)
 		return nil
 	}
-	return checkIn(r, a, resources, nil, nil)
+	return checkIn(r, a, resources, nil, nil, nil)
 }
 
 // CheckDependency reports whether the caller may perform an action of
@@ -379,7 +379,7 @@ func CheckDependency(r *http.Request, service, name string, resources ...Resourc
 		return nil
 	}
 	scope := Scope{Service: service, Region: reqctx.From(r.Context()).Region}
-	return checkIn(r, a, resources, &scope, nil)
+	return checkIn(r, a, resources, &scope, nil, nil)
 }
 
 // Defer marks a request whose route leaves the check to its handler
@@ -413,7 +413,7 @@ func write(w http.ResponseWriter, r *http.Request, err error) {
 
 // checkIn authorizes a in scope, or, when scope is nil, in the scope of
 // the request's own service, with the request's tags.
-func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope, tags []RequestTag) error {
+func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope, tags []RequestTag, keys map[string][]string) error {
 	ctx := r.Context()
 	g := GateFrom(ctx)
 	g.markChecked(a.Name)
@@ -456,6 +456,9 @@ func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope, tags 
 		urns = append(urns, g.urn(o, scope, x))
 	}
 	req := policy.Request{Action: a.Name, Aliases: a.Aliases, Resources: urns, URIs: uris, Keys: g.keys(grants.Keys)}
+	for name, v := range keys {
+		req.Keys[strings.ToLower(name)] = v
+	}
 	var held [][]policy.Source
 	if !grants.All {
 		held = append(held, grants.Sources)

@@ -1,0 +1,8 @@
+{
+  "source": "docs",
+  "status": 400,
+  "body": {
+    "error_code": "RMS.00010021",
+    "error_msg": "The max length of project id array must be between 1 and 10."
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "source": "docs",
+  "status": 400,
+  "body": {
+    "error_code": "RMS.00010035",
+    "error_msg": "The length of marker must be between 4 and 400."
+  }
+}
