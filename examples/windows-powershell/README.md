@@ -161,6 +161,19 @@ function Test-Gone([string]$Path) {
 starts in `-iam=accept` mode, which takes any request. Step 13 turns on
 the checks Huawei Cloud makes and adds the signature.
 
+Last, the administrator's keys. The banner in terminal 1 showed the access
+key, but not its secret. `weistack credentials -powershell` prints both as
+PowerShell, so they go straight into this session's environment, and only
+this session's:
+
+```powershell
+& "$HOME\weistack\weistack.exe" credentials -powershell | Out-String | Invoke-Expression
+"Acting as $env:HUAWEICLOUD_SDK_AK"
+```
+
+Step 7 signs with them from the start, as Huawei's OBS requires; step 13
+signs everything else.
+
 ## 3. The network
 
 One VPC, with a subnet for the web tier and one for the database:
@@ -272,18 +285,36 @@ itself. `GET /rds/v3/$Project/jobs?id=<job_id>` would follow the job.
 
 ## 7. Book covers
 
-A bucket for the covers, one uploaded and read back:
+A bucket for the covers, one uploaded and read back.
+
+Huawei's OBS takes only signed requests: its own signature, an
+HMAC-SHA1 over the method, the content type, the date and the bucket and
+object. One function signs and sends them:
 
 ```powershell
+function Invoke-Obs {
+    param([string]$Method, [string]$Resource, [string]$InFile, [string]$ContentType = '', [string]$OutFile)
+    $date = [DateTime]::UtcNow.ToString('r')
+    $toSign = "$Method`n`n$ContentType`n`nx-obs-date:$date`n$Resource"
+    $hmac = New-Object Security.Cryptography.HMACSHA1
+    $hmac.Key = [Text.Encoding]::UTF8.GetBytes($env:HUAWEICLOUD_SDK_SK)
+    $signature = [Convert]::ToBase64String($hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes($toSign)))
+    $request = @{ Method = $Method; Uri = "$Ws/obs$Resource"; UseBasicParsing = $true
+                  Headers = @{ 'x-obs-date' = $date; 'Authorization' = "OBS $($env:HUAWEICLOUD_SDK_AK):$signature" } }
+    if ($InFile) { $request.InFile = $InFile; $request.ContentType = $ContentType }
+    if ($OutFile) { $request.OutFile = $OutFile }
+    Invoke-WebRequest @request
+}
+
 $Bucket = 'larkspur-covers-' + $Project.Substring(0, 8)
-Invoke-WebRequest -Method Put -Uri "$Ws/obs/$Bucket" -UseBasicParsing | Out-Null
+Invoke-Obs PUT "/$Bucket" | Out-Null
 
 $Cover = Join-Path $env:TEMP 'the-hobbit.txt'
 [IO.File]::WriteAllText($Cover, 'Cover art for The Hobbit, 1937 first edition', (New-Object Text.UTF8Encoding $false))
-Invoke-WebRequest -Method Put -Uri "$Ws/obs/$Bucket/covers/the-hobbit.txt" -InFile $Cover -ContentType 'text/plain' -UseBasicParsing | Out-Null
+Invoke-Obs PUT "/$Bucket/covers/the-hobbit.txt" -InFile $Cover -ContentType 'text/plain' | Out-Null
 
 $Back = Join-Path $env:TEMP 'the-hobbit.back.txt'
-Invoke-WebRequest -Uri "$Ws/obs/$Bucket/covers/the-hobbit.txt" -OutFile $Back -UseBasicParsing
+Invoke-Obs GET "/$Bucket/covers/the-hobbit.txt" -OutFile $Back
 if ((Get-FileHash $Cover).Hash -ne (Get-FileHash $Back).Hash) { throw 'The cover came back different' }
 'Cover stored and read back intact'
 ```
@@ -292,6 +323,11 @@ OBS speaks XML, not JSON, so these are `Invoke-WebRequest` calls. The
 file is written as UTF-8 **without** a byte-order mark on purpose:
 `Set-Content -Encoding UTF8` in PowerShell 5.1 adds one, and the bytes
 you upload are then not the text you meant.
+
+Signing matters here even while WeiStack accepts anything: a bucket
+belongs to whoever created it, and an unsigned request is nobody's. A
+bucket made without a key would be out of the account's reach once step
+13 turns the checks on.
 
 ## 8. The web servers
 
@@ -476,19 +512,10 @@ try { Invoke-Ws -Path "/vpc/v1/$Project/vpcs" | Out-Null; throw 'An unsigned cal
 catch { if ("$_" -notmatch '\(401\)') { throw } ; "Refused, as on Huawei Cloud: $_" }
 ```
 
-The banner showed the administrator's access key, but not its secret.
-`weistack credentials -powershell` prints both as PowerShell, so they can go straight
-into this session's environment (and only this session's):
-
-```powershell
-& "$HOME\weistack\weistack.exe" credentials -powershell | Out-String | Invoke-Expression
-"Signing as $env:HUAWEICLOUD_SDK_AK"
-```
-
 Huawei Cloud's API signature, `SDK-HMAC-SHA256`, is an HMAC over a
 canonical form of the request; Huawei's SDKs compute it for you. In
 PowerShell it takes one function. Define `Add-Signature`, and
-`Invoke-Ws` starts signing every request with it:
+`Invoke-Ws` starts signing every request with the keys from step 2:
 
 ```powershell
 function Get-Hex([byte[]]$Bytes) { -join ($Bytes | ForEach-Object { $_.ToString('x2') }) }
@@ -535,8 +562,7 @@ function Add-Signature([string]$Method, [string]$Uri, [byte[]]$Body) {
 
 The same function signs requests to the real Huawei Cloud: there `Uri`
 is `https://vpc.$Region.myhuaweicloud.com/v1/...`, and the keys are an
-IAM user's. OBS uses its own signature; the next step defines it for
-the bucket.
+IAM user's.
 
 ## 14. Tear it down
 
@@ -578,21 +604,9 @@ Invoke-Ws DELETE "/smn/v2/$Project/notifications/topics/$TopicUrn" | Out-Null
 'Compute, database, secrets and alerts deleted'
 ```
 
-OBS requests carry OBS's own signature, an HMAC-SHA1 over the method,
-the content type, the date and the bucket and object. One more function,
-then the cover and the bucket go:
+Then the cover and the bucket, with step 7's `Invoke-Obs`:
 
 ```powershell
-function Invoke-Obs([string]$Method, [string]$Resource) {
-    $date = [DateTime]::UtcNow.ToString('r')
-    $toSign = "$Method`n`n`n`nx-obs-date:$date`n$Resource"
-    $hmac = New-Object Security.Cryptography.HMACSHA1
-    $hmac.Key = [Text.Encoding]::UTF8.GetBytes($env:HUAWEICLOUD_SDK_SK)
-    $signature = [Convert]::ToBase64String($hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes($toSign)))
-    Invoke-WebRequest -Method $Method -Uri "$Ws/obs$Resource" -UseBasicParsing -Headers @{
-        'x-obs-date' = $date; 'Authorization' = "OBS $($env:HUAWEICLOUD_SDK_AK):$signature"
-    }
-}
 Invoke-Obs DELETE "/$Bucket/covers/the-hobbit.txt" | Out-Null
 Invoke-Obs DELETE "/$Bucket" | Out-Null
 Remove-Item $Cover, $Back
@@ -648,6 +662,7 @@ These cost time in a real run; none is specific to WeiStack.
 | A prompt about Internet Explorer, or a parsing error, on `Invoke-WebRequest` | 5.1 parses HTML with Internet Explorer's engine by default | `-UseBasicParsing` |
 | An old ID turns up in a new step | variables live as long as the window | open a new window, or `Remove-Variable` |
 | `GET .../subnets/` answers 404 `APIGW.0101` | a path built from an empty variable | check the ID before the call |
+| A bucket made earlier answers 403 `AccessDenied` after `-iam=enforce` | it was made by an unsigned request, so no account owns it | sign OBS requests from the start, as step 7 does |
 | Calls work, then fail with 401 after a restart | `-iam=enforce` checks signatures | sign them, as in step 13 |
 
 ## See also

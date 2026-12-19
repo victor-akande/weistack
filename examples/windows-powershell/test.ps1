@@ -67,7 +67,7 @@ foreach ($line in (Get-Content (Join-Path $PSScriptRoot 'README.md') -Encoding U
 if ($null -ne $fence) { throw "README: a ``````$fence fence is never closed" }
 
 # The plan the README is written to: change it with the README.
-$Expected = @('skip', 'skip') + @('run') * 13 + @('restart -iam=enforce') + @('run') * 6 + @('skip', 'skip')
+$Expected = @('skip', 'skip') + @('run') * 14 + @('restart -iam=enforce') + @('run') * 5 + @('skip', 'skip')
 $Plan = @($Blocks | ForEach-Object { if ($_.Marker) { $_.Marker } else { 'run' } })
 if (($Plan -join ',') -ne ($Expected -join ',')) {
     throw "README blocks changed: expected $($Expected -join ', '); found $($Plan -join ', ')"
