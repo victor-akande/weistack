@@ -600,6 +600,75 @@ func canExecute(st FileStat, uid int, gids []int) bool {
 // walkSkippable reports whether a walk error only means the invoking user
 // cannot reach that subtree (so it cannot reach the files inside it either),
 // or that an entry vanished during the walk.
+// noSUIDSkipper returns a test for directories the capability and set-ID
+// walks need not enter: mount points mounted nosuid, where the kernel
+// honours neither set-ID bits nor file capabilities (mount(8)). A nosuid
+// mount with a mount beneath it that is not nosuid is still entered. On
+// WSL this skips /usr/lib/wsl/drivers, a 9p mount of Windows's drivers
+// whose attributes are slow to read. When mounts cannot be listed,
+// nothing is skipped.
+func noSUIDSkipper(sys System) func(dir string) bool {
+	mounts, err := sys.Mounts()
+	if err != nil || len(mounts) == 0 {
+		return func(string) bool { return false }
+	}
+	skip := map[string]bool{}
+	for _, m := range mounts {
+		if !m.NoSUID || m.Point == "/" {
+			continue
+		}
+		nested := false
+		for _, o := range mounts {
+			if !o.NoSUID && strings.HasPrefix(o.Point, m.Point+"/") {
+				nested = true
+				break
+			}
+		}
+		if !nested {
+			skip[m.Point] = true
+		}
+	}
+	return func(dir string) bool { return skip[dir] }
+}
+
+// parseMountinfo reads /proc/self/mountinfo lines: field 5 is the mount
+// point (octal-escaped) and field 6 the per-mount options.
+func parseMountinfo(data string) []Mount {
+	var out []Mount
+	for _, line := range strings.Split(data, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 6 {
+			continue
+		}
+		noSUID := false
+		for _, o := range strings.Split(f[5], ",") {
+			if o == "nosuid" {
+				noSUID = true
+			}
+		}
+		out = append(out, Mount{Point: unescapeMount(f[4]), NoSUID: noSUID})
+	}
+	return out
+}
+
+func unescapeMount(s string) string {
+	if !strings.Contains(s, "\\") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+3 < len(s) {
+			if n, err := strconv.ParseUint(s[i+1:i+4], 8, 8); err == nil {
+				b.WriteByte(byte(n))
+				i += 3
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
 func walkSkippable(err error) bool {
 	return isPermissionDenied(err) || errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT)
 }
@@ -635,6 +704,7 @@ func checkFileCapabilities(ctx context.Context, sys System) Check {
 		readable int
 	)
 	seen := map[string]bool{}
+	noSUID := noSUIDSkipper(sys)
 	for _, root := range roots {
 		walkErr := sys.WalkDir(root, func(p string, st FileStat, err error) error {
 			if err != nil {
@@ -650,6 +720,9 @@ func checkFileCapabilities(ctx context.Context, sys System) Check {
 				return nil
 			}
 			if st.IsDir {
+				if noSUID(p) {
+					return fs.SkipDir
+				}
 				if seen[p] {
 					return fs.SkipDir
 				}
@@ -660,6 +733,13 @@ func checkFileCapabilities(ctx context.Context, sys System) Check {
 				return nil
 			}
 			seen[p] = true
+			// A capability on a file this user cannot execute is never a
+			// route, so its attribute is not read: most files under /usr
+			// and the home directory are not executable, and reading each
+			// one's attribute made doctor take minutes.
+			if !canExecute(st, uid, gids) {
+				return nil
+			}
 			files++
 			data, xerr := sys.GetXattr(p, capabilityXattr)
 			switch {
@@ -688,9 +768,6 @@ func checkFileCapabilities(ctx context.Context, sys System) Check {
 				if firstErr == "" {
 					firstErr = fmt.Sprintf("%s: %v", p, perr)
 				}
-				return nil
-			}
-			if !canExecute(st, uid, gids) {
 				return nil
 			}
 			var caps []string
@@ -738,9 +815,9 @@ func checkFileCapabilities(ctx context.Context, sys System) Check {
 	if files > 0 && readable == 0 {
 		return cannotRunCheck(id, fmt.Sprintf("%s xattrs unreadable on every file checked", capabilityXattr), "")
 	}
-	detail := fmt.Sprintf("no executable file grants a dangerous capability (%d files checked)", files)
+	detail := fmt.Sprintf("no executable file grants a dangerous capability (%d executable files checked)", files)
 	if len(verified) > 0 {
-		detail = fmt.Sprintf("no executable file grants a dangerous capability, apart from %s, verified as its package installed it (%d files checked)",
+		detail = fmt.Sprintf("no executable file grants a dangerous capability, apart from %s, verified as its package installed it (%d executable files checked)",
 			strings.Join(verified, ", "), files)
 	}
 	return passCheck(id, detail)
@@ -858,6 +935,7 @@ func collectSetID(sys System, roots []string) ([]string, string) {
 		firstErr string
 	)
 	seen := map[string]bool{}
+	noSUID := noSUIDSkipper(sys)
 	for _, root := range roots {
 		walkErr := sys.WalkDir(root, func(p string, st FileStat, err error) error {
 			if err != nil {
@@ -873,6 +951,9 @@ func collectSetID(sys System, roots []string) ([]string, string) {
 				return nil
 			}
 			if st.IsDir {
+				if noSUID(p) {
+					return fs.SkipDir
+				}
 				if seen[p] {
 					return fs.SkipDir
 				}

@@ -156,6 +156,8 @@ func (f *cliFakeDoctorSystem) WalkDir(root string, fn func(string, doctor.FileSt
 	return fn(root, doctor.FileStat{}, &os.PathError{Op: "lstat", Path: root, Err: syscall.ENOENT})
 }
 
+func (f *cliFakeDoctorSystem) Mounts() ([]doctor.Mount, error) { return nil, nil }
+
 func (f *cliFakeDoctorSystem) GetXattr(string, string) ([]byte, error) {
 	return nil, syscall.ENODATA
 }
