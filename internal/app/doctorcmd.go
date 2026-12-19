@@ -83,7 +83,9 @@ func doctorCommand(ctx context.Context, env Env) error {
 	// The checks walk the system's executables and ask the package
 	// manager about set-ID files, which can take a while: say so on a
 	// terminal, so a quiet wait does not look like a hang.
-	if env.Stderr != nil && env.isTerminal(env.Stderr) {
+	// JSON output never gets it, even on a terminal, so a combined
+	// stream (2>&1) stays JSON (C-051-3).
+	if outMode != config.OutputJSON && env.Stderr != nil && env.isTerminal(env.Stderr) {
 		fmt.Fprintln(env.Stderr, "weistack doctor: checking direct access and 9 privilege routes; this can take a minute...")
 	}
 	report := doctor.Run(ctx, opts)
