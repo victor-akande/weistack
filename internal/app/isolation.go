@@ -46,39 +46,49 @@ func (r realIsolationSource) evalSymlinks(path string) (string, error) {
 // at start-up. On Windows, or whenever the marker, effective UID, or data
 // directory cannot be verified, SeparatedUser is false.
 func computeIsolationView(cfg config.Config, src isolationSource) server.IsolationView {
+	view, _ := verifyIsolation(cfg, src)
+	return view
+}
+
+// verifyIsolation is computeIsolationView, with the data directory it
+// verified: symlinks resolved. When SeparatedUser is true, the server
+// must open its store and files under that directory, not the path it
+// was given, so a symlink changed after the check cannot move the live
+// data outside the verified state directory (#262).
+func verifyIsolation(cfg config.Config, src isolationSource) (server.IsolationView, string) {
 	view := server.IsolationView{
 		ServerView: server.IsolationViewForIAM(cfg.IAM),
 	}
 	if src == nil || src.goos() == "windows" {
-		return view
+		return view, ""
 	}
 	if cfg.DataDir == "" {
-		return view
+		return view, ""
 	}
 	marker, err := src.readMarker(service.MarkerPath)
 	if err != nil {
-		return view
+		return view, ""
 	}
 	uid := src.euid()
 	if uid <= 0 || marker.UID == 0 || uint64(uid) != uint64(marker.UID) {
-		return view
+		return view, ""
 	}
 	if marker.StateDir == "" {
-		return view
+		return view, ""
 	}
 	stateDir, err := src.evalSymlinks(marker.StateDir)
 	if err != nil {
-		return view
+		return view, ""
 	}
 	dataDir, err := src.evalSymlinks(cfg.DataDir)
 	if err != nil {
-		return view
+		return view, ""
 	}
 	if !isUnderDir(dataDir, stateDir) {
-		return view
+		return view, ""
 	}
 	view.SeparatedUser = true
-	return view
+	return view, dataDir
 }
 
 // isUnderDir reports whether dir is equal to or inside base. Both paths must
