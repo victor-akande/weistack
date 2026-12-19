@@ -40,10 +40,8 @@ const (
 	timeLayout    = "15:04:05"
 	contIndent    = "          " // 10 spaces: aligns after "HH:MM:SS  "
 	contIndentLen = len(contIndent)
-	methodWidth   = 6
-	minPathWidth  = 28
+	methodWidth   = 7
 	minPathFloor  = 10
-	minOpWidth    = 12
 	latencyWidth  = 6
 	minWrapWidth  = 20
 
@@ -330,44 +328,38 @@ func (h *PrettyHandler) handleRequest(ctx context.Context, r slog.Record, attrs 
 		reqID = reqctx.From(ctx).RequestID
 	}
 
+	// Every column has a fixed width, and the path, the one value with
+	// no useful bound, comes last: however long a path or an operation,
+	// the columns stay aligned from one line to the next (#285).
 	ts := formatTime(r.Time, h.state.opts.Location)
-	methodClean := truncateWithEllipsis(sanitizeSingleLine(method), maxMethodCols)
-	methodPadded := padRight(methodClean, methodWidth)
-	opClean := truncateWithEllipsis(sanitizeSingleLine(op), maxOperationCols)
-	opCol := max(minOpWidth, utf8.RuneCountInString(opClean))
-	opPadded := padRight(opClean, opCol)
+	methodPadded := padRight(truncateWithEllipsis(sanitizeSingleLine(method), maxMethodCols), methodWidth)
+	termW := h.width()
+	opW := maxOperationCols
+	if termW < wideTerminal {
+		opW = narrowOperationCols
+	}
+	opPadded := padRight(truncateWithEllipsis(sanitizeSingleLine(op), opW), opW)
 
 	statusPlain := fmt.Sprintf("%3d", status)
 	statusStyled := styleStatus(status, statusPlain, h.state.opts.Color)
+	latPadded := padLeft(formatLatency(latency), latencyWidth)
 
-	latStr := formatLatency(latency)
-	latPadded := padLeft(latStr, latencyWidth)
-
-	termW := h.width()
-	nonPathW := len(ts) + 2 +
-		utf8.RuneCountInString(methodPadded) + 2 +
-		2 + opCol + 2 +
-		utf8.RuneCountInString(statusPlain) + 2 +
-		utf8.RuneCountInString(latPadded)
-	maxPath := max(termW-nonPathW, minPathFloor)
-
-	shortPath := shortenHexSegments(sanitizeSingleLine(path))
-	shortPath = truncateWithEllipsis(shortPath, maxPath)
-	pathCol := min(minPathWidth, maxPath)
-	pathPadded := padRight(shortPath, pathCol)
+	fixedW := len(ts) + 2 + methodWidth + 2 + len(statusPlain) + 2 + latencyWidth + 2 + opW + 2
+	maxPath := max(termW-fixedW, minPathFloor)
+	shortPath := truncateMiddle(shortenHexSegments(sanitizeSingleLine(path)), maxPath)
 
 	var b strings.Builder
 	b.WriteString(ts)
 	b.WriteString("  ")
 	b.WriteString(methodPadded)
 	b.WriteString("  ")
-	b.WriteString(pathPadded)
-	b.WriteString("  ")
-	b.WriteString(opPadded)
-	b.WriteString("  ")
 	b.WriteString(statusStyled)
 	b.WriteString("  ")
 	b.WriteString(latPadded)
+	b.WriteString("  ")
+	b.WriteString(opPadded)
+	b.WriteString("  ")
+	b.WriteString(shortPath)
 	b.WriteByte('\n')
 
 	h.state.mu.Lock()
@@ -725,8 +717,10 @@ func ansiStyle(color bool, code, s string) string {
 }
 
 func formatLatency(d time.Duration) string {
-	if d < 0 {
-		d = 0
+	// Windows' clock is coarse: a quick request can measure 0, which
+	// means "too quick to measure", not 0 µs.
+	if d <= 0 {
+		return "<1 ms"
 	}
 	if d < 999500*time.Nanosecond {
 		us := (d + time.Microsecond/2) / time.Microsecond
@@ -828,8 +822,28 @@ func padLeft(s string, width int) string {
 // keep the full values.
 const (
 	maxMethodCols    = 7
-	maxOperationCols = 24
+	maxOperationCols = 26
+	// narrowOperationCols is the operation column below wideTerminal
+	// columns, so an 80-column terminal keeps room for the path.
+	narrowOperationCols = 20
+	wideTerminal        = 100
 )
+
+// truncateMiddle shortens a path to maxCols with "…" in its middle,
+// keeping its start (the service and project) and its end (the resource),
+// the parts a reader looks for.
+func truncateMiddle(s string, maxCols int) string {
+	r := []rune(s)
+	if len(r) <= maxCols {
+		return s
+	}
+	if maxCols <= 1 {
+		return "…"
+	}
+	head := (maxCols - 1) / 3
+	tail := maxCols - 1 - head
+	return string(r[:head]) + "…" + string(r[len(r)-tail:])
+}
 
 // sanitizeSingleLine strips terminal control characters (ESC, C0, DEL, C1)
 // and collapses line breaks and tabs into single spaces.

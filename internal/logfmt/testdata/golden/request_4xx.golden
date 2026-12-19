@@ -1,2 +1,2 @@
-23:55:15  GET     /vpc/v1/26c7…71e/vpcs/missing  ShowVpc       [33m404[0m    3 ms
-23:55:16  POST    /unknown/route                              [33m400[0m  450 µs
+23:55:15  GET      [33m404[0m    3 ms  ShowVpc                     /vpc/v1/26c7…71e/vpcs/missing
+23:55:16  POST     [33m400[0m  450 µs                              /unknown/route

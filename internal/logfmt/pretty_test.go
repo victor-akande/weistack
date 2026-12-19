@@ -451,8 +451,9 @@ func TestFormatLatency(t *testing.T) {
 		in   time.Duration
 		want string
 	}{
-		{-5 * time.Millisecond, "0 µs"},
-		{0, "0 µs"},
+		{-5 * time.Millisecond, "<1 ms"},
+		{0, "<1 ms"}, // Windows: too quick for its clock
+		{400 * time.Nanosecond, "0 µs"},
 		{350 * time.Microsecond, "350 µs"},
 		{999 * time.Microsecond, "999 µs"},
 		{999500 * time.Nanosecond, "1 ms"},
@@ -574,5 +575,51 @@ func TestConcurrentPairingAndGroups(t *testing.T) {
 		if !strings.Contains(out, wantGroup) {
 			t.Errorf("missing grouped record %q", wantGroup)
 		}
+	}
+}
+
+// TestRequestColumnsStayAligned checks #285: however long a request's
+// path or operation, its operation and path start in the same columns as
+// every other request's, and the line fits the terminal.
+func TestRequestColumnsStayAligned(t *testing.T) {
+	t.Parallel()
+	requests := []struct{ method, path, op string }{
+		{"GET", "/_weistack/services", "ListServices"},
+		{"POST", "/vpc/v3/0123456789abcdef0123456789abcdef/vpc/security-group-rules", "CreateSecurityGroupRule"},
+		{"GET", "/ecs/v2.1/0123456789abcdef0123456789abcdef/os-availability-zone", "NovaListAvailabilityZones"},
+		{"GET", "/rms/v1/resource-manager/domains/0123456789abcdef0123456789abcdef/tracked-resources/summary", "CollectTrackedResourcesSummary"},
+		{"DELETE", "/v3/x", "X"},
+	}
+	for _, width := range []int{80, 120, 200} {
+		var buf bytes.Buffer
+		h := NewPrettyHandler(&buf, &Options{Level: slog.LevelInfo, Width: width, Location: time.UTC})
+		for _, c := range requests {
+			emit(context.Background(), t, h, fixedTime, slog.LevelInfo, "request",
+				slog.String("method", c.method), slog.String("path", c.path), slog.String("operation", c.op),
+				slog.Int("status", 200), slog.Duration("latency", 3*time.Millisecond))
+		}
+		lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+		if len(lines) != len(requests) {
+			t.Fatalf("width %d: %d lines", width, len(lines))
+		}
+		first := []rune(lines[0])
+		opCol := strings.Index(lines[0], "ListServices")
+		pathCol := strings.Index(lines[0], "/_weistack")
+		for i, l := range lines {
+			r := []rune(l)
+			if len(r) > width {
+				t.Errorf("width %d: %d columns: %q", width, len(r), l)
+			}
+			if r[opCol-1] != ' ' || r[opCol] != []rune(requests[i].op)[0] {
+				t.Errorf("width %d: the operation does not start at column %d: %q", width, opCol, l)
+			}
+			if r[pathCol-1] != ' ' || r[pathCol] != '/' {
+				t.Errorf("width %d: the path does not start at column %d: %q", width, pathCol, l)
+			}
+			if !strings.HasPrefix(string(r[:opCol]), string(first[:len("00:00:00")])) {
+				t.Errorf("width %d: %q", width, l)
+			}
+		}
+		t.Logf("width %d:\n%s", width, buf.String())
 	}
 }

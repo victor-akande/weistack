@@ -222,10 +222,10 @@ func TestPrettyLogEndToEnd(t *testing.T) {
 		t.Errorf("paired operation-failed ERROR should not print as a separate record:\n%s", logs)
 	}
 	for _, want := range []string{
-		"GET     /_weistack/services",
-		"ListServices",
-		"POST    /vpc/v1//vpcs",
-		"404",
+		"GET      200",
+		"ListServices                /_weistack/services",
+		"POST     404",
+		"/vpc/v1//vpcs",
 		"  shutting down  timeout=",
 		"  stopped",
 	} {
