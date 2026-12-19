@@ -144,6 +144,10 @@ type Recorder struct {
 	pendingMu        sync.Mutex
 	pendingMutations int
 	pendingRequestID string
+
+	// kick wakes Run after a mutation (Notify); it holds at most one
+	// signal, so mutations during a capture coalesce into one re-run.
+	kick chan struct{}
 }
 
 // New creates a Recorder with the given options.
@@ -192,6 +196,7 @@ func New(opts Options) (*Recorder, error) {
 		sweepInterval:     sweep,
 		lifecycleDelay:    opts.LifecycleDelay,
 		acctLocks:         make(map[string]*sync.Mutex),
+		kick:              make(chan struct{}, 1),
 	}, nil
 }
 
