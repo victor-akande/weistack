@@ -16,6 +16,15 @@ make build
 ./bin/weistack version
 ```
 
+On Windows PowerShell:
+
+```powershell
+git clone https://github.com/victor-akande/weistack.git
+cd weistack
+go build -o bin\weistack.exe ./cmd/weistack
+.\bin\weistack.exe version
+```
+
 `make` on its own lists every target. The binary in `bin/` has no
 dependencies: copy it anywhere.
 
@@ -23,6 +32,12 @@ dependencies: copy it anywhere.
 
 ```bash
 ./bin/weistack
+```
+
+On Windows PowerShell:
+
+```powershell
+.\bin\weistack.exe
 ```
 
 At a terminal, WeiStack prints readable logs and a short banner:
@@ -52,11 +67,24 @@ PROJECT=$(curl -s http://localhost:8780/_weistack/services | python3 -c 'import 
 curl -s -X POST http://localhost:8780/vpc/v1/$PROJECT/vpcs -d '{"vpc": {"name": "my-first-vpc", "cidr": "192.168.0.0/16"}}'
 ```
 
+On Windows PowerShell:
+
+```powershell
+$PROJECT = (Invoke-RestMethod http://localhost:8780/_weistack/services).project_id
+Invoke-RestMethod -Method Post -Uri "http://localhost:8780/vpc/v1/$PROJECT/vpcs" -ContentType 'application/json' -Body '{"vpc": {"name": "my-first-vpc", "cidr": "192.168.0.0/16"}}' | ConvertTo-Json -Depth 10
+```
+
 The new VPC is `CREATING`. A couple of seconds later it is `OK`, as in the
 cloud:
 
 ```bash
 curl -s http://localhost:8780/vpc/v1/$PROJECT/vpcs
+```
+
+On Windows PowerShell:
+
+```powershell
+Invoke-RestMethod "http://localhost:8780/vpc/v1/$PROJECT/vpcs" | ConvertTo-Json -Depth 10
 ```
 
 WeiStack accepts any credentials and unsigned requests. The paths are those
@@ -115,12 +143,71 @@ resource "huaweicloud_obs_bucket" "assets" {
 EOF
 ```
 
+On Windows PowerShell:
+
+```powershell
+New-Item -ItemType Directory -Force -Path "$HOME\weistack-tf" | Out-Null
+cd "$HOME\weistack-tf"
+@'
+terraform {
+  required_providers {
+    huaweicloud = {
+      source  = "huaweicloud/huaweicloud"
+      version = "1.100.0"
+    }
+  }
+}
+
+variable "project_id" { type = string }
+
+provider "huaweicloud" {
+  region     = "ap-southeast-1"
+  access_key = "any-access-key"
+  secret_key = "any-secret-key"
+  project_id = var.project_id
+  # After v0.1.1 the provider finds the account through WeiStack's IAM, so
+  # no domain_id is needed. With v0.1.x, add any 32 hex characters:
+  # domain_id = "fedcba9876543210fedcba9876543210"
+
+  skip_check_website_type = true
+  skip_check_upgrade      = true
+  max_retries             = 0
+}
+
+resource "huaweicloud_vpc" "app" {
+  name = "app-vpc"
+  cidr = "10.10.0.0/16"
+}
+
+resource "huaweicloud_vpc_subnet" "app" {
+  name       = "app-subnet"
+  cidr       = "10.10.1.0/24"
+  gateway_ip = "10.10.1.1"
+  vpc_id     = huaweicloud_vpc.app.id
+}
+
+resource "huaweicloud_obs_bucket" "assets" {
+  bucket = "my-app-assets"
+}
+'@ | Set-Content -Path main.tf
+```
+
 WeiStack answers for `*.myhuaweicloud.com` with certificates from its own
 certificate authority. Trust it, and route Terraform through WeiStack:
 
 ```bash
 curl -s -o ~/weistack-ca.pem http://localhost:8780/_weistack/ca
 export SSL_CERT_FILE=~/weistack-ca.pem HTTPS_PROXY=http://127.0.0.1:8780 TF_VAR_project_id=$PROJECT
+```
+
+On Windows PowerShell:
+
+```powershell
+Invoke-WebRequest -UseBasicParsing -Uri http://localhost:8780/_weistack/ca -OutFile "$HOME\weistack-ca.pem"
+Import-Certificate -FilePath "$HOME\weistack-ca.pem" -CertStoreLocation Cert:\CurrentUser\Root
+$env:SSL_CERT_FILE = "$HOME\weistack-ca.pem"
+$env:HTTPS_PROXY = "http://127.0.0.1:8780"
+$env:TF_VAR_project_id = $PROJECT
 ```
 
 The CA is created once and kept (in `~/.config/weistack/tls`), so the file
@@ -136,7 +223,23 @@ mkdir -p ~/.terraform.d/plugin-cache
 export TF_PLUGIN_CACHE_DIR=~/.terraform.d/plugin-cache
 ```
 
+On Windows PowerShell:
+
+```powershell
+New-Item -ItemType Directory -Force -Path "$HOME\.terraform.d\plugin-cache" | Out-Null
+$env:TF_PLUGIN_CACHE_DIR = "$HOME\.terraform.d\plugin-cache"
+```
+
 ```bash
+terraform init      # the provider download passes through WeiStack untouched
+terraform apply
+terraform plan      # "No changes": what WeiStack reports matches what was written
+terraform destroy
+```
+
+On Windows PowerShell:
+
+```powershell
 terraform init      # the provider download passes through WeiStack untouched
 terraform apply
 terraform plan      # "No changes": what WeiStack reports matches what was written
@@ -152,6 +255,12 @@ the Go and Python SDKs, the OBS SDKs, the AWS CLI and KooCLI.
 ./bin/weistack -persist
 ```
 
+On Windows PowerShell:
+
+```powershell
+.\bin\weistack.exe -persist
+```
+
 State, object data and the project ID now live in
 `~/.local/share/weistack` (`-data-dir` changes it) and survive a restart.
 Work that was in progress when WeiStack stopped, such as a server still
@@ -164,6 +273,14 @@ start. To keep a copy, or move the data to another machine:
 ./bin/weistack backup weistack.tar.gz             # while WeiStack runs, or after it stops
 ./bin/weistack restore weistack.tar.gz -data-dir ~/weistack-restored
 ./bin/weistack -persist -data-dir ~/weistack-restored
+```
+
+On Windows PowerShell:
+
+```powershell
+.\bin\weistack.exe backup weistack.tar.gz             # while WeiStack runs, or after it stops
+.\bin\weistack.exe restore weistack.tar.gz -data-dir "$HOME\weistack-restored"
+.\bin\weistack.exe -persist -data-dir "$HOME\weistack-restored"
 ```
 
 A backup holds the database as of one moment, object data, the project

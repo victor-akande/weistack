@@ -1,0 +1,10 @@
+23:55:15  DEBUG  not listening on the IPv6 loopback
+          error="address family not supported"
+23:55:16  shutting down  timeout=10s
+23:55:17  [33mWARN[0m  WeiStack listens beyond this machine and accepts any
+          credentials: whoever can reach it can change or delete everything in
+          it  host=0.0.0.0
+          fix="listen on 127.0.0.1, publish a container's port as
+          127.0.0.1:8780:8780, or use -iam=enforce"
+23:55:18  [31mERROR[0m  proxy hijack failed  error="connection reset by peer"
+23:55:19  stopped

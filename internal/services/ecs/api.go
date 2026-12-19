@@ -14,6 +14,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/pagination"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
+	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/core/zones"
 )
 
@@ -85,7 +86,7 @@ func (s *Service) handle(fn handler) http.HandlerFunc {
 			return
 		}
 		var apiErr *apierr.Error
-		if !errors.As(err, &apiErr) {
+		if !errors.As(err, &apiErr) && !errors.Is(err, store.ErrInvalidScope) {
 			s.log.ErrorContext(r.Context(), "ecs operation failed", "operation", op, "error", err)
 		}
 		apierr.Write(w, r, apierr.StyleNested, err)

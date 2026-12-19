@@ -1,0 +1,4 @@
+23:55:33  GET     /_weistack/services           ListServices  [32m200[0m   10 ms
+23:55:34  POST    /vpc/v1/26c7…71e/vpcs         CreateVpc     [32m200[0m    7 ms
+23:55:35  DELETE  /vpc/v1/26c7…71e/vpcs/abcd…789  DeleteVpc     [32m204[0m  350 µs
+23:55:36  POST    /ecs/v1/26c7…71e/cloudservers  CreateServers  [32m201[0m   1.2 s

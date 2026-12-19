@@ -67,7 +67,7 @@ func (s *Service) handle(fn handler) http.HandlerFunc {
 			return
 		}
 		var apiErr *apierr.Error
-		if !errors.As(err, &apiErr) {
+		if !errors.As(err, &apiErr) && !errors.Is(err, store.ErrInvalidScope) {
 			s.log.ErrorContext(r.Context(), "evs operation failed", "operation", op, "error", err)
 		}
 		apierr.Write(w, r, apierr.StyleNested, err)

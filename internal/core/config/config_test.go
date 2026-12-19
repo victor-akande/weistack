@@ -391,10 +391,22 @@ func TestSMNAllow(t *testing.T) {
 
 func TestLogFormats(t *testing.T) {
 	t.Parallel()
-	for _, f := range []string{"json", "text", "auto", "TEXT"} {
-		if _, err := Load([]string{"-log-format", f}, env(nil), io.Discard); err != nil {
+	for _, f := range []string{"json", "text", "pretty", "auto", "TEXT", "PRETTY"} {
+		cfg, err := Load([]string{"-log-format", f}, env(nil), io.Discard)
+		if err != nil {
 			t.Errorf("-log-format %s: %v", f, err)
+			continue
 		}
+		if cfg.LogFormat != strings.ToLower(f) {
+			t.Errorf("-log-format %s: LogFormat = %q, want %q", f, cfg.LogFormat, strings.ToLower(f))
+		}
+	}
+	var usage strings.Builder
+	if _, err := Load([]string{"-h"}, env(nil), &usage); !errors.Is(err, flag.ErrHelp) {
+		t.Fatalf("-h: %v", err)
+	}
+	if !strings.Contains(usage.String(), "pretty") {
+		t.Fatalf("usage does not mention pretty log format:\n%s", usage.String())
 	}
 }
 

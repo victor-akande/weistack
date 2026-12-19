@@ -25,6 +25,12 @@ curl -X POST http://localhost:8780/_weistack/faults \
   -d '{"type": "lifecycle", "transition": "ecs.server.build"}'
 ```
 
+On Windows PowerShell:
+
+```powershell
+Invoke-RestMethod -Method Post -Uri "http://localhost:8780/_weistack/faults" -ContentType 'application/json' -Body '{"type": "lifecycle", "transition": "ecs.server.build"}' | ConvertTo-Json -Depth 10
+```
+
 | Field | Meaning |
 | --- | --- |
 | `transition` | A kind from the table below, or a pattern with `*`, such as `ecs.server.*` or `*.*.create` |
@@ -59,6 +65,16 @@ curl -X POST http://localhost:8780/_weistack/faults \
 # Every OBS request takes two seconds, until the fault is removed.
 curl -X POST http://localhost:8780/_weistack/faults \
   -d '{"type": "request", "service": "obs", "delay_ms": 2000, "times": 0}'
+```
+
+On Windows PowerShell:
+
+```powershell
+# The next two VPC creations are throttled.
+Invoke-RestMethod -Method Post -Uri "http://localhost:8780/_weistack/faults" -ContentType 'application/json' -Body '{"type": "request", "service": "vpc", "method": "POST", "path": "/v1/*/vpcs", "status": 429, "times": 2}' | ConvertTo-Json -Depth 10
+
+# Every OBS request takes two seconds, until the fault is removed.
+Invoke-RestMethod -Method Post -Uri "http://localhost:8780/_weistack/faults" -ContentType 'application/json' -Body '{"type": "request", "service": "obs", "delay_ms": 2000, "times": 0}' | ConvertTo-Json -Depth 10
 ```
 
 | Field | Meaning |

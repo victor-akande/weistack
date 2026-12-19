@@ -409,6 +409,12 @@ more than one. Add an account through the emulator's admin API:
 curl -s -X POST http://localhost:8780/_weistack/accounts -d '{"name": "partner"}'
 ```
 
+On Windows PowerShell:
+
+```powershell
+Invoke-RestMethod -Method Post -Uri "http://localhost:8780/_weistack/accounts" -ContentType 'application/json' -Body '{"name": "partner"}' | ConvertTo-Json -Depth 10
+```
+
 ```json
 {
   "account": {"id": "…", "name": "partner", "primary": false, "project_id": "…"},
