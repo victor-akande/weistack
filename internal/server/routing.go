@@ -81,7 +81,33 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 	if region := hostRegion(r.Host); region != "" {
 		info.Region = region
 	}
-	apierr.Write(w, r, apierr.StyleFlat, errNoSuchAPI)
+	apierr.Write(w, r, apierr.StyleFlat, s.noSuchAPI(r))
+}
+
+// noSuchAPI is the gateway's answer for a path no service serves. When
+// the path is a route of a service once that service's prefix is put in
+// front (/v3/{project_id}/vpc/security-groups, meant for /vpc/v3/...), the
+// hint names the prefix; the error itself stays Huawei's (#290).
+func (s *Server) noSuchAPI(r *http.Request) error {
+	p := r.URL.RawPath
+	if p == "" {
+		p = r.URL.Path
+	}
+	var prefixed []string
+	for _, name := range s.names {
+		mux, ok := s.services[name].handler.(*chi.Mux)
+		if ok && mux.Match(chi.NewRouteContext(), r.Method, p) {
+			prefixed = append(prefixed, "/"+name+p)
+		}
+	}
+	switch len(prefixed) {
+	case 0:
+		return errNoSuchAPI
+	case 1:
+		return errNoSuchAPI.WithHint("the path has no service prefix: did you mean " + prefixed[0] + "?")
+	default:
+		return errNoSuchAPI.WithHint("the path has no service prefix: did you mean one of " + strings.Join(prefixed, ", ") + "?")
+	}
 }
 
 // hostRegion returns the region an endpoint host names in its second

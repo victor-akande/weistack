@@ -293,6 +293,7 @@ func (h *PrettyHandler) handleRequest(ctx context.Context, r slog.Record, attrs 
 		latency time.Duration
 		reqID   string
 		errText string
+		hint    string
 	)
 	for _, a := range attrs {
 		if a.redacted {
@@ -323,6 +324,8 @@ func (h *PrettyHandler) handleRequest(ctx context.Context, r slog.Record, attrs 
 			reqID = a.val.String()
 		case "error":
 			errText = attrRawString(a.val)
+		case "hint":
+			hint = attrRawString(a.val)
 		}
 	}
 	if reqID == "" {
@@ -395,6 +398,15 @@ func (h *PrettyHandler) handleRequest(ctx context.Context, r slog.Record, attrs 
 			}
 		}
 		b.WriteString(formatFailureLine(msg, reqID))
+		if hint != "" && hint != msg {
+			// A 5xx with a hint (data full, audit unavailable): the
+			// failure, then what to do about it (C-040-1).
+			b.WriteString(formatFailureLine(hint, ""))
+		}
+	} else if hint != "" && status >= http.StatusBadRequest {
+		// A refused request whose answer carries a hint: show it, so the
+		// reader learns why without reading the response (#290).
+		b.WriteString(formatFailureLine(hint, reqID))
 	}
 
 	_, err := io.WriteString(h.state.w, b.String())

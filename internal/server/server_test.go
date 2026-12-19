@@ -940,3 +940,30 @@ func TestEmptyTrailingIDIsNotAGap(t *testing.T) {
 		}
 	}
 }
+
+// TestMissingServicePrefixHint checks #290: a path that is a service's
+// route without its /{service} prefix answers Huawei's 404 APIGW.0101, with
+// a hint naming the prefixed path; any other unknown path gets no such hint.
+func TestMissingServicePrefixHint(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t, nil, &fakeService{name: "vpc"})
+	res := h.do(t, http.MethodGet, "/v1/panic", nil, host("localhost"))
+	if res.StatusCode != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", res.StatusCode)
+	}
+	var body struct {
+		Code string `json:"error_code"`
+	}
+	readJSON(t, res, &body)
+	if body.Code != "APIGW.0101" {
+		t.Errorf("error_code = %q", body.Code)
+	}
+	if hint := res.Header.Get(apierr.HintHeader); !strings.Contains(hint, "did you mean /vpc/v1/panic?") {
+		t.Errorf("hint = %q", hint)
+	}
+	res = h.do(t, http.MethodGet, "/v1/nothing-here", nil, host("localhost"))
+	if hint := res.Header.Get(apierr.HintHeader); strings.Contains(hint, "did you mean") {
+		t.Errorf("unknown path got a prefix hint: %q", hint)
+	}
+}
