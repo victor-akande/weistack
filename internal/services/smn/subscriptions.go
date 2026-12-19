@@ -12,8 +12,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/go-chi/chi/v5"
-
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/httpx"
@@ -246,7 +244,7 @@ func (s *Service) handleAddSubscription(w http.ResponseWriter, r *http.Request, 
 		return apierr.NotImplemented("smn", "batch AddSubscription")
 	}
 
-	tp, err := s.resolveTopicByURN(ctx, t, chi.URLParam(r, "topic_urn"))
+	tp, err := s.resolveTopicByURN(ctx, t, urnParam(r, "topic_urn"))
 	if err != nil {
 		return err
 	}
@@ -448,7 +446,7 @@ func (s *Service) handleListSubscriptions(w http.ResponseWriter, r *http.Request
 
 func (s *Service) handleListSubscriptionsByTopic(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	ctx := r.Context()
-	tp, err := s.resolveTopicByURN(ctx, t, chi.URLParam(r, "topic_urn"))
+	tp, err := s.resolveTopicByURN(ctx, t, urnParam(r, "topic_urn"))
 	if err != nil {
 		return err
 	}
@@ -490,11 +488,11 @@ func (s *Service) handleUpdateSubscription(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	tp, err := s.resolveTopicByURN(ctx, t, chi.URLParam(r, "topic_urn"))
+	tp, err := s.resolveTopicByURN(ctx, t, urnParam(r, "topic_urn"))
 	if err != nil {
 		return err
 	}
-	rawSubURN := chi.URLParam(r, "subscription_urn")
+	rawSubURN := urnParam(r, "subscription_urn")
 	subRegion, subProject, subTopic, subID, ok := parseSubscriptionURN(rawSubURN)
 	if !ok {
 		return errSubscriptionURNInvalid
@@ -541,7 +539,7 @@ func (s *Service) handleUpdateSubscription(w http.ResponseWriter, r *http.Reques
 
 func (s *Service) handleCancelSubscription(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	ctx := r.Context()
-	rawSubURN := chi.URLParam(r, "subscription_urn")
+	rawSubURN := urnParam(r, "subscription_urn")
 	subRegion, subProject, subTopic, subID, ok := parseSubscriptionURN(rawSubURN)
 	if !ok {
 		return errSubscriptionURNInvalid
@@ -577,11 +575,11 @@ func (s *Service) handleCancelSubscription(w http.ResponseWriter, r *http.Reques
 
 func (s *Service) handleDeleteSubscriptionsByTopic(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	ctx := r.Context()
-	tp, err := s.resolveTopicByURN(ctx, t, chi.URLParam(r, "topic_urn"))
+	tp, err := s.resolveTopicByURN(ctx, t, urnParam(r, "topic_urn"))
 	if err != nil {
 		return err
 	}
-	rawSubURN := chi.URLParam(r, "subscription_urn")
+	rawSubURN := urnParam(r, "subscription_urn")
 	subRegion, subProject, subTopic, subID, ok := parseSubscriptionURN(rawSubURN)
 	if !ok {
 		return errSubscriptionURNInvalid

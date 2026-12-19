@@ -323,7 +323,7 @@ func (s *Service) resolveTagTopic(ctx context.Context, r *http.Request, t Tenant
 // not exist, letting the handler answer 400 or 404.
 func (s *Service) topicResource(r *http.Request) (authz.Resource, bool) {
 	t := Tenant{Region: reqctx.From(r.Context()).Region, ProjectID: chi.URLParam(r, "project_id")}
-	tp, err := s.resolveTopicByURN(r.Context(), t, chi.URLParam(r, "topic_urn"))
+	tp, err := s.resolveTopicByURN(r.Context(), t, urnParam(r, "topic_urn"))
 	if err != nil {
 		return authz.Resource{}, false
 	}
@@ -334,7 +334,7 @@ func (s *Service) topicResource(r *http.Request) (authz.Resource, bool) {
 // {subscription_urn} for CancelSubscription.
 func (s *Service) subscriptionTopicResource(r *http.Request) (authz.Resource, bool) {
 	t := Tenant{Region: reqctx.From(r.Context()).Region, ProjectID: chi.URLParam(r, "project_id")}
-	region, projectID, topicName, _, ok := parseSubscriptionURN(chi.URLParam(r, "subscription_urn"))
+	region, projectID, topicName, _, ok := parseSubscriptionURN(urnParam(r, "subscription_urn"))
 	if !ok || region != t.Region || projectID != t.ProjectID {
 		return authz.Resource{}, false
 	}
@@ -363,7 +363,7 @@ func (s *Service) tagTopicResource(r *http.Request) (authz.Resource, bool) {
 // before authorization (W15).
 func (s *Service) reportTopic(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		urn := chi.URLParam(r, "topic_urn")
+		urn := urnParam(r, "topic_urn")
 		if urn != "" {
 			_, _, name, ok := parseTopicURN(urn)
 			if ok {
@@ -372,7 +372,7 @@ func (s *Service) reportTopic(next http.Handler) http.Handler {
 				reqctx.From(r.Context()).SetResource(urn, "")
 			}
 		}
-		if subURN := chi.URLParam(r, "subscription_urn"); subURN != "" {
+		if subURN := urnParam(r, "subscription_urn"); subURN != "" {
 			_, _, topicName, _, ok := parseSubscriptionURN(subURN)
 			if ok {
 				reqctx.From(r.Context()).SetResource(subURN, topicName)
@@ -388,7 +388,7 @@ func (s *Service) reportTopic(next http.Handler) http.Handler {
 // subscription-path routes before authorization.
 func (s *Service) reportSubscription(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		subURN := chi.URLParam(r, "subscription_urn")
+		subURN := urnParam(r, "subscription_urn")
 		if subURN != "" {
 			_, _, topicName, _, ok := parseSubscriptionURN(subURN)
 			if ok {

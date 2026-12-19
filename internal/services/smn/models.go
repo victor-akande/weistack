@@ -2,10 +2,13 @@ package smn
 
 import (
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/go-chi/chi/v5"
 )
 
 const (
@@ -223,4 +226,17 @@ func pageSlice[T any](items []T, offset, limit int) []T {
 	}
 	end := min(offset+limit, len(items))
 	return items[offset:end]
+}
+
+// urnParam returns the path parameter key with percent-escapes decoded. The
+// router matches on the raw path, so a client that escapes the URN's colons
+// (urn%3Asmn%3A...) would otherwise reach parseTopicURN undecoded; Huawei's
+// gateway decodes the path first, so both forms are the same URN. An invalid
+// escape is returned as is and fails URN validation (SMN.0005).
+func urnParam(r *http.Request, key string) string {
+	raw := chi.URLParam(r, key)
+	if v, err := url.PathUnescape(raw); err == nil {
+		return v
+	}
+	return raw
 }
