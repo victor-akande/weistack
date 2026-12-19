@@ -282,6 +282,13 @@ and the admin API.
   KooCLI, the Python and Go SDKs, the AWS CLI and the GitHub Action. The
   stack is then operated, broken, recovered, tested in CI and torn down.
   CI runs the whole guide on every change.
+- **[A bookshop's staging cloud, from Windows PowerShell](examples/windows-powershell/README.md):**
+  a web shop's whole stack (network, firewalls, database, secrets, bucket,
+  servers, load balancer, NAT, alerts) built and torn down command by
+  command in Windows PowerShell 5.1, with no other tool installed. It
+  then locks WeiStack down and signs every request, with Huawei's
+  signature written in PowerShell. CI runs the whole guide on Windows in
+  PowerShell 5.1 and 7.
 - **[SSH keys and secrets, operated and audited](examples/keys-and-secrets/README.md):**
   a bastion whose key pair KPS keeps, and an API token CSMS keeps. The app
   reads the token and the deployer rotates it. The operator checks
