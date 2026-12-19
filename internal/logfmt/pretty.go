@@ -398,6 +398,11 @@ func (h *PrettyHandler) handleRequest(ctx context.Context, r slog.Record, attrs 
 			}
 		}
 		b.WriteString(formatFailureLine(msg, reqID))
+		if hint != "" && hint != msg {
+			// A 5xx with a hint (data full, audit unavailable): the
+			// failure, then what to do about it (C-040-1).
+			b.WriteString(formatFailureLine(hint, ""))
+		}
 	} else if hint != "" && status >= http.StatusBadRequest {
 		// A refused request whose answer carries a hint: show it, so the
 		// reader learns why without reading the response (#290).

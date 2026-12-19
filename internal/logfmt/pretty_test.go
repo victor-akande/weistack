@@ -713,6 +713,7 @@ func TestRequestHintLine(t *testing.T) {
 		{404, "the path has no service prefix: did you mean /vpc/v3/x?", true},
 		{404, "", false},
 		{200, "a hint on a success", false},
+		{507, "delete resources or objects, or restart with a higher -max-data-bytes", true},
 	} {
 		var buf bytes.Buffer
 		h := NewPrettyHandler(&buf, &Options{Level: slog.LevelInfo, Width: 120, Location: time.UTC})
