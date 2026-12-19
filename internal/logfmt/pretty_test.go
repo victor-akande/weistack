@@ -462,7 +462,10 @@ func TestFormatLatency(t *testing.T) {
 		{999 * time.Millisecond, "999 ms"},
 		{999500 * time.Microsecond, "1.0 s"},
 		{1200 * time.Millisecond, "1.2 s"},
-		{12340 * time.Millisecond, "12.3 s"},
+		{9900 * time.Millisecond, "9.9 s"},
+		{12340 * time.Millisecond, "12 s"},
+		{999 * time.Second, "999 s"},
+		{100 * time.Hour, ">999 s"},
 	}
 	for _, tc := range cases {
 		if got := formatLatency(tc.in); got != tc.want {
@@ -589,6 +592,8 @@ func TestRequestColumnsStayAligned(t *testing.T) {
 		{"GET", "/ecs/v2.1/0123456789abcdef0123456789abcdef/os-availability-zone", "NovaListAvailabilityZones"},
 		{"GET", "/rms/v1/resource-manager/domains/0123456789abcdef0123456789abcdef/tracked-resources/summary", "CollectTrackedResourcesSummary"},
 		{"DELETE", "/v3/x", "X"},
+		{"GET", "/obs/桶/对象/很长的名字/很长的名字/很长的名字/很长的名字", "Get\u202eObject"},
+		{"PUT", "/v1/\u202ebucket\u2066/x", "PutObject"},
 	}
 	for _, width := range []int{80, 120, 200} {
 		var buf bytes.Buffer
@@ -599,6 +604,9 @@ func TestRequestColumnsStayAligned(t *testing.T) {
 				slog.Int("status", 200), slog.Duration("latency", 3*time.Millisecond))
 		}
 		lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+		if strings.ContainsAny(buf.String(), "\u202e\u2066桶") {
+			t.Errorf("width %d: a format control or a wide character was printed: %q", width, buf.String())
+		}
 		if len(lines) != len(requests) {
 			t.Fatalf("width %d: %d lines", width, len(lines))
 		}
@@ -609,6 +617,11 @@ func TestRequestColumnsStayAligned(t *testing.T) {
 			r := []rune(l)
 			if len(r) > width {
 				t.Errorf("width %d: %d columns: %q", width, len(r), l)
+			}
+			for _, c := range r {
+				if c >= utf8.RuneSelf && c != '…' && c != 'µ' {
+					t.Errorf("width %d: %q is not one cell wide: %q", width, c, l)
+				}
 			}
 			if r[opCol-1] != ' ' || r[opCol] != []rune(requests[i].op)[0] {
 				t.Errorf("width %d: the operation does not start at column %d: %q", width, opCol, l)

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/victor-akande/weistack/internal/core/audit"
@@ -338,7 +339,7 @@ func (h *PrettyHandler) handleRequest(ctx context.Context, r slog.Record, attrs 
 	if termW < wideTerminal {
 		opW = narrowOperationCols
 	}
-	opPadded := padRight(truncateWithEllipsis(sanitizeSingleLine(op), opW), opW)
+	opPadded := padRight(truncateWithEllipsis(escapeNonASCII(sanitizeSingleLine(op)), opW), opW)
 
 	statusPlain := fmt.Sprintf("%3d", status)
 	statusStyled := styleStatus(status, statusPlain, h.state.opts.Color)
@@ -346,7 +347,7 @@ func (h *PrettyHandler) handleRequest(ctx context.Context, r slog.Record, attrs 
 
 	fixedW := len(ts) + 2 + methodWidth + 2 + len(statusPlain) + 2 + latencyWidth + 2 + opW + 2
 	maxPath := max(termW-fixedW, minPathFloor)
-	shortPath := truncateMiddle(shortenHexSegments(sanitizeSingleLine(path)), maxPath)
+	shortPath := truncateMiddle(shortenHexSegments(escapeNonASCII(sanitizeSingleLine(path))), maxPath)
 
 	var b strings.Builder
 	b.WriteString(ts)
@@ -716,6 +717,27 @@ func ansiStyle(color bool, code, s string) string {
 	return code + s + ansiReset
 }
 
+// escapeNonASCII percent-encodes, as a URL carries them, the bytes of
+// every non-ASCII character: then each character takes one terminal
+// cell, whatever its script, and the columns stay where they are
+// (C-036-2). Text and JSON logs keep the decoded value.
+func escapeNonASCII(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			var b strings.Builder
+			for j := 0; j < len(s); j++ {
+				if c := s[j]; c >= utf8.RuneSelf {
+					fmt.Fprintf(&b, "%%%02X", c)
+				} else {
+					b.WriteByte(c)
+				}
+			}
+			return b.String()
+		}
+	}
+	return s
+}
+
 func formatLatency(d time.Duration) string {
 	// Windows' clock is coarse: a quick request can measure 0, which
 	// means "too quick to measure", not 0 µs.
@@ -730,7 +752,14 @@ func formatLatency(d time.Duration) string {
 		ms := (d + time.Millisecond/2) / time.Millisecond
 		return fmt.Sprintf("%d ms", ms)
 	}
-	return fmt.Sprintf("%.1f s", d.Seconds())
+	// At most six columns, latencyWidth (C-036-3).
+	if d < 9950*time.Millisecond {
+		return fmt.Sprintf("%.1f s", d.Seconds())
+	}
+	if d < 999500*time.Millisecond {
+		return fmt.Sprintf("%d s", (d+time.Second/2)/time.Second)
+	}
+	return ">999 s"
 }
 
 func shortenHexSegments(path string) string {
@@ -866,6 +895,10 @@ func sanitizeSingleLine(s string) string {
 		case r == '\n' || r == '\r' || r == '\t':
 			b.WriteByte(' ')
 		case r <= 0x1F || r == 0x7F || (r >= 0x80 && r <= 0x9F):
+			continue
+		case unicode.Is(unicode.Cf, r):
+			// Format controls, the bidi overrides among them, could
+			// reorder what follows them on the terminal (C-036-4).
 			continue
 		default:
 			b.WriteRune(r)
