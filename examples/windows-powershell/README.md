@@ -131,6 +131,8 @@ function Invoke-Ws {
     }
     if (Get-Command Add-Signature -ErrorAction SilentlyContinue) {
         $request.Headers = Add-Signature -Method $Method -Uri $request.Uri -Body $bytes
+        # PowerShell 7 refuses Huawei's Authorization format unless told not to check it.
+        if ($PSVersionTable.PSVersion.Major -ge 6) { $request.SkipHeaderValidation = $true }
     }
     try {
         Invoke-RestMethod @request
@@ -303,6 +305,7 @@ function Invoke-Obs {
                   Headers = @{ 'x-obs-date' = $date; 'Authorization' = "OBS $($env:HUAWEICLOUD_SDK_AK):$signature" } }
     if ($InFile) { $request.InFile = $InFile; $request.ContentType = $ContentType }
     if ($OutFile) { $request.OutFile = $OutFile }
+    if ($PSVersionTable.PSVersion.Major -ge 6) { $request.SkipHeaderValidation = $true }
     Invoke-WebRequest @request
 }
 
@@ -663,6 +666,7 @@ These cost time in a real run; none is specific to WeiStack.
 | An old ID turns up in a new step | variables live as long as the window | open a new window, or `Remove-Variable` |
 | `GET .../subnets/` answers 404 `APIGW.0101` | a path built from an empty variable | check the ID before the call |
 | A bucket made earlier answers 403 `AccessDenied` after `-iam=enforce` | it was made by an unsigned request, so no account owns it | sign OBS requests from the start, as step 7 does |
+| PowerShell 7 only: `The format of value 'SDK-HMAC-SHA256 Access=...' is invalid` | PowerShell 7 checks the `Authorization` header's format, and Huawei's is not the standard one | `-SkipHeaderValidation`, as `Invoke-Ws` adds on PowerShell 7 (5.1 has no such check) |
 | Calls work, then fail with 401 after a restart | `-iam=enforce` checks signatures | sign them, as in step 13 |
 
 ## See also
