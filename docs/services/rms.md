@@ -192,7 +192,8 @@ emulating Huawei would not help a test:
     service's detail, keys in camelCase. A server's properties are built
     from its own record: security groups carry their IDs, addresses the
     fixed ones, metadata only the platform's keys, and user data never
-    appears.
+    appears. A volume's `metadata` is `{}`: the caller's keys and the KMS
+    key are left out.
   - `vpc.vpcs`, `vpc.securityGroups` (with its rules) and `obs.buckets`
     (location and default encryption) follow the same rule, but Huawei
     documents no example for them, so their exact fields are WeiStack's

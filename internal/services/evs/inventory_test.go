@@ -148,6 +148,9 @@ func TestReportResources(t *testing.T) {
 		p["volTenantAttrTenantId"] != project || p["replicationStatus"] != "disabled" || p["tags"] != nil {
 		t.Errorf("volume.Properties = %v", p)
 	}
+	if m, ok := v.Properties["metadata"].(map[string]any); !ok || len(m) != 0 {
+		t.Errorf("volume.Properties metadata = %v, want {} (C-048-1)", v.Properties["metadata"])
+	}
 	if _, ok := v.Properties["size"].(string); !ok {
 		t.Errorf("volume.Properties size = %T, want a string as Huawei shows", v.Properties["size"])
 	}

@@ -22,6 +22,15 @@ func TestCamelKey(t *testing.T) {
 	}
 }
 
+// C-048-2: keys that would collide keep their own spelling.
+func TestConfigPropertiesCollision(t *testing.T) {
+	got := ConfigProperties(map[string]any{"meta": map[string]string{"cost_center": "a", "cost-center": "b"}})
+	m := got["meta"].(map[string]any)
+	if m["cost_center"] != "a" || m["cost-center"] != "b" || len(m) != 2 {
+		t.Errorf("collided keys = %v", m)
+	}
+}
+
 func TestConfigProperties(t *testing.T) {
 	type inner struct {
 		HostName string `json:"host_name"`

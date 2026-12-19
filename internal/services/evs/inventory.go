@@ -99,6 +99,10 @@ func parseTime(s string) time.Time {
 func volumeProperties(v volume, t Tenant) map[string]any {
 	p := inventory.ConfigProperties(detailAt(v, t, "evs."+t.Region+".myhuaweicloud.com"))
 	delete(p, "tags")
+	// The caller's metadata may hold anything, and the system keys name
+	// the KMS key: neither goes into Config's history (C-048-1). Huawei's
+	// example shows {}.
+	p["metadata"] = map[string]any{}
 	p["size"] = strconv.Itoa(v.SizeGB)
 	p["shareable"] = v.Multiattach
 	return p

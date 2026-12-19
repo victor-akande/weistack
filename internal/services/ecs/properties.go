@@ -1,13 +1,16 @@
 package ecs
 
 import (
+	"cmp"
+	"slices"
 	"strconv"
 	"strings"
 )
 
 // configProperties is a server as Config shows it in properties, with
-// the keys of Huawei's example [rms_04_0401]: the server detail, keys in
-// camelCase. It is built from the record alone, so a capture calls no
+// the keys of Huawei's example [rms_04_0401], written out here rather
+// than converted: the example keeps the "Os" prefix (OsExtStsVmState)
+// that EVS's example drops (C-048-5). It is built from the record alone, so a capture calls no
 // other service: security groups carry their IDs, addresses the fixed
 // ones, metadata the platform's keys and none of the user's, and user
 // data is never included.
@@ -17,12 +20,16 @@ func (s *Service) configProperties(srv Server) map[string]any {
 	if f, ok := s.FlavorByName(srv.Flavor); ok {
 		flavor["vcpus"], flavor["ram"] = strconv.Itoa(f.VCPUs), strconv.Itoa(f.RAM)
 	}
-	groups := make([]any, 0, len(srv.SecurityGroups))
-	for _, id := range srv.SecurityGroups {
+	// Sorted, so an order change alone records no UPDATE (C-048-3).
+	ids := slices.Sorted(slices.Values(srv.SecurityGroups))
+	nics := slices.Clone(srv.NICs)
+	slices.SortFunc(nics, func(a, b NIC) int { return cmp.Or(cmp.Compare(a.IP, b.IP), cmp.Compare(a.PortID, b.PortID)) })
+	groups := make([]any, 0, len(ids))
+	for _, id := range ids {
 		groups = append(groups, map[string]any{"id": id})
 	}
 	addrs := make([]any, 0, len(srv.NICs))
-	for _, nic := range srv.NICs {
+	for _, nic := range nics {
 		addrs = append(addrs, map[string]any{
 			"OsExtIpsType": "fixed", "OsExtIpsPortId": nic.PortID, "addr": nic.IP, "version": 4, "OsExtIpsMacAddr": nic.MAC,
 		})

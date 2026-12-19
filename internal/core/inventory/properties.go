@@ -31,7 +31,14 @@ func camelValue(v any) any {
 	case map[string]any:
 		out := make(map[string]any, len(v))
 		for k, x := range v {
-			out[CamelKey(k)] = camelValue(x)
+			ck := CamelKey(k)
+			if _, taken := out[ck]; taken {
+				// Two keys that name the same in camelCase, such as data
+				// keys "a_b" and "a-b": the map keeps its own keys rather
+				// than lose one (C-048-2).
+				return keepKeys(v)
+			}
+			out[ck] = camelValue(x)
 		}
 		return out
 	case []any:
@@ -76,4 +83,13 @@ func lowerFirst(w string) string {
 	}
 	r[0] = unicode.ToLower(r[0])
 	return string(r)
+}
+
+// keepKeys is m with its own keys, its values still converted.
+func keepKeys(m map[string]any) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, x := range m {
+		out[k] = camelValue(x)
+	}
+	return out
 }
