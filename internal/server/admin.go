@@ -64,6 +64,9 @@ func (s *Server) newAdmin() http.Handler {
 		if s.auditReader != nil {
 			admin("ListAuditEvents").Get("/audit", s.adminOp(s.handleAudit))
 		}
+		if s.recorder != nil {
+			admin("CaptureConfig").Post("/config/capture", s.adminOp(s.handleConfigCapture))
+		}
 		if s.cfg.Metrics {
 			admin("Metrics").Get("/metrics", s.adminOp(s.handleMetrics))
 		}

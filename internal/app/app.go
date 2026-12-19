@@ -513,6 +513,13 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 	go func() { defer close(agentsDone); srv.RetireAgents(agentsCtx) }()
 	defer func() { stopAgents(); <-agentsDone }()
 
+	// The Config recorder captures changes on its triggers and sweep; it
+	// stops before the store closes.
+	recorderCtx, stopRecorder := context.WithCancel(ctx)
+	recorderDone := make(chan struct{})
+	go func() { defer close(recorderDone); srv.RunRecorder(recorderCtx) }()
+	defer func() { stopRecorder(); <-recorderDone }()
+
 	if smnSvc := smnOf(services); smnSvc != nil {
 		stopSMN := smnSvc.Start(ctx, smnRuntime(ln.Addr(), lanAddr, cfg.LAN, bound, []*tlsca.Authority{ca, lanCA}, auditLog, injected))
 		defer stopSMN()

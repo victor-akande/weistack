@@ -30,6 +30,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/ids"
 	"github.com/victor-akande/weistack/internal/core/inventory"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
+	"github.com/victor-akande/weistack/internal/core/recorder"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/tlsca"
@@ -191,6 +192,8 @@ type Server struct {
 	faults    *faults.Registry
 	backups   Backups
 	inventory *inventory.Inventory
+	// recorder is the Config resource recorder; nil without a store.
+	recorder *recorder.Recorder
 	// tags look up resources' tags for g:ResourceTag (#178).
 	tags  map[authz.TagSource]authz.TagLookup
 	now   func() time.Time
@@ -304,6 +307,9 @@ func New(opts Options) (*Server, error) {
 	if s.inventory, err = s.newInventory(opts.HostedReporters, known); err != nil {
 		return nil, fmt.Errorf("server: %w", err)
 	}
+	if s.recorder, err = s.newRecorder(opts); err != nil {
+		return nil, fmt.Errorf("server: %w", err)
+	}
 	if (s.cfg.IAM == config.IAMEnforce || s.cfg.LAN) && s.dir == nil {
 		return nil, errors.New("server: enforcing credentials needs a Directory")
 	}
@@ -363,7 +369,7 @@ func (s *Server) ServiceHandler(name string) (http.Handler, bool) {
 
 // wrap applies the middleware every request goes through.
 func (s *Server) wrap(h http.Handler) http.Handler {
-	return chain(h, s.requestContext, s.recordAudit, s.auditGate, s.observe, s.recoverPanics, s.guard, cors, auth.Middleware(s.log, s.resolver()))
+	return chain(h, s.requestContext, s.recordAudit, s.recordConfig, s.auditGate, s.observe, s.recoverPanics, s.guard, cors, auth.Middleware(s.log, s.resolver()))
 }
 
 // ServiceNames returns the enabled services in alphabetical order.

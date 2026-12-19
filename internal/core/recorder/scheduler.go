@@ -91,3 +91,11 @@ func (r *Recorder) Run(ctx context.Context) {
 		}
 	}
 }
+
+// PendingMutations reports how many successful mutations are waiting for
+// the next capture.
+func (r *Recorder) PendingMutations() int {
+	r.pendingMu.Lock()
+	defer r.pendingMu.Unlock()
+	return r.pendingMutations
+}
