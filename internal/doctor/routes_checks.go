@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/user"
@@ -13,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/victor-akande/weistack/internal/service"
 )
 
 const (
@@ -418,4 +421,408 @@ func checkGroupsNote(sys System) Check {
 		return passCheck(id, fmt.Sprintf("note unavailable: %s", firstLookupErr))
 	}
 	return passCheck(id, "no notable supplementary groups (systemd-journal, adm, kvm)")
+}
+
+const (
+	removeFileCapsFix     = "remove the file capability (setcap -r) or make the file non-executable for the invoking user"
+	removeSetIDFix        = "remove the setuid/setgid bit from files no package owns (chmod u-s,g-s)"
+	lockServiceAccountFix = "reinstall the service so its account has a nologin shell and no readable authorized_keys"
+	capabilityXattr       = "security.capability"
+)
+
+var (
+	linuxCapRoots    = []string{"/usr", "/bin", "/sbin", "/opt", "/usr/local"}
+	linuxSetIDRoots  = []string{"/usr", "/bin", "/sbin", "/opt", "/usr/local"}
+	darwinSetIDRoots = []string{"/usr/local", "/opt", "/Applications"}
+
+	// dangerousCaps are the capability bits that reach the service's files or
+	// process (§4.2 file-capabilities): chown, dac_override, dac_read_search,
+	// fowner, setgid, setuid, sys_ptrace and sys_admin.
+	dangerousCaps = map[uint]string{
+		0:  "cap_chown",
+		1:  "cap_dac_override",
+		2:  "cap_dac_read_search",
+		3:  "cap_fowner",
+		6:  "cap_setgid",
+		7:  "cap_setuid",
+		19: "cap_sys_ptrace",
+		21: "cap_sys_admin",
+	}
+)
+
+// parseFileCaps decodes a security.capability xattr (VFS_CAP revisions 1-3)
+// and returns the union of the permitted and inheritable sets of the low 32
+// capabilities; every capability doctor looks for is below 32.
+func parseFileCaps(data []byte) (uint32, error) {
+	if len(data) < 4 {
+		return 0, fmt.Errorf("capability xattr too short (%d bytes)", len(data))
+	}
+	le := func(b []byte) uint32 { return uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24 }
+	magic := le(data[0:4])
+	switch magic & 0xFF000000 {
+	case 0x01000000, 0x02000000, 0x03000000:
+	default:
+		return 0, fmt.Errorf("unknown capability xattr revision 0x%08x", magic)
+	}
+	if len(data) < 12 {
+		return 0, fmt.Errorf("capability xattr too short (%d bytes)", len(data))
+	}
+	return le(data[4:8]) | le(data[8:12]), nil
+}
+
+// canExecute reports whether the invoking user may execute a file with st,
+// from the mode bits alone (the kernel's rule for a non-root caller).
+func canExecute(st FileStat, uid int, gids []int) bool {
+	perm := st.Mode.Perm()
+	if uid == 0 {
+		return perm&0o111 != 0
+	}
+	if int64(uid) == int64(st.UID) {
+		return perm&0o100 != 0
+	}
+	if slices.Contains(gids, int(st.GID)) {
+		return perm&0o010 != 0
+	}
+	return perm&0o001 != 0
+}
+
+// walkSkippable reports whether a walk error only means the invoking user
+// cannot reach that subtree (so it cannot reach the files inside it either),
+// or that an entry vanished during the walk.
+func walkSkippable(err error) bool {
+	return isPermissionDenied(err) || errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT)
+}
+
+func checkFileCapabilities(sys System) Check {
+	const id = "file-capabilities"
+	switch sys.GOOS() {
+	case "darwin":
+		return passCheck(id, "not applicable on macOS (no file capabilities)")
+	case "linux":
+	default:
+		return cannotRunCheck(id, fmt.Sprintf("unsupported OS %s", sys.GOOS()), "")
+	}
+
+	uid, _, err := sys.CurrentUser()
+	if err != nil {
+		return cannotRunCheck(id, fmt.Sprintf("reading current user: %v", err), "")
+	}
+	gids, err := sys.EffectiveGroups()
+	if err != nil {
+		return cannotRunCheck(id, fmt.Sprintf("reading effective groups: %v", err), "")
+	}
+	roots := append([]string(nil), linuxCapRoots...)
+	if home, homeErr := sys.UserHomeDir(); homeErr == nil && home != "" {
+		roots = append(roots, home)
+	}
+
+	var (
+		found    []string
+		firstErr string
+		files    int
+		readable int
+	)
+	seen := map[string]bool{}
+	for _, root := range roots {
+		walkErr := sys.WalkDir(root, func(p string, st FileStat, err error) error {
+			if err != nil {
+				if walkSkippable(err) {
+					if st.IsDir || p == root {
+						return fs.SkipDir
+					}
+					return nil
+				}
+				if firstErr == "" {
+					firstErr = fmt.Sprintf("walking %s: %v", p, err)
+				}
+				return nil
+			}
+			if st.IsDir {
+				if seen[p] {
+					return fs.SkipDir
+				}
+				seen[p] = true
+				return nil
+			}
+			if !st.Mode.IsRegular() || seen[p] {
+				return nil
+			}
+			seen[p] = true
+			files++
+			data, xerr := sys.GetXattr(p, capabilityXattr)
+			switch {
+			case xerr == nil:
+				readable++
+			case errors.Is(xerr, syscall.ENODATA):
+				readable++
+				return nil
+			case errors.Is(xerr, syscall.ENOTSUP), errors.Is(xerr, syscall.EOPNOTSUPP):
+				return nil
+			case walkSkippable(xerr):
+				readable++
+				return nil
+			default:
+				if firstErr == "" {
+					firstErr = fmt.Sprintf("reading %s on %s: %v", capabilityXattr, p, xerr)
+				}
+				return nil
+			}
+			set, perr := parseFileCaps(data)
+			if perr != nil {
+				if firstErr == "" {
+					firstErr = fmt.Sprintf("%s: %v", p, perr)
+				}
+				return nil
+			}
+			if !canExecute(st, uid, gids) {
+				return nil
+			}
+			var caps []string
+			for bit, name := range dangerousCaps {
+				if set&(1<<bit) != 0 {
+					caps = append(caps, name)
+				}
+			}
+			if len(caps) > 0 {
+				sort.Strings(caps)
+				found = append(found, fmt.Sprintf("%s (%s)", p, strings.Join(caps, ",")))
+			}
+			return nil
+		})
+		if walkErr != nil && !errors.Is(walkErr, fs.SkipDir) && !walkSkippable(walkErr) && firstErr == "" {
+			firstErr = fmt.Sprintf("walking %s: %v", root, walkErr)
+		}
+	}
+
+	if len(found) > 0 {
+		sort.Strings(found)
+		return failCheck(id, "executable files with file capabilities: "+strings.Join(found, "; "), removeFileCapsFix)
+	}
+	if firstErr != "" {
+		return cannotRunCheck(id, firstErr, "")
+	}
+	if files > 0 && readable == 0 {
+		return cannotRunCheck(id, fmt.Sprintf("%s xattrs unreadable on every file checked", capabilityXattr), "")
+	}
+	return passCheck(id, fmt.Sprintf("no executable file grants a dangerous capability (%d files checked)", files))
+}
+
+// collectSetID walks roots and returns every regular file with the setuid or
+// setgid bit, deduplicated and sorted.
+func collectSetID(sys System, roots []string) ([]string, string) {
+	var (
+		out      []string
+		firstErr string
+	)
+	seen := map[string]bool{}
+	for _, root := range roots {
+		walkErr := sys.WalkDir(root, func(p string, st FileStat, err error) error {
+			if err != nil {
+				if walkSkippable(err) {
+					if st.IsDir || p == root {
+						return fs.SkipDir
+					}
+					return nil
+				}
+				if firstErr == "" {
+					firstErr = fmt.Sprintf("walking %s: %v", p, err)
+				}
+				return nil
+			}
+			if st.IsDir {
+				if seen[p] {
+					return fs.SkipDir
+				}
+				seen[p] = true
+				return nil
+			}
+			if !st.Mode.IsRegular() || seen[p] {
+				return nil
+			}
+			seen[p] = true
+			if st.Mode&(fs.ModeSetuid|fs.ModeSetgid) != 0 {
+				out = append(out, p)
+			}
+			return nil
+		})
+		if walkErr != nil && !errors.Is(walkErr, fs.SkipDir) && !walkSkippable(walkErr) && firstErr == "" {
+			firstErr = fmt.Sprintf("walking %s: %v", root, walkErr)
+		}
+	}
+	sort.Strings(out)
+	return out, firstErr
+}
+
+// usrMergeAlias returns the other spelling of p on a merged-/usr system
+// (/usr/bin/x <-> /bin/x, /usr/sbin/x <-> /sbin/x), or "".
+func usrMergeAlias(p string) string {
+	for _, d := range []string{"/bin/", "/sbin/"} {
+		if rest, ok := strings.CutPrefix(p, "/usr"+d); ok {
+			return d + rest
+		}
+		if rest, ok := strings.CutPrefix(p, d); ok {
+			return "/usr" + d + rest
+		}
+	}
+	return ""
+}
+
+// packageOwned asks the package manager whether p belongs to a package.
+// It returns (owned, error text); a non-exit error is a cannot-run.
+func packageOwned(ctx context.Context, sys System, manager, p string) (bool, string) {
+	candidates := []string{p}
+	if alias := usrMergeAlias(p); alias != "" {
+		candidates = append(candidates, alias)
+	}
+	for _, c := range candidates {
+		var args []string
+		if path.Base(manager) == "dpkg" {
+			args = []string{"-S", c}
+		} else {
+			args = []string{"-qf", c}
+		}
+		_, stderr, err := sys.Run(ctx, manager, args...)
+		if err == nil {
+			return true, ""
+		}
+		if !isExitError(err) {
+			return false, fmt.Sprintf("%s %s: %s", path.Base(manager), c, summarizeCmdErr(stderr, nil, err))
+		}
+	}
+	return false, ""
+}
+
+func checkSetIDBinaries(ctx context.Context, sys System) Check {
+	const id = "setid-binaries"
+	switch sys.GOOS() {
+	case "darwin":
+		files, firstErr := collectSetID(sys, darwinSetIDRoots)
+		if len(files) > 0 {
+			return failCheck(id, "setuid/setgid files outside the sealed system volume: "+strings.Join(files, ", "), removeSetIDFix)
+		}
+		if firstErr != "" {
+			return cannotRunCheck(id, firstErr, "")
+		}
+		return passCheck(id, "no setuid/setgid files in /usr/local, /opt or /Applications")
+	case "linux":
+	default:
+		return cannotRunCheck(id, fmt.Sprintf("unsupported OS %s", sys.GOOS()), "")
+	}
+
+	files, firstErr := collectSetID(sys, linuxSetIDRoots)
+	if firstErr != "" {
+		return cannotRunCheck(id, firstErr, "")
+	}
+	if len(files) == 0 {
+		return passCheck(id, "no setuid/setgid files found")
+	}
+
+	var manager string
+	for _, m := range []string{"dpkg", "rpm"} {
+		if p, err := sys.LookPath(m); err == nil {
+			manager = p
+			break
+		}
+	}
+	if manager == "" {
+		return cannotRunCheck(id, fmt.Sprintf("%d setuid/setgid files found but neither dpkg nor rpm is available to check ownership", len(files)), "")
+	}
+
+	var unowned []string
+	for _, f := range files {
+		owned, errText := packageOwned(ctx, sys, manager, f)
+		if errText != "" {
+			return cannotRunCheck(id, errText, "")
+		}
+		if !owned {
+			unowned = append(unowned, f)
+		}
+	}
+	if len(unowned) > 0 {
+		return failCheck(id, "setuid/setgid files in no package: "+strings.Join(unowned, ", "), removeSetIDFix)
+	}
+	return passCheck(id, fmt.Sprintf("all %d setuid/setgid files belong to packages", len(files)))
+}
+
+func isLockedShell(shell string) bool {
+	switch path.Base(strings.TrimSpace(shell)) {
+	case "nologin", "false":
+		return true
+	}
+	return false
+}
+
+func checkServiceAccount(ctx context.Context, sys System, marker service.Marker, markerErr error) Check {
+	const id = "service-account"
+	if markerErr != nil {
+		return cannotRunCheck(id, fmt.Sprintf("service marker %s: %v", service.MarkerPath, markerErr), reinstallServiceFix)
+	}
+	account := strings.TrimSpace(marker.User)
+	if account == "" {
+		return cannotRunCheck(id, fmt.Sprintf("service marker %s has empty user", service.MarkerPath), reinstallServiceFix)
+	}
+
+	switch sys.GOOS() {
+	case "darwin":
+		stdout, stderr, err := sys.Run(ctx, "/usr/bin/dscl", ".", "-read", "/Users/"+account, "UserShell")
+		if err != nil {
+			return cannotRunCheck(id, "dscl: "+summarizeCmdErr(stderr, stdout, err), "")
+		}
+		shell, ok := strings.CutPrefix(strings.TrimSpace(string(stdout)), "UserShell:")
+		if !ok {
+			return cannotRunCheck(id, fmt.Sprintf("unexpected dscl output %q", strings.TrimSpace(string(stdout))), "")
+		}
+		if !isLockedShell(shell) {
+			return failCheck(id, fmt.Sprintf("%s has login shell %s", account, strings.TrimSpace(shell)), lockServiceAccountFix)
+		}
+		return passCheck(id, fmt.Sprintf("%s has shell %s", account, strings.TrimSpace(shell)))
+	case "linux":
+	default:
+		return cannotRunCheck(id, fmt.Sprintf("unsupported OS %s", sys.GOOS()), "")
+	}
+
+	stdout, stderr, err := sys.Run(ctx, "getent", "passwd", account)
+	if err != nil {
+		return cannotRunCheck(id, "getent passwd: "+summarizeCmdErr(stderr, stdout, err), "")
+	}
+	line := strings.TrimSpace(strings.SplitN(string(stdout), "\n", 2)[0])
+	fields := strings.Split(line, ":")
+	if len(fields) != 7 || fields[0] != account {
+		return cannotRunCheck(id, fmt.Sprintf("unexpected getent passwd output %q", line), "")
+	}
+	home, shell := fields[5], fields[6]
+	if !isLockedShell(shell) {
+		return failCheck(id, fmt.Sprintf("%s has login shell %s", account, shell), lockServiceAccountFix)
+	}
+	if home == "" || !strings.HasPrefix(home, "/") {
+		return passCheck(id, fmt.Sprintf("%s has shell %s and no home directory", account, shell))
+	}
+	keys := path.Join(home, ".ssh", "authorized_keys")
+	openErr := sys.OpenReadOnly(keys)
+	switch {
+	case openErr == nil:
+		return failCheck(id, fmt.Sprintf("%s is readable", keys), lockServiceAccountFix)
+	case isSymlinkPathError(openErr):
+		return failCheck(id, symlinkPathDetail(openErr, keys), lockServiceAccountFix)
+	case isPermissionDenied(openErr), errors.Is(openErr, os.ErrNotExist), errors.Is(openErr, syscall.ENOENT), errors.Is(openErr, syscall.ENOTDIR):
+		return passCheck(id, fmt.Sprintf("%s has shell %s; authorized_keys not readable", account, shell))
+	default:
+		return cannotRunCheck(id, fmt.Sprintf("open %s: %v", keys, openErr), "")
+	}
+}
+
+// runRouteChecks runs the §4.2 privilege-route checks in Routes order
+// (groups-note follows groups; server-process is a direct check).
+func runRouteChecks(ctx context.Context, sys System, marker service.Marker, markerErr error) []Check {
+	return []Check{
+		checkSudo(ctx, sys),
+		checkDoas(ctx, sys),
+		checkPolkit(ctx, sys),
+		checkContainerSockets(ctx, sys),
+		checkGroups(sys),
+		checkGroupsNote(sys),
+		checkFileCapabilities(sys),
+		checkSetIDBinaries(ctx, sys),
+		checkServiceAccount(ctx, sys, marker, markerErr),
+	}
 }

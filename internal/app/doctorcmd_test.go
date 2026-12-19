@@ -35,8 +35,14 @@ type cliFakeDoctorSystem struct {
 	accessErrs    map[string]error
 	files         map[string][]byte
 	cmdOut        map[string]string
+	cmdExit       map[string]string // command line -> stderr, exits 1
 	now           time.Time
 }
+
+type cliExitError struct{ code int }
+
+func (e cliExitError) Error() string { return "exit status " + strconv.Itoa(e.code) }
+func (e cliExitError) ExitCode() int { return e.code }
 
 func newIsolatedCLIDoctorSystem() *cliFakeDoctorSystem {
 	return &cliFakeDoctorSystem{
@@ -75,6 +81,13 @@ func newIsolatedCLIDoctorSystem() *cliFakeDoctorSystem {
 		},
 		cmdOut: map[string]string{
 			"systemctl show -p LimitCORE weistack.service": "LimitCORE=0\n",
+			"getent passwd weistack":                       "weistack:x:999:999:WeiStack:/var/lib/weistack:/usr/sbin/nologin\n",
+		},
+		cmdExit: map[string]string{
+			"sudo -n true": "sudo: a password is required\n",
+			"sudo -n -l":   "Sorry, user alice may not run sudo on host.\n",
+			"pkcheck --action-id org.freedesktop.policykit.exec --process 1234":        "Not authorized.\n",
+			"pkcheck --action-id org.freedesktop.systemd1.manage-units --process 1234": "Not authorized.\n",
 		},
 		now: time.Date(2026, 12, 18, 14, 30, 0, 0, time.UTC),
 	}
@@ -154,6 +167,9 @@ func (f *cliFakeDoctorSystem) Run(_ context.Context, name string, args ...string
 	}
 	if out, ok := f.cmdOut[key]; ok {
 		return []byte(out), nil, nil
+	}
+	if stderr, ok := f.cmdExit[key]; ok {
+		return nil, []byte(stderr), cliExitError{code: 1}
 	}
 	return nil, nil, os.ErrNotExist
 }
@@ -300,42 +316,47 @@ func TestDoctorCLIExitCodesAndOutput(t *testing.T) {
 	closedURL := "http://" + closedLn.Addr().String()
 	_ = closedLn.Close()
 
-	t.Run("checked with all direct checks passing meets checked but fails require separated until routes complete", func(t *testing.T) {
+	t.Run("checked with every check passing meets checked and separated", func(t *testing.T) {
 		t.Parallel()
 		sys := newIsolatedCLIDoctorSystem()
-		for _, req := range []string{"", "checked"} {
+		for _, req := range []string{"", "checked", "separated"} {
 			args := []string{"-url", checkedSepSrv.URL}
 			if req != "" {
 				args = append(args, "-require", req)
 			}
 			res := runDoctorMain(t, sys, checkedSepSrv.Client(), nil, args...)
 			if res.code != 0 || res.stderr != "" {
-				t.Fatalf("require=%q: code=%d stderr=%q", req, res.code, res.stderr)
+				t.Fatalf("require=%q: code=%d stderr=%q stdout=%s", req, res.code, res.stderr, res.stdout)
 			}
-			if !strings.Contains(res.stdout, "level: Checked\n") || strings.Contains(res.stdout, "Checked, separated") {
-				t.Fatalf("stdout should report Checked without separated:\n%s", res.stdout)
+			if !strings.Contains(res.stdout, "level: Checked, separated\n") {
+				t.Fatalf("stdout should report Checked, separated:\n%s", res.stdout)
 			}
 			if !strings.Contains(res.stdout, doctor.ClosingParagraph) {
 				t.Fatalf("stdout missing closing paragraph:\n%s", res.stdout)
 			}
 		}
 
-		resSep := runDoctorMain(t, sys, checkedSepSrv.Client(), nil, "-url", checkedSepSrv.URL, "-require", "separated")
-		if resSep.code != 1 || !strings.Contains(resSep.stderr, doctor.RoutesIncompleteReason) || !strings.Contains(resSep.stdout, "level: Checked\n") {
-			t.Fatalf("require separated (text) = %+v, want exit 1 with %q on stderr", resSep, doctor.RoutesIncompleteReason)
-		}
-
 		resSepJSON := runDoctorMain(t, sys, checkedSepSrv.Client(), nil, "-url", checkedSepSrv.URL, "-output", "json", "-require", "separated")
-		if resSepJSON.code != 1 {
-			t.Fatalf("require separated (json) = %+v, want exit 1", resSepJSON)
+		if resSepJSON.code != 0 {
+			t.Fatalf("require separated (json) = %+v, want exit 0", resSepJSON)
 		}
 		repJSON := decodeOneJSON[doctor.Report](t, resSepJSON.stdout)
-		if repJSON.Level != doctor.LevelChecked || repJSON.Separated {
-			t.Fatalf("require separated (json) report = %+v, want Checked/false", repJSON)
+		if repJSON.Level != doctor.LevelChecked || !repJSON.Separated {
+			t.Fatalf("require separated (json) report = %+v, want Checked/true", repJSON)
 		}
-		errEnv := decodeOneJSON[expectedErrorEnvelope](t, resSepJSON.stderr)
-		if errEnv.Error.ExitCode != 1 || errEnv.Error.Message != doctor.RoutesIncompleteReason {
-			t.Fatalf("require separated (json) stderr = %+v, want message %q", errEnv, doctor.RoutesIncompleteReason)
+	})
+
+	t.Run("a failing route fails require separated but not require checked", func(t *testing.T) {
+		t.Parallel()
+		sys := newIsolatedCLIDoctorSystem()
+		delete(sys.cmdExit, "sudo -n true")
+		sys.cmdOut["sudo -n true"] = ""
+		if res := runDoctorMain(t, sys, checkedSepSrv.Client(), nil, "-url", checkedSepSrv.URL, "-require", "checked"); res.code != 0 {
+			t.Fatalf("require checked = %+v, want exit 0", res)
+		}
+		res := runDoctorMain(t, sys, checkedSepSrv.Client(), nil, "-url", checkedSepSrv.URL, "-require", "separated")
+		if res.code != 1 || !strings.Contains(res.stdout, "level: Checked\n") || !strings.Contains(res.stdout, "sudo -n true succeeded") {
+			t.Fatalf("require separated = %+v, want exit 1 naming sudo", res)
 		}
 	})
 
@@ -351,8 +372,8 @@ func TestDoctorCLIExitCodesAndOutput(t *testing.T) {
 			t.Fatalf("require checked = %+v, want exit 0", res)
 		}
 		res := runDoctorMain(t, sys, checkedSepSrv.Client(), nil, "-url", checkedSepSrv.URL, "-require", "separated")
-		if res.code != 1 || !strings.Contains(res.stderr, doctor.RoutesIncompleteReason) || !strings.Contains(res.stdout, "level: Checked\n") {
-			t.Fatalf("require separated = %+v, want exit 1 with %q on stderr", res, doctor.RoutesIncompleteReason)
+		if res.code != 1 || !strings.Contains(res.stdout, "level: Checked\n") {
+			t.Fatalf("require separated = %+v, want exit 1", res)
 		}
 	})
 
@@ -365,8 +386,8 @@ func TestDoctorCLIExitCodesAndOutput(t *testing.T) {
 		if res := runDoctorMain(t, sys, openSrv.Client(), nil, "-url", openSrv.URL, "-require", "checked"); res.code != 1 || res.stderr != "" {
 			t.Fatalf("open require checked = %+v, want exit 1", res)
 		}
-		if res := runDoctorMain(t, sys, openSrv.Client(), nil, "-url", openSrv.URL, "-require", "separated"); res.code != 1 || !strings.Contains(res.stderr, doctor.RoutesIncompleteReason) {
-			t.Fatalf("open require separated = %+v, want exit 1 with %q", res, doctor.RoutesIncompleteReason)
+		if res := runDoctorMain(t, sys, openSrv.Client(), nil, "-url", openSrv.URL, "-require", "separated"); res.code != 1 {
+			t.Fatalf("open require separated = %+v, want exit 1", res)
 		}
 	})
 
@@ -397,14 +418,14 @@ func TestDoctorCLIExitCodesAndOutput(t *testing.T) {
 		}
 		assertFieldOrder(t, res.stdout,
 			"user", "uid", "checked_at", "level", "separated",
-			"scope", "routes_version", "routes_checked", "routes_complete", "checks",
+			"scope", "routes_version", "routes_checked", "checks",
 		)
-		if !strings.Contains(res.stdout, `"routes_complete":false`) {
-			t.Fatalf("JSON report missing routes_complete=false:\n%s", res.stdout)
+		if strings.Contains(res.stdout, "routes_complete") {
+			t.Fatalf("JSON report must not have routes_complete:\n%s", res.stdout)
 		}
 		got := decodeOneJSON[doctor.Report](t, res.stdout)
-		if got.User != "alice" || got.UID != 1001 || got.Level != doctor.LevelChecked || got.Separated ||
-			got.RoutesComplete || got.RoutesVersion != doctor.RoutesVersion || !slices.Equal(got.RoutesChecked, []string{"server-process"}) {
+		if got.User != "alice" || got.UID != 1001 || got.Level != doctor.LevelChecked || !got.Separated ||
+			got.RoutesVersion != doctor.RoutesVersion || !slices.Equal(got.RoutesChecked, doctor.Routes) {
 			t.Fatalf("JSON report = %+v", got)
 		}
 	})

@@ -211,7 +211,7 @@ func TestCheckDoas(t *testing.T) {
 		sys := &fakeSystem{goos: "linux", fs: newFakeFS(), proc: newFakeProc(1001, "alice"), runner: newFakeRun()}
 		calls := 0
 		sys.runner.setPath("doas", "/usr/bin/doas")
-		sys.runner.handler = func(_ context.Context, name string, args ...string) ([]byte, []byte, error) {
+		sys.runner.handler = func(_ context.Context, name string, _ ...string) ([]byte, []byte, error) {
 			if name == "/usr/bin/doas" {
 				calls++
 				return nil, []byte("doas: Authorization required\n"), fakeExitError{code: 1}
