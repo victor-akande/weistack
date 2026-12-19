@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -17,6 +20,8 @@ const (
 	removeDoasFix             = "remove doas rules for the invoking user"
 	removePolkitFix           = "remove polkit rules granting elevated actions to the invoking user"
 	removeContainerSocketsFix = "restrict access to container runtime sockets or remove the invoking user from container groups"
+	removeGroupsFix           = "remove the invoking user from privileged groups"
+	devKVMPath                = "/dev/kvm"
 )
 
 var (
@@ -39,6 +44,19 @@ var (
 	}
 	darwinContainerSockets = []string{
 		"/var/run/docker.sock",
+	}
+	linuxPrivilegedGroups = []string{
+		"docker",
+		"lxd",
+		"incus",
+		"disk",
+		"wheel",
+		"sudo",
+		"admin",
+	}
+	darwinPrivilegedGroups = []string{
+		"admin",
+		"wheel",
 	}
 )
 
@@ -278,4 +296,126 @@ func checkContainerSockets(ctx context.Context, sys System) Check {
 		return passCheck(id, "no container runtime sockets present")
 	}
 	return passCheck(id, fmt.Sprintf("container socket connect refused (%s)", strings.Join(refused, ", ")))
+}
+
+func resolveEffectiveGroupNames(sys System) (names []string, firstLookupErr string, err error) {
+	gids, err := sys.EffectiveGroups()
+	if err != nil {
+		return nil, "", fmt.Errorf("reading effective groups: %w", err)
+	}
+	seenGID := make(map[int]bool, len(gids))
+	seenName := make(map[string]bool, len(gids))
+	for _, gid := range gids {
+		if seenGID[gid] {
+			continue
+		}
+		seenGID[gid] = true
+		name, lookupErr := sys.LookupGroupName(gid)
+		if lookupErr != nil {
+			var unknown user.UnknownGroupIdError
+			if errors.As(lookupErr, &unknown) {
+				continue
+			}
+			if firstLookupErr == "" {
+				firstLookupErr = fmt.Sprintf("looking up group %d: %v", gid, lookupErr)
+			}
+			continue
+		}
+		if name != "" && !seenName[name] {
+			seenName[name] = true
+			names = append(names, name)
+		}
+	}
+	return names, firstLookupErr, nil
+}
+
+func checkGroups(sys System) Check {
+	const id = "groups"
+	var privileged []string
+	switch sys.GOOS() {
+	case "linux":
+		privileged = linuxPrivilegedGroups
+	case "darwin":
+		privileged = darwinPrivilegedGroups
+	default:
+		return cannotRunCheck(id, fmt.Sprintf("unsupported OS %s", sys.GOOS()), "")
+	}
+
+	names, firstLookupErr, err := resolveEffectiveGroupNames(sys)
+	if err != nil {
+		return cannotRunCheck(id, err.Error(), "")
+	}
+
+	var matched []string
+	for _, name := range names {
+		if slices.Contains(privileged, name) {
+			matched = append(matched, name)
+		}
+	}
+	if len(matched) > 0 {
+		sort.Strings(matched)
+		return failCheck(id, fmt.Sprintf("member of privileged groups: %s", strings.Join(matched, ", ")), removeGroupsFix)
+	}
+	if firstLookupErr != "" {
+		return cannotRunCheck(id, firstLookupErr, "")
+	}
+	return passCheck(id, fmt.Sprintf("not a member of privileged groups (%s)", strings.Join(privileged, ", ")))
+}
+
+func checkGroupsNote(sys System) Check {
+	const id = "groups-note"
+	switch sys.GOOS() {
+	case "darwin":
+		return passCheck(id, "not applicable on macOS")
+	case "linux":
+	default:
+		return passCheck(id, fmt.Sprintf("not applicable on %s", sys.GOOS()))
+	}
+
+	names, firstLookupErr, err := resolveEffectiveGroupNames(sys)
+	if err != nil {
+		return passCheck(id, fmt.Sprintf("note unavailable: %v", err))
+	}
+
+	var inJournal, inAdm, inKVM bool
+	for _, name := range names {
+		switch name {
+		case "systemd-journal":
+			inJournal = true
+		case "adm":
+			inAdm = true
+		case "kvm":
+			inKVM = true
+		}
+	}
+
+	var notes []string
+	if inAdm {
+		notes = append(notes, "adm")
+	}
+	if inKVM {
+		kvmErr := sys.AccessWrite(devKVMPath)
+		switch {
+		case kvmErr == nil:
+			notes = append(notes, "kvm (writable /dev/kvm)")
+		case isPermissionDenied(kvmErr), errors.Is(kvmErr, os.ErrNotExist), errors.Is(kvmErr, syscall.ENOENT):
+			// /dev/kvm is absent or not writable; do not emit kvm note.
+		default:
+			notes = append(notes, fmt.Sprintf("kvm (/dev/kvm check failed: %v)", kvmErr))
+		}
+	}
+	if inJournal {
+		notes = append(notes, "systemd-journal")
+	}
+
+	if len(notes) > 0 {
+		if firstLookupErr != "" {
+			return passCheck(id, fmt.Sprintf("note: member of %s (group lookup warning: %s)", strings.Join(notes, ", "), firstLookupErr))
+		}
+		return passCheck(id, fmt.Sprintf("note: member of %s", strings.Join(notes, ", ")))
+	}
+	if firstLookupErr != "" {
+		return passCheck(id, fmt.Sprintf("note unavailable: %s", firstLookupErr))
+	}
+	return passCheck(id, "no notable supplementary groups (systemd-journal, adm, kvm)")
 }

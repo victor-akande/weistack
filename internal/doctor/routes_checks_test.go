@@ -529,3 +529,266 @@ func TestCheckContainerSockets(t *testing.T) {
 		}
 	})
 }
+
+func TestCheckGroups(t *testing.T) {
+	t.Parallel()
+
+	t.Run("linux/pass when no privileged groups and ignores unnamed GID", func(t *testing.T) {
+		t.Parallel()
+		ids := newFakeIDs(1001, "alice", "/home/alice")
+		ids.addGroup(100, "users")
+		ids.addGroup(9999, "") // returns user.UnknownGroupIdError
+		sys := &fakeSystem{goos: "linux", fs: newFakeFS(), proc: newFakeProc(1001, "alice"), ids: ids}
+
+		c := checkGroups(sys)
+		if c.Status != StatusPass || c.Fix != "" {
+			t.Fatalf("got %+v, want pass", c)
+		}
+	})
+
+	for i, grp := range linuxPrivilegedGroups {
+		gid := 200 + i
+		t.Run("linux/fail when in "+grp, func(t *testing.T) {
+			t.Parallel()
+			ids := newFakeIDs(1001, "alice", "/home/alice")
+			ids.addGroup(gid, grp)
+			sys := &fakeSystem{goos: "linux", fs: newFakeFS(), proc: newFakeProc(1001, "alice"), ids: ids}
+
+			c := checkGroups(sys)
+			if c.Status != StatusFail || !strings.Contains(c.Detail, grp) || c.Fix == "" {
+				t.Fatalf("got %+v, want fail mentioning %s", c, grp)
+			}
+		})
+	}
+
+	t.Run("linux/fail lists multiple matched groups sorted", func(t *testing.T) {
+		t.Parallel()
+		ids := newFakeIDs(1001, "alice", "/home/alice")
+		ids.addGroup(27, "sudo")
+		ids.addGroup(998, "docker")
+		sys := &fakeSystem{goos: "linux", fs: newFakeFS(), proc: newFakeProc(1001, "alice"), ids: ids}
+
+		c := checkGroups(sys)
+		if c.Status != StatusFail || c.Detail != "member of privileged groups: docker, sudo" || c.Fix == "" {
+			t.Fatalf("got %+v, want fail with sorted groups", c)
+		}
+	})
+
+	t.Run("linux/fail takes precedence over lookup error on another GID", func(t *testing.T) {
+		t.Parallel()
+		ids := newFakeIDs(1001, "alice", "/home/alice")
+		ids.addGroup(500, "")
+		ids.groupLookupErr[500] = errors.New("nss failure")
+		ids.addGroup(998, "docker")
+		sys := &fakeSystem{goos: "linux", fs: newFakeFS(), proc: newFakeProc(1001, "alice"), ids: ids}
+
+		c := checkGroups(sys)
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "docker") || c.Fix == "" {
+			t.Fatalf("got %+v, want fail for docker", c)
+		}
+	})
+
+	t.Run("linux/cannot run when EffectiveGroups fails", func(t *testing.T) {
+		t.Parallel()
+		ids := newFakeIDs(1001, "alice", "/home/alice")
+		ids.groupsErr = errors.New("getgroups failed")
+		sys := &fakeSystem{goos: "linux", fs: newFakeFS(), proc: newFakeProc(1001, "alice"), ids: ids}
+
+		c := checkGroups(sys)
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "cannot run") {
+			t.Fatalf("got %+v, want fail (cannot run)", c)
+		}
+	})
+
+	t.Run("linux/cannot run when LookupGroupName returns unexpected error", func(t *testing.T) {
+		t.Parallel()
+		ids := newFakeIDs(1001, "alice", "/home/alice")
+		ids.addGroup(500, "")
+		ids.groupLookupErr[500] = errors.New("nss backend unavailable")
+		sys := &fakeSystem{goos: "linux", fs: newFakeFS(), proc: newFakeProc(1001, "alice"), ids: ids}
+
+		c := checkGroups(sys)
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "cannot run") {
+			t.Fatalf("got %+v, want fail (cannot run)", c)
+		}
+	})
+
+	t.Run("darwin/pass when only non-privileged groups", func(t *testing.T) {
+		t.Parallel()
+		ids := newFakeIDs(20, "staff", "/Users/alice")
+		ids.addGroup(12, "everyone")
+		// Linux-only privileged group names do not fail on macOS.
+		ids.addGroup(300, "docker")
+		ids.addGroup(301, "disk")
+		sys := &fakeSystem{goos: "darwin", fs: newFakeFS(), proc: newFakeProc(501, "alice"), ids: ids}
+
+		c := checkGroups(sys)
+		if c.Status != StatusPass || c.Fix != "" {
+			t.Fatalf("got %+v, want pass", c)
+		}
+	})
+
+	for i, grp := range darwinPrivilegedGroups {
+		gid := 80 + i
+		t.Run("darwin/fail when in "+grp, func(t *testing.T) {
+			t.Parallel()
+			ids := newFakeIDs(20, "staff", "/Users/alice")
+			ids.addGroup(gid, grp)
+			sys := &fakeSystem{goos: "darwin", fs: newFakeFS(), proc: newFakeProc(501, "alice"), ids: ids}
+
+			c := checkGroups(sys)
+			if c.Status != StatusFail || !strings.Contains(c.Detail, grp) || c.Fix == "" {
+				t.Fatalf("got %+v, want fail mentioning %s", c, grp)
+			}
+		})
+	}
+
+	t.Run("darwin/cannot run when EffectiveGroups fails", func(t *testing.T) {
+		t.Parallel()
+		ids := newFakeIDs(20, "staff", "/Users/alice")
+		ids.groupsErr = errors.New("getgroups failed")
+		sys := &fakeSystem{goos: "darwin", fs: newFakeFS(), proc: newFakeProc(501, "alice"), ids: ids}
+
+		c := checkGroups(sys)
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "cannot run") {
+			t.Fatalf("got %+v, want fail (cannot run)", c)
+		}
+	})
+
+	t.Run("unsupported OS/cannot run", func(t *testing.T) {
+		t.Parallel()
+		sys := &fakeSystem{goos: "freebsd", fs: newFakeFS(), proc: newFakeProc(1001, "alice"), ids: newFakeIDs(1001, "alice", "/home/alice")}
+		c := checkGroups(sys)
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "cannot run") {
+			t.Fatalf("got %+v, want fail (cannot run)", c)
+		}
+	})
+}
+
+func TestCheckGroupsNote(t *testing.T) {
+	t.Parallel()
+
+	t.Run("linux/pass when no notable groups", func(t *testing.T) {
+		t.Parallel()
+		ids := newFakeIDs(1001, "alice", "/home/alice")
+		ids.addGroup(100, "users")
+		sys := &fakeSystem{goos: "linux", fs: newFakeFS(), proc: newFakeProc(1001, "alice"), ids: ids}
+
+		c := checkGroupsNote(sys)
+		if c.Status != StatusPass || c.Fix != "" || !strings.Contains(c.Detail, "no notable supplementary groups") {
+			t.Fatalf("got %+v, want pass with no notable groups", c)
+		}
+	})
+
+	t.Run("linux/reports systemd-journal and adm as pass note", func(t *testing.T) {
+		t.Parallel()
+		ids := newFakeIDs(1001, "alice", "/home/alice")
+		ids.addGroup(190, "systemd-journal")
+		ids.addGroup(4, "adm")
+		sys := &fakeSystem{goos: "linux", fs: newFakeFS(), proc: newFakeProc(1001, "alice"), ids: ids}
+
+		c := checkGroupsNote(sys)
+		if c.Status != StatusPass || c.Fix != "" ||
+			!strings.Contains(c.Detail, "adm") ||
+			!strings.Contains(c.Detail, "systemd-journal") {
+			t.Fatalf("got %+v, want pass note for adm and systemd-journal", c)
+		}
+	})
+
+	t.Run("linux/reports kvm when /dev/kvm is writable and never fails", func(t *testing.T) {
+		t.Parallel()
+		fs := newFakeFS()
+		fs.addFile("/dev/kvm", 0o660, 0, 108, nil)
+		ids := newFakeIDs(1001, "alice", "/home/alice")
+		ids.addGroup(108, "kvm")
+		sys := &fakeSystem{goos: "linux", fs: fs, proc: newFakeProc(1001, "alice"), ids: ids}
+
+		c := checkGroupsNote(sys)
+		if c.Status != StatusPass || c.Fix != "" || !strings.Contains(c.Detail, "kvm (writable /dev/kvm)") {
+			t.Fatalf("got %+v, want pass note for kvm with writable /dev/kvm", c)
+		}
+	})
+
+	t.Run("linux/omits kvm note when /dev/kvm is absent or not writable", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name string
+			mode bool
+		}{
+			{name: "absent", mode: false},
+			{name: "unwritable", mode: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				fs := newFakeFS()
+				if tc.mode {
+					fs.addFile("/dev/kvm", 0o600, 0, 108, nil)
+				}
+				ids := newFakeIDs(1001, "alice", "/home/alice")
+				ids.addGroup(108, "kvm")
+				sys := &fakeSystem{goos: "linux", fs: fs, proc: newFakeProc(1001, "alice"), ids: ids}
+
+				c := checkGroupsNote(sys)
+				if c.Status != StatusPass || c.Fix != "" || !strings.Contains(c.Detail, "no notable supplementary groups") {
+					t.Fatalf("got %+v, want pass without kvm note", c)
+				}
+			})
+		}
+	})
+
+	t.Run("linux/never fails on EffectiveGroups or LookupGroupName or /dev/kvm errors", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("EffectiveGroups error", func(t *testing.T) {
+			t.Parallel()
+			ids := newFakeIDs(1001, "alice", "/home/alice")
+			ids.groupsErr = errors.New("getgroups failed")
+			sys := &fakeSystem{goos: "linux", fs: newFakeFS(), proc: newFakeProc(1001, "alice"), ids: ids}
+
+			c := checkGroupsNote(sys)
+			if c.Status != StatusPass || c.Fix != "" || !strings.Contains(c.Detail, "note unavailable") {
+				t.Fatalf("got %+v, want pass even on EffectiveGroups error", c)
+			}
+		})
+
+		t.Run("LookupGroupName error", func(t *testing.T) {
+			t.Parallel()
+			ids := newFakeIDs(1001, "alice", "/home/alice")
+			ids.addGroup(500, "")
+			ids.groupLookupErr[500] = errors.New("nss failure")
+			sys := &fakeSystem{goos: "linux", fs: newFakeFS(), proc: newFakeProc(1001, "alice"), ids: ids}
+
+			c := checkGroupsNote(sys)
+			if c.Status != StatusPass || c.Fix != "" || !strings.Contains(c.Detail, "note unavailable") {
+				t.Fatalf("got %+v, want pass even on LookupGroupName error", c)
+			}
+		})
+
+		t.Run("/dev/kvm unexpected error", func(t *testing.T) {
+			t.Parallel()
+			fs := newFakeFS()
+			fs.addFile("/dev/kvm", 0o660, 0, 108, nil)
+			fs.files["/dev/kvm"].accessErr = syscall.EIO
+			ids := newFakeIDs(1001, "alice", "/home/alice")
+			ids.addGroup(108, "kvm")
+			sys := &fakeSystem{goos: "linux", fs: fs, proc: newFakeProc(1001, "alice"), ids: ids}
+
+			c := checkGroupsNote(sys)
+			if c.Status != StatusPass || c.Fix != "" || !strings.Contains(c.Detail, "/dev/kvm check failed") {
+				t.Fatalf("got %+v, want pass even on /dev/kvm error", c)
+			}
+		})
+	})
+
+	t.Run("darwin/pass as not applicable", func(t *testing.T) {
+		t.Parallel()
+		ids := newFakeIDs(20, "staff", "/Users/alice")
+		ids.addGroup(4, "adm")
+		sys := &fakeSystem{goos: "darwin", fs: newFakeFS(), proc: newFakeProc(501, "alice"), ids: ids}
+
+		c := checkGroupsNote(sys)
+		if c.Status != StatusPass || c.Fix != "" || !strings.Contains(c.Detail, "not applicable on macOS") {
+			t.Fatalf("got %+v, want pass (not applicable)", c)
+		}
+	})
+}
