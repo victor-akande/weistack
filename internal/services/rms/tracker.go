@@ -164,6 +164,11 @@ func (s *Service) handlePutTracker(w http.ResponseWriter, r *http.Request, domai
 	if err == nil && newBucket {
 		err = s.rec.SetDeliveryCursorAt(r.Context(), domain, recorder.ChannelOBSSnapshot, 0, time.Time{})
 	}
+	if err == nil && reset {
+		// Change files start where notifications do: what happened while
+		// no topic was set is in neither.
+		err = s.startChunks(r.Context(), domain)
+	}
 	unlock()
 	if err != nil {
 		return apierr.Internal(err)

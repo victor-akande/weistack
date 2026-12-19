@@ -146,6 +146,10 @@ func (s *Service) deliverAll(ctx context.Context) {
 				s.Logger.WarnContext(ctx, "config snapshot failed; it is retried after the next capture",
 					"stage", "writing the snapshot")
 			}
+			if err := s.chunkAccount(ctx, t); err != nil && ctx.Err() == nil {
+				s.Logger.WarnContext(ctx, "config change file failed; it is retried after the next capture",
+					"stage", "writing the change file")
+			}
 		}
 		if t.Channel.SMN == nil || s.Publisher == nil {
 			continue

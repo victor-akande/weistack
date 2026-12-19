@@ -22,6 +22,9 @@ const (
 	// ChannelOBSSnapshot's cursor holds when the last snapshot was
 	// written (UpdatedAt); its commit_seq is unused.
 	ChannelOBSSnapshot = "obs-snapshot"
+	// ChannelOBSChunk's cursor is the last history item written to a
+	// change file, and when that file was written.
+	ChannelOBSChunk = "obs-chunk"
 )
 
 func deliveryScope(accountID string) store.Scope {

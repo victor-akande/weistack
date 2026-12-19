@@ -25,6 +25,7 @@ type fakeObjects struct {
 	keys    []string
 	keyless []bool
 	fail    error
+	chunks  []string
 	// failAfter, when above zero, fails writes after that many succeed.
 	failAfter int
 }
@@ -45,9 +46,22 @@ func (f *fakeObjects) WriteObject(_ context.Context, account, bucket, key string
 		f.objects = map[string][]byte{}
 	}
 	f.objects[key] = body
+	if strings.Contains(key, "/NotificationChunk/") {
+		// Change files are counted apart: takeChunks.
+		f.chunks = append(f.chunks, key)
+		return nil
+	}
 	f.keys = append(f.keys, key)
 	f.keyless = append(f.keyless, keyless)
 	return nil
+}
+
+func (f *fakeObjects) takeChunks() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := f.chunks
+	f.chunks = nil
+	return out
 }
 
 func (f *fakeObjects) take() []string {

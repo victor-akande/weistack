@@ -101,8 +101,22 @@ the bucket is set or changed:
   sent after a later capture if the topic was down (the last 100 are
   kept).
 
-The change files Huawei writes every 6 hours (`NotificationChunk`) are not
-written yet.
+**Change files in OBS.** With both `channel.obs` and `channel.smn` set, as
+Huawei requires, WeiStack writes the changes since its last file to the
+bucket every `-config-notification-interval` (6 hours by default):
+
+- One file per resource type, gzipped JSON `{"notification_items": [...]}`
+  holding the same `ResourceChanged` messages the topic receives. Relation
+  changes are not in them, as in Huawei's model.
+- The key is Huawei's:
+  `{bucket_prefix}/RMSLogs/{domain_id}/Notification/{yyyy}/{m}/{d}/NotificationChunk/{domain_id}_Notification_{region_id}_NotificationChunk_{PROVIDER}_{TYPE}_{first}_{last}.json.gz`,
+  where `first` and `last` are the capture times of the first and last
+  change in the file.
+- Each file is announced with `NotificationArchiveCompleted`.
+- An interval with no changes writes no file. Files start when the topic is
+  set: changes made while there was none are in neither.
+- The same checks and refusals apply as for snapshots; held changes are
+  written once the bucket or agency is fixed.
 
 The recorder records **by capture**: after each change a request makes, and
 every `-config-interval` (5 minutes by default) for changes no request made,
@@ -161,8 +175,8 @@ emulating Huawei would not help a test:
   Config.
 - A change and its reversal within about a second may be captured as no
   change.
-- One snapshot covers every region; its name carries `channel.obs`'s
-  `region_id`. Its date folders and time are UTC; Huawei's example appears
+- One snapshot, or change file, covers every region; its name carries
+  `channel.obs`'s `region_id`. Its date folders and time are UTC; Huawei's example appears
   to use the folder date of UTC+8.
 - A bucket that encrypts new objects with a KMS key by default gets no
   snapshot: the refusal says so. In a bucket with SSE-OBS, a snapshot is
