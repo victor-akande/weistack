@@ -70,6 +70,7 @@ weistack
 | `-audit-retention` | `WEISTACK_AUDIT_RETENTION` | `720h` (30 days) | How long the [audit log](audit.md) keeps events, as a Go duration such as `720h` (`30d` does not parse). At least `168h` |
 | `-audit-accept-loss` | `WEISTACK_AUDIT_ACCEPT_LOSS` | off | Start even though the [audit log](audit.md#the-anchor) was deleted, cut or rewritten since the last run, recording the loss in the log. For one start, not to keep on |
 | `-config-snapshot-interval` | `WEISTACK_CONFIG_SNAPSHOT_INTERVAL` | `24h0m0s` | How often [Config](services/rms.md) writes a resource snapshot to a recorder's OBS bucket, as Huawei does daily; the first is written soon after the bucket is set |
+| `-config-notification-interval` | `WEISTACK_CONFIG_NOTIFICATION_INTERVAL` | `6h0m0s` | How often [Config](services/rms.md) writes the changes since its last file to a recorder's OBS bucket, as Huawei does every 6 hours, when the recorder also has an SMN topic |
 | `-config-interval` | `WEISTACK_CONFIG_INTERVAL` | `5m0s` | How often the [Config](services/rms.md) resource recorder sweeps for changes no request made, besides the capture that follows each change |
 | `-config-retention-max` | `WEISTACK_CONFIG_RETENTION_MAX` | `0` | Most days the [Config](services/rms.md) recorder keeps history, whatever a recorder's `retention_period_in_days` asks; `0` is no cap |
 | `-agent-rate` | `WEISTACK_AGENT_RATE` | `10` | Requests per second each [AI agent](agents.md) may make, all its sessions together, with a burst of twice that; over it, `429 APIGW.0308` with `Retry-After`. `0` is no limit |

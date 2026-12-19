@@ -65,6 +65,10 @@ const (
 	// snapshot to a tracker's OBS bucket (-config-snapshot-interval),
 	// Huawei's 24 hours [user-rms_04_0400].
 	DefaultConfigSnapshotInterval = 24 * time.Hour
+	// DefaultConfigNotificationInterval is how often Config writes the
+	// changes since the last file to a tracker's OBS bucket
+	// (-config-notification-interval), Huawei's 6 hours [user-rms_04_0400].
+	DefaultConfigNotificationInterval = 6 * time.Hour
 )
 
 // DefaultLANClients are the clients -lan admits unless -lan-clients
@@ -204,6 +208,9 @@ type Config struct {
 	// ConfigSnapshotInterval is how often Config writes a resource
 	// snapshot to a tracker's OBS bucket.
 	ConfigSnapshotInterval time.Duration
+	// ConfigNotificationInterval is how often Config writes change files
+	// to a tracker's OBS bucket, when it also has a topic.
+	ConfigNotificationInterval time.Duration
 	// ShutdownTimeout bounds how long in-flight requests may drain.
 	ShutdownTimeout time.Duration
 }
@@ -287,6 +294,7 @@ func defineFlags(fs *flag.FlagSet, env *envReader, cfg *Config, raw *rawFlags) {
 	fs.IntVar(&cfg.AgentRate, "agent-rate", env.int("AGENT_RATE", DefaultAgentRate), "requests per second each AI agent may make, with a burst of twice that; over it, 429 APIGW.0308 (0: no limit)")
 	fs.DurationVar(&cfg.ConfigInterval, "config-interval", env.duration("CONFIG_INTERVAL", DefaultConfigInterval), "interval between periodic Config recorder sweeps")
 	fs.DurationVar(&cfg.ConfigSnapshotInterval, "config-snapshot-interval", env.duration("CONFIG_SNAPSHOT_INTERVAL", DefaultConfigSnapshotInterval), "interval between Config resource snapshots to a tracker's OBS bucket")
+	fs.DurationVar(&cfg.ConfigNotificationInterval, "config-notification-interval", env.duration("CONFIG_NOTIFICATION_INTERVAL", DefaultConfigNotificationInterval), "interval between Config change files to a tracker's OBS bucket")
 	fs.IntVar(&cfg.ConfigRetentionMax, "config-retention-max", env.int("CONFIG_RETENTION_MAX", 0), "maximum Config recorder retention in days (0: no cap)")
 	fs.DurationVar(&cfg.ShutdownTimeout, "shutdown-timeout", env.duration("SHUTDOWN_TIMEOUT", DefaultShutdownTimeout), "time allowed for in-flight requests to finish on shutdown")
 }
@@ -479,6 +487,9 @@ func (c Config) Validate() error {
 	}
 	if c.ConfigInterval <= 0 {
 		errs = append(errs, fmt.Errorf("config interval %s must be positive", c.ConfigInterval))
+	}
+	if c.ConfigNotificationInterval <= 0 {
+		errs = append(errs, fmt.Errorf("config notification interval %s must be positive", c.ConfigNotificationInterval))
 	}
 	if c.ConfigSnapshotInterval <= 0 {
 		errs = append(errs, fmt.Errorf("config snapshot interval %s must be positive", c.ConfigSnapshotInterval))

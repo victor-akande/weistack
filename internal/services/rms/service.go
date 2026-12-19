@@ -77,6 +77,8 @@ type Deps struct {
 	KeylessBuckets bool
 	// SnapshotInterval is how often a snapshot is written; 24h if zero.
 	SnapshotInterval time.Duration
+	// ChunkInterval is how often change files are written; 6h if zero.
+	ChunkInterval time.Duration
 	// IDs makes snapshot IDs; a new generator if nil.
 	IDs *ids.Generator
 }
@@ -112,6 +114,9 @@ func New(d Deps) (*Service, error) {
 	}
 	if d.SnapshotInterval <= 0 {
 		d.SnapshotInterval = 24 * time.Hour
+	}
+	if d.ChunkInterval <= 0 {
+		d.ChunkInterval = 6 * time.Hour
 	}
 	if d.IDs == nil {
 		d.IDs = ids.New()

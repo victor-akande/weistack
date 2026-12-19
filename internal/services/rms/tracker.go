@@ -1,6 +1,7 @@
 package rms
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -103,7 +104,15 @@ func (s *Service) handleDeleteTracker(w http.ResponseWriter, r *http.Request, do
 	if err := s.bound(); err != nil {
 		return err
 	}
+	// Under the delivery lock, so no snapshot, change file or
+	// notification is in flight for the recorder being deleted, and its
+	// pending archive work goes with it (C-047-2, 3).
+	unlock := s.lockDelivery(domain)
 	err := s.rec.DeleteTracker(r.Context(), domain)
+	if err == nil {
+		err = s.clearArchiveWork(r.Context(), domain, true, true)
+	}
+	unlock()
 	if errors.Is(err, store.ErrNotFound) {
 		return errNotEnabled(http.StatusNotFound)
 	}
@@ -151,6 +160,8 @@ func (s *Service) handlePutTracker(w http.ResponseWriter, r *http.Request, domai
 	}
 	// Delivery to a new topic starts from now: the account's past, and
 	// what happened while SMN was off, is not sent (C3a).
+	unlock := s.lockDelivery(domain)
+	defer unlock()
 	prev, had, err := s.rec.GetTracker(r.Context(), domain)
 	if err != nil {
 		return apierr.Internal(err)
@@ -159,12 +170,21 @@ func (s *Service) handlePutTracker(w http.ResponseWriter, r *http.Request, domai
 	// A new bucket gets its first snapshot at the next capture, not a
 	// day later (C3b).
 	newBucket := t.Channel.OBS != nil && (!had || prev.Channel.OBS == nil || *prev.Channel.OBS != *t.Channel.OBS)
-	unlock := s.lockDelivery(domain)
+	// What was pending for another bucket or topic is not sent to the
+	// new one (C-047-2).
+	topicChanged := !had || !sameSMN(prev.Channel.SMN, t.Channel.SMN)
 	err = s.rec.SetTrackerFrom(r.Context(), domain, t, recorder.ChannelSMN, reset)
+	if err == nil {
+		err = s.clearArchiveWork(r.Context(), domain, newBucket, topicChanged)
+	}
 	if err == nil && newBucket {
 		err = s.rec.SetDeliveryCursorAt(r.Context(), domain, recorder.ChannelOBSSnapshot, 0, time.Time{})
 	}
-	unlock()
+	if err == nil && reset {
+		// Change files start where notifications do: what happened while
+		// no topic was set is in neither.
+		err = s.startChunks(r.Context(), domain)
+	}
 	if err != nil {
 		return apierr.Internal(err)
 	}
@@ -241,4 +261,22 @@ func (s *Service) validTracker(r *http.Request, domain string, b trackerBody) (r
 	}
 	t.AgencyName = *b.AgencyName
 	return t, nil
+}
+
+func sameSMN(a, b *recorder.SMNChannel) bool {
+	return a == nil && b == nil || a != nil && b != nil && *a == *b
+}
+
+// clearArchiveWork drops a snapshot in progress (bucket) and the archive
+// announcements not yet sent (topic).
+func (s *Service) clearArchiveWork(ctx context.Context, account string, bucket, topic bool) error {
+	if bucket {
+		if err := s.rec.SetDeliveryRecord(ctx, account, recordSnapshotRun, nil); err != nil {
+			return err
+		}
+	}
+	if topic {
+		return s.rec.SetDeliveryRecord(ctx, account, recordAnnouncements, nil)
+	}
+	return nil
 }
