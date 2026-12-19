@@ -325,6 +325,7 @@ and the admin API.
 | [Getting started](docs/getting-started.md) | From a fresh clone to Terraform creating resources, in ten minutes |
 | [Installing](docs/install.md) | Release binaries, the Docker image, building from source, running as a service |
 | [Running as a service](docs/service.md) | `weistack service install`, `-service` operator commands, restore, CA rotation and uninstall (Linux and macOS only) |
+| [Isolation](docs/isolation.md) | `weistack doctor`: check, as an agent's OS user, that it cannot reach WeiStack's keys, data or process |
 | [Connecting clients](docs/clients.md) | The set-up for each SDK and tool, and trusting WeiStack's CA |
 | [Configuration](docs/configuration.md) | Every flag and environment variable, the commands, routing, and the admin API |
 | [Checking credentials](docs/enforce.md) | `-iam=enforce`: signatures, tokens, permissions, and the errors |

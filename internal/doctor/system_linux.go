@@ -102,3 +102,6 @@ func (linuxSystem) PID() int { return os.Getpid() }
 func (linuxSystem) ReadMarker() (service.Marker, error) { return readMarkerUnix() }
 
 func (linuxSystem) Now() time.Time { return time.Now() }
+
+// walkSupported: O_PATH has been in Linux since 2.6.39.
+func walkSupported() error { return nil }
