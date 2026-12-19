@@ -81,6 +81,9 @@ type Resource struct {
 	State State
 	// Tags are the resource's tags. Nil means none.
 	Tags map[string]string
+	// Properties holds optional service-specific resource properties for
+	// Config (RMS). Nil means none reported.
+	Properties map[string]any
 	// Relations are the resource's relationships to others, as reported.
 	// In a Snapshot, they are every relationship from the resource,
 	// including those reported by the other end, and only to resources
@@ -104,10 +107,39 @@ type Reporter interface {
 	ReportResources(ctx context.Context, emit func(Resource) error) error
 }
 
+// ReporterGroup pairs one or more reporters (for example a mounted
+// service and any reporters hosted on it) with the resource types they
+// own, so CollectPartial knows which types succeeded when a service is
+// disabled or fails to report (A3).
+type ReporterGroup struct {
+	Name      string
+	Types     []Type
+	Reporters []Reporter
+}
+
+// ReporterError records a single reporter group failure during CollectPartial.
+type ReporterError struct {
+	Name string
+	Err  error
+}
+
+// PartialSnapshot is the result of CollectPartial: resources from every
+// reporter group that succeeded, the set of resource types whose owning
+// service succeeded (KnownTypes), and any non-fatal group errors.
+type PartialSnapshot struct {
+	Resources  []Resource
+	KnownTypes map[Type]bool
+	Errors     []ReporterError
+}
+
 // Options configure an Inventory.
 type Options struct {
 	// Reporters are the services that hold resources.
 	Reporters []Reporter
+	// Groups are reporters grouped with the types they report, used by
+	// CollectPartial to distinguish an empty report from a disabled or
+	// failing service. Collect reads both Reporters and Groups.
+	Groups []ReporterGroup
 	// Owner returns the ID of the account a project in a region belongs
 	// to, if any (IAM). Nil leaves the accounts of resources in projects
 	// as the services report them.
@@ -117,12 +149,25 @@ type Options struct {
 // Inventory joins the services' reports.
 type Inventory struct {
 	reporters []Reporter
+	groups    []ReporterGroup
 	owner     func(projectID, region string) (string, bool)
 }
 
 // New returns an inventory of the reporters' resources.
 func New(o Options) *Inventory {
-	return &Inventory{reporters: append([]Reporter(nil), o.Reporters...), owner: o.Owner}
+	groups := make([]ReporterGroup, len(o.Groups))
+	for i, g := range o.Groups {
+		groups[i] = ReporterGroup{
+			Name:      g.Name,
+			Types:     append([]Type(nil), g.Types...),
+			Reporters: append([]Reporter(nil), g.Reporters...),
+		}
+	}
+	return &Inventory{
+		reporters: append([]Reporter(nil), o.Reporters...),
+		groups:    groups,
+		owner:     o.Owner,
+	}
 }
 
 // Snapshot is the inventory as it was read.
@@ -161,10 +206,15 @@ type edge struct {
 // Collect reads every reporter and returns the joined, checked inventory.
 // A report that breaks the rules fails the whole read with ErrInvalid.
 func (inv *Inventory) Collect(ctx context.Context) (Snapshot, error) {
+	allReps := make([]Reporter, 0, len(inv.reporters))
+	allReps = append(allReps, inv.reporters...)
+	for _, g := range inv.groups {
+		allReps = append(allReps, g.Reporters...)
+	}
 	var all []Resource
 	index := make(map[key]int)
 	edges := make(map[edge]bool)
-	for _, rep := range inv.reporters {
+	for _, rep := range allReps {
 		err := rep.ReportResources(ctx, func(r Resource) error {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -197,7 +247,106 @@ func (inv *Inventory) Collect(ctx context.Context) (Snapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return Snapshot{}, err
 	}
+	joinAndSort(all, index, edges)
+	return Snapshot{Resources: all}, nil
+}
 
+// CollectPartial reads each reporter group independently so that a failing
+// service leaves its resource types out of KnownTypes instead of aborting
+// the entire capture (A3). Context cancellation aborts immediately.
+func (inv *Inventory) CollectPartial(ctx context.Context) (PartialSnapshot, error) {
+	if err := ctx.Err(); err != nil {
+		return PartialSnapshot{}, err
+	}
+	var (
+		all        []Resource
+		errs       []ReporterError
+		knownTypes = make(map[Type]bool)
+		index      = make(map[key]int)
+		edges      = make(map[edge]bool)
+	)
+	runGroup := func(name string, types []Type, reps []Reporter) error {
+		var (
+			groupRes   []Resource
+			groupEdges []edge
+			groupKeys  = make(map[key]bool)
+			seenTypes  = make(map[Type]bool)
+		)
+		for _, rep := range reps {
+			err := rep.ReportResources(ctx, func(r Resource) error {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				r, err := inv.complete(r)
+				if err != nil {
+					return err
+				}
+				k := keyOf(r)
+				if groupKeys[k] {
+					return fmt.Errorf("%w: %s reported twice", ErrInvalid, k)
+				}
+				if _, dup := index[k]; dup {
+					return fmt.Errorf("%w: %s reported twice", ErrInvalid, k)
+				}
+				for _, ref := range r.Relations {
+					to, err := target(r, ref)
+					if err != nil {
+						return err
+					}
+					groupEdges = append(groupEdges,
+						edge{k, ref.Relation, to},
+						edge{to, ref.Relation.Inverse(), k},
+					)
+				}
+				r.Relations = nil
+				groupKeys[k] = true
+				seenTypes[r.Type] = true
+				groupRes = append(groupRes, r)
+				return nil
+			})
+			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				errs = append(errs, ReporterError{Name: name, Err: err})
+				return nil
+			}
+		}
+		for _, r := range groupRes {
+			k := keyOf(r)
+			index[k] = len(all)
+			all = append(all, r)
+		}
+		for _, e := range groupEdges {
+			edges[e] = true
+		}
+		for _, t := range types {
+			knownTypes[t] = true
+		}
+		for t := range seenTypes {
+			knownTypes[t] = true
+		}
+		return nil
+	}
+
+	for _, rep := range inv.reporters {
+		if err := runGroup("", nil, []Reporter{rep}); err != nil {
+			return PartialSnapshot{}, err
+		}
+	}
+	for _, g := range inv.groups {
+		if err := runGroup(g.Name, g.Types, g.Reporters); err != nil {
+			return PartialSnapshot{}, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return PartialSnapshot{}, err
+	}
+	joinAndSort(all, index, edges)
+	return PartialSnapshot{Resources: all, KnownTypes: knownTypes, Errors: errs}, nil
+}
+
+func joinAndSort(all []Resource, index map[key]int, edges map[edge]bool) {
 	// Relationships to resources that were not reported, such as a
 	// public image or a resource deleted while the inventory was read,
 	// are left out.
@@ -212,7 +361,6 @@ func (inv *Inventory) Collect(ctx context.Context) (Snapshot, error) {
 		sortRefs(all[i].Relations)
 	}
 	sort.Slice(all, func(i, j int) bool { return less(keyOf(all[i]), keyOf(all[j])) })
-	return Snapshot{Resources: all}, nil
 }
 
 // complete checks r against its type and fills in what the inventory
@@ -264,6 +412,9 @@ func (inv *Inventory) complete(r Resource) (Resource, error) {
 		r.Tags = map[string]string{}
 	} else {
 		r.Tags = maps.Clone(r.Tags)
+	}
+	if r.Properties != nil {
+		r.Properties = maps.Clone(r.Properties)
 	}
 	return r, nil
 }

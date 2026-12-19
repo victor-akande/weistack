@@ -242,12 +242,13 @@ type TrackerSelector struct {
 
 // Matches reports whether s selects resource type t.
 func (s TrackerSelector) Matches(t inventory.Type) bool {
-	if s.AllSupported {
-		_, known := inventory.Lookup(t)
-		return known
+	if _, known := inventory.Lookup(t); !known {
+		return false
 	}
-	name := t.String()
-	return slices.Contains(s.ResourceTypes, name)
+	if s.AllSupported {
+		return true
+	}
+	return slices.Contains(s.ResourceTypes, t.String())
 }
 
 // TrackerChannel holds the delivery channels configured on a Tracker.

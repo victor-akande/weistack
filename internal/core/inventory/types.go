@@ -187,3 +187,21 @@ func Types() []TypeInfo {
 	sort.Slice(out, func(i, j int) bool { return out[i].Type.String() < out[j].Type.String() })
 	return out
 }
+
+// TypesForService returns the catalogued resource types reported by a mounted
+// WeiStack service and any reporters hosted on it ("vpc" includes EIP; "kms"
+// includes KPS and CSMS), sorted by name.
+func TypesForService(service string) []Type {
+	var out []Type
+	for t := range catalogue {
+		match := t.Provider == service
+		if service == "kms" && (t.Provider == "kps" || t.Provider == "csms") {
+			match = true
+		}
+		if match {
+			out = append(out, t)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].String() < out[j].String() })
+	return out
+}
