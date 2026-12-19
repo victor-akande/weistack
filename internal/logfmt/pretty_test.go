@@ -700,3 +700,43 @@ func TestRequestTinyWidthAndLongOperation(t *testing.T) {
 		}
 	}
 }
+
+// #290: a refused request whose answer carries a hint gets a ✗ line with
+// it; a hint on a success, or a 4xx without one, adds nothing.
+func TestRequestHintLine(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		status int
+		hint   string
+		want   bool
+	}{
+		{404, "the path has no service prefix: did you mean /vpc/v3/x?", true},
+		{404, "", false},
+		{200, "a hint on a success", false},
+	} {
+		var buf bytes.Buffer
+		h := NewPrettyHandler(&buf, &Options{Level: slog.LevelInfo, Width: 120, Location: time.UTC})
+		attrs := []slog.Attr{slog.String("method", "GET"), slog.String("path", "/v3/x"), slog.Int("status", tc.status),
+			slog.Duration("latency", time.Millisecond), slog.String("request_id", "0123456789abcdef0123456789abcdef")}
+		if tc.hint != "" {
+			attrs = append(attrs, slog.String("hint", tc.hint))
+		}
+		emitAttrs(t, h, attrs)
+		got := strings.Contains(buf.String(), "✗ "+tc.hint)
+		if tc.hint == "" {
+			got = strings.Contains(buf.String(), "✗")
+		}
+		if got != tc.want {
+			t.Errorf("status %d, hint %q: ✗ line = %v, want %v:\n%s", tc.status, tc.hint, got, tc.want, buf.String())
+		}
+	}
+}
+
+func emitAttrs(t *testing.T, h slog.Handler, attrs []slog.Attr) {
+	t.Helper()
+	r := slog.NewRecord(fixedTime, slog.LevelInfo, "request", 0)
+	r.AddAttrs(attrs...)
+	if err := h.Handle(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+}

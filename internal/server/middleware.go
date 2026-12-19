@@ -57,7 +57,7 @@ func (s *Server) observe(next http.Handler) http.Handler {
 			// Container health probes would otherwise drown the log.
 			level = slog.LevelDebug
 		}
-		s.log.LogAttrs(r.Context(), level, "request",
+		attrs := []slog.Attr{
 			slog.String("method", r.Method),
 			// The host names the bucket of a virtual-hosted OBS request
 			// and the endpoint a proxied client used.
@@ -72,7 +72,12 @@ func (s *Server) observe(next http.Handler) http.Handler {
 			slog.String("request_id", info.RequestID),
 			slog.String("trace_id", info.TraceID),
 			slog.String("span_id", info.SpanID),
-		)
+		}
+		// A refused request's hint says why, for the person reading the log.
+		if hint := sw.Header().Get(apierr.HintHeader); hint != "" && status >= http.StatusBadRequest {
+			attrs = append(attrs, slog.String("hint", hint))
+		}
+		s.log.LogAttrs(r.Context(), level, "request", attrs...)
 	})
 }
 

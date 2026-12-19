@@ -436,6 +436,12 @@ Invoke-RestMethod -Method Post -Uri "http://localhost:8780/_weistack/accounts" -
   projects, and its buckets belong to it. With `-iam=enforce`, a request
   on another account's project is refused (`WeiStack.0403`, or the
   service's own denial), whatever the caller may do in its own account.
+- Requests act as the account whose key signs them. An unsigned request,
+  or one with a key WeiStack does not know (allowed only without
+  `-iam=enforce`), acts as the primary account. So
+  `GET /v3/projects/{project_id}` for a new account's project answers
+  404 `IAM.0004` until the request carries that account's `access_key`:
+  the project exists, but not in the caller's account.
 - `GET /_weistack/accounts` lists every account, without keys. Names are
   unique, ignoring case.
 - Added accounts are kept with the data under `-persist`.
