@@ -42,6 +42,51 @@ Legend: **Yes** implemented, **No** returns `501 WeiStack.0501`.
 | Advanced queries (ResourceQL), stored queries, schemas | `.../run-query`, `.../stored-queries`, `.../schemas` | No | |
 | Rules, conformance packages, remediation, aggregators, organizations, tags on Config's own resources | | No | |
 
+## Try it
+
+With WeiStack running as in `docs/getting-started.md` (`-iam=accept`, so
+these unsigned requests are accepted), this records a VPC's creation and
+rename. Under `-iam=enforce`, send the same requests signed, as
+`docs/clients.md` shows.
+
+```bash
+W=http://localhost:8780
+read PROJECT ACCOUNT < <(curl -s $W/_weistack/services | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["project_id"], d["account_id"])')
+
+# 1. A bucket for snapshots and change files
+curl -s -X PUT $W/obs/my-config-archive
+
+# 2. The agency Config uses to write to it
+curl -s -X POST $W/iam/v3.0/OS-AGENCY/agencies -H 'Content-Type: application/json' \
+  -d '{"agency": {"name": "rms_tracker_agency", "domain_id": "'$ACCOUNT'", "trust_domain_name": "op_svc_rms"}}'
+
+# 3. Turn the recorder on, for VPCs
+curl -s -X PUT $W/rms/v1/resource-manager/domains/$ACCOUNT/tracker-config -H 'Content-Type: application/json' \
+  -d '{"channel": {"obs": {"bucket_name": "my-config-archive", "region_id": "ap-southeast-1"}}, "selector": {"all_supported": false, "resource_types": ["vpc.vpcs"]}, "agency_name": "rms_tracker_agency"}'
+
+# 4. A VPC, then a capture (WeiStack also captures by itself, within -config-interval)
+VPC=$(curl -s -X POST $W/vpc/v1/$PROJECT/vpcs -d '{"vpc": {"name": "shop-vpc", "cidr": "10.0.0.0/16"}}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["vpc"]["id"])')
+curl -s -X POST $W/_weistack/config/capture
+
+# 5. What Config knows
+curl -s "$W/rms/v1/resource-manager/domains/$ACCOUNT/tracked-resources?type=vpc.vpcs"
+
+# 6. Rename it, capture, and read its history
+curl -s -X PUT $W/vpc/v1/$PROJECT/vpcs/$VPC -d '{"vpc": {"name": "shop-vpc-prod"}}'
+curl -s -X POST $W/_weistack/config/capture
+curl -s "$W/rms/v1/resource-manager/domains/$ACCOUNT/resources/$VPC/history?chronological_order=forward"
+
+# 7. The snapshot the first capture wrote to the bucket
+curl -s "$W/obs/my-config-archive?prefix=RMSLogs"
+```
+
+The history lists `ResourceChanged.CREATE` for `shop-vpc`, then
+`ResourceChanged.UPDATE` for `shop-vpc-prod` (and possibly one more
+UPDATE, if WeiStack's own capture saw the VPC while it was `CREATING`).
+To send each change to SMN as well, add `"smn": {"region_id": ...,
+"project_id": ..., "topic_urn": ...}` to `channel`, with a topic made as
+in `docs/services/smn.md`.
+
 ## The resource recorder
 
 `PUT tracker-config` takes, as documented:
