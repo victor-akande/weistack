@@ -499,17 +499,22 @@ function Add-Signature([string]$Method, [string]$Uri, [byte[]]$Body) {
     # Each path segment escaped, with a trailing slash.
     $path = (($u.AbsolutePath.Split('/') | ForEach-Object { [uri]::EscapeDataString([uri]::UnescapeDataString($_)) }) -join '/')
     if (-not $path.EndsWith('/')) { $path += '/' }
-    # The query sorted, each key and value escaped.
+    # The query: keys and values decoded ("+" is a space), sorted by key
+    # then value in ordinal order, then each escaped.
     $query = ''
     if ($u.Query.Length -gt 1) {
-        $pairs = foreach ($p in $u.Query.Substring(1).Split('&')) {
+        $pairs = @(foreach ($p in $u.Query.Substring(1).Split('&')) {
             $kv = $p.Split('=', 2)
-            $v = if ($kv.Count -gt 1) { [uri]::UnescapeDataString($kv[1]) } else { '' }
-            [uri]::EscapeDataString([uri]::UnescapeDataString($kv[0])) + '=' + [uri]::EscapeDataString($v)
-        }
-        $sorted = [string[]]$pairs
-        [Array]::Sort($sorted, [StringComparer]::Ordinal)
-        $query = $sorted -join '&'
+            $v = if ($kv.Count -gt 1) { $kv[1] } else { '' }
+            [pscustomobject]@{ K = [uri]::UnescapeDataString($kv[0].Replace('+', ' '))
+                               V = [uri]::UnescapeDataString($v.Replace('+', ' ')) }
+        })
+        [Array]::Sort($pairs, [Comparison[object]] {
+            param($a, $b)
+            $c = [string]::CompareOrdinal($a.K, $b.K)
+            if ($c -ne 0) { $c } else { [string]::CompareOrdinal($a.V, $b.V) }
+        })
+        $query = ($pairs | ForEach-Object { [uri]::EscapeDataString($_.K) + '=' + [uri]::EscapeDataString($_.V) }) -join '&'
     }
     $sha = [Security.Cryptography.SHA256]::Create()
     $canonical = @($Method, $path, $query,

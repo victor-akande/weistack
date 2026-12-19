@@ -33,26 +33,52 @@ function Stop-WeiStack {
     }
 }
 
-# The README's blocks, with their markers.
+# The README's blocks, with their markers. Every fence is tracked, so a
+# block inside another fence, a misnamed or unterminated fence, or an
+# unknown marker fails the test instead of going untested (C-039-1).
 $Blocks = New-Object System.Collections.Generic.List[object]
 $marker = ''
-$code = $null
+$fence = $null
+$code = @()
+$lineNo = 0
 foreach ($line in (Get-Content (Join-Path $PSScriptRoot 'README.md') -Encoding UTF8)) {
-    if ($null -ne $code) {
-        if ($line -eq '```') { $Blocks.Add([pscustomobject]@{ Marker = $marker; Code = ($code -join "`n") }); $code = $null; $marker = '' }
-        else { $code += $line }
+    $lineNo++
+    if ($null -ne $fence) {
+        if ($line -eq '```') {
+            if ($fence -eq 'powershell') { $Blocks.Add([pscustomobject]@{ Marker = $marker; Code = ($code -join "`n"); Line = $start }) }
+            $fence = $null; $marker = ''; $code = @()
+        } else { $code += $line }
         continue
     }
-    if ($line -match '^<!-- ci: (.+) -->$') { $marker = $Matches[1]; continue }
-    if ($line -eq '```powershell') { $code = @(); continue }
+    if ($line -match '^<!-- ci: (.+) -->$') {
+        $marker = $Matches[1]
+        if ($marker -ne 'skip' -and $marker -notlike 'restart *') { throw "README line ${lineNo}: unknown marker '$marker'" }
+        continue
+    }
+    if ($line -match '^```(.*)$') {
+        $fence = $Matches[1]
+        $start = $lineNo
+        if ($fence -match '^(ps1?|pwsh|posh|PowerShell|PS)$') { throw "README line ${lineNo}: write the fence as ``````powershell, not ``````$fence" }
+        if ($marker -and $fence -ne 'powershell') { throw "README line ${lineNo}: a ci marker before a ``````$fence block" }
+        continue
+    }
     if ($line.Trim() -ne '') { $marker = '' }
 }
-"README: $($Blocks.Count) PowerShell blocks"
+if ($null -ne $fence) { throw "README: a ``````$fence fence is never closed" }
+
+# The plan the README is written to: change it with the README.
+$Expected = @('skip', 'skip') + @('run') * 13 + @('restart -iam=enforce') + @('run') * 6 + @('skip', 'skip')
+$Plan = @($Blocks | ForEach-Object { if ($_.Marker) { $_.Marker } else { 'run' } })
+if (($Plan -join ',') -ne ($Expected -join ',')) {
+    throw "README blocks changed: expected $($Expected -join ', '); found $($Plan -join ', ')"
+}
+"README: $($Blocks.Count) PowerShell blocks, as planned"
 
 Start-WeiStack @()
 $TestFailed = $true
 try {
     $n = 0
+    $ran = 0
     foreach ($Block in $Blocks) {
         $n++
         if ($Block.Marker -eq 'skip') { "--- block $n skipped (the reader's machine)"; continue }
@@ -62,10 +88,16 @@ try {
             Start-WeiStack @($Block.Marker.Substring(8).Split(' '))
             continue
         }
-        "--- block $n"
+        "--- block $n (README line $($Block.Line))"
         $BlockCode = $Block.Code.Replace('$HOME\weistack\weistack.exe', $Exe)
         . ([scriptblock]::Create($BlockCode))
+        $ran++
     }
+    # The guide's end state, checked rather than assumed.
+    if ($ran -ne @($Plan | Where-Object { $_ -eq 'run' }).Count) { throw "only $ran blocks ran" }
+    if (@($Servers).Count -ne 2) { throw "the guide made $(@($Servers).Count) servers, not 2" }
+    if (-not $TopicUrn -or -not $Lb.id -or -not $Snat.id) { throw 'a step left no resource behind it' }
+    if (@((Invoke-Ws -Path "/vpc/v1/$Project/vpcs").vpcs).Count -ne 0) { throw 'the teardown left a VPC' }
     $TestFailed = $false
     'The guide ran end to end.'
 } finally {
