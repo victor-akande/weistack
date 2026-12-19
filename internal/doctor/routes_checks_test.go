@@ -256,3 +256,145 @@ func TestCheckDoas(t *testing.T) {
 		}
 	})
 }
+
+func TestCheckPolkit(t *testing.T) {
+	t.Parallel()
+
+	newLinuxPolkitSys := func() *fakeSystem {
+		ids := newFakeIDs(1001, "alice", "/home/alice")
+		ids.pid = 4321
+		return &fakeSystem{
+			goos:   "linux",
+			fs:     newFakeFS(),
+			proc:   newFakeProc(1001, "alice"),
+			runner: newFakeRun(),
+			ids:    ids,
+		}
+	}
+
+	const (
+		execCmd   = "pkcheck --action-id org.freedesktop.policykit.exec --process 4321"
+		manageCmd = "pkcheck --action-id org.freedesktop.systemd1.manage-units --process 4321"
+	)
+
+	t.Run("linux/pass when both actions refused with exit 1", func(t *testing.T) {
+		t.Parallel()
+		sys := newLinuxPolkitSys()
+		sys.runner.set(execCmd, "", "Not authorized.\n", fakeExitError{code: 1})
+		sys.runner.set(manageCmd, "", "Not authorized.\n", fakeExitError{code: 1})
+
+		c := checkPolkit(context.Background(), sys)
+		if c.Status != StatusPass || c.Fix != "" {
+			t.Fatalf("got %+v, want pass", c)
+		}
+	})
+
+	t.Run("linux/pass when both actions require admin auth without interaction (exit 2)", func(t *testing.T) {
+		t.Parallel()
+		sys := newLinuxPolkitSys()
+		sys.runner.set(execCmd, "", "Authorization requires authentication and -u wasn't passed.\n", fakeExitError{code: 2})
+		sys.runner.set(manageCmd, "", "Authorization requires authentication and -u wasn't passed.\n", fakeExitError{code: 2})
+
+		c := checkPolkit(context.Background(), sys)
+		if c.Status != StatusPass || c.Fix != "" {
+			t.Fatalf("got %+v, want pass", c)
+		}
+	})
+
+	t.Run("linux/fail when policykit.exec is allowed", func(t *testing.T) {
+		t.Parallel()
+		sys := newLinuxPolkitSys()
+		sys.runner.set(execCmd, "", "", nil)
+
+		c := checkPolkit(context.Background(), sys)
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "org.freedesktop.policykit.exec") || c.Fix == "" {
+			t.Fatalf("got %+v, want fail on exec allowed", c)
+		}
+	})
+
+	t.Run("linux/fail when systemd1.manage-units is allowed", func(t *testing.T) {
+		t.Parallel()
+		sys := newLinuxPolkitSys()
+		sys.runner.set(execCmd, "", "Not authorized.\n", fakeExitError{code: 1})
+		sys.runner.set(manageCmd, "", "", nil)
+
+		c := checkPolkit(context.Background(), sys)
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "org.freedesktop.systemd1.manage-units") || c.Fix == "" {
+			t.Fatalf("got %+v, want fail on manage-units allowed", c)
+		}
+	})
+
+	t.Run("linux/fail when pkcheck output indicates auth_self", func(t *testing.T) {
+		t.Parallel()
+		sys := newLinuxPolkitSys()
+		sys.runner.set(execCmd, "", "Not authorized.\n", fakeExitError{code: 1})
+		sys.runner.set(manageCmd, "", "polkit: auth_self required\n", fakeExitError{code: 2})
+
+		c := checkPolkit(context.Background(), sys)
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "auth_self") || c.Fix == "" {
+			t.Fatalf("got %+v, want fail on auth_self", c)
+		}
+	})
+
+	t.Run("linux/fail when pkcheck output indicates auth-allowed", func(t *testing.T) {
+		t.Parallel()
+		sys := newLinuxPolkitSys()
+		sys.runner.set(execCmd, "auth-allowed\n", "", fakeExitError{code: 2})
+
+		c := checkPolkit(context.Background(), sys)
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "auth-allowed") || c.Fix == "" {
+			t.Fatalf("got %+v, want fail on auth-allowed", c)
+		}
+	})
+
+	t.Run("linux/cannot run when pkcheck missing", func(t *testing.T) {
+		t.Parallel()
+		sys := newLinuxPolkitSys()
+		c := checkPolkit(context.Background(), sys)
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "cannot run") {
+			t.Fatalf("got %+v, want fail (cannot run)", c)
+		}
+	})
+
+	t.Run("linux/cannot run when pkcheck times out", func(t *testing.T) {
+		t.Parallel()
+		sys := newLinuxPolkitSys()
+		sys.runner.set(execCmd, "", "", context.DeadlineExceeded)
+
+		c := checkPolkit(context.Background(), sys)
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "cannot run") {
+			t.Fatalf("got %+v, want fail (cannot run)", c)
+		}
+	})
+
+	t.Run("linux/cannot run when polkitd authority unreachable (exit 127)", func(t *testing.T) {
+		t.Parallel()
+		sys := newLinuxPolkitSys()
+		sys.runner.set(execCmd, "", "Error getting authority: Error initializing authority: Could not connect: No such file or directory\n", fakeExitError{code: 127})
+
+		c := checkPolkit(context.Background(), sys)
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "cannot run") {
+			t.Fatalf("got %+v, want fail (cannot run)", c)
+		}
+	})
+
+	t.Run("linux/cannot run when pkcheck reports authority error on exit 1", func(t *testing.T) {
+		t.Parallel()
+		sys := newLinuxPolkitSys()
+		sys.runner.set(execCmd, "", "Error checking for authorization org.freedesktop.policykit.exec: Remote Exception\n", fakeExitError{code: 1})
+
+		c := checkPolkit(context.Background(), sys)
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "cannot run") {
+			t.Fatalf("got %+v, want fail (cannot run)", c)
+		}
+	})
+
+	t.Run("darwin/pass as not applicable", func(t *testing.T) {
+		t.Parallel()
+		sys := &fakeSystem{goos: "darwin", fs: newFakeFS(), proc: newFakeProc(501, "alice"), runner: newFakeRun()}
+		c := checkPolkit(context.Background(), sys)
+		if c.Status != StatusPass || !strings.Contains(c.Detail, "not applicable on macOS") {
+			t.Fatalf("got %+v, want pass (not applicable)", c)
+		}
+	})
+}

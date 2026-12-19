@@ -7,19 +7,27 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"strconv"
 	"strings"
 )
 
 const (
-	removeSudoFix = "remove sudo rules for the invoking user"
-	removeDoasFix = "remove doas rules for the invoking user"
+	removeSudoFix   = "remove sudo rules for the invoking user"
+	removeDoasFix   = "remove doas rules for the invoking user"
+	removePolkitFix = "remove polkit rules granting elevated actions to the invoking user"
 )
 
-var linuxDoasPaths = []string{
-	"/usr/bin/doas",
-	"/usr/local/bin/doas",
-	"/bin/doas",
-}
+var (
+	linuxDoasPaths = []string{
+		"/usr/bin/doas",
+		"/usr/local/bin/doas",
+		"/bin/doas",
+	}
+	linuxPolkitActions = []string{
+		"org.freedesktop.policykit.exec",
+		"org.freedesktop.systemd1.manage-units",
+	}
+)
 
 // exitCoder is implemented by *exec.ExitError as well as test fake exit errors.
 type exitCoder interface {
@@ -27,11 +35,19 @@ type exitCoder interface {
 }
 
 func isExitError(err error) bool {
+	_, ok := exitCodeOf(err)
+	return ok
+}
+
+func exitCodeOf(err error) (int, bool) {
 	if err == nil {
-		return false
+		return 0, false
 	}
 	var ec exitCoder
-	return errors.As(err, &ec)
+	if !errors.As(err, &ec) {
+		return 0, false
+	}
+	return ec.ExitCode(), true
 }
 
 func summarizeCmdErr(stderr, stdout []byte, err error) string {
@@ -153,4 +169,59 @@ func checkDoas(ctx context.Context, sys System) Check {
 		return passCheck(id, "doas not found")
 	}
 	return passCheck(id, fmt.Sprintf("doas -n true refused (%s)", strings.Join(refused, ", ")))
+}
+
+func isPolkitAllowedOutput(lower string) bool {
+	return strings.Contains(lower, "auth_self") ||
+		strings.Contains(lower, "auth-allowed") ||
+		strings.Contains(lower, "auth_allowed")
+}
+
+func isPolkitCmdError(lower string) bool {
+	return strings.Contains(lower, "error getting authority") ||
+		strings.Contains(lower, "error checking for authorization") ||
+		strings.Contains(lower, "error initializing authority") ||
+		strings.Contains(lower, "could not connect") ||
+		strings.Contains(lower, "cannot connect") ||
+		strings.Contains(lower, "remote exception") ||
+		strings.Contains(lower, "unknown option") ||
+		strings.Contains(lower, "usage:")
+}
+
+func checkPolkit(ctx context.Context, sys System) Check {
+	const id = "polkit"
+	switch sys.GOOS() {
+	case "darwin":
+		return passCheck(id, "not applicable on macOS")
+	case "linux":
+	default:
+		return cannotRunCheck(id, fmt.Sprintf("unsupported OS %s", sys.GOOS()), "")
+	}
+
+	pid := sys.PID()
+	if pid <= 0 {
+		return cannotRunCheck(id, fmt.Sprintf("invalid process ID %d", pid), "")
+	}
+	pidStr := strconv.Itoa(pid)
+
+	for _, action := range linuxPolkitActions {
+		stdout, stderr, err := sys.Run(ctx, "pkcheck", "--action-id", action, "--process", pidStr)
+		if err == nil {
+			return failCheck(id, fmt.Sprintf("pkcheck allowed %s", action), removePolkitFix)
+		}
+		code, ok := exitCodeOf(err)
+		if !ok {
+			return cannotRunCheck(id, fmt.Sprintf("pkcheck %s: %v", action, err), "")
+		}
+
+		lower := strings.ToLower(string(stdout) + "\n" + string(stderr))
+		if isPolkitAllowedOutput(lower) {
+			return failCheck(id, fmt.Sprintf("pkcheck %s permits auth_self or auth-allowed (%s)", action, summarizeCmdErr(stderr, stdout, err)), removePolkitFix)
+		}
+		if (code != 1 && code != 2) || isPolkitCmdError(lower) {
+			return cannotRunCheck(id, fmt.Sprintf("pkcheck %s failed unexpectedly (exit %d): %s", action, code, summarizeCmdErr(stderr, stdout, err)), "")
+		}
+	}
+
+	return passCheck(id, "pkcheck refused org.freedesktop.policykit.exec and org.freedesktop.systemd1.manage-units")
 }
