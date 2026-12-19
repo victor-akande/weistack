@@ -19,6 +19,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/agents"
 	"github.com/victor-akande/weistack/internal/core/config"
+	"github.com/victor-akande/weistack/internal/core/identity"
 	"github.com/victor-akande/weistack/internal/mcp"
 	"github.com/victor-akande/weistack/internal/server"
 	"github.com/victor-akande/weistack/internal/service"
@@ -1455,5 +1456,19 @@ func TestBannerShellCommands(t *testing.T) {
 	}
 	if got := trustCALines("posix", base); got[1] != "" || !strings.HasPrefix(got[0], "curl -o weistack-ca.pem ") {
 		t.Errorf("posix CA lines = %q", got)
+	}
+}
+
+// TestCredentialsExportsPerShell checks that weistack credentials prints
+// code the user's shell runs: PowerShell on Windows, with quotes doubled.
+func TestCredentialsExportsPerShell(t *testing.T) {
+	t.Parallel()
+	c := identity.Credentials{AccessKey: "AK1", SecretKey: "S'K"}
+	if got, want := credentialsExports("powershell", c),
+		"$env:HUAWEICLOUD_SDK_AK = 'AK1'; $env:HUAWEICLOUD_SDK_SK = 'S''K'\n$env:HW_ACCESS_KEY = 'AK1'; $env:HW_SECRET_KEY = 'S''K'\n"; got != want {
+		t.Errorf("powershell = %q, want %q", got, want)
+	}
+	if got := credentialsExports("posix", identity.Credentials{AccessKey: "AK1", SecretKey: "SK1"}); got != "export HUAWEICLOUD_SDK_AK=AK1 HUAWEICLOUD_SDK_SK=SK1\nexport HW_ACCESS_KEY=AK1 HW_SECRET_KEY=SK1\n" {
+		t.Errorf("posix = %q", got)
 	}
 }

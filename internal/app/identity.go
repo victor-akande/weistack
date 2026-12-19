@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -352,8 +353,22 @@ func printCredentials(env Env) error {
 			"a WeiStack started before with another -tls-dir does not know them. "+
 			"To print a running WeiStack's keys, give -tls-dir the directory it was started with.")
 	}
-	_, err = fmt.Fprintf(env.Stdout,
-		"export HUAWEICLOUD_SDK_AK=%[1]s HUAWEICLOUD_SDK_SK=%[2]s\nexport HW_ACCESS_KEY=%[1]s HW_SECRET_KEY=%[2]s\n",
-		creds.AccessKey, creds.SecretKey)
+	_, err = io.WriteString(env.Stdout, credentialsExports(bannerShell, creds))
 	return err
+}
+
+// credentialsExports is the shell code that sets the SDKs' credential
+// variables: PowerShell on Windows, POSIX elsewhere, so the output can be
+// pasted or piped (Invoke-Expression, eval) as it is.
+func credentialsExports(shell string, creds identity.Credentials) string {
+	if shell == "powershell" {
+		// A single-quoted PowerShell string is literal; a quote in it is
+		// doubled, so a key set with -admin-secret-key cannot inject code.
+		ak := strings.ReplaceAll(creds.AccessKey, "'", "''")
+		sk := strings.ReplaceAll(creds.SecretKey, "'", "''")
+		return fmt.Sprintf("$env:HUAWEICLOUD_SDK_AK = '%[1]s'; $env:HUAWEICLOUD_SDK_SK = '%[2]s'\n"+
+			"$env:HW_ACCESS_KEY = '%[1]s'; $env:HW_SECRET_KEY = '%[2]s'\n", ak, sk)
+	}
+	return fmt.Sprintf("export HUAWEICLOUD_SDK_AK=%[1]s HUAWEICLOUD_SDK_SK=%[2]s\nexport HW_ACCESS_KEY=%[1]s HW_SECRET_KEY=%[2]s\n",
+		creds.AccessKey, creds.SecretKey)
 }
