@@ -160,3 +160,15 @@ func TestTargetHintsAreTheSame(t *testing.T) {
 		t.Errorf("topic hints differ: %q and %q", foreign, missing)
 	}
 }
+
+// TestKeylessBucketUnderEnforce refuses, under -iam=enforce, a bucket that
+// belongs to no account, as a bucket made in accept mode does (C-035-1).
+func TestKeylessBucketUnderEnforce(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	body := strings.Replace(trackerBodyJSON, `"ours"`, `"keyless"`, 1)
+	code, out := e.enforced(t, acctID, authz.Grants{All: true}, http.MethodPut, base+acctID+"/tracker-config", body)
+	if code != http.StatusBadRequest || !strings.Contains(out, "RMS.00010002") {
+		t.Fatalf("%d %s", code, out)
+	}
+}

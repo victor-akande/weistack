@@ -196,9 +196,11 @@ func (s *Service) validTracker(r *http.Request, domain string, b trackerBody) (r
 			return t, apierr.Internal(err)
 		}
 		// A bucket made in -iam=accept with a key WeiStack does not know
-		// has no account; like CTS's trackers, it counts as no other
-		// account's. Under -iam=enforce every key is known.
-		if !ok || owner != domain && owner != "" {
+		// has no account; there, like CTS's trackers, it counts as no
+		// other account's. Under -iam=enforce it is no account's, so it is
+		// refused, even one made before a restart in enforce (C-035-1).
+		keyless := owner == "" && !authz.Enforced(r)
+		if !ok || owner != domain && !keyless {
 			return t, errTarget("channel.obs.bucket_name is not a bucket of this account")
 		}
 		t.Channel.OBS = &recorder.OBSChannel{BucketName: c.BucketName, BucketPrefix: c.BucketPrefix, RegionID: c.RegionID}

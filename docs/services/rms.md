@@ -57,7 +57,8 @@ The bucket, the topic and the agency must exist in the account. A bucket or
 topic that is missing, or another account's, is refused alike with 400
 `RMS.00010002`, and an `X-WeiStack-Hint` header says which target. Under
 `-iam=accept`, a bucket made with a key WeiStack does not know belongs to no
-account and is accepted, as CTS's trackers accept it. A missing
+account and is accepted, as CTS's trackers accept it. Under `-iam=enforce` it
+is refused. A missing
 agency is 400 `RMS.00010004`. Nothing is delivered to the topic or the bucket
 yet; they are checked and stored.
 
