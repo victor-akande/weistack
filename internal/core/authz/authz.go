@@ -25,6 +25,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 
@@ -192,70 +193,74 @@ type Denial struct {
 	RequestTags *SeenRequestTags
 }
 
-// SeenRequestTags is the request's tags as a policy saw them: keys in
-// lower case, as g:RequestTag/<key> matches them.
+// SeenRequestTags is what a policy saw of the request's tags: their
+// keys only. Values are left out: a delete or an overwrite presents the
+// resource's stored value, which the caller may not be allowed to read
+// (C-045-1); every key is one the caller's own request named.
 type SeenRequestTags struct {
-	Tags    map[string][]string `json:"tags,omitempty"`
-	TagKeys []string            `json:"tag_keys,omitempty"`
-	// None says why there were none.
+	// Keys are the tags with a value (g:RequestTag/<key>), in lower
+	// case as the condition key matches them.
+	Keys []string `json:"keys,omitempty"`
+	// TagKeys is g:TagKeys: every key the request passes.
+	TagKeys []string `json:"tag_keys,omitempty"`
+	// None says there were none.
 	None string `json:"none,omitempty"`
-	// Truncated is set when more tags were passed than an explanation
-	// shows.
+	// Truncated is set when more were passed than an explanation shows.
 	Truncated bool `json:"truncated,omitempty"`
 }
 
-// Bounds of the request tags an explanation shows: they come from the
-// request, so like other request text they are capped.
+// Bounds of what an explanation shows of the request's tags: they come
+// from the request, so like other request text they are capped.
 const (
 	maxSeenTags     = 50
 	maxSeenTagBytes = 256
 )
 
-// noRequestTags is the explanation of a check given no tags.
-const noRequestTags = "the request passed no tags; a body that did not decode, such as tags sent as a list where a map is expected, passes none"
+// noRequestTags is the explanation of a check given no tags (C-045-4).
+const noRequestTags = "the request passed no tags"
 
-// seenRequestTags summarises the request tag keys the policy evaluated.
+// clipText cuts s to at most n bytes without splitting a UTF-8 rune
+// (C-045-3).
+func clipText(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+// seenRequestTags summarises the request tag keys a policy evaluated,
+// in sorted order, at most maxSeenTags of each.
 func seenRequestTags(keys map[string][]string) *SeenRequestTags {
 	s := &SeenRequestTags{}
-	n := 0
-	clip := func(v string) string {
-		if len(v) > maxSeenTagBytes {
-			return v[:maxSeenTagBytes]
-		}
-		return v
-	}
-	names := make([]string, 0, len(keys))
+	var withValue []string
 	for k := range keys {
-		names = append(names, k)
+		if key, ok := strings.CutPrefix(k, policy.RequestTagPrefix); ok {
+			withValue = append(withValue, key)
+		}
 	}
-	slices.Sort(names)
-	for _, k := range names {
-		key, ok := strings.CutPrefix(k, policy.RequestTagPrefix)
-		if !ok {
-			continue
+	slices.Sort(withValue)
+	all := slices.Clone(keys[policy.TagKeysKey])
+	slices.Sort(all)
+	clip := func(in []string) []string {
+		if len(in) > maxSeenTags {
+			in, s.Truncated = in[:maxSeenTags], true
 		}
-		if n == maxSeenTags {
-			s.Truncated = true
-			break
+		out := make([]string, len(in))
+		for i, k := range in {
+			out[i] = clipText(k, maxSeenTagBytes)
 		}
-		if s.Tags == nil {
-			s.Tags = map[string][]string{}
-		}
-		vals := make([]string, len(keys[k]))
-		for i, v := range keys[k] {
-			vals[i] = clip(v)
-		}
-		s.Tags[clip(key)] = vals
-		n++
+		return out
 	}
-	for i, k := range keys[policy.TagKeysKey] {
-		if i == maxSeenTags {
-			s.Truncated = true
-			break
-		}
-		s.TagKeys = append(s.TagKeys, clip(k))
+	if len(withValue) > 0 {
+		s.Keys = clip(withValue)
 	}
-	if s.Tags == nil && s.TagKeys == nil {
+	if len(all) > 0 {
+		s.TagKeys = clip(all)
+	}
+	if s.Keys == nil && s.TagKeys == nil {
 		s.None = noRequestTags
 	}
 	return s

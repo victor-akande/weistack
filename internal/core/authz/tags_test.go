@@ -2,13 +2,16 @@ package authz
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 
@@ -335,9 +338,13 @@ func TestDenialShowsRequestTags(t *testing.T) {
 		return got
 	}
 
-	d := denialOf(doc, "vpc:vpcs:create", RequestTag{Key: "Team", Value: "y", HasValue: true})
-	if d == nil || d.RequestTags == nil || !slices.Equal(d.RequestTags.Tags["team"], []string{"y"}) || d.RequestTags.None != "" {
+	d := denialOf(doc, "vpc:vpcs:create", RequestTag{Key: "Team", Value: "secret-y", HasValue: true})
+	if d == nil || d.RequestTags == nil || !slices.Equal(d.RequestTags.Keys, []string{"team"}) || d.RequestTags.None != "" {
 		t.Fatalf("a wrong value: %+v", d)
+	}
+	// C-045-1: never a value, which may be the resource's stored one.
+	if raw, _ := json.Marshal(d.RequestTags); strings.Contains(string(raw), "secret-y") {
+		t.Fatalf("the explanation shows a tag value: %+v", d.RequestTags)
 	}
 	if d := denialOf(doc, "vpc:vpcs:create"); d == nil || d.RequestTags == nil || d.RequestTags.None != noRequestTags {
 		t.Fatalf("no tags: %+v", d)
@@ -347,18 +354,18 @@ func TestDenialShowsRequestTags(t *testing.T) {
 		RequestTag{Key: "team", Value: "x", HasValue: true}); d == nil || d.RequestTags != nil {
 		t.Fatalf("a policy without tag conditions: %+v", d)
 	}
-	// Bounded: request text is capped.
+	// Bounded: request text is capped, and never split inside a rune.
 	many := make([]RequestTag, maxSeenTags+5)
 	for i := range many {
-		many[i] = RequestTag{Key: "k" + strconv.Itoa(i), Value: strings.Repeat("v", maxSeenTagBytes+10), HasValue: true}
+		many[i] = RequestTag{Key: fmt.Sprintf("k%03d", i) + strings.Repeat("é", maxSeenTagBytes), Value: "v", HasValue: true}
 	}
 	d = denialOf(doc, "vpc:vpcs:create", many...)
-	if d == nil || d.RequestTags == nil || !d.RequestTags.Truncated || len(d.RequestTags.Tags) != maxSeenTags {
+	if d == nil || d.RequestTags == nil || !d.RequestTags.Truncated || len(d.RequestTags.Keys) != maxSeenTags {
 		t.Fatalf("many tags: %+v", d)
 	}
-	for _, v := range d.RequestTags.Tags {
-		if len(v[0]) != maxSeenTagBytes {
-			t.Fatalf("a value of %d bytes", len(v[0]))
+	for _, k := range d.RequestTags.Keys {
+		if len(k) > maxSeenTagBytes || !utf8.ValidString(k) {
+			t.Fatalf("a key of %d bytes, valid UTF-8 %v", len(k), utf8.ValidString(k))
 		}
 	}
 }
