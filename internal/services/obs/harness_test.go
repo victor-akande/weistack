@@ -57,7 +57,11 @@ func newEnvDir(t testing.TB, st store.Store, dir string, keys *identity.Director
 	t.Cleanup(func() { _ = st.Close() })
 
 	gen := ids.NewSeeded(17)
-	svc, err := New(Deps{Store: st, IDs: gen, Logger: log, DataDir: dir, Now: func() time.Time { return e.now }})
+	d := Deps{Store: st, IDs: gen, Logger: log, DataDir: dir, Now: func() time.Time { return e.now }}
+	if keys != nil {
+		d.AccountOf = func(ak string) (string, bool) { p, ok := keys.Lookup(ak); return p.AccountID, ok }
+	}
+	svc, err := New(d)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

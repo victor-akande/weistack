@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/authz"
@@ -155,8 +156,14 @@ func (s *Service) handlePutTracker(w http.ResponseWriter, r *http.Request, domai
 		return apierr.Internal(err)
 	}
 	reset := t.Channel.SMN != nil && (!had || prev.Channel.SMN == nil || *prev.Channel.SMN != *t.Channel.SMN)
+	// A new bucket gets its first snapshot at the next capture, not a
+	// day later (C3b).
+	newBucket := t.Channel.OBS != nil && (!had || prev.Channel.OBS == nil || *prev.Channel.OBS != *t.Channel.OBS)
 	unlock := s.lockDelivery(domain)
 	err = s.rec.SetTrackerFrom(r.Context(), domain, t, recorder.ChannelSMN, reset)
+	if err == nil && newBucket {
+		err = s.rec.SetDeliveryCursorAt(r.Context(), domain, recorder.ChannelOBSSnapshot, 0, time.Time{})
+	}
 	unlock()
 	if err != nil {
 		return apierr.Internal(err)

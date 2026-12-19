@@ -132,7 +132,7 @@ func (s *Service) lockDelivery(account string) func() {
 // deliverAll runs after every capture: each tracker with an SMN channel
 // gets the history recorded since its cursor, in commit_seq order.
 func (s *Service) deliverAll(ctx context.Context) {
-	if s.Publisher == nil || s.rec == nil {
+	if s.Publisher == nil && s.Objects == nil || s.rec == nil {
 		return
 	}
 	trackers, err := s.rec.Trackers(ctx)
@@ -141,7 +141,13 @@ func (s *Service) deliverAll(ctx context.Context) {
 		return
 	}
 	for _, t := range trackers {
-		if t.Channel.SMN == nil {
+		if t.Channel.OBS != nil && s.Objects != nil {
+			if err := s.snapshotAccount(ctx, t); err != nil && ctx.Err() == nil {
+				s.Logger.WarnContext(ctx, "config snapshot failed; it is retried after the next capture",
+					"stage", "writing the snapshot")
+			}
+		}
+		if t.Channel.SMN == nil || s.Publisher == nil {
 			continue
 		}
 		if err := s.deliverAccount(ctx, t); err != nil && ctx.Err() == nil {
@@ -171,10 +177,10 @@ func (s *Service) deliverAccount(ctx context.Context, t recorder.Tracker) error 
 	}
 	ch := t.Channel.SMN
 	if reason := s.deliveryRefusal(ctx, t); reason != "" {
-		s.refuse(ctx, t, reason)
+		s.refuse(ctx, t, recorder.ChannelSMN, ch.TopicURN, reason)
 		return nil
 	}
-	s.accepted(ctx, account)
+	s.accepted(ctx, account, recorder.ChannelSMN)
 	if err := s.startCursor(ctx, account); err != nil {
 		return err
 	}
@@ -219,26 +225,13 @@ func (f publishFailure) Unwrap() error { return f.err }
 func notifications(account string, h recorder.HistoryItem, now time.Time) []notification {
 	captured := rmsTime(time.UnixMilli(h.CaptureTime))
 	created := rmsTime(now)
-	r := h.Resource
-	tags := r.Tags
-	if tags == nil {
-		tags = map[string]string{}
-	}
-	props := r.Properties
-	if props == nil {
-		props = map[string]any{}
-	}
 	out := []notification{{
 		NotificationType:         typeResourceChanged,
 		NotificationCreationTime: created,
 		DomainID:                 account,
 		Detail: resourceDetail{
 			ResourceID: h.ID, ResourceType: h.ResourceType(), EventType: h.ChangeType, CaptureTime: captured,
-			Resource: notifiedResource{
-				ID: h.ID, Name: r.Name, Provider: h.Provider, Type: h.Type, RegionID: h.Region, ProjectID: h.ProjectID,
-				ProjectName: r.ProjectName, EpID: r.EpID, EpName: r.EpName, Checksum: h.Checksum,
-				Created: r.Created, Updated: r.Updated, ProvisioningState: r.ProvisioningState, Tags: tags, Properties: props,
-			},
+			Resource: resourceOf(h.Identity, h.Resource, h.Checksum),
 		},
 	}}
 	for _, rc := range h.RelationChanges {
@@ -258,17 +251,31 @@ func notifications(account string, h recorder.HistoryItem, now time.Time) []noti
 	return out
 }
 
+// resourceOf is a recorded resource as notifications and snapshots
+// show it, with empty maps rather than null.
+func resourceOf(id recorder.Identity, r recorder.ResourceSnapshot, checksum string) notifiedResource {
+	tags := r.Tags
+	if tags == nil {
+		tags = map[string]string{}
+	}
+	props := r.Properties
+	if props == nil {
+		props = map[string]any{}
+	}
+	return notifiedResource{
+		ID: id.ID, Name: r.Name, Provider: id.Provider, Type: id.Type, RegionID: id.Region, ProjectID: id.ProjectID,
+		ProjectName: r.ProjectName, EpID: r.EpID, EpName: r.EpName, Checksum: checksum,
+		Created: r.Created, Updated: r.Updated, ProvisioningState: r.ProvisioningState, Tags: tags, Properties: props,
+	}
+}
+
 // deliveryRefusal re-checks, before each delivery, what PUT
 // tracker-config checked (B1.3): the agency still exists and is delegated
 // to Config, and the topic still exists in a project of the account.
 // Empty means deliver.
 func (s *Service) deliveryRefusal(ctx context.Context, t recorder.Tracker) string {
-	exists, trusts := s.Trust.AgencyTrustsService(ctx, t.AccountID, t.AgencyName, rmsClassicDomain, rmsPrincipals...)
-	switch {
-	case !exists:
-		return fmt.Sprintf("agency %q does not exist", t.AgencyName)
-	case !trusts:
-		return fmt.Sprintf("agency %q is not delegated to Config (%s, or a trust policy for %s)", t.AgencyName, rmsClassicDomain, rmsPrincipals[0])
+	if reason := s.agencyRefusal(ctx, t); reason != "" {
+		return reason
 	}
 	ch := t.Channel.SMN
 	region, project, ok, err := s.Topics.TopicProject(ctx, ch.TopicURN)
@@ -282,18 +289,32 @@ func (s *Service) deliveryRefusal(ctx context.Context, t recorder.Tracker) strin
 	return ""
 }
 
-// refuse audits a skipped delivery and warns once per new reason.
-// Recording continues; the cursor stays, so nothing is lost.
-func (s *Service) refuse(ctx context.Context, t recorder.Tracker, reason string) {
+// agencyRefusal checks the tracker's agency still exists and is
+// delegated to Config; empty means it is.
+func (s *Service) agencyRefusal(ctx context.Context, t recorder.Tracker) string {
+	exists, trusts := s.Trust.AgencyTrustsService(ctx, t.AccountID, t.AgencyName, rmsClassicDomain, rmsPrincipals...)
+	switch {
+	case !exists:
+		return fmt.Sprintf("agency %q does not exist", t.AgencyName)
+	case !trusts:
+		return fmt.Sprintf("agency %q is not delegated to Config (%s, or a trust policy for %s)", t.AgencyName, rmsClassicDomain, rmsPrincipals[0])
+	}
+	return ""
+}
+
+// refuse audits a skipped delivery on channel and warns once per new
+// reason. Recording continues; the cursor stays, so nothing is lost.
+func (s *Service) refuse(ctx context.Context, t recorder.Tracker, channel, resourceID, reason string) {
+	key := t.AccountID + "/" + channel
 	s.del.mu.Lock()
-	changed := s.del.refused[t.AccountID] != reason
+	changed := s.del.refused[key] != reason
 	if s.del.refused == nil {
 		s.del.refused = map[string]string{}
 	}
-	s.del.refused[t.AccountID] = reason
+	s.del.refused[key] = reason
 	s.del.mu.Unlock()
 	if changed {
-		s.Logger.WarnContext(ctx, "config delivery refused; recording continues", "account_id", t.AccountID, "reason", reason)
+		s.Logger.WarnContext(ctx, "config delivery refused; recording continues", "account_id", t.AccountID, "channel", channel, "reason", reason)
 	}
 	if s.Audit == nil {
 		return
@@ -305,7 +326,7 @@ func (s *Service) refuse(ctx context.Context, t recorder.Tracker, reason string)
 		Op: audit.Op{
 			Service:      audit.ServiceType("rms"),
 			Operation:    taskDeliveryRefused,
-			ResourceID:   t.Channel.SMN.TopicURN,
+			ResourceID:   resourceID,
 			ResourceName: t.AgencyName,
 		},
 		Result:   audit.Result{Rating: audit.RatingWarning},
@@ -321,13 +342,14 @@ func (s *Service) refuse(ctx context.Context, t recorder.Tracker, reason string)
 }
 
 // accepted clears a remembered refusal, logging the recovery once.
-func (s *Service) accepted(ctx context.Context, account string) {
+func (s *Service) accepted(ctx context.Context, account, channel string) {
+	key := account + "/" + channel
 	s.del.mu.Lock()
-	_, was := s.del.refused[account]
-	delete(s.del.refused, account)
+	_, was := s.del.refused[key]
+	delete(s.del.refused, key)
 	s.del.mu.Unlock()
 	if was {
-		s.Logger.InfoContext(ctx, "config delivery resumed", "account_id", account)
+		s.Logger.InfoContext(ctx, "config delivery resumed", "account_id", account, "channel", channel)
 	}
 }
 

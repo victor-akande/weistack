@@ -19,6 +19,9 @@ const KindDelivery = "rms.delivery"
 // Delivery channels with a cursor of their own.
 const (
 	ChannelSMN = "smn"
+	// ChannelOBSSnapshot's cursor holds when the last snapshot was
+	// written (UpdatedAt); its commit_seq is unused.
+	ChannelOBSSnapshot = "obs-snapshot"
 )
 
 func deliveryScope(accountID string) store.Scope {
@@ -51,7 +54,13 @@ func (r *Recorder) DeliveryCursor(ctx context.Context, accountID, channel string
 
 // SetDeliveryCursor stores the account's cursor for channel.
 func (r *Recorder) SetDeliveryCursor(ctx context.Context, accountID, channel string, seq uint64) error {
-	raw, err := json.Marshal(DeliveryCursor{RecordVersion: RecordVersion, CommitSeq: seq, UpdatedAt: r.clock.Now().UTC()})
+	return r.SetDeliveryCursorAt(ctx, accountID, channel, seq, r.clock.Now())
+}
+
+// SetDeliveryCursorAt is SetDeliveryCursor with the time it records,
+// for a channel whose schedule runs on its caller's clock (snapshots).
+func (r *Recorder) SetDeliveryCursorAt(ctx context.Context, accountID, channel string, seq uint64, at time.Time) error {
+	raw, err := json.Marshal(DeliveryCursor{RecordVersion: RecordVersion, CommitSeq: seq, UpdatedAt: at.UTC()})
 	if err != nil {
 		return err
 	}
@@ -154,4 +163,37 @@ func (r *Recorder) runHooks(ctx context.Context) {
 	for _, f := range hooks {
 		f(ctx)
 	}
+}
+
+// DeliveryRecord returns a delivery's own record under name, such as a
+// snapshot in progress or announcements still to send (C-046-2, 4).
+func (r *Recorder) DeliveryRecord(ctx context.Context, accountID, name string, v any) (bool, error) {
+	rec, err := r.store.Get(ctx, deliveryScope(accountID), "record/"+name)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err := json.Unmarshal(rec.Data, v); err != nil {
+		return false, fmt.Errorf("recorder: decoding delivery record %s/%s: %w", accountID, name, err)
+	}
+	return true, nil
+}
+
+// SetDeliveryRecord stores v as the delivery record name; nil deletes it.
+func (r *Recorder) SetDeliveryRecord(ctx context.Context, accountID, name string, v any) error {
+	if v == nil {
+		err := r.store.Delete(ctx, deliveryScope(accountID), "record/"+name)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	_, err = r.store.Put(ctx, deliveryScope(accountID), "record/"+name, raw)
+	return err
 }

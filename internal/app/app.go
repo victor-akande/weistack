@@ -881,6 +881,7 @@ func buildServices(
 		Logger: log, Accounts: directory, ProjectOwner: iamSvc.ProjectOwner,
 		Buckets: obsSvc, Topics: smnSvc, Agencies: iamSvc, Region: cfg.Region,
 		Publisher: smnSvc, Trust: iamSvc, Audit: sink,
+		Objects: obsSvc, KeylessBuckets: cfg.IAM != config.IAMEnforce, SnapshotInterval: cfg.ConfigSnapshotInterval, IDs: gen,
 	})
 	if err != nil {
 		return nil, nil, err
