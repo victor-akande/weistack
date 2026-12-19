@@ -35,25 +35,21 @@ var errNoSuchAPI = apierr.ErrNoSuchAPI
 // operation (#289).
 var errEmptySegment = apierr.ErrNoSuchAPI.WithHint("the path ends in \"/\": an ID or name in it is empty; check the variable the URL was built from")
 
-// emptyTrailingSegment reports whether req's path ends in "/" and, without
-// that slash, names a collection a route of mux serves (GET
-// /v1/{project_id}/subnets/), so the request was meant for an operation on
-// one item of it.
+// emptyTrailingSegment reports whether req's path ends in exactly one "/"
+// where the same method has a route for one item of a collection: GET
+// /v1/{project_id}/subnets/ when GET /v1/{project_id}/subnets/{subnet_id}
+// is served. That is a final ID or name left empty, not a missing
+// operation. Any other path, with several trailing slashes, another
+// method or an encoded slash, stays a gap (C-038-1).
 func emptyTrailingSegment(mux *chi.Mux, req *http.Request) bool {
 	p := req.URL.RawPath
 	if p == "" {
 		p = req.URL.Path
 	}
-	if len(p) < 2 || !strings.HasSuffix(p, "/") {
+	if len(p) < 2 || !strings.HasSuffix(p, "/") || strings.HasSuffix(p, "//") {
 		return false
 	}
-	trimmed := strings.TrimRight(p, "/")
-	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch, http.MethodHead} {
-		if mux.Match(chi.NewRouteContext(), method, trimmed) {
-			return true
-		}
-	}
-	return false
+	return mux.Match(chi.NewRouteContext(), req.Method, p+"x")
 }
 
 func (s *Server) route(w http.ResponseWriter, r *http.Request) {
