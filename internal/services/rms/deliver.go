@@ -37,6 +37,7 @@ var (
 type deliverer struct {
 	mu      sync.Mutex
 	refused map[string]string
+	locks   map[string]*sync.Mutex
 }
 
 // Notification types [user-rms_06_0301, 0302].
@@ -105,13 +106,26 @@ func (s *Service) startCursor(ctx context.Context, account string) error {
 	return s.rec.SetDeliveryCursor(ctx, account, recorder.ChannelSMN, top)
 }
 
-// resetCursor moves an account's SMN cursor to its newest history item.
-func (s *Service) resetCursor(ctx context.Context, account string) error {
-	top, err := s.rec.TopCommitSeq(ctx, account)
-	if err != nil {
-		return err
+// deliveryBatch bounds one account's delivery run; the rest follows at
+// the next capture (C-042-3).
+const deliveryBatch = 500
+
+// lockDelivery serialises one account's deliveries with each other and
+// with a tracker change, so a cursor is never moved back (C-042-1). It
+// is taken before the recorder's account lock, never inside it.
+func (s *Service) lockDelivery(account string) func() {
+	s.del.mu.Lock()
+	if s.del.locks == nil {
+		s.del.locks = map[string]*sync.Mutex{}
 	}
-	return s.rec.SetDeliveryCursor(ctx, account, recorder.ChannelSMN, top)
+	l, ok := s.del.locks[account]
+	if !ok {
+		l = &sync.Mutex{}
+		s.del.locks[account] = l
+	}
+	s.del.mu.Unlock()
+	l.Lock()
+	return l.Unlock
 }
 
 // deliverAll runs after every capture: each tracker with an SMN channel
@@ -139,7 +153,14 @@ func (s *Service) deliverAll(ctx context.Context) {
 // moves after each item is published, so a failure or a restart sends
 // an item again rather than losing it (at least once).
 func (s *Service) deliverAccount(ctx context.Context, t recorder.Tracker) error {
-	account, ch := t.AccountID, t.Channel.SMN
+	account := t.AccountID
+	defer s.lockDelivery(account)()
+	// The tracker may have changed since the capture listed it.
+	t, ok, err := s.rec.GetTracker(ctx, account)
+	if err != nil || !ok || t.Channel.SMN == nil {
+		return err
+	}
+	ch := t.Channel.SMN
 	if reason := s.deliveryRefusal(ctx, t); reason != "" {
 		s.refuse(ctx, t, reason)
 		return nil
@@ -152,14 +173,11 @@ func (s *Service) deliverAccount(ctx context.Context, t recorder.Tracker) error 
 	if err != nil {
 		return err
 	}
-	items, err := s.rec.History(ctx, account)
+	items, err := s.rec.HistoryAfter(ctx, account, cur.CommitSeq, deliveryBatch)
 	if err != nil {
 		return err
 	}
 	for _, h := range items {
-		if h.CommitSeq <= cur.CommitSeq {
-			continue
-		}
 		for _, msg := range notifications(account, h, s.now()) {
 			raw, err := json.Marshal(msg)
 			if err != nil {

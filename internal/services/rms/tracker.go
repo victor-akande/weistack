@@ -154,12 +154,11 @@ func (s *Service) handlePutTracker(w http.ResponseWriter, r *http.Request, domai
 	if err != nil {
 		return apierr.Internal(err)
 	}
-	if c := t.Channel.SMN; c != nil && (!had || prev.Channel.SMN == nil || *prev.Channel.SMN != *c) {
-		if err := s.resetCursor(r.Context(), domain); err != nil {
-			return apierr.Internal(err)
-		}
-	}
-	if err := s.rec.SetTracker(r.Context(), domain, t); err != nil {
+	reset := t.Channel.SMN != nil && (!had || prev.Channel.SMN == nil || *prev.Channel.SMN != *t.Channel.SMN)
+	unlock := s.lockDelivery(domain)
+	err = s.rec.SetTrackerFrom(r.Context(), domain, t, recorder.ChannelSMN, reset)
+	unlock()
+	if err != nil {
 		return apierr.Internal(err)
 	}
 	w.WriteHeader(http.StatusOK)

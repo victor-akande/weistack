@@ -316,3 +316,36 @@ func TestDeliveryProperties(t *testing.T) {
 		t.Fatalf("properties is not an object: %v", msgs[0].body)
 	}
 }
+
+// TestDeliveryConcurrentCapturesOnce: captures and tracker PUTs that
+// overlap deliver each change exactly once, never moving the cursor back
+// (C-042-1).
+func TestDeliveryConcurrentCapturesOnce(t *testing.T) {
+	e := newDeliveryEnv(t)
+	e.enable(t)
+	const rounds = 20
+	var wg sync.WaitGroup
+	for i := range rounds {
+		e.vpc.set(vpcRes("web-"+string(rune('a'+i)), nil))
+		wg.Add(3)
+		go func() { defer wg.Done(); e.capture(t) }()
+		go func() { defer wg.Done(); e.capture(t) }()
+		go func() { defer wg.Done(); e.enable(t) }() // same target: no reset
+		wg.Wait()
+	}
+	e.capture(t)
+	seen := map[string]int{}
+	for _, m := range e.pub.take() {
+		d := detail(t, m)
+		key := d["event_type"].(string) + "/" + d["resource"].(map[string]any)["name"].(string)
+		seen[key]++
+	}
+	for k, n := range seen {
+		if n != 1 {
+			t.Errorf("%s delivered %d times", k, n)
+		}
+	}
+	if len(seen) != rounds {
+		t.Errorf("delivered %d distinct changes, want %d: %v", len(seen), rounds, seen)
+	}
+}
