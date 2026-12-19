@@ -7,7 +7,7 @@
 set -euo pipefail
 
 agent=wsagent
-bin=/usr/local/bin/weistack
+bin="${WEISTACK_BIN:-/usr/local/bin/weistack}"
 case "$(uname -s)" in
 Linux) os=linux; state=/var/lib/weistack ;;
 Darwin) os=darwin; state="/Library/Application Support/WeiStack" ;;

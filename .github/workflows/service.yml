@@ -759,6 +759,8 @@ jobs:
           sudo /usr/local/libexec/weistack/weistack admin GET services -service >/dev/null
 
       - name: weistack doctor as an agent user
+        env:
+          WEISTACK_BIN: /usr/local/libexec/weistack/weistack
         run: .github/scripts/doctor-check.sh
 
       - name: Uninstall with -purge -yes
