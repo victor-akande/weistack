@@ -54,6 +54,18 @@ type guard struct {
 	allow      []*hostpattern.Pattern
 	own        []netip.AddrPort
 	ifaceAddrs []netip.Addr
+	// ifaceUnknown is set when this machine's addresses could not be
+	// listed: then a listener on the unspecified address is taken to be
+	// on every address, public ones too (#243, C-045-2).
+	ifaceUnknown bool
+}
+
+// setInterfacesUnknown records that this machine's addresses could not
+// be listed, so the guard fails closed (#243).
+func (g *guard) setInterfacesUnknown(unknown bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.ifaceUnknown = unknown
 }
 
 func newGuard(allow []*hostpattern.Pattern, own []netip.AddrPort, ifaceAddrs []netip.Addr) *guard {
@@ -153,6 +165,9 @@ func (g *guard) isOwnPort(ip netip.Addr, port uint16) bool {
 			return true
 		}
 		if ownIP.IsUnspecified() {
+			if g.ifaceUnknown {
+				return true
+			}
 			for _, ia := range g.ifaceAddrs {
 				if ia.IsValid() && ip == ia.WithZone("").Unmap() {
 					return true
