@@ -104,7 +104,7 @@ func (s *Service) Routes(r chi.Router) {
 			r.With(reqctx.Op("ShowPrivateNatTags"), act("nat:privateNatGateways:listTags", pgwTag)).Get("/private-nat-gateways/{resource_id}/tags", s.handle(s.handleShowPrivateNatTags))
 			r.With(reqctx.Op("CreatePrivateNatTag"), authz.DeferAction("nat:privateNatGateways:createTags")).Post("/private-nat-gateways/{resource_id}/tags", s.handle(s.handleCreatePrivateNatTag))
 			r.With(reqctx.Op("DeletePrivateNatTag"), authz.DeferAction("nat:privateNatGateways:deleteTags")).Delete("/private-nat-gateways/{resource_id}/tags/{key}", s.handle(s.handleDeletePrivateNatTag))
-			r.With(reqctx.Op("BatchCreateDeletePrivateNatTags"), authz.Defer()).Post("/private-nat-gateways/{resource_id}/tags/action", s.handle(s.handleBatchPrivateNatTags))
+			r.With(reqctx.Op("BatchCreateDeletePrivateNatTags"), authz.DeferActions("nat:privateNatGateways:createTags", "nat:privateNatGateways:deleteTags")).Post("/private-nat-gateways/{resource_id}/tags/action", s.handle(s.handleBatchPrivateNatTags))
 			r.With(reqctx.Op("ListPrivateNatTags"), act("nat:privateNatGateways:listTags")).Get("/private-nat-gateways/tags", s.handle(s.handleListPrivateNatTags))
 			r.With(reqctx.Op("ListPrivateNatsByTags"), act("nat:privateNatGateways:listTags")).Post("/private-nat-gateways/resource_instances/action", s.handle(s.handleListPrivateNatsByTags))
 
@@ -112,7 +112,7 @@ func (s *Service) Routes(r chi.Router) {
 			r.With(reqctx.Op("ShowTransitIpTags"), act("nat:privateNatTransitIps:listTags", tipTag)).Get("/transit-ips/{resource_id}/tags", s.handle(s.handleShowTransitIPTags))
 			r.With(reqctx.Op("CreateTransitIpTag"), authz.DeferAction("nat:privateNatTransitIps:createTags")).Post("/transit-ips/{resource_id}/tags", s.handle(s.handleCreateTransitIPTag))
 			r.With(reqctx.Op("DeleteTransitIpTag"), authz.DeferAction("nat:privateNatTransitIps:deleteTags")).Delete("/transit-ips/{resource_id}/tags/{key}", s.handle(s.handleDeleteTransitIPTag))
-			r.With(reqctx.Op("BatchCreateDeleteTransitIpTags"), authz.Defer()).Post("/transit-ips/{resource_id}/tags/action", s.handle(s.handleBatchTransitIPTags))
+			r.With(reqctx.Op("BatchCreateDeleteTransitIpTags"), authz.DeferActions("nat:privateNatTransitIps:createTags", "nat:privateNatTransitIps:deleteTags")).Post("/transit-ips/{resource_id}/tags/action", s.handle(s.handleBatchTransitIPTags))
 			r.With(reqctx.Op("ListTransitIpTags"), act("nat:privateNatTransitIps:listTags")).Get("/transit-ips/tags", s.handle(s.handleListTransitIPTags))
 			r.With(reqctx.Op("ListTransitIpsByTags"), act("nat:privateNatTransitIps:listTags")).Post("/transit-ips/resource_instances/action", s.handle(s.handleListTransitIPsByTags))
 
@@ -120,7 +120,7 @@ func (s *Service) Routes(r chi.Router) {
 			r.With(reqctx.Op("ShowTransitSubnetTags"), act("nat:transitSubnets:listTags", tsnTag)).Get("/transit-subnets/{resource_id}/tags", s.handle(s.handleShowTransitSubnetTags))
 			r.With(reqctx.Op("CreateTransitSubnetTag"), authz.DeferAction("nat:transitSubnets:createTags")).Post("/transit-subnets/{resource_id}/tags", s.handle(s.handleCreateTransitSubnetTag))
 			r.With(reqctx.Op("DeleteTransitSubnetTag"), authz.DeferAction("nat:transitSubnets:deleteTags")).Delete("/transit-subnets/{resource_id}/tags/{key}", s.handle(s.handleDeleteTransitSubnetTag))
-			r.With(reqctx.Op("BatchCreateDeleteTransitSubnetTags"), authz.Defer()).Post("/transit-subnets/{resource_id}/tags/action", s.handle(s.handleBatchTransitSubnetTags))
+			r.With(reqctx.Op("BatchCreateDeleteTransitSubnetTags"), authz.DeferActions("nat:transitSubnets:createTags", "nat:transitSubnets:deleteTags")).Post("/transit-subnets/{resource_id}/tags/action", s.handle(s.handleBatchTransitSubnetTags))
 			r.With(reqctx.Op("ListTransitSubnetTags"), act("nat:transitSubnets:listTags")).Get("/transit-subnets/tags", s.handle(s.handleListTransitSubnetTags))
 			r.With(reqctx.Op("ListTransitSubnetsByTags"), act("nat:transitSubnets:listTags")).Post("/transit-subnets/resource_instances/action", s.handle(s.handleListTransitSubnetsByTags))
 		})
@@ -131,7 +131,7 @@ func (s *Service) mountPublicTagRoutes(r chi.Router, act func(string, ...authz.R
 	r.With(reqctx.Op("ShowNatGatewayTag"), act("nat:natGateways:listTags", gw)).Get("/nat_gateways/{nat_gateway_id}/tags", s.handle(s.handleShowNatGatewayTag))
 	r.With(reqctx.Op("CreateNatGatewayTag"), authz.DeferAction("nat:natGateways:createTags")).Post("/nat_gateways/{nat_gateway_id}/tags", s.handle(s.handleCreateNatGatewayTag))
 	r.With(reqctx.Op("DeleteNatGatewayTag"), authz.DeferAction("nat:natGateways:deleteTags")).Delete("/nat_gateways/{nat_gateway_id}/tags/{key}", s.handle(s.handleDeleteNatGatewayTag))
-	r.With(reqctx.Op("BatchCreateDeleteNatGatewayTag"), authz.Defer()).Post("/nat_gateways/{nat_gateway_id}/tags/action", s.handle(s.handleBatchNatGatewayTag))
+	r.With(reqctx.Op("BatchCreateDeleteNatGatewayTag"), authz.DeferActions("nat:natGateways:createTags", "nat:natGateways:deleteTags")).Post("/nat_gateways/{nat_gateway_id}/tags/action", s.handle(s.handleBatchNatGatewayTag))
 	r.With(reqctx.Op("ListNatGatewayTag"), act("nat:natGateways:listTags")).Get("/nat_gateways/tags", s.handle(s.handleListNatGatewayTag))
 	r.With(reqctx.Op("ListNatGatewayByTag"), act("nat:natGateways:listTags")).Post("/nat_gateways/resource_instances/action", s.handle(s.handleListNatGatewayByTag))
 }

@@ -50,7 +50,7 @@ func (s *Service) RoutesV20(r chi.Router) {
 		r.With(reqctx.Op("CreatePublicipTag"), authz.DeferAction("eip:publicIps:createTags")).Post("/publicips/{publicip_id}/tags", s.v1(s.handleCreatePublicIPTag))
 		r.With(reqctx.Op("ShowPublicipTags"), act("eip:publicIps:listTags", pip)).Get("/publicips/{publicip_id}/tags", s.v1(s.handleShowPublicIPTags))
 		r.With(reqctx.Op("DeletePublicipTag"), authz.DeferAction("eip:publicIps:deleteTags")).Delete("/publicips/{publicip_id}/tags/{key}", s.v1(s.handleDeletePublicIPTag))
-		r.With(reqctx.Op("BatchCreatePublicipTags"), authz.Defer()).Post("/publicips/{publicip_id}/tags/action", s.v1(s.handleBatchPublicIPTags))
+		r.With(reqctx.Op("BatchCreatePublicipTags"), authz.DeferActions("eip:publicIps:createTags", "eip:publicIps:deleteTags")).Post("/publicips/{publicip_id}/tags/action", s.v1(s.handleBatchPublicIPTags))
 		r.With(reqctx.Op("ListPublicipsByTags"), act("eip:publicIps:listTags")).Post("/publicips/resource_instances/action", s.v1(s.handleListPublicIPsByTags))
 		r.With(reqctx.Op("ListPublicipTags"), act("eip:publicIps:listTags")).Get("/publicips/tags", s.v1(s.handleListPublicIPTags))
 	})

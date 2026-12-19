@@ -107,6 +107,13 @@ Behaviour:
   otherwise `tcp`, `udp`, `icmp` (IPv4 only), `icmpv6` (IPv6 only) or a
   number from 0 to 255. `multiport` needs `tcp` or `udp` and accepts `80`,
   `1-30` or `22,3389,80`.
+- **A rule without `multiport` covers every port.** v3 has no
+  `port_range_min`, `port_range_max` or `ports` (they are v1 and Neutron
+  fields): WeiStack, like JSON decoding everywhere, ignores fields the
+  API does not define, so a v3 request that sends them gets an all-ports
+  rule and a `201`. Send `"multiport": "443"` for one port. Check the
+  rule's `multiport` in the response, or use the v1 API, which takes
+  `port_range_min` and `port_range_max`.
 - `remote_ip_prefix`, `remote_group_id` and `remote_address_group_id` are
   mutually exclusive. A bare address gains a full-length mask and host bits
   are cleared (`10.1.2.3/16` is stored as `10.1.0.0/16`).
@@ -266,5 +273,8 @@ traffic. Known open points:
   the emulator accepts up to 29.
 - The reference documents `VPC.9902` only for a bad ethertype (400) and for
   conflicts (409); the emulator uses it for every invalid v3 request.
+- Whether real Huawei Cloud rejects fields the v3 rule API does not define
+  (`port_range_min`) or ignores them, as WeiStack does, is undocumented
+  and unverified (#222).
 - Whether real Huawei Cloud cascades the deletion of rules that reference a
   deleted group, as OpenStack Neutron does, is unverified.

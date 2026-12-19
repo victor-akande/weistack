@@ -57,9 +57,14 @@ func (s *Server) annotate(ctx context.Context, ops []Operation) {
 	for i := range ops {
 		var vals []string
 		for _, a := range ops[i].Actions {
-			if p, ok := s.perms[a]; ok && p.value != "unknown" {
-				vals = append(vals, p.value)
+			// An action WeiStack could not answer for stays in, as
+			// "unknown", so it can never let the operation read as
+			// allowed or denied (C-044-2).
+			v := "unknown"
+			if p, ok := s.perms[a]; ok {
+				v = p.value
 			}
+			vals = append(vals, v)
 		}
 		ops[i].Allowed = combine(vals)
 	}
@@ -69,11 +74,17 @@ func (s *Server) annotate(ctx context.Context, ops []Operation) {
 // all are, denied when all are, otherwise depends. An operation with
 // several actions needs one of them or all, by its request (a batch tag
 // operation creates or deletes), so neither all nor none is certain.
+//
+// An unknown action makes a mix depends, and an operation whose actions
+// are all unknown says nothing.
 func combine(vals []string) string {
 	if len(vals) == 0 {
 		return ""
 	}
 	first := vals[0]
+	if first == "unknown" && !slices.ContainsFunc(vals, func(v string) bool { return v != "unknown" }) {
+		return ""
+	}
 	for _, v := range vals[1:] {
 		if v != first {
 			return "depends"
