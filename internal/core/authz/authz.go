@@ -656,9 +656,9 @@ func (g *Gate) foreignProject(scope Scope) bool {
 	return !ok || owner != g.principal.AccountID
 }
 
-// deny logs a denial and returns the service's error for it.
-// deny refuses for a reason no policy decided (another account's
-// project or resource, too many resources).
+// deny logs a denial for a reason no policy decided (another account's
+// project or resource, too many resources) and returns the service's
+// error for it.
 func (g *Gate) deny(ctx context.Context, o *ServiceOptions, a actions.Action, urns []string, by, reason string) error {
 	return g.denyTags(ctx, o, a, urns, policy.Decision{}, by, reason, nil)
 }
