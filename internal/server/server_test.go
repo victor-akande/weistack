@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/auth"
 	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/core/httpx"
@@ -884,4 +885,34 @@ func TestEmptyProjectID(t *testing.T) {
 			t.Fatalf("eps list: status %d called=%v", res.StatusCode, epsCalled)
 		}
 	})
+}
+
+// TestEmptyTrailingIDIsNotAGap checks #289: a path that ends in "/" where
+// a served collection's path would end (GET /vpc/v1/echo/, as a script
+// with an empty ID variable builds it) answers 404 APIGW.0101 with a hint,
+// not 501 "does not implement".
+func TestEmptyTrailingIDIsNotAGap(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t, nil, &fakeService{name: "vpc"})
+	for _, method := range []string{http.MethodGet, http.MethodDelete} {
+		res := h.do(t, method, "/vpc/v1/echo/", nil, host("localhost"))
+		if res.StatusCode != http.StatusNotFound {
+			t.Fatalf("%s /vpc/v1/echo/: status = %d, want 404", method, res.StatusCode)
+		}
+		var body struct {
+			Code string `json:"error_code"`
+		}
+		readJSON(t, res, &body)
+		if body.Code != "APIGW.0101" {
+			t.Errorf("%s: error_code = %q, want APIGW.0101", method, body.Code)
+		}
+		if hint := res.Header.Get(apierr.HintHeader); !strings.Contains(hint, "empty") {
+			t.Errorf("%s: hint = %q, want one naming an empty ID", method, hint)
+		}
+	}
+	// A trailing slash on a path no route serves stays a gap.
+	if res := h.do(t, http.MethodGet, "/vpc/v1/not-a-real-operation/", nil, host("localhost")); res.StatusCode != http.StatusNotImplemented {
+		t.Errorf("unserved path with a trailing slash: status = %d, want 501", res.StatusCode)
+	}
 }
