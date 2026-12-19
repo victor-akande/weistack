@@ -152,19 +152,45 @@ func accessWriteUnix(path string) error {
 		return &os.PathError{Op: "access", Path: path, Err: syscall.ELOOP}
 	}
 
+	// A directory (the state directory) is checked through a descriptor held
+	// from the same no-follow walk: faccessat(fd, ".") resolves nothing by
+	// name, so no symlink can be swapped in between the check and the
+	// decision (C-024-2 follow-up).
+	if unixStatMode(st)&unix.S_IFMT == unix.S_IFDIR {
+		fd, openErr := unix.Openat(dirfd, base, unix.O_NOFOLLOW|walkDirOpenFlags, 0)
+		if isPermissionDenied(openErr) {
+			// macOS opens directories O_RDONLY: a write-only directory
+			// (mode -wx) cannot be opened but may still be writable, so ask
+			// by name without following a final symlink.
+			if err := unix.Faccessat(dirfd, base, unix.W_OK, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+				return &os.PathError{Op: "access", Path: path, Err: err}
+			}
+			return nil
+		}
+		if openErr != nil {
+			return &os.PathError{Op: "access", Path: path, Err: openErr}
+		}
+		defer func() { _ = unix.Close(fd) }()
+		var held unix.Stat_t
+		if err := unix.Fstat(fd, &held); err != nil {
+			return &os.PathError{Op: "access", Path: path, Err: err}
+		}
+		if unixStatDev(held) != unixStatDev(st) || held.Ino != st.Ino {
+			return &os.PathError{Op: "access", Path: path, Err: errStateDirChanged}
+		}
+		if err := unix.Faccessat(fd, ".", unix.W_OK, 0); err != nil {
+			return &os.PathError{Op: "access", Path: path, Err: err}
+		}
+		return nil
+	}
+
 	err = unix.Faccessat(dirfd, base, unix.W_OK, unix.AT_SYMLINK_NOFOLLOW)
-	fallback := false
 	if errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EOPNOTSUPP) {
-		fallback = true
-		err = unix.Faccessat(dirfd, base, unix.W_OK, 0)
+		// No symlink-safe faccessat for a non-directory: refuse to decide by
+		// following the name.
+		return &os.PathError{Op: "access", Path: path, Err: err}
 	}
 	if err != nil {
-		if fallback && isPermissionDenied(err) {
-			var st2 unix.Stat_t
-			if serr := unix.Fstatat(dirfd, base, &st2, unix.AT_SYMLINK_NOFOLLOW); serr == nil && unixStatMode(st2)&unix.S_IFMT == unix.S_IFLNK {
-				return &os.PathError{Op: "access", Path: path, Err: syscall.ELOOP}
-			}
-		}
 		return &os.PathError{Op: "access", Path: path, Err: err}
 	}
 	return nil

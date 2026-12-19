@@ -18,6 +18,10 @@ import (
 	"github.com/victor-akande/weistack/internal/service"
 )
 
+// errStateDirChanged reports that the state directory's device and inode
+// changed while doctor was checking it (C-024-2).
+var errStateDirChanged = errors.New("state directory was replaced during the check")
+
 // CommandTimeout is the maximum time any external probe command may run.
 const CommandTimeout = 5 * time.Second
 

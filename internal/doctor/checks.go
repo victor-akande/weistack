@@ -81,7 +81,50 @@ type procUIDs struct {
 
 // runDirectChecks runs all §4.1 direct-access checks plus the §4.2
 // server-process check. On Windows this is not called.
+// stateDirChecks are the direct checks that probe paths inside StateDir.
+var stateDirChecks = map[string]bool{
+	"ca-key-open":     true,
+	"lan-ca-key-open": true,
+	"vault-key-open":  true,
+	"db-open":         true,
+	"data-list":       true,
+	"state-write":     true,
+}
+
+// stateDirIdentity returns StateDir's device and inode from a no-follow walk.
+func stateDirIdentity(sys System, marker service.Marker, markerErr error) (FileStat, bool) {
+	stateDir, _, ok := markerStateDir(marker, markerErr)
+	if !ok {
+		return FileStat{}, false
+	}
+	st, err := sys.Lstat(stateDir)
+	if err != nil || st.Mode&fs.ModeSymlink != 0 {
+		return FileStat{}, false
+	}
+	return st, true
+}
+
 func runDirectChecks(ctx context.Context, sys System, health Health, marker service.Marker, markerErr error) []Check {
+	before, haveBefore := stateDirIdentity(sys, marker, markerErr)
+	checks := runDirectProbes(ctx, sys, health, marker, markerErr)
+	if !haveBefore {
+		return checks
+	}
+	// C-024-2: a state directory swapped while the probes ran makes every
+	// probe inside it untrustworthy, so each of them fails.
+	after, haveAfter := stateDirIdentity(sys, marker, markerErr)
+	if haveAfter && after.Dev == before.Dev && after.Ino == before.Ino {
+		return checks
+	}
+	for i, c := range checks {
+		if stateDirChecks[c.ID] {
+			checks[i] = failCheck(c.ID, fmt.Sprintf("%s: %s", marker.StateDir, errStateDirChanged), reinstallServiceFix)
+		}
+	}
+	return checks
+}
+
+func runDirectProbes(ctx context.Context, sys System, health Health, marker service.Marker, markerErr error) []Check {
 	checks := make([]Check, 0, 10)
 	checks = append(checks, checkCAKeyOpen(sys, marker, markerErr))
 	if lanCheck, ok := checkLANCAKeyOpen(sys, marker, markerErr); ok {
@@ -254,6 +297,9 @@ func checkStateWrite(sys System, marker service.Marker, markerErr error) Check {
 	}
 	if isSymlinkPathError(err) {
 		return failCheck(id, symlinkPathDetail(err, stateDir), reinstallServiceFix)
+	}
+	if errors.Is(err, errStateDirChanged) {
+		return failCheck(id, fmt.Sprintf("%s: %s", stateDir, errStateDirChanged), reinstallServiceFix)
 	}
 	if isPermissionDenied(err) {
 		return passCheck(id, fmt.Sprintf("cannot write to %s", stateDir))

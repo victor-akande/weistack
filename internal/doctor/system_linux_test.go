@@ -113,3 +113,44 @@ func TestLinuxOpenatWalkRefusesSymlinkedIntermediateDir(t *testing.T) {
 		}
 	}
 }
+
+func TestAccessWriteDirectoryThroughHeldDescriptor(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root can write anywhere")
+	}
+	root := t.TempDir()
+	writable := filepath.Join(root, "w")
+	readOnly := filepath.Join(root, "r")
+	writeOnly := filepath.Join(root, "x")
+	for dir, mode := range map[string]os.FileMode{writable: 0o755, readOnly: 0o555, writeOnly: 0o333} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		_ = os.Chmod(readOnly, 0o755)
+		_ = os.Chmod(writeOnly, 0o755)
+	})
+
+	if err := accessWriteUnix(writable); err != nil {
+		t.Fatalf("writable dir: %v", err)
+	}
+	if err := accessWriteUnix(writeOnly); err != nil {
+		t.Fatalf("write-only dir: %v", err)
+	}
+	if err := accessWriteUnix(readOnly); !isPermissionDenied(err) {
+		t.Fatalf("read-only dir: got %v, want permission denied", err)
+	}
+
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(writable, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := accessWriteUnix(link); !isSymlinkPathError(err) {
+		t.Fatalf("symlinked dir: got %v, want a symlink refusal", err)
+	}
+}
