@@ -187,6 +187,78 @@ type Denial struct {
 	// Encoded is the sealed explanation, for the response's
 	// encoded_authorization_message.
 	Encoded string
+	// RequestTags is what the decision saw of the request's tags, when
+	// a policy it evaluated reads them (#219); nil otherwise.
+	RequestTags *SeenRequestTags
+}
+
+// SeenRequestTags is the request's tags as a policy saw them: keys in
+// lower case, as g:RequestTag/<key> matches them.
+type SeenRequestTags struct {
+	Tags    map[string][]string `json:"tags,omitempty"`
+	TagKeys []string            `json:"tag_keys,omitempty"`
+	// None says why there were none.
+	None string `json:"none,omitempty"`
+	// Truncated is set when more tags were passed than an explanation
+	// shows.
+	Truncated bool `json:"truncated,omitempty"`
+}
+
+// Bounds of the request tags an explanation shows: they come from the
+// request, so like other request text they are capped.
+const (
+	maxSeenTags     = 50
+	maxSeenTagBytes = 256
+)
+
+// noRequestTags is the explanation of a check given no tags.
+const noRequestTags = "the request passed no tags; a body that did not decode, such as tags sent as a list where a map is expected, passes none"
+
+// seenRequestTags summarises the request tag keys the policy evaluated.
+func seenRequestTags(keys map[string][]string) *SeenRequestTags {
+	s := &SeenRequestTags{}
+	n := 0
+	clip := func(v string) string {
+		if len(v) > maxSeenTagBytes {
+			return v[:maxSeenTagBytes]
+		}
+		return v
+	}
+	names := make([]string, 0, len(keys))
+	for k := range keys {
+		names = append(names, k)
+	}
+	slices.Sort(names)
+	for _, k := range names {
+		key, ok := strings.CutPrefix(k, policy.RequestTagPrefix)
+		if !ok {
+			continue
+		}
+		if n == maxSeenTags {
+			s.Truncated = true
+			break
+		}
+		if s.Tags == nil {
+			s.Tags = map[string][]string{}
+		}
+		vals := make([]string, len(keys[k]))
+		for i, v := range keys[k] {
+			vals[i] = clip(v)
+		}
+		s.Tags[clip(key)] = vals
+		n++
+	}
+	for i, k := range keys[policy.TagKeysKey] {
+		if i == maxSeenTags {
+			s.Truncated = true
+			break
+		}
+		s.TagKeys = append(s.TagKeys, clip(k))
+	}
+	if s.Tags == nil && s.TagKeys == nil {
+		s.None = noRequestTags
+	}
+	return s
 }
 
 // Message is the explanation classic IAM documents for a denial
@@ -456,6 +528,7 @@ func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope, tags 
 		urns = append(urns, g.urn(o, scope, x))
 	}
 	req := policy.Request{Action: a.Name, Aliases: a.Aliases, Resources: urns, URIs: uris, Keys: g.keys(grants.Keys)}
+	var seen *SeenRequestTags
 	for name, v := range keys {
 		req.Keys[strings.ToLower(name)] = v
 	}
@@ -468,6 +541,9 @@ func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope, tags 
 		tk := actions.TagKeysOf(a.Name)
 		if needReq {
 			requestTagKeys(tk, tags, req.Keys)
+			if tk.RequestTag || tk.Keys {
+				seen = seenRequestTags(req.Keys)
+			}
 		}
 		if needRes {
 			named := make([]Resource, 0, len(urns))
@@ -488,7 +564,7 @@ func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope, tags 
 	if !grants.All {
 		d := policy.Evaluate(req, grants.Sources)
 		if !d.Allowed {
-			return g.deny(ctx, o, a, urns, d, audit.ByPolicy, d.Failure())
+			return g.denyTags(ctx, o, a, urns, d, audit.ByPolicy, d.Failure(), seen)
 		}
 		allowed = audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.ByPolicy, Policy: d.Policy, Statement: d.Sid}
 	}
@@ -497,7 +573,7 @@ func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope, tags 
 		// policies they were issued with allow.
 		d := policy.Evaluate(req, grants.Session)
 		if !d.Allowed {
-			return g.deny(ctx, o, a, urns, d, audit.BySessionPolicy, "the session policy does not allow it: "+d.Failure())
+			return g.denyTags(ctx, o, a, urns, d, audit.BySessionPolicy, "the session policy does not allow it: "+d.Failure(), seen)
 		}
 		if grants.All {
 			allowed = audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.BySessionPolicy, Policy: d.Policy, Statement: d.Sid}
@@ -582,10 +658,15 @@ func (g *Gate) foreignProject(scope Scope) bool {
 
 // deny logs a denial and returns the service's error for it.
 func (g *Gate) deny(ctx context.Context, o *ServiceOptions, a actions.Action, urns []string, d policy.Decision, by, reason string) error {
+	return g.denyTags(ctx, o, a, urns, d, by, reason, nil)
+}
+
+// denyTags is deny with what the decision saw of the request's tags.
+func (g *Gate) denyTags(ctx context.Context, o *ServiceOptions, a actions.Action, urns []string, d policy.Decision, by, reason string, seen *SeenRequestTags) error {
 	reqctx.From(ctx).SetDecision(audit.Decision{
 		Outcome: audit.OutcomeDenied, By: by, Policy: d.Policy, Statement: d.Sid, Detail: reason,
 	})
-	denial := &Denial{Action: a.Name, Resources: urns, Decision: d}
+	denial := &Denial{Action: a.Name, Resources: urns, Decision: d, RequestTags: seen}
 	if reason != d.Failure() {
 		denial.Reason = reason
 	}
@@ -672,6 +753,9 @@ type explanation struct {
 		} `json:"user_profile"`
 		Action    string   `json:"action"`
 		Resources []string `json:"resources,omitempty"`
+		// RequestTags is the request's tags as the policy saw them, when
+		// it reads them (#219).
+		RequestTags *SeenRequestTags `json:"request_tags,omitempty"`
 	} `json:"context"`
 	Failure   string `json:"failure"`
 	Policy    string `json:"policy,omitempty"`
@@ -691,7 +775,7 @@ func (g *Gate) encode(d *Denial) string {
 	if g.principal.Agency() {
 		e.Context.UserProfile.AssumedAgency = g.principal.URN(identity.Account{ID: g.principal.AccountID})
 	}
-	e.Context.Action, e.Context.Resources = d.Action, d.Resources
+	e.Context.Action, e.Context.Resources, e.Context.RequestTags = d.Action, d.Resources, d.RequestTags
 	e.Failure, e.Policy, e.Statement = d.Decision.Failure(), d.Decision.Policy, d.Decision.Sid
 	if d.Reason != "" {
 		e.Failure = d.Reason

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -305,5 +306,59 @@ func TestGateNoListedResourceIsAbsent(t *testing.T) {
 	})
 	if c != http.StatusForbidden {
 		t.Errorf("R5-8: pool with no listener or load balancer = %d", c)
+	}
+}
+
+// #219: a denial on request tags says which tags the policy saw, or that
+// it saw none; one that does not read them says nothing of tags.
+func TestDenialShowsRequestTags(t *testing.T) {
+	t.Parallel()
+	const doc = `{"Version":"5.0","Statement":[{"Effect":"Allow","Action":["vpc:*:*"],
+		"Condition":{"StringEquals":{"g:RequestTag/team":["x"]}}}]}`
+	denialOf := func(doc, action string, tags ...RequestTag) *Denial {
+		var got *Denial
+		g := NewGate(GateOptions{
+			Principal: identity.Principal{UserID: "u1", UserName: "alice", AccountID: "acct"},
+			Account:   "acct", Provider: &fakeProvider{grants: Grants{Sources: mustPolicy(t, doc)}}, Now: time.Now(),
+		})
+		h := chi.NewRouter()
+		h.Use(Service(ServiceOptions{Name: "vpc", Style: apierr.StyleFlat, Deny: func(d *Denial) *apierr.Error {
+			got = d
+			return Forbidden(d)
+		}}))
+		h.With(Defer()).Post("/v1/{project_id}/x", func(rw http.ResponseWriter, r *http.Request) {
+			if err := CheckRequest(r, action, Request{Resources: []Resource{{Type: "vpc", Path: "*"}}, Tags: tags}); err != nil {
+				apierr.Write(rw, r, apierr.StyleFlat, err)
+			}
+		})
+		serve(h, g, http.MethodPost, "/v1/proj/x")
+		return got
+	}
+
+	d := denialOf(doc, "vpc:vpcs:create", RequestTag{Key: "Team", Value: "y", HasValue: true})
+	if d == nil || d.RequestTags == nil || !slices.Equal(d.RequestTags.Tags["team"], []string{"y"}) || d.RequestTags.None != "" {
+		t.Fatalf("a wrong value: %+v", d)
+	}
+	if d := denialOf(doc, "vpc:vpcs:create"); d == nil || d.RequestTags == nil || d.RequestTags.None != noRequestTags {
+		t.Fatalf("no tags: %+v", d)
+	}
+	// A policy that does not read request tags: nothing about them.
+	if d := denialOf(`{"Version":"5.0","Statement":[{"Effect":"Allow","Action":["vpc:vpcs:get"]}]}`, "vpc:vpcs:create",
+		RequestTag{Key: "team", Value: "x", HasValue: true}); d == nil || d.RequestTags != nil {
+		t.Fatalf("a policy without tag conditions: %+v", d)
+	}
+	// Bounded: request text is capped.
+	many := make([]RequestTag, maxSeenTags+5)
+	for i := range many {
+		many[i] = RequestTag{Key: "k" + strconv.Itoa(i), Value: strings.Repeat("v", maxSeenTagBytes+10), HasValue: true}
+	}
+	d = denialOf(doc, "vpc:vpcs:create", many...)
+	if d == nil || d.RequestTags == nil || !d.RequestTags.Truncated || len(d.RequestTags.Tags) != maxSeenTags {
+		t.Fatalf("many tags: %+v", d)
+	}
+	for _, v := range d.RequestTags.Tags {
+		if len(v[0]) != maxSeenTagBytes {
+			t.Fatalf("a value of %d bytes", len(v[0]))
+		}
 	}
 }

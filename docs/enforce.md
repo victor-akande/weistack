@@ -268,7 +268,15 @@ the reason, in the fields of Huawei's example:
 ```
 
 An explicit Deny says `explicit deny by identity-based policy` and names
-the policy and statement (`Sid`). The emulator's log also records every
+the policy and statement (`Sid`). When a policy the decision evaluated
+reads the request's tags (`g:RequestTag`, `g:TagKeys`), `context` also
+has `request_tags`: the tags it saw, keys in lower case
+(`{"tags":{"team":["y"]}}`), or `{"none":"the request passed no tags; ..."}`.
+A body that did not decode, such as tags sent as a list where the API
+takes a map, passes none, so a wrong tag format looks different from a
+wrong value. At most 50 tags of 256 bytes are shown (`truncated` says
+more were passed). This field is WeiStack's own; Huawei's example has
+no such field. The emulator's log also records every
 denial at the `info` level, with the action, resources, user and reason.
 
 ## Not covered
