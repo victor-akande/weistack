@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -755,7 +756,11 @@ type capHelper struct {
 }
 
 // snapConfineCaps is the dangerous capability set snapd gives
-// snap-confine (seen on Ubuntu 22.04 and 24.04); any other bit fails.
+// snap-confine (seen on Ubuntu 22.04 and 24.04). A file with fewer of
+// these, or with capabilities outside dangerousCaps, passes the same
+// gate: neither reaches the service beyond what this set already does,
+// by the route's own definition (C-043-3). The package verification is
+// what proves the file is snapd's.
 const snapConfineCaps = 1<<0 | 1<<1 | 1<<2 | 1<<3 | 1<<6 | 1<<7 | 1<<19 | 1<<21
 
 var knownCapHelpers = []capHelper{
@@ -806,18 +811,43 @@ func verifyCapHelper(ctx context.Context, sys System, h capHelper) (ok bool, det
 	if pkg != h.Package {
 		return false, ""
 	}
-	// Both verifiers print one line per changed file, ending in its path,
-	// and exit non-zero when anything in the package changed.
+	// Both verifiers print one line per changed file and exit non-zero
+	// when anything in the package changed. Every line must be one of
+	// those, and nothing may go to stderr (a file it could not read, a
+	// localized message): otherwise the helper is not proven untouched,
+	// and the check cannot run (C-043-2).
 	stdout, stderr, err = sys.Run(ctx, manager, verify...)
+	cmd := h.Manager + " " + strings.Join(verify, " ")
+	if err != nil && !isExitError(err) {
+		return false, fmt.Sprintf("%s: %s", cmd, summarizeCmdErr(stderr, stdout, err))
+	}
+	if msg := strings.TrimSpace(string(stderr)); msg != "" {
+		return false, fmt.Sprintf("%s reported: %s", cmd, firstLine(msg))
+	}
 	for _, line := range strings.Split(string(stdout), "\n") {
-		if strings.HasSuffix(strings.TrimSpace(line), " "+h.Path) {
+		line = strings.TrimRight(line, "\r")
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		m := verifyLine.FindStringSubmatch(line)
+		if m == nil {
+			return false, fmt.Sprintf("%s printed a line doctor cannot read: %q", cmd, firstLine(line))
+		}
+		if m[1] == h.Path {
 			return false, ""
 		}
 	}
-	if err != nil && (!isExitError(err) || strings.TrimSpace(string(stderr)) != "") {
-		return false, fmt.Sprintf("%s %s: %s", h.Manager, strings.Join(verify, " "), summarizeCmdErr(stderr, stdout, err))
-	}
 	return true, ""
+}
+
+// verifyLine is one changed-file line of dpkg --verify or rpm -V: a
+// result field ("??5??????", "S.5....T.", or "missing"), an optional
+// attribute letter (c for a configuration file), and the absolute path.
+var verifyLine = regexp.MustCompile(`^(?:[.?A-Za-z0-9]{8,9}|missing)\s+(?:[a-z]\s+)?(/.*)$`)
+
+func firstLine(s string) string {
+	line, _, _ := strings.Cut(s, "\n")
+	return line
 }
 
 // collectSetID walks roots and returns every regular file with the setuid or

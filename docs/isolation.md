@@ -113,6 +113,13 @@ The JSON report lists every route checked in `routes_checked`, with
 
 ## What doctor does not check
 
+- **Whether the agent knows root's password.** A sudo policy with
+  `rootpw` or `targetpw` asks for root's (or the target user's) password
+  instead of the user's, so a user with a locked password can still be
+  prompted. Doctor cannot tell those policies apart without root. Anyone
+  who knows root's password is root anyway, through `su`, so separation
+  assumes the agent does not know it; the service user has no password.
+
 - **The service user's password.** Reading `/etc/shadow` needs root.
   `service install` creates the account with no password and a no-login
   shell, and re-checks that on every upgrade. Doctor checks only the

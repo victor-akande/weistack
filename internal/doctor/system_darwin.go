@@ -21,6 +21,35 @@ import (
 // reported a readable file as unreadable (found by CI on macOS, #283).
 const walkDirOpenFlags = unix.O_SEARCH | unix.O_CLOEXEC
 
+// walkSupported refuses the walk before macOS 13 (Darwin 22), which has
+// no O_SEARCH: there a walk could neither cross a search-only directory
+// nor be trusted to refuse one, so the checks cannot run (C-043-4). It is
+// an ENOTSUP error, never a permission error, so no check reads it as a
+// refusal.
+func walkSupported() error {
+	var u unix.Utsname
+	if err := unix.Uname(&u); err != nil {
+		return err
+	}
+	if darwinMajor(unix.ByteSliceToString(u.Release[:])) < 22 {
+		return syscall.ENOTSUP
+	}
+	return nil
+}
+
+// darwinMajor parses the major version of a Darwin release, such as
+// "23.6.0"; anything unparsable is 0.
+func darwinMajor(release string) int {
+	n := 0
+	for _, c := range release {
+		if c < '0' || c > '9' {
+			break
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n
+}
+
 func unixStatMode(st unix.Stat_t) uint32       { return uint32(st.Mode) }
 func unixStatDev(st unix.Stat_t) uint64        { return uint64(uint32(st.Dev)) } //nolint:gosec // dev_t is an opaque device identifier
 func syscallStatDev(st *syscall.Stat_t) uint64 { return uint64(uint32(st.Dev)) } //nolint:gosec // dev_t is an opaque device identifier

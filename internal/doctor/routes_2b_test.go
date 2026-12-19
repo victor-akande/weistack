@@ -455,6 +455,15 @@ func TestFileCapabilitiesKnownHelper(t *testing.T) {
 		{"no dpkg cannot run", snapConfineCaps, func(s *fakeSystem) {
 			s.runner.setPathErr("dpkg", errors.New("not found"))
 		}, StatusFail, "cannot run"},
+		{"an unreadable verifier line cannot run", snapConfineCaps, func(s *fakeSystem) {
+			s.runner.set("/usr/bin/dpkg --verify snapd", "Datei geändert: "+p+"\n", "", exit1)
+		}, StatusFail, "cannot run"},
+		{"verifier warnings on stderr cannot run, even with exit 0", snapConfineCaps, func(s *fakeSystem) {
+			s.runner.set("/usr/bin/dpkg --verify snapd", "", "dpkg: warning: cannot open /usr/lib/snapd/x: Permission denied\n", nil)
+		}, StatusFail, "cannot run"},
+		{"a missing helper fails", snapConfineCaps, func(s *fakeSystem) {
+			s.runner.set("/usr/bin/dpkg --verify snapd", "missing     "+p+"\n", "", exit1)
+		}, StatusFail, "not as its package installed it"},
 		{"verify error cannot run", snapConfineCaps, func(s *fakeSystem) {
 			s.runner.set("/usr/bin/dpkg --verify snapd", "", "dpkg: error: cannot access archive\n", fakeExitError{code: 2})
 		}, StatusFail, "cannot run"},
