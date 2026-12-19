@@ -3,7 +3,9 @@ package rms
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -162,5 +164,46 @@ func TestChunksRefusedThenWritten(t *testing.T) {
 	}
 	if got := strings.Join(events, ","); got != "CREATE,UPDATE" {
 		t.Errorf("changes = %s, want CREATE,UPDATE", got)
+	}
+}
+
+// C-047-2: announcements queued for a topic are dropped when it is
+// removed or changed;
+// deleting the recorder drops them too.
+func TestArchiveWorkClearedOnChange(t *testing.T) {
+	e := newSnapshotEnv(t)
+	e.enable(t)
+	e.vpc.set(vpcRes("web", nil))
+	e.pub.mu.Lock()
+	e.pub.fail = errors.New("topic down")
+	e.pub.mu.Unlock()
+	e.capture(t) // a snapshot, its announcement queued
+	var pending []pendingAnnouncement
+	if ok, _ := e.svc.rec.DeliveryRecord(context.Background(), acctID, recordAnnouncements, &pending); !ok || len(pending) == 0 {
+		t.Fatalf("nothing queued while the topic was down")
+	}
+	e.pub.mu.Lock()
+	e.pub.fail = nil
+	e.pub.mu.Unlock()
+
+	e.enableOBSOnly(t) // the topic removed
+	if ok, _ := e.svc.rec.DeliveryRecord(context.Background(), acctID, recordAnnouncements, &pending); ok {
+		t.Fatalf("still queued after the topic changed: %+v", pending)
+	}
+
+	e.pub.mu.Lock()
+	e.pub.fail = errors.New("topic down")
+	e.pub.mu.Unlock()
+	e.enable(t) // a topic again
+	e.advance(25 * time.Hour)
+	e.capture(t)
+	if ok, _ := e.svc.rec.DeliveryRecord(context.Background(), acctID, recordAnnouncements, &pending); !ok {
+		t.Fatalf("nothing queued for the new topic")
+	}
+	if code, out := e.do(t, http.MethodDelete, base+acctID+"/tracker-config", ""); code != http.StatusOK {
+		t.Fatalf("DELETE: %d %s", code, out)
+	}
+	if ok, _ := e.svc.rec.DeliveryRecord(context.Background(), acctID, recordAnnouncements, &pending); ok {
+		t.Fatalf("still queued after the recorder was deleted: %+v", pending)
 	}
 }

@@ -142,13 +142,20 @@ func (s *Service) snapshotAccount(ctx context.Context, t recorder.Tracker) error
 		}
 	}
 	s.accepted(ctx, account, recorder.ChannelOBSSnapshot)
+	notice, err := archiveNotice(typeSnapshotArchiveCompleted, snapshotDetail{SnapshotID: run.ID, RegionID: ch.RegionID, BucketName: ch.BucketName, ObjectKeys: keys})
+	if err != nil {
+		return err
+	}
+	if err := s.enqueue(ctx, t, []pendingAnnouncement{notice}); err != nil {
+		return err
+	}
 	if err := s.rec.SetDeliveryCursorAt(ctx, account, recorder.ChannelOBSSnapshot, 0, run.At); err != nil {
 		return err
 	}
 	if err := s.rec.SetDeliveryRecord(ctx, account, recordSnapshotRun, nil); err != nil {
 		return err
 	}
-	return s.announce(ctx, t, typeSnapshotArchiveCompleted, snapshotDetail{SnapshotID: run.ID, RegionID: ch.RegionID, BucketName: ch.BucketName, ObjectKeys: keys})
+	return s.flushAnnouncements(ctx, t)
 }
 
 // snapshotStates is the account's resources, not deleted ones, in
@@ -175,33 +182,36 @@ type pendingAnnouncement struct {
 
 const recordAnnouncements = "announcements"
 
-// maxPendingAnnouncements bounds what is kept while the topic refuses;
-// the oldest go first.
-const maxPendingAnnouncements = 100
+// maxPendingAnnouncements bounds what is kept while the topic refuses,
+// about three months of change files for a few types; past it the
+// oldest are dropped, with a warning.
+const maxPendingAnnouncements = 1000
 
-// announce queues an archive message (SnapshotArchiveCompleted,
-// NotificationArchiveCompleted) for the tracker's topic and sends what
-// is queued. Without a topic nothing is queued.
-func (s *Service) announce(ctx context.Context, t recorder.Tracker, typ string, detail any) error {
-	if t.Channel.SMN == nil || s.Publisher == nil {
-		return nil
-	}
+// archiveNotice is one archive message to queue.
+func archiveNotice(typ string, detail any) (pendingAnnouncement, error) {
 	raw, err := json.Marshal(detail)
-	if err != nil {
-		return err
+	return pendingAnnouncement{Type: typ, Detail: raw}, err
+}
+
+// enqueue stores archive messages for the tracker's topic. Callers
+// enqueue before they advance their own cursor, so a crash repeats a
+// message rather than losing it (C-047-4). Without a topic nothing is
+// kept.
+func (s *Service) enqueue(ctx context.Context, t recorder.Tracker, notices []pendingAnnouncement) error {
+	if t.Channel.SMN == nil || s.Publisher == nil || len(notices) == 0 {
+		return nil
 	}
 	var pending []pendingAnnouncement
 	if _, err := s.rec.DeliveryRecord(ctx, t.AccountID, recordAnnouncements, &pending); err != nil {
 		return err
 	}
-	pending = append(pending, pendingAnnouncement{Type: typ, Detail: raw})
+	pending = append(pending, notices...)
 	if n := len(pending) - maxPendingAnnouncements; n > 0 {
+		s.Logger.WarnContext(ctx, "config archive announcements dropped: the topic has refused them too long",
+			"stage", "queueing announcements", "dropped", n)
 		pending = pending[n:]
 	}
-	if err := s.rec.SetDeliveryRecord(ctx, t.AccountID, recordAnnouncements, pending); err != nil {
-		return err
-	}
-	return s.flushAnnouncements(ctx, t)
+	return s.rec.SetDeliveryRecord(ctx, t.AccountID, recordAnnouncements, pending)
 }
 
 // flushAnnouncements sends the queued archive messages in order, keeping

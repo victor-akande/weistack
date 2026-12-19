@@ -116,7 +116,11 @@ bucket every `-config-notification-interval` (6 hours by default):
 - An interval with no changes writes no file. Files start when the topic is
   set: changes made while there was none are in neither.
 - The same checks and refusals apply as for snapshots; held changes are
-  written once the bucket or agency is fixed.
+  written once the bucket or agency is fixed, unless retention has removed
+  them by then.
+- Changing or removing the topic drops the archive messages still waiting
+  for it; changing the bucket drops a snapshot in progress. Deleting the
+  recorder drops both.
 
 The recorder records **by capture**: after each change a request makes, and
 every `-config-interval` (5 minutes by default) for changes no request made,

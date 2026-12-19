@@ -93,15 +93,21 @@ func (s *Service) chunkAccount(ctx context.Context, t recorder.Tracker) error {
 		}
 	}
 	s.accepted(ctx, account, recorder.ChannelOBSChunk)
+	notices := make([]pendingAnnouncement, 0, len(keys))
+	for _, key := range keys {
+		n, err := archiveNotice(typeNotificationArchiveCompleted, chunkDetail{RegionID: ch.RegionID, BucketName: ch.BucketName, ObjectKey: key})
+		if err != nil {
+			return err
+		}
+		notices = append(notices, n)
+	}
+	if err := s.enqueue(ctx, t, notices); err != nil {
+		return err
+	}
 	if err := s.rec.SetDeliveryCursorAt(ctx, account, recorder.ChannelOBSChunk, last, now); err != nil {
 		return err
 	}
-	for _, key := range keys {
-		if err := s.announce(ctx, t, typeNotificationArchiveCompleted, chunkDetail{RegionID: ch.RegionID, BucketName: ch.BucketName, ObjectKey: key}); err != nil {
-			return err
-		}
-	}
-	return nil
+	return s.flushAnnouncements(ctx, t)
 }
 
 // writeChunks writes one batch of history as change files, one per
