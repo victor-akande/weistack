@@ -65,7 +65,7 @@ func (s *Service) Routes(r chi.Router) {
 		r.With(reqctx.Op("ShowKmsTags"), reportKey, act("kms:cmk:getTags", keyParam)).Get("/{key_id}/tags", s.handle(s.handleKeyTags))
 		r.With(reqctx.Op("CreateKmsTag"), reportKey, authz.DeferAction("kms:cmk:createTag")).Post("/{key_id}/tags", s.handle(s.handleCreateTag))
 		r.With(reqctx.Op("DeleteTag"), reportKey, authz.DeferAction("kms:cmk:deleteTag")).Delete("/{key_id}/tags/{key}", s.handle(s.handleDeleteTag))
-		r.With(reqctx.Op("BatchCreateKmsTags"), reportKey, authz.DeferAction("kms:cmk:createTags")).Post("/{key_id}/tags/action", s.handle(s.handleBatchTags))
+		r.With(reqctx.Op("BatchCreateKmsTags"), reportKey, authz.DeferActions("kms:cmk:createTags", "kms:cmk:deleteTag")).Post("/{key_id}/tags/action", s.handle(s.handleBatchTags))
 
 		r.With(reqctx.Op("ShowUserInstances"), act("kms::getInstance")).Get("/user-instances", s.handle(s.handleUserInstances))
 		r.With(reqctx.Op("ShowUserQuotas"), act("kms::getQuota")).Get("/user-quotas", s.handle(s.handleUserQuotas))

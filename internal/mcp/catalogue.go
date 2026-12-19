@@ -108,7 +108,9 @@ func (c Catalogue) rank(terms []string, service string, readOnly *bool, every bo
 		name := strings.ToLower(op.Operation)
 		words := op.words()
 		score, matched := 0, 0
-		if len(terms) > 1 && name == joined {
+		if len(terms) > 1 && singular(name) == singular(joined) {
+			// The words run together are the operation's name, plural or
+			// not: "create server" is CreateServers (C-044-3).
 			score += 20
 		}
 		for _, t := range terms {
@@ -147,3 +149,7 @@ func (c Catalogue) find(service, name string) []Operation {
 	}
 	return out
 }
+
+// singular drops a final "s", so a name and its words compare whether
+// either is plural.
+func singular(s string) string { return strings.TrimSuffix(s, "s") }

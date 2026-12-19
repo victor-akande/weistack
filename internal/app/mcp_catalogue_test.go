@@ -117,6 +117,8 @@ func TestCatalogueNamesEveryActionOfARoute(t *testing.T) {
 	for query, want := range map[string]string{
 		"reboot": "BatchAction", "reboot server": "BatchAction", "start server": "BatchAction",
 		"stop server": "BatchAction", "restart instance": "InstanceAction",
+		// C-044-3: the words run together are the name, plural or not.
+		"create server": "CreateServers", "list vpc": "ListVpcs", "create vpc": "CreateVpc",
 	} {
 		got := []string{}
 		for _, op := range cat.Search(query) {
@@ -124,6 +126,59 @@ func TestCatalogueNamesEveryActionOfARoute(t *testing.T) {
 		}
 		if len(got) == 0 || got[0] != want {
 			t.Errorf("search %q = %v, want %s first", query, got, want)
+		}
+	}
+}
+
+// actionBodies pick each action of the routes whose body chooses it
+// (C-044-4): every action a route checks for one of them must be in the
+// catalogue.
+var actionBodies = []string{
+	`{"action":"create","tags":[{"key":"k","value":"v"}]}`,
+	`{"action":"delete","tags":[{"key":"k","value":"v"}]}`,
+	`{"os-start":{"servers":[{"id":"p1"}]}}`,
+	`{"os-stop":{"servers":[{"id":"p1"}]}}`,
+	`{"reboot":{"type":"SOFT","servers":[{"id":"p1"}]}}`,
+	`{"restart":{}}`,
+	`{"resize_flavor":{"spec_code":"rds.mysql.n1.large.2"}}`,
+	`{"enlarge_volume":{"size":100}}`,
+}
+
+func TestCatalogueHasEveryBodysAction(t *testing.T) {
+	t.Parallel()
+	inst := startInstance(t, map[string]string{"WEISTACK_IAM": "enforce", "WEISTACK_TLS_DIR": t.TempDir()})
+	res, err := http.Get("http://" + inst.addr + "/_weistack/operations") //nolint:noctx // a test against a local instance
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var cat mcp.Catalogue
+	if err := json.NewDecoder(res.Body).Decode(&cat); err != nil {
+		t.Fatal(err)
+	}
+	byRoute := map[string]mcp.Operation{}
+	for _, op := range cat.Operations {
+		byRoute[op.Method+" "+op.Path] = op
+	}
+	seen := map[string]bool{}
+	for _, body := range actionBodies {
+		probeRoutes(t, body, func(p probe) {
+			if catalogueGaps[p.service] {
+				return
+			}
+			key := p.method + " /" + p.service + catalogueParamRE.ReplaceAllString(p.route, "{$1}")
+			for _, a := range p.info.Draft().Actions {
+				seen[a] = true
+				if op, ok := byRoute[key]; ok && !slices.Contains(op.Actions, a) {
+					t.Errorf("%s with %s checks %s, which the catalogue does not name (%v)", key, body, a, op.Actions)
+				}
+			}
+		})
+	}
+	// The bodies did reach the branches they are for.
+	for _, a := range []string{"kms:cmk:deleteTag", "ecs:cloudServers:stop", "ecs:cloudServers:reboot", "vpc:vpcs:deleteTags"} {
+		if !seen[a] {
+			t.Errorf("no body reached %s", a)
 		}
 	}
 }
