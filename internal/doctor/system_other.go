@@ -37,6 +37,8 @@ func (otherSystem) WalkDir(string, func(string, FileStat, error) error) error {
 	return errPlatformUnsupported
 }
 
+func (otherSystem) Mounts() ([]Mount, error) { return nil, nil }
+
 func (otherSystem) GetXattr(string, string) ([]byte, error) { return nil, errPlatformUnsupported }
 
 func (otherSystem) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {

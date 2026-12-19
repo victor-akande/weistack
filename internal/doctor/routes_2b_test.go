@@ -102,6 +102,22 @@ func TestCheckFileCapabilities(t *testing.T) {
 		}
 	})
 
+	t.Run("linux/skips a nosuid mount, where the kernel ignores capabilities", func(t *testing.T) {
+		t.Parallel()
+		sys := newCapSys()
+		sys.fs.addFile("/usr/lib/wsl/drivers/x", 0o755, 0, 0, []byte("ELF"))
+		sys.fs.setXattr("/usr/lib/wsl/drivers/x", capabilityXattr, capXattr(1<<7, 0))
+		sys.mounts = []Mount{{Point: "/"}, {Point: "/usr/lib/wsl/drivers", NoSUID: true}}
+		if c := checkFileCapabilities(context.Background(), sys); c.Status != StatusPass {
+			t.Fatalf("got %+v, want pass (nosuid mount skipped)", c)
+		}
+		// A mount beneath it that honours capabilities keeps it walked.
+		sys.mounts = append(sys.mounts, Mount{Point: "/usr/lib/wsl/drivers/sub"})
+		if c := checkFileCapabilities(context.Background(), sys); c.Status != StatusFail {
+			t.Fatalf("got %+v, want fail (nested suid mount)", c)
+		}
+	})
+
 	t.Run("linux/pass when the capability is harmless", func(t *testing.T) {
 		t.Parallel()
 		sys := newCapSys()
@@ -498,4 +514,21 @@ func TestFileCapabilitiesKnownHelper(t *testing.T) {
 			t.Fatalf("got %+v, want fail", c)
 		}
 	})
+}
+
+func TestParseMountinfo(t *testing.T) {
+	t.Parallel()
+	in := "22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda rw\n" +
+		"90 22 0:50 / /usr/lib/wsl/drivers ro,nosuid,nodev,noatime - 9p drivers ro\n" +
+		"91 22 0:51 / /mnt/my\\040disk rw,nosuid - ext4 /dev/sdb rw\n"
+	got := parseMountinfo(in)
+	want := []Mount{{Point: "/"}, {Point: "/usr/lib/wsl/drivers", NoSUID: true}, {Point: "/mnt/my disk", NoSUID: true}}
+	if len(got) != len(want) {
+		t.Fatalf("got %+v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("mount %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
 }

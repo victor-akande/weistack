@@ -46,6 +46,16 @@ func (linuxSystem) WalkDir(root string, fn func(path string, st FileStat, err er
 	return walkDirUnix(root, fn)
 }
 
+// Mounts reads /proc/self/mountinfo: field 5 is the mount point and field
+// 6 the per-mount options, where nosuid appears.
+func (linuxSystem) Mounts() ([]Mount, error) {
+	data, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		return nil, err
+	}
+	return parseMountinfo(string(data)), nil
+}
+
 func (linuxSystem) GetXattr(path, attr string) ([]byte, error) {
 	for range 2 {
 		sz, err := unix.Lgetxattr(path, attr, nil)

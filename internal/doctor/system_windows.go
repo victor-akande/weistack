@@ -74,6 +74,8 @@ func (windowsSystem) WalkDir(string, func(string, FileStat, error) error) error 
 	return errWindowsUnsupported
 }
 
+func (windowsSystem) Mounts() ([]Mount, error) { return nil, nil }
+
 func (windowsSystem) GetXattr(string, string) ([]byte, error) {
 	return nil, errWindowsUnsupported
 }

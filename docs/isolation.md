@@ -104,6 +104,13 @@ later set a password or add a sudo rule, run doctor again.
 | `setid-binaries` | a setuid or setgid file belongs to no package (on macOS: any outside the sealed system volume) |
 | `service-account` | the service user has a login shell, or its `authorized_keys` is readable |
 
+`file-capabilities` and `setid-binaries` look in `/usr`, `/bin`, `/sbin`,
+`/opt` and (for capabilities) the user's home directory. They skip
+filesystems mounted `nosuid`, where the kernel ignores set-ID bits and
+file capabilities. A run usually takes a few seconds; on a large or
+slow disk it can take a minute, and doctor says so on a terminal before
+it starts.
+
 `groups-note` never fails: it notes membership of `systemd-journal`,
 `adm` and `kvm`, which can read logs or use virtualisation but do not
 reach WeiStack's secrets.

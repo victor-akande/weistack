@@ -76,6 +76,8 @@ func (darwinSystem) WalkDir(root string, fn func(path string, st FileStat, err e
 	return walkDirUnix(root, fn)
 }
 
+func (darwinSystem) Mounts() ([]Mount, error) { return nil, nil }
+
 func (darwinSystem) GetXattr(string, string) ([]byte, error) { return nil, syscall.ENOTSUP }
 
 func (darwinSystem) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {

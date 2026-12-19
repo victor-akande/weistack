@@ -16,7 +16,7 @@ scope: direct access and the listed privilege routes
   pass  container-sockets  no container runtime sockets present
   pass  groups             not a member of privileged groups (docker, lxd, incus, disk, wheel, sudo, admin)
   pass  groups-note        no notable supplementary groups (systemd-journal, adm, kvm)
-  pass  file-capabilities  no executable file grants a dangerous capability (0 files checked)
+  pass  file-capabilities  no executable file grants a dangerous capability (0 executable files checked)
   pass  setid-binaries     no setuid/setgid files found
   pass  service-account    weistack has shell /usr/sbin/nologin; authorized_keys not readable
 doctor checks direct routes. It cannot rule out a kernel exploit, a root

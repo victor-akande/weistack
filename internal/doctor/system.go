@@ -66,6 +66,9 @@ type System interface {
 	Lstat(path string) (FileStat, error)
 	WalkDir(root string, fn func(path string, st FileStat, err error) error) error
 	GetXattr(path, attr string) ([]byte, error)
+	// Mounts lists the mount points and whether each is mounted nosuid.
+	// Platforms without that information return nil.
+	Mounts() ([]Mount, error)
 	Run(ctx context.Context, name string, args ...string) (stdout, stderr []byte, err error)
 	LookPath(file string) (string, error)
 	DialUnix(ctx context.Context, socketPath string) error
@@ -121,4 +124,10 @@ func parseProcCapEff(data []byte) (uint64, error) {
 		return v, nil
 	}
 	return 0, errors.New("CapEff not found in /proc/self/status")
+}
+
+// Mount is one mount point and whether it is mounted nosuid.
+type Mount struct {
+	Point  string
+	NoSUID bool
 }

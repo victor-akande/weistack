@@ -801,6 +801,7 @@ type fakeSystem struct {
 	marker    service.Marker
 	markerErr error
 	now       time.Time
+	mounts    []Mount
 }
 
 func (s *fakeSystem) GOOS() string {
@@ -895,6 +896,8 @@ func (s *fakeSystem) Lstat(p string) (FileStat, error) {
 func (s *fakeSystem) WalkDir(root string, fn func(string, FileStat, error) error) error {
 	return s.fs.walkDir(root, s.uid(), s.gids(), fn)
 }
+
+func (s *fakeSystem) Mounts() ([]Mount, error) { return s.mounts, nil }
 
 func (s *fakeSystem) GetXattr(p, attr string) ([]byte, error) {
 	return s.fs.getXattr(p, attr, s.uid(), s.gids())
