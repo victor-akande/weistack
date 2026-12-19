@@ -6,6 +6,10 @@ which VPC a server is in, which volumes are attached to it, which listeners
 a load balancer has. It answers "what is there?" in one call, for people,
 scripts and agents.
 
+The same resources are served through Huawei Cloud's own API, one account
+at a time, by [Config](services/rms.md), which also records how they
+change.
+
 ```bash
 weistack admin GET inventory
 curl -s 'http://127.0.0.1:8780/_weistack/inventory?type=ecs.cloudservers'

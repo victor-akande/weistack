@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/victor-akande/weistack/internal/core/inventory"
@@ -206,5 +208,37 @@ func TestWeiStackHistoryView(t *testing.T) {
 	}
 	if code, body := e.do(t, http.MethodGet, "/_weistack/config/history?limit=0", ""); code != http.StatusBadRequest {
 		t.Errorf("limit=0: %d %s", code, body)
+	}
+}
+
+// TestHosts reaches Config on the region-less host the SDKs use, on the
+// regional one and by path.
+func TestHosts(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	path := "/v1/resource-manager/domains/" + acctID + "/regions"
+	for _, c := range []struct{ host, path string }{
+		{"rms.myhuaweicloud.com", path},
+		{"rms." + testRegion + ".myhuaweicloud.com", path},
+		{"localhost", "/rms" + path},
+	} {
+		r := httptest.NewRequest(http.MethodGet, c.path, nil)
+		r.Host = c.host
+		w := httptest.NewRecorder()
+		e.srv.Handler().ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Errorf("%s%s: %d %s", c.host, c.path, w.Code, w.Body)
+		}
+	}
+}
+
+// TestKeylessBucket accepts, in -iam=accept, a bucket made with a key
+// WeiStack does not know, as CTS's trackers do.
+func TestKeylessBucket(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	body := strings.Replace(trackerBodyJSON, `"ours"`, `"keyless"`, 1)
+	if code, out := e.do(t, http.MethodPut, base+acctID+"/tracker-config", body); code != http.StatusOK {
+		t.Fatalf("%d %s", code, out)
 	}
 }

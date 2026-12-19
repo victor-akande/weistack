@@ -600,7 +600,7 @@ Endpoint: `rds.{region}.myhuaweicloud.com`. Details: [RDS](services/rds.md).
 
 ## RMS
 
-Endpoint: `rms.{region}.myhuaweicloud.com`.
+Endpoint: `rms.{region}.myhuaweicloud.com`. Details: [RMS](services/rms.md).
 
 | Method | Path | IAM action |
 | --- | --- | --- |

@@ -123,7 +123,7 @@ func newEnv(t *testing.T) *env {
 	}
 	svc, err := New(Deps{
 		Logger: log, Accounts: dir, ProjectOwner: projectOwner, Region: testRegion,
-		Buckets:  fakeBuckets{"ours": acctID, "theirs": otherID},
+		Buckets:  fakeBuckets{"ours": acctID, "theirs": otherID, "keyless": ""},
 		Topics:   fakeTopics{topicURN: {testRegion, testProject}, otherURN: {testRegion, otherProj}},
 		Agencies: fakeAgencies{acctID + "/rms_tracker_agency": ""},
 	})
