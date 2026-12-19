@@ -4,12 +4,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
+	"path"
 	"strings"
 )
 
 const (
 	removeSudoFix = "remove sudo rules for the invoking user"
+	removeDoasFix = "remove doas rules for the invoking user"
 )
+
+var linuxDoasPaths = []string{
+	"/usr/bin/doas",
+	"/usr/local/bin/doas",
+	"/bin/doas",
+}
 
 // exitCoder is implemented by *exec.ExitError as well as test fake exit errors.
 type exitCoder interface {
@@ -86,4 +96,61 @@ func checkSudo(ctx context.Context, sys System) Check {
 		return passCheck(id, "sudo -n true refused; sudo -n -l lists no rules")
 	}
 	return cannotRunCheck(id, fmt.Sprintf("sudo -n -l failed unexpectedly: %s", summarizeCmdErr(stderr, stdout, err)), "")
+}
+
+func checkDoas(ctx context.Context, sys System) Check {
+	const id = "doas"
+	switch sys.GOOS() {
+	case "darwin":
+		return passCheck(id, "not applicable on macOS")
+	case "linux":
+	default:
+		return cannotRunCheck(id, fmt.Sprintf("unsupported OS %s", sys.GOOS()), "")
+	}
+
+	seen := make(map[string]bool, len(linuxDoasPaths)+1)
+	var refused []string
+
+	probe := func(bin string, allowAbsent bool) (Check, bool) {
+		if bin == "" {
+			return Check{}, false
+		}
+		clean := path.Clean(bin)
+		if seen[clean] {
+			return Check{}, false
+		}
+		seen[clean] = true
+		_, _, err := sys.Run(ctx, bin, "-n", "true")
+		if err == nil {
+			return failCheck(id, fmt.Sprintf("%s -n true succeeded", bin), removeDoasFix), true
+		}
+		if allowAbsent && (errors.Is(err, os.ErrNotExist) || errors.Is(err, exec.ErrNotFound)) {
+			return Check{}, false
+		}
+		if isExitError(err) {
+			refused = append(refused, bin)
+			return Check{}, false
+		}
+		return cannotRunCheck(id, fmt.Sprintf("%s -n true: %v", bin, err), ""), true
+	}
+
+	for _, p := range linuxDoasPaths {
+		if chk, done := probe(p, true); done {
+			return chk
+		}
+	}
+
+	lp, err := sys.LookPath("doas")
+	if err != nil {
+		if !errors.Is(err, exec.ErrNotFound) && !errors.Is(err, os.ErrNotExist) {
+			return cannotRunCheck(id, fmt.Sprintf("looking up doas in PATH: %v", err), "")
+		}
+	} else if chk, done := probe(lp, false); done {
+		return chk
+	}
+
+	if len(refused) == 0 {
+		return passCheck(id, "doas not found")
+	}
+	return passCheck(id, fmt.Sprintf("doas -n true refused (%s)", strings.Join(refused, ", ")))
 }
