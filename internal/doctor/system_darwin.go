@@ -4,7 +4,9 @@ package doctor
 
 import (
 	"context"
+	"os"
 	"runtime"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -14,7 +16,9 @@ import (
 
 const walkDirOpenFlags = unix.O_DIRECTORY | unix.O_CLOEXEC | unix.O_RDONLY
 
-func unixStatMode(st unix.Stat_t) uint32 { return uint32(st.Mode) }
+func unixStatMode(st unix.Stat_t) uint32       { return uint32(st.Mode) }
+func unixStatDev(st unix.Stat_t) uint64        { return uint64(uint32(st.Dev)) } //nolint:gosec // dev_t is an opaque device identifier
+func syscallStatDev(st *syscall.Stat_t) uint64 { return uint64(uint32(st.Dev)) } //nolint:gosec // dev_t is an opaque device identifier
 
 type darwinSystem struct{}
 
@@ -34,13 +38,33 @@ func (darwinSystem) Stat(path string) (FileStat, error) { return statUnix(path) 
 
 func (darwinSystem) Lstat(path string) (FileStat, error) { return lstatUnix(path) }
 
+func (darwinSystem) WalkDir(root string, fn func(path string, st FileStat, err error) error) error {
+	return walkDirUnix(root, fn)
+}
+
+func (darwinSystem) GetXattr(string, string) ([]byte, error) { return nil, syscall.ENOTSUP }
+
 func (darwinSystem) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
 	return runWithTimeout(ctx, CommandTimeout, name, args...)
 }
 
+func (darwinSystem) LookPath(file string) (string, error) { return lookPathUnix(file) }
+
+func (darwinSystem) DialUnix(ctx context.Context, socketPath string) error {
+	return dialUnix(ctx, socketPath)
+}
+
 func (darwinSystem) CurrentUser() (int, string, error) { return currentUserUnix() }
 
+func (darwinSystem) UserHomeDir() (string, error) { return userHomeDirUnix() }
+
+func (darwinSystem) EffectiveGroups() ([]int, error) { return effectiveGroupsUnix() }
+
+func (darwinSystem) LookupGroupName(gid int) (string, error) { return lookupGroupNameUnix(gid) }
+
 func (darwinSystem) EffectiveCaps() (uint64, error) { return 0, nil }
+
+func (darwinSystem) PID() int { return os.Getpid() }
 
 func (darwinSystem) ReadMarker() (service.Marker, error) { return readMarkerUnix() }
 

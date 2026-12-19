@@ -33,9 +33,19 @@ func (otherSystem) Stat(string) (FileStat, error) { return FileStat{}, errPlatfo
 
 func (otherSystem) Lstat(string) (FileStat, error) { return FileStat{}, errPlatformUnsupported }
 
+func (otherSystem) WalkDir(string, func(string, FileStat, error) error) error {
+	return errPlatformUnsupported
+}
+
+func (otherSystem) GetXattr(string, string) ([]byte, error) { return nil, errPlatformUnsupported }
+
 func (otherSystem) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
 	return runWithTimeout(ctx, CommandTimeout, name, args...)
 }
+
+func (otherSystem) LookPath(string) (string, error) { return "", errPlatformUnsupported }
+
+func (otherSystem) DialUnix(context.Context, string) error { return errPlatformUnsupported }
 
 func (otherSystem) CurrentUser() (int, string, error) {
 	uid := os.Geteuid()
@@ -46,7 +56,15 @@ func (otherSystem) CurrentUser() (int, string, error) {
 	return uid, name, nil
 }
 
+func (otherSystem) UserHomeDir() (string, error) { return "", errPlatformUnsupported }
+
+func (otherSystem) EffectiveGroups() ([]int, error) { return nil, errPlatformUnsupported }
+
+func (otherSystem) LookupGroupName(int) (string, error) { return "", errPlatformUnsupported }
+
 func (otherSystem) EffectiveCaps() (uint64, error) { return 0, nil }
+
+func (otherSystem) PID() int { return os.Getpid() }
 
 func (otherSystem) ReadMarker() (service.Marker, error) {
 	return service.Marker{}, errPlatformUnsupported

@@ -3,12 +3,17 @@
 package doctor
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"os"
+	"os/exec"
 	"os/user"
+	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -217,6 +222,8 @@ func fileStatFromUnixStat(st unix.Stat_t) FileStat {
 		Mode:  mode,
 		UID:   st.Uid,
 		GID:   st.Gid,
+		Dev:   unixStatDev(st),
+		Ino:   st.Ino,
 		IsDir: raw&unix.S_IFMT == unix.S_IFDIR,
 	}
 }
@@ -230,8 +237,75 @@ func fileStatFromInfo(op, path string, info fs.FileInfo) (FileStat, error) {
 		Mode:  info.Mode(),
 		UID:   st.Uid,
 		GID:   st.Gid,
+		Dev:   syscallStatDev(st),
+		Ino:   st.Ino,
 		IsDir: info.IsDir(),
 	}, nil
+}
+
+func lookPathUnix(file string) (string, error) {
+	return exec.LookPath(file)
+}
+
+func dialUnix(ctx context.Context, socketPath string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	dialCtx, cancel := context.WithTimeout(ctx, CommandTimeout)
+	defer cancel()
+
+	var d net.Dialer
+	conn, err := d.DialContext(dialCtx, "unix", socketPath)
+	if err != nil {
+		return err
+	}
+	_ = conn.Close()
+	return nil
+}
+
+func effectiveGroupsUnix() ([]int, error) {
+	groups, err := os.Getgroups()
+	if err != nil {
+		return nil, err
+	}
+	egid := os.Getegid()
+	if !slices.Contains(groups, egid) {
+		groups = append(groups, egid)
+	}
+	return groups, nil
+}
+
+func lookupGroupNameUnix(gid int) (string, error) {
+	g, err := user.LookupGroupId(strconv.Itoa(gid))
+	if err != nil {
+		return "", err
+	}
+	return g.Name, nil
+}
+
+func walkDirUnix(root string, fn func(path string, st FileStat, err error) error) error {
+	return filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return fn(p, FileStat{}, walkErr)
+		}
+		info, err := d.Info()
+		if err != nil {
+			return fn(p, FileStat{}, err)
+		}
+		st, err := fileStatFromInfo("lstat", p, info)
+		if err != nil {
+			return fn(p, FileStat{}, err)
+		}
+		return fn(p, st, nil)
+	})
+}
+
+func userHomeDirUnix() (string, error) {
+	uid := os.Geteuid()
+	if u, err := user.LookupId(strconv.Itoa(uid)); err == nil && u.HomeDir != "" {
+		return u.HomeDir, nil
+	}
+	return os.UserHomeDir()
 }
 
 func currentUserUnix() (int, string, error) {

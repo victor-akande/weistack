@@ -26,12 +26,14 @@ type FileStat struct {
 	Mode  fs.FileMode
 	UID   uint32
 	GID   uint32
+	Dev   uint64
+	Ino   uint64
 	IsDir bool
 }
 
-// System abstracts every OS file, process, user, capability, marker, and
-// command access made by doctor so every probe is testable without root and
-// without touching real host paths.
+// System abstracts every OS file, process, user, capability, marker, socket,
+// group, xattr, and command access made by doctor so every probe is testable
+// without root and without touching real host paths.
 //
 // By design, System has no ptrace or task_for_pid method: doctor never attaches
 // to the server process.
@@ -43,9 +45,17 @@ type System interface {
 	ReadFile(path string) ([]byte, error)
 	Stat(path string) (FileStat, error)
 	Lstat(path string) (FileStat, error)
+	WalkDir(root string, fn func(path string, st FileStat, err error) error) error
+	GetXattr(path, attr string) ([]byte, error)
 	Run(ctx context.Context, name string, args ...string) (stdout, stderr []byte, err error)
+	LookPath(file string) (string, error)
+	DialUnix(ctx context.Context, socketPath string) error
 	CurrentUser() (uid int, username string, err error)
+	UserHomeDir() (string, error)
+	EffectiveGroups() ([]int, error)
+	LookupGroupName(gid int) (string, error)
 	EffectiveCaps() (uint64, error)
+	PID() int
 	ReadMarker() (service.Marker, error)
 	Now() time.Time
 }

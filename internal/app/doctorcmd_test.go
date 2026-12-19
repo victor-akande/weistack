@@ -9,7 +9,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"os/user"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -136,6 +139,14 @@ func (f *cliFakeDoctorSystem) Lstat(p string) (doctor.FileStat, error) {
 	return doctor.FileStat{Mode: fs.ModeDir | 0o755, IsDir: true}, nil
 }
 
+func (f *cliFakeDoctorSystem) WalkDir(root string, fn func(string, doctor.FileStat, error) error) error {
+	return fn(root, doctor.FileStat{}, &os.PathError{Op: "lstat", Path: root, Err: syscall.ENOENT})
+}
+
+func (f *cliFakeDoctorSystem) GetXattr(string, string) ([]byte, error) {
+	return nil, syscall.ENODATA
+}
+
 func (f *cliFakeDoctorSystem) Run(_ context.Context, name string, args ...string) ([]byte, []byte, error) {
 	key := name
 	if len(args) > 0 {
@@ -147,13 +158,38 @@ func (f *cliFakeDoctorSystem) Run(_ context.Context, name string, args ...string
 	return nil, nil, os.ErrNotExist
 }
 
+func (f *cliFakeDoctorSystem) LookPath(file string) (string, error) {
+	return "", &exec.Error{Name: file, Err: exec.ErrNotFound}
+}
+
+func (f *cliFakeDoctorSystem) DialUnix(_ context.Context, socketPath string) error {
+	return &os.PathError{Op: "dial", Path: socketPath, Err: syscall.ENOENT}
+}
+
 func (f *cliFakeDoctorSystem) CurrentUser() (int, string, error) {
 	return f.uid, f.username, nil
+}
+
+func (f *cliFakeDoctorSystem) UserHomeDir() (string, error) {
+	return "/home/" + f.username, nil
+}
+
+func (f *cliFakeDoctorSystem) EffectiveGroups() ([]int, error) {
+	return []int{1001}, nil
+}
+
+func (f *cliFakeDoctorSystem) LookupGroupName(gid int) (string, error) {
+	if gid == 1001 {
+		return f.username, nil
+	}
+	return "", user.UnknownGroupIdError(strconv.Itoa(gid))
 }
 
 func (f *cliFakeDoctorSystem) EffectiveCaps() (uint64, error) {
 	return f.capEff, nil
 }
+
+func (f *cliFakeDoctorSystem) PID() int { return 1234 }
 
 func (f *cliFakeDoctorSystem) ReadMarker() (service.Marker, error) {
 	if f.markerErr != nil {
