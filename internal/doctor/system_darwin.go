@@ -14,7 +14,12 @@ import (
 	"github.com/victor-akande/weistack/internal/service"
 )
 
-const walkDirOpenFlags = unix.O_DIRECTORY | unix.O_CLOEXEC | unix.O_RDONLY
+// walkDirOpenFlags open each directory of a walked path with search
+// permission alone (O_SEARCH, macOS 13 and later), as the kernel's own
+// path lookup needs. O_RDONLY would need read permission too, so a
+// directory the user may cross but not list stopped the walk, and doctor
+// reported a readable file as unreadable (found by CI on macOS, #283).
+const walkDirOpenFlags = unix.O_SEARCH | unix.O_CLOEXEC
 
 func unixStatMode(st unix.Stat_t) uint32       { return uint32(st.Mode) }
 func unixStatDev(st unix.Stat_t) uint64        { return uint64(uint32(st.Dev)) } //nolint:gosec // dev_t is an opaque device identifier
