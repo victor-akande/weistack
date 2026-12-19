@@ -20,6 +20,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/victor-akande/weistack/internal/core/audit"
+	"github.com/victor-akande/weistack/internal/core/recorder"
 	"github.com/victor-akande/weistack/internal/core/sigcheck"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
@@ -266,6 +267,9 @@ func TestUpgradeFromReleasedData(t *testing.T) {
 			}
 			if v, err := db.Format(); err != nil || v != store.FormatVersion {
 				t.Fatalf("format after the upgrade = %d, %v", v, err)
+			}
+			if ids.ConfigVPC != "" {
+				checkV07Store(t, db, ids)
 			}
 			if err := db.Close(); err != nil {
 				t.Fatal(err)
@@ -663,27 +667,108 @@ func checkV07Resources(t *testing.T, inst *instance, p string, ids fixtureIDs) {
 		t.Errorf("key pair history = %s, want CREATE,DELETE", got)
 	}
 
-	// The next capture continues the sequence: a new VPC's creation is
-	// recorded after the release's last item, with no gap.
+	// The release's history has no gap.
+	all := configHistory(t, inst, "")
+	for i, h := range all {
+		if h.CommitSeq != uint64(i+1) {
+			t.Fatalf("history item %d has commit_seq %d: the release's sequence has a gap", i, h.CommitSeq)
+		}
+	}
+	if len(all) == 0 || all[len(all)-1].CommitSeq < ids.ConfigCommitSeq {
+		t.Fatalf("history ends before the release's commit_seq %d", ids.ConfigCommitSeq)
+	}
+
+	// A capture with nothing changed records nothing: opening older data,
+	// even under a newer record_version, re-baselines quietly (A13).
+	capture := func() {
+		t.Helper()
+		res, err := http.Post("http://"+inst.addr+"/_weistack/config/capture", "application/json", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+	}
+	capture()
+	if extra := configHistory(t, inst, "after="+strconv.FormatUint(ids.ConfigCommitSeq, 10)); len(extra) != 0 {
+		t.Fatalf("a capture after the upgrade recorded changes nobody made: %+v", extra)
+	}
+
+	// The next change continues the sequence: a new VPC's creation is the
+	// one item after the release's last, with no gap.
 	res, err := http.Post("http://"+inst.addr+"/vpc/v1/"+p+"/vpcs", "application/json",
 		strings.NewReader(`{"vpc": {"name": "config-after-upgrade", "cidr": "10.71.0.0/16"}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	res.Body.Close()
-	if res, err = http.Post("http://"+inst.addr+"/_weistack/config/capture", "application/json", nil); err != nil {
+	capture()
+	after := configHistory(t, inst, "after="+strconv.FormatUint(ids.ConfigCommitSeq, 10))
+	if len(after) != 1 || after[0].CommitSeq != ids.ConfigCommitSeq+1 ||
+		after[0].ChangeType != "CREATE" || after[0].Resource.Name != "config-after-upgrade" {
+		t.Fatalf("history after the upgrade = %+v, want only the new VPC's CREATE at commit_seq %d", after, ids.ConfigCommitSeq+1)
+	}
+}
+
+// checkV07Store reads Config's records from the database itself, after
+// the upgraded instance has stopped: the durable format, not only what
+// the API shows (C-049-1).
+func checkV07Store(t *testing.T, db store.Store, ids fixtureIDs) {
+	t.Helper()
+	ctx := context.Background()
+	version := func(what string, v int) {
+		t.Helper()
+		if v < 1 || v > recorder.RecordVersion {
+			t.Errorf("%s record_version %d, want 1 to %d", what, v, recorder.RecordVersion)
+		}
+	}
+	tr, ok, err := recorder.GetTracker(ctx, db, ids.Account)
+	if err != nil || !ok || tr.Channel.OBS == nil || tr.Channel.OBS.BucketName != "fixture-bucket" || tr.Channel.SMN == nil ||
+		tr.AgencyName != "rms_tracker_agency" || tr.RetentionPeriodInDays != 30 {
+		t.Fatalf("tracker = %+v, %v, %v", tr, ok, err)
+	}
+	version("tracker", tr.RecordVersion)
+
+	states, err := recorder.ListState(ctx, db, ids.Account)
+	if err != nil {
 		t.Fatal(err)
 	}
-	res.Body.Close()
-	after := configHistory(t, inst, "after="+strconv.FormatUint(ids.ConfigCommitSeq, 10))
-	if len(after) == 0 || after[0].CommitSeq != ids.ConfigCommitSeq+1 {
-		t.Fatalf("history after the upgrade starts at %+v, want commit_seq %d", after, ids.ConfigCommitSeq+1)
+	var vpc, kp *recorder.StateRecord
+	for i := range states {
+		version("state "+states[i].ID, states[i].RecordVersion)
+		switch states[i].ID {
+		case ids.ConfigVPC:
+			vpc = &states[i]
+		case ids.ConfigKeypair:
+			kp = &states[i]
+		}
 	}
-	found := false
-	for _, h := range after {
-		found = found || h.Resource.Name == "config-after-upgrade" && h.ChangeType == "CREATE"
+	if vpc == nil || vpc.State != recorder.StateNormal || vpc.GenerationID == "" || vpc.Checksum == "" ||
+		len(vpc.ChecksumFields) == 0 || vpc.RetentionDays != 30 {
+		t.Errorf("VPC state = %+v", vpc)
 	}
-	if !found {
-		t.Errorf("the VPC made after the upgrade was not recorded: %+v", after)
+	if kp == nil || kp.State != recorder.StateDeleted || kp.DeletedAt == nil || kp.ExpiresAt == nil {
+		t.Errorf("key pair state = %+v", kp)
+	}
+
+	tombs, err := recorder.ListTombstones(ctx, db, ids.Account)
+	if err != nil || len(tombs) == 0 {
+		t.Errorf("tombstones = %+v, %v", tombs, err)
+	}
+	for _, tb := range tombs {
+		version("tombstone", tb.RecordVersion)
+	}
+	hist, err := recorder.ListHistory(ctx, db, ids.Account)
+	if err != nil || len(hist) == 0 {
+		t.Fatalf("history = %d items, %v", len(hist), err)
+	}
+	for _, h := range hist {
+		version("history", h.RecordVersion)
+		if h.ExpiresAt.IsZero() || h.RetentionDays != 30 {
+			t.Errorf("history item %d keeps no retention: %+v", h.CommitSeq, h)
+		}
+	}
+	cursors, err := db.List(ctx, store.Scope{Region: store.Global, ProjectID: ids.Account, Kind: recorder.KindDelivery})
+	if err != nil || len(cursors) == 0 {
+		t.Errorf("delivery cursors = %d, %v", len(cursors), err)
 	}
 }
