@@ -58,6 +58,9 @@ const (
 	DefaultRDSMaxInstances  = 20
 	// DefaultLANPort is the HTTPS port -lan opens for other machines.
 	DefaultLANPort = 8781
+	// DefaultConfigInterval is the interval between periodic Config recorder
+	// sweeps (-config-interval).
+	DefaultConfigInterval = 5 * time.Minute
 )
 
 // DefaultLANClients are the clients -lan admits unless -lan-clients
@@ -189,6 +192,11 @@ type Config struct {
 	// AgentRate is how many requests per second each AI agent's sessions
 	// may make together, with a burst of twice that; 0 is no limit.
 	AgentRate int
+	// ConfigInterval is the interval between periodic Config recorder sweeps.
+	ConfigInterval time.Duration
+	// ConfigRetentionMax caps Config recorder per-item retention in days;
+	// 0 means no cap.
+	ConfigRetentionMax int
 	// ShutdownTimeout bounds how long in-flight requests may drain.
 	ShutdownTimeout time.Duration
 }
@@ -270,6 +278,8 @@ func defineFlags(fs *flag.FlagSet, env *envReader, cfg *Config, raw *rawFlags) {
 	fs.BoolVar(&cfg.AuditAcceptLoss, "audit-accept-loss", env.bool("AUDIT_ACCEPT_LOSS"), "start even though the audit log was deleted or cut since the last run, recording the loss in the log (for one start, not to keep on)")
 	fs.StringVar(&raw.agentTrip, "agent-trip", env.str("AGENT_TRIP", fmt.Sprintf("%d/%s", DefaultAgentTrip, DefaultAgentTripWindow)), "suspend an AI agent after this many denials within this time, as COUNT/DURATION such as 20/5m (0: never)")
 	fs.IntVar(&cfg.AgentRate, "agent-rate", env.int("AGENT_RATE", DefaultAgentRate), "requests per second each AI agent may make, with a burst of twice that; over it, 429 APIGW.0308 (0: no limit)")
+	fs.DurationVar(&cfg.ConfigInterval, "config-interval", env.duration("CONFIG_INTERVAL", DefaultConfigInterval), "interval between periodic Config recorder sweeps")
+	fs.IntVar(&cfg.ConfigRetentionMax, "config-retention-max", env.int("CONFIG_RETENTION_MAX", 0), "maximum Config recorder retention in days (0: no cap)")
 	fs.DurationVar(&cfg.ShutdownTimeout, "shutdown-timeout", env.duration("SHUTDOWN_TIMEOUT", DefaultShutdownTimeout), "time allowed for in-flight requests to finish on shutdown")
 }
 
@@ -458,6 +468,12 @@ func (c Config) Validate() error {
 	}
 	if c.MaxBodyBytes <= 0 {
 		errs = append(errs, fmt.Errorf("max body bytes %d must be positive", c.MaxBodyBytes))
+	}
+	if c.ConfigInterval <= 0 {
+		errs = append(errs, fmt.Errorf("config interval %s must be positive", c.ConfigInterval))
+	}
+	if c.ConfigRetentionMax < 0 {
+		errs = append(errs, fmt.Errorf("config retention max %d must not be negative (0 is no cap)", c.ConfigRetentionMax))
 	}
 	if c.ShutdownTimeout <= 0 {
 		errs = append(errs, fmt.Errorf("shutdown timeout %s must be positive", c.ShutdownTimeout))

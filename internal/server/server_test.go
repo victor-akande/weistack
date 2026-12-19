@@ -59,6 +59,11 @@ func (f *fakeService) Routes(r chi.Router) {
 		}
 		_, _ = w.Write(body)
 	})
+	// A query sent as POST, like Huawei's tag filters.
+	r.Post("/v1/things/resource_instances/action", func(w http.ResponseWriter, req *http.Request) {
+		reqctx.From(req.Context()).SetOperation("ListThingsByTags")
+		_ = httpx.WriteJSON(w, http.StatusOK, map[string]int{"total_count": 0})
+	})
 	r.Get("/v1/panic", func(http.ResponseWriter, *http.Request) { panic("kaboom") })
 	r.Get("/v1/late-panic", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("partial"))
