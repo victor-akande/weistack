@@ -222,6 +222,32 @@ func isPolkitCmdError(lower string) bool {
 		strings.Contains(lower, "usage:")
 }
 
+// linuxPolkitDaemons are where distributions install the polkit daemon.
+var linuxPolkitDaemons = []string{
+	"/usr/lib/polkit-1/polkitd",
+	"/usr/libexec/polkitd",
+	"/usr/libexec/polkit-1/polkitd",
+	"/usr/lib/policykit-1/polkitd",
+}
+
+// polkitAbsent decides the polkit route when pkcheck is not installed.
+// pkcheck ships with the daemon, so with no daemon either there is no
+// polkit route at all: pass, as doas and container sockets treat absence.
+// A daemon without pkcheck cannot be checked: fail (cannot run).
+func polkitAbsent(sys System, id string) Check {
+	for _, p := range linuxPolkitDaemons {
+		_, err := sys.Lstat(p)
+		switch {
+		case err == nil:
+			return cannotRunCheck(id, fmt.Sprintf("pkcheck is not installed but the polkit daemon %s is", p), "")
+		case errors.Is(err, os.ErrNotExist), errors.Is(err, syscall.ENOENT), errors.Is(err, syscall.ENOTDIR):
+		default:
+			return cannotRunCheck(id, fmt.Sprintf("lstat %s: %v", p, err), "")
+		}
+	}
+	return passCheck(id, "polkit is not installed (no pkcheck, no polkitd)")
+}
+
 func checkPolkit(ctx context.Context, sys System) Check {
 	const id = "polkit"
 	switch sys.GOOS() {
@@ -240,6 +266,9 @@ func checkPolkit(ctx context.Context, sys System) Check {
 
 	for _, action := range linuxPolkitActions {
 		stdout, stderr, err := sys.Run(ctx, "pkcheck", "--action-id", action, "--process", pidStr)
+		if errors.Is(err, exec.ErrNotFound) {
+			return polkitAbsent(sys, id)
+		}
 		if err == nil {
 			return failCheck(id, fmt.Sprintf("pkcheck allowed %s", action), removePolkitFix)
 		}

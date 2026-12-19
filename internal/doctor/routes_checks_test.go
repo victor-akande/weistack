@@ -278,6 +278,25 @@ func TestCheckPolkit(t *testing.T) {
 		manageCmd = "pkcheck --action-id org.freedesktop.systemd1.manage-units --process 4321"
 	)
 
+	t.Run("linux/pass when neither pkcheck nor polkitd is installed", func(t *testing.T) {
+		t.Parallel()
+		sys := newLinuxPolkitSys()
+		c := checkPolkit(context.Background(), sys)
+		if c.Status != StatusPass || !strings.Contains(c.Detail, "not installed") {
+			t.Fatalf("got %+v, want pass", c)
+		}
+	})
+
+	t.Run("linux/cannot run when polkitd exists without pkcheck", func(t *testing.T) {
+		t.Parallel()
+		sys := newLinuxPolkitSys()
+		sys.fs.addFile("/usr/libexec/polkitd", 0o755, 0, 0, []byte("ELF"))
+		c := checkPolkit(context.Background(), sys)
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "/usr/libexec/polkitd") {
+			t.Fatalf("got %+v, want fail (cannot run)", c)
+		}
+	})
+
 	t.Run("linux/pass when both actions refused with exit 1", func(t *testing.T) {
 		t.Parallel()
 		sys := newLinuxPolkitSys()
@@ -345,15 +364,6 @@ func TestCheckPolkit(t *testing.T) {
 		c := checkPolkit(context.Background(), sys)
 		if c.Status != StatusFail || !strings.Contains(c.Detail, "auth-allowed") || c.Fix == "" {
 			t.Fatalf("got %+v, want fail on auth-allowed", c)
-		}
-	})
-
-	t.Run("linux/cannot run when pkcheck missing", func(t *testing.T) {
-		t.Parallel()
-		sys := newLinuxPolkitSys()
-		c := checkPolkit(context.Background(), sys)
-		if c.Status != StatusFail || !strings.Contains(c.Detail, "cannot run") {
-			t.Fatalf("got %+v, want fail (cannot run)", c)
 		}
 	})
 
