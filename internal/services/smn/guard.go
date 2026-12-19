@@ -54,6 +54,28 @@ type guard struct {
 	allow      []*hostpattern.Pattern
 	own        []netip.AddrPort
 	ifaceAddrs []netip.Addr
+	// ifaceUnknown is set when this machine's addresses could not be
+	// listed: then a listener on the unspecified address is taken to be
+	// on every private, shared and link-local address (#243).
+	ifaceUnknown bool
+}
+
+// sharedSpace is the carrier-grade NAT range (RFC 6598), which
+// netip.Addr.IsPrivate leaves out.
+var sharedSpace = netip.MustParsePrefix("100.64.0.0/10")
+
+// localRange reports whether ip is in a range a machine's own LAN
+// address is likely to be: private, shared or link-local.
+func localRange(ip netip.Addr) bool {
+	return ip.IsPrivate() || sharedSpace.Contains(ip) || ip.IsLinkLocalUnicast()
+}
+
+// setInterfacesUnknown records that this machine's addresses could not
+// be listed, so the guard fails closed (#243).
+func (g *guard) setInterfacesUnknown(unknown bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.ifaceUnknown = unknown
 }
 
 func newGuard(allow []*hostpattern.Pattern, own []netip.AddrPort, ifaceAddrs []netip.Addr) *guard {
@@ -153,6 +175,9 @@ func (g *guard) isOwnPort(ip netip.Addr, port uint16) bool {
 			return true
 		}
 		if ownIP.IsUnspecified() {
+			if g.ifaceUnknown && localRange(ip) {
+				return true
+			}
 			for _, ia := range g.ifaceAddrs {
 				if ia.IsValid() && ip == ia.WithZone("").Unmap() {
 					return true

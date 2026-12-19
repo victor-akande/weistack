@@ -59,6 +59,9 @@ type Service struct {
 	store    store.Store
 	ids      *ids.Generator
 	log      *slog.Logger
+	// interfaceAddrs lists this machine's addresses; nil is
+	// net.InterfaceAddrs. Tests inject a failure (#243).
+	interfaceAddrs func() ([]net.Addr, error)
 	vault    *vault.Vault
 	quotas   quota.Limits
 	dir      *identity.Directory

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -529,4 +530,40 @@ func TestGuardAddSubscriptionStaticHTTP(t *testing.T) {
 		// Metadata IP is STILL refused even when listed in -smn-allow.
 		assertRefused(t, e, sink, created.TopicURN, "http://169.254.169.254/latest")
 	})
+}
+
+// #243: when this machine's addresses cannot be listed, a listener on
+// every interface is taken to be on every private, shared and link-local
+// address, so the guard fails closed; with them listed, it is as before.
+func TestGuardFailsClosedWithoutInterfaces(t *testing.T) {
+	t.Parallel()
+	own := []netip.AddrPort{netip.MustParseAddrPort("0.0.0.0:8781"), netip.MustParseAddrPort("127.0.0.1:8780")}
+	start := func(t *testing.T, list func() ([]net.Addr, error)) *env {
+		e := newEnvWith(t, envOptions{})
+		e.svc.interfaceAddrs = list
+		stop := e.svc.Start(context.Background(), Runtime{BaseURL: "http://127.0.0.1:8780/smn", Own: own})
+		t.Cleanup(stop)
+		return e
+	}
+	failing := func() ([]net.Addr, error) { return nil, errors.New("netlink refused") }
+	e := start(t, failing)
+	for _, addr := range []string{"10.1.2.3", "192.168.0.7", "172.20.0.1", "100.64.1.1", "fd00::5"} {
+		if err := e.svc.guard.checkAddr(netip.MustParseAddr(addr), 8781, true); err == nil {
+			t.Errorf("listing failed: %s:8781 was let through", addr)
+		}
+		if err := e.svc.guard.checkAddr(netip.MustParseAddr(addr), 9000, true); err != nil {
+			t.Errorf("listing failed: %s:9000, not WeiStack's port, refused: %v", addr, err)
+		}
+	}
+
+	listed := func() ([]net.Addr, error) {
+		return []net.Addr{&net.IPNet{IP: net.ParseIP("10.1.2.3"), Mask: net.CIDRMask(24, 32)}}, nil
+	}
+	e = start(t, listed)
+	if err := e.svc.guard.checkAddr(netip.MustParseAddr("10.1.2.3"), 8781, true); err == nil {
+		t.Error("listed: this machine's own address was let through")
+	}
+	if err := e.svc.guard.checkAddr(netip.MustParseAddr("10.1.2.4"), 8781, true); err != nil {
+		t.Errorf("listed: another machine on the same port refused: %v", err)
+	}
 }
