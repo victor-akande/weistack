@@ -1,6 +1,7 @@
 package sdk
 
 import (
+	"compress/gzip"
 	"crypto/rand"
 	"encoding/json"
 	"io"
@@ -147,6 +148,34 @@ func TestConfig(t *testing.T) {
 		return err == nil && got.Vpc.Status.Value() == "OK"
 	})
 	configCapture(t)
+
+	// The first capture after the bucket is set writes a snapshot to it
+	// (C3b) [user-rms_06_0400].
+	listed, err := o.ListObjects(&obs.ListObjectsInput{Bucket: bucket, ListObjsInput: obs.ListObjsInput{Prefix: "RMSLogs/" + account + "/Snapshot/"}})
+	if err != nil || len(listed.Contents) != 1 || !strings.HasSuffix(listed.Contents[0].Key, "_part-1.json.gz") {
+		t.Fatalf("snapshot objects = %+v, %v", listed, err)
+	}
+	snapKey := listed.Contents[0].Key
+	t.Cleanup(func() { _, _ = o.DeleteObject(&obs.DeleteObjectInput{Bucket: bucket, Key: snapKey}) })
+	got, err := o.GetObject(&obs.GetObjectInput{GetObjectMetadataInput: obs.GetObjectMetadataInput{Bucket: bucket, Key: snapKey}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr, err := gzip.NewReader(got.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap struct {
+		SnapshotID string `json:"snapshot_id"`
+		Items      []struct {
+			Resource struct{ ID, Name string } `json:"resource"`
+		} `json:"items"`
+	}
+	err = json.NewDecoder(zr).Decode(&snap)
+	_ = got.Body.Close()
+	if err != nil || snap.SnapshotID == "" || len(snap.Items) != 1 || snap.Items[0].Resource.ID != id {
+		t.Fatalf("snapshot = %+v, %v", snap, err)
+	}
 	if _, err := v.UpdateVpc(&vpc.UpdateVpcRequest{VpcId: id, Body: &vpc.UpdateVpcRequestBody{Vpc: &vpc.UpdateVpcOption{Name: ptr("sdk-config-vpc-2")}}}); err != nil {
 		t.Fatal(err)
 	}

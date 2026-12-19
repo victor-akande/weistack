@@ -79,8 +79,26 @@ SMN message. Delivery:
 
 An agency is delegated to Config when it is a classic agency for the cloud
 service `op_svc_rms`, or an IAM 5.0 agency whose trust policy lets
-`service.RMS` or `service.Config` assume it. Snapshots and change files in
-the OBS bucket are not written yet; the bucket is checked and stored.
+`service.RMS` or `service.Config` assume it.
+
+**Snapshots in OBS.** With `channel.obs` set, WeiStack writes a snapshot of
+the account's resources to the bucket every `-config-snapshot-interval`
+(24 hours by default, as Huawei does), the first at the next capture after
+the bucket is set or changed:
+
+- Each file is gzipped JSON, `{"snapshot_id", "snapshot_time", "items":
+  [{"resource", "relations"}]}`, with at most 2,000 resources; more take
+  more files (`part-2`, ...). Deleted resources are left out.
+- The key is Huawei's:
+  `{bucket_prefix}/RMSLogs/{domain_id}/Snapshot/{yyyy}/{m}/{d}/{domain_id}_Snapshot_{region_id}_ResourceSnapshot_{time}_{snapshot_id}_part-{n}.json.gz`.
+- With `channel.smn` set too, `SnapshotArchiveCompleted` names the files.
+- Before each snapshot WeiStack checks the agency, as for notifications,
+  and that the bucket still exists and is the account's. If not, nothing is
+  written, the refusal is audited and logged once, and the snapshot is
+  written once it is fixed.
+
+The change files Huawei writes every 6 hours (`NotificationChunk`) are not
+written yet.
 
 The recorder records **by capture**: after each change a request makes, and
 every `-config-interval` (5 minutes by default) for changes no request made,
@@ -139,6 +157,14 @@ emulating Huawei would not help a test:
   Config.
 - A change and its reversal within about a second may be captured as no
   change.
+- One snapshot covers every region; its name carries `channel.obs`'s
+  `region_id`. Its date folders and time are UTC; Huawei's example appears
+  to use the folder date of UTC+8.
+- A bucket that encrypts new objects with a KMS key by default gets no
+  snapshot: the refusal says so. In a bucket with SSE-OBS, a snapshot is
+  marked SSE-OBS like the bucket's other new objects.
+- Under `-iam=accept`, a bucket created with a key WeiStack does not know
+  can take snapshots, as it can be set as the recorder's bucket.
 - `properties` is `{}` for every type, and `checksum` is WeiStack's own:
   SHA-256 over the name, tags, properties, relationships, enterprise project
   and state. It changes when they do.

@@ -24,6 +24,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/identity"
+	"github.com/victor-akande/weistack/internal/core/ids"
 	"github.com/victor-akande/weistack/internal/core/inventory"
 	"github.com/victor-akande/weistack/internal/core/recorder"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
@@ -68,6 +69,22 @@ type Deps struct {
 	Audit     audit.Sink
 	// Now is the clock of notification times; time.Now if nil.
 	Now func() time.Time
+
+	// Snapshots to OBS (C3b). Without Objects none are written.
+	Objects ObjectWriter
+	// KeylessBuckets lets a snapshot go to a bucket with no account, as
+	// -iam=accept allows when the tracker is set.
+	KeylessBuckets bool
+	// SnapshotInterval is how often a snapshot is written; 24h if zero.
+	SnapshotInterval time.Duration
+	// IDs makes snapshot IDs; a new generator if nil.
+	IDs *ids.Generator
+}
+
+// ObjectWriter writes an object into a bucket of an account. The OBS
+// service implements it.
+type ObjectWriter interface {
+	WriteObject(ctx context.Context, account, bucket, key string, body []byte, contentType string, keyless bool) error
 }
 
 // Service is the Config emulator.
@@ -90,8 +107,14 @@ func New(d Deps) (*Service, error) {
 	if d.Logger == nil || d.Accounts == nil || d.ProjectOwner == nil || d.Buckets == nil || d.Topics == nil || d.Agencies == nil || d.Region == "" {
 		return nil, errors.New("rms: Logger, Accounts, ProjectOwner, Buckets, Topics, Agencies and Region are required")
 	}
-	if d.Publisher != nil && d.Trust == nil {
-		return nil, errors.New("rms: a Publisher needs Trust")
+	if (d.Publisher != nil || d.Objects != nil) && d.Trust == nil {
+		return nil, errors.New("rms: a Publisher or Objects needs Trust")
+	}
+	if d.SnapshotInterval <= 0 {
+		d.SnapshotInterval = 24 * time.Hour
+	}
+	if d.IDs == nil {
+		d.IDs = ids.New()
 	}
 	return &Service{Deps: d}, nil
 }

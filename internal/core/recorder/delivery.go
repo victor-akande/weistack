@@ -19,6 +19,9 @@ const KindDelivery = "rms.delivery"
 // Delivery channels with a cursor of their own.
 const (
 	ChannelSMN = "smn"
+	// ChannelOBSSnapshot's cursor holds when the last snapshot was
+	// written (UpdatedAt); its commit_seq is unused.
+	ChannelOBSSnapshot = "obs-snapshot"
 )
 
 func deliveryScope(accountID string) store.Scope {
@@ -51,7 +54,13 @@ func (r *Recorder) DeliveryCursor(ctx context.Context, accountID, channel string
 
 // SetDeliveryCursor stores the account's cursor for channel.
 func (r *Recorder) SetDeliveryCursor(ctx context.Context, accountID, channel string, seq uint64) error {
-	raw, err := json.Marshal(DeliveryCursor{RecordVersion: RecordVersion, CommitSeq: seq, UpdatedAt: r.clock.Now().UTC()})
+	return r.SetDeliveryCursorAt(ctx, accountID, channel, seq, r.clock.Now())
+}
+
+// SetDeliveryCursorAt is SetDeliveryCursor with the time it records,
+// for a channel whose schedule runs on its caller's clock (snapshots).
+func (r *Recorder) SetDeliveryCursorAt(ctx context.Context, accountID, channel string, seq uint64, at time.Time) error {
+	raw, err := json.Marshal(DeliveryCursor{RecordVersion: RecordVersion, CommitSeq: seq, UpdatedAt: at.UTC()})
 	if err != nil {
 		return err
 	}
