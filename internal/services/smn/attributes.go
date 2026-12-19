@@ -52,7 +52,7 @@ func isJSONObject(raw string) bool {
 
 func (s *Service) handleListTopicAttributes(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	ctx := r.Context()
-	tp, err := s.resolveTopicByURN(ctx, t, chi.URLParam(r, "topic_urn"))
+	tp, err := s.resolveTopicByURN(ctx, t, urnParam(r, "topic_urn"))
 	if err != nil {
 		return err
 	}
@@ -88,7 +88,7 @@ func (s *Service) handleListTopicAttributes(w http.ResponseWriter, r *http.Reque
 
 func (s *Service) handleUpdateTopicAttribute(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	ctx := r.Context()
-	urn := chi.URLParam(r, "topic_urn")
+	urn := urnParam(r, "topic_urn")
 	if _, err := s.resolveTopicByURN(ctx, t, urn); err != nil {
 		return err
 	}
@@ -142,7 +142,7 @@ func (s *Service) handleUpdateTopicAttribute(w http.ResponseWriter, r *http.Requ
 
 func (s *Service) handleDeleteTopicAttributeByName(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	ctx := r.Context()
-	urn := chi.URLParam(r, "topic_urn")
+	urn := urnParam(r, "topic_urn")
 	name := chi.URLParam(r, "name")
 
 	s.mu.Lock()
@@ -174,7 +174,7 @@ func (s *Service) handleDeleteTopicAttributeByName(w http.ResponseWriter, r *htt
 
 func (s *Service) handleDeleteTopicAttributes(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	ctx := r.Context()
-	urn := chi.URLParam(r, "topic_urn")
+	urn := urnParam(r, "topic_urn")
 
 	s.mu.Lock()
 	tp, err := s.resolveTopicByURN(ctx, t, urn)

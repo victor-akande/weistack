@@ -7,8 +7,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/go-chi/chi/v5"
-
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/quota"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
@@ -210,7 +208,7 @@ func (s *Service) handleListTopics(w http.ResponseWriter, r *http.Request, t Ten
 
 func (s *Service) handleListTopicDetails(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	ctx := r.Context()
-	tp, err := s.resolveTopicByURN(ctx, t, chi.URLParam(r, "topic_urn"))
+	tp, err := s.resolveTopicByURN(ctx, t, urnParam(r, "topic_urn"))
 	if err != nil {
 		return err
 	}
@@ -242,7 +240,7 @@ func (s *Service) handleUpdateTopic(w http.ResponseWriter, r *http.Request, t Te
 	err := func() error {
 		defer s.mu.Unlock()
 
-		tp, err := s.resolveTopicByURN(ctx, t, chi.URLParam(r, "topic_urn"))
+		tp, err := s.resolveTopicByURN(ctx, t, urnParam(r, "topic_urn"))
 		if err != nil {
 			return err
 		}
@@ -266,7 +264,7 @@ func (s *Service) handleDeleteTopic(w http.ResponseWriter, r *http.Request, t Te
 	err := func() error {
 		defer s.mu.Unlock()
 
-		tp, err := s.resolveTopicByURN(ctx, t, chi.URLParam(r, "topic_urn"))
+		tp, err := s.resolveTopicByURN(ctx, t, urnParam(r, "topic_urn"))
 		if err != nil {
 			return err
 		}

@@ -8,8 +8,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/go-chi/chi/v5"
-
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
@@ -148,7 +146,7 @@ func validateMessageAttributes(attrs []publishMessageAttrBody) (map[string]bool,
 
 func (s *Service) handlePublishMessage(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	ctx := r.Context()
-	tp, err := s.resolveTopicByURN(ctx, t, chi.URLParam(r, "topic_urn"))
+	tp, err := s.resolveTopicByURN(ctx, t, urnParam(r, "topic_urn"))
 	if err != nil {
 		return err
 	}
