@@ -40,7 +40,7 @@ func (otherSystem) WalkDir(string, func(string, FileStat, error) error) error {
 func (otherSystem) GetXattr(string, string) ([]byte, error) { return nil, errPlatformUnsupported }
 
 func (otherSystem) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
-	return runWithTimeout(ctx, CommandTimeout, name, args...)
+	return runWithTimeout(ctx, commandTimeout(name), name, args...)
 }
 
 func (otherSystem) LookPath(string) (string, error) { return "", errPlatformUnsupported }

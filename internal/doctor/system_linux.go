@@ -72,7 +72,7 @@ func (linuxSystem) GetXattr(path, attr string) ([]byte, error) {
 }
 
 func (linuxSystem) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
-	return runWithTimeout(ctx, CommandTimeout, name, args...)
+	return runWithTimeout(ctx, commandTimeout(name), name, args...)
 }
 
 func (linuxSystem) LookPath(file string) (string, error) { return lookPathUnix(file) }
