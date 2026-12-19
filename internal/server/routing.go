@@ -5,7 +5,10 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
+
+	"github.com/go-chi/chi/v5"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/authz"
@@ -23,9 +26,7 @@ var regionLabelRE = regexp.MustCompile(`^[a-z]{2,}(-[a-z0-9]+)+$`)
 
 // errNoSuchAPI is what Huawei's API gateway returns for a URL that maps
 // to no API.
-var errNoSuchAPI = apierr.New(http.StatusNotFound, "APIGW.0101",
-	"The API does not exist or has not been published in the environment").
-	WithHint("no emulated service matches this host and path: use the proxy with Huawei's endpoint names, or the /{service} prefix (http://127.0.0.1:8780/vpc/v1/...); docs/coverage.md lists what is served")
+var errNoSuchAPI = apierr.ErrNoSuchAPI
 
 func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 	info := reqctx.From(r.Context())
@@ -76,6 +77,10 @@ func hostRegion(hostport string) string {
 // received is the URL as the client sent it, before any /{service}
 // prefix was stripped, for enforcement: signatures may cover either.
 func (s *Server) dispatch(m *mounted, w http.ResponseWriter, r *http.Request, received *url.URL) {
+	if hasInvalidProjectID(m, r) {
+		apierr.Write(w, r, apierr.StyleFlat, errNoSuchAPI)
+		return
+	}
 	if s.injectFault(m, w, r) {
 		s.nameRoute(m, r)
 		return
@@ -97,6 +102,58 @@ func (s *Server) dispatch(m *mounted, w http.ResponseWriter, r *http.Request, re
 		r = r.WithContext(authz.WithGate(r.Context(), s.gate(r)))
 	}
 	m.handler.ServeHTTP(w, r)
+}
+
+// projectParamKeys are the route parameter names that carry a project ID.
+var projectParamKeys = []string{"project_id", "project", "projectID"}
+
+// hasInvalidProjectID reports whether r matches a project-scoped route of m
+// whose project ID path segment is not a valid project ID (C-025b-1): empty
+// (POST /v1//vpcs), or holding anything outside [0-9A-Za-z_-] once decoded,
+// such as a space, "/", "." or a control byte, which would otherwise reach
+// the store's scope key. Such requests answer 404 APIGW.0101 for every
+// service before any service handler runs.
+func hasInvalidProjectID(m *mounted, r *http.Request) bool {
+	mux, ok := m.handler.(*chi.Mux)
+	if !ok {
+		return false
+	}
+	routePath := r.URL.RawPath
+	if routePath == "" {
+		routePath = r.URL.Path
+	}
+	rctx := chi.NewRouteContext()
+	if mux.Find(rctx, r.Method, routePath) == "" {
+		return false
+	}
+	for i, key := range rctx.URLParams.Keys {
+		if !slices.Contains(projectParamKeys, key) {
+			continue
+		}
+		v, err := url.PathUnescape(rctx.URLParams.Values[i])
+		if err != nil || !validProjectID(v) {
+			return true
+		}
+	}
+	return false
+}
+
+// validProjectID accepts 1 to 64 characters from [0-9A-Za-z_-]. Huawei
+// Cloud project IDs are 32 lowercase hex characters; the wider set keeps
+// working any ID a client already uses.
+func validProjectID(s string) bool {
+	if s == "" || len(s) > 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= '0' && c <= '9', c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c == '-', c == '_':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // byHost resolves a service from a Huawei-style endpoint host name:

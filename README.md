@@ -17,6 +17,14 @@ export HTTPS_PROXY=http://127.0.0.1:8780 # send Huawei Cloud's endpoints to it
 terraform apply                          # your real configuration, unchanged
 ```
 
+On Windows PowerShell:
+
+```powershell
+weistack                                   # start it
+$env:HTTPS_PROXY = "http://127.0.0.1:8780" # send Huawei Cloud's endpoints to it
+terraform apply                            # your real configuration, unchanged
+```
+
 WeiStack is an independent project. It is not affiliated with, endorsed
 by, or sponsored by Huawei.
 
@@ -103,12 +111,25 @@ ID, and how to point clients at it:
 weistack
 ```
 
+On Windows PowerShell:
+
+```powershell
+weistack
+```
+
 Or run the image. As a proxy for the host, it needs
 `WEISTACK_PROXY_PASSTHROUGH=all` to relay downloads such as Terraform's
 providers (see [Installing](docs/install.md#the-docker-image)):
 
 ```bash
 docker run -it --rm -p 127.0.0.1:8780:8780 \
+  -e WEISTACK_PROXY_PASSTHROUGH=all victhedev/weistack:latest
+```
+
+On Windows PowerShell:
+
+```powershell
+docker run -it --rm -p 127.0.0.1:8780:8780 `
   -e WEISTACK_PROXY_PASSTHROUGH=all victhedev/weistack:latest
 ```
 
@@ -123,6 +144,19 @@ export SSL_CERT_FILE=~/weistack-ca.pem
 export HW_REGION_NAME=ap-southeast-1 HW_ACCESS_KEY=any HW_SECRET_KEY=any
 export TF_VAR_project_id=$(curl -s http://127.0.0.1:8780/_weistack/services \
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["project_id"])')
+```
+
+On Windows PowerShell:
+
+```powershell
+$env:HTTPS_PROXY = "http://127.0.0.1:8780"
+Invoke-WebRequest -UseBasicParsing -Uri http://127.0.0.1:8780/_weistack/ca -OutFile "$HOME\weistack-ca.pem"
+Import-Certificate -FilePath "$HOME\weistack-ca.pem" -CertStoreLocation Cert:\CurrentUser\Root
+$env:SSL_CERT_FILE = "$HOME\weistack-ca.pem"
+$env:HW_REGION_NAME = "ap-southeast-1"
+$env:HW_ACCESS_KEY = "any"
+$env:HW_SECRET_KEY = "any"
+$env:TF_VAR_project_id = (Invoke-RestMethod http://127.0.0.1:8780/_weistack/services).project_id
 ```
 
 Any keys work by default. With `-iam=enforce`, load the administrator's
@@ -159,6 +193,14 @@ resource "huaweicloud_obs_bucket" "assets" {
 
 ```bash
 terraform init && terraform apply
+terraform plan      # "No changes": WeiStack reports what was written
+```
+
+On Windows PowerShell:
+
+```powershell
+terraform init
+terraform apply
 terraform plan      # "No changes": WeiStack reports what was written
 ```
 
@@ -209,7 +251,7 @@ they combine.
 | Back up and restore the data | `weistack backup`, `weistack restore` | [Getting started](docs/getting-started.md#5-keep-state-across-restarts) |
 | See who did what, and check nobody changed the record | `weistack audit tail`, `weistack audit verify` | [Audit log](docs/audit.md) |
 | Run it in a GitHub Actions job | `uses: victor-akande/weistack@v0.6.0` | [In GitHub Actions](docs/github-action.md) |
-| Run it as a service for a team | `weistack service install` | [Web-app example, step 1](examples/web-app/README.md#1-the-cloud-machine-weistack-as-a-service) |
+| Run it as a service for a team (Linux and macOS only) | `weistack service install` | [Web-app example, step 1](examples/web-app/README.md#1-the-cloud-machine-weistack-as-a-service) |
 
 In a workflow:
 
@@ -274,7 +316,7 @@ and the admin API.
 | --- | --- |
 | [Getting started](docs/getting-started.md) | From a fresh clone to Terraform creating resources, in ten minutes |
 | [Installing](docs/install.md) | Release binaries, the Docker image, building from source, running as a service |
-| [Running as a service](docs/service.md) | `weistack service install`, `-service` operator commands, restore, CA rotation and uninstall |
+| [Running as a service](docs/service.md) | `weistack service install`, `-service` operator commands, restore, CA rotation and uninstall (Linux and macOS only) |
 | [Connecting clients](docs/clients.md) | The set-up for each SDK and tool, and trusting WeiStack's CA |
 | [Configuration](docs/configuration.md) | Every flag and environment variable, the commands, routing, and the admin API |
 | [Checking credentials](docs/enforce.md) | `-iam=enforce`: signatures, tokens, permissions, and the errors |
@@ -323,6 +365,16 @@ make check           # formatting, vet, lint, and tests with the race detector
 make test-sdk        # drive a real emulator with Huawei's official Go SDK
 make test-terraform  # apply, re-plan and destroy a stack with the Terraform provider
 make help            # every target
+```
+
+On Windows PowerShell:
+
+```powershell
+gofmt -s -l .
+go vet ./...
+golangci-lint run
+go test -race -shuffle=on ./...
+Push-Location test\sdk; go vet ./...; go test -count=1 -timeout 5m ./...; Pop-Location
 ```
 
 ## Licence

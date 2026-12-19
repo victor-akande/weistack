@@ -196,9 +196,12 @@ func (s *Service) handle(fn handler) http.HandlerFunc {
 		}
 		var apiErr *apierr.Error
 		if !errors.As(err, &apiErr) {
-			if errors.Is(err, apierr.ErrDataFull) {
+			switch {
+			case errors.Is(err, apierr.ErrDataFull):
 				apiErr = apierr.ErrDataFull
-			} else {
+			case errors.Is(err, store.ErrInvalidScope):
+				apiErr = apierr.ErrNoSuchAPI
+			default:
 				s.log.ErrorContext(ctx, "smn operation failed", "operation", op)
 				apiErr = errInternal
 			}
@@ -219,9 +222,12 @@ func (s *Service) handleLink(fn linkHandler) http.HandlerFunc {
 		}
 		var apiErr *apierr.Error
 		if !errors.As(err, &apiErr) {
-			if errors.Is(err, apierr.ErrDataFull) {
+			switch {
+			case errors.Is(err, apierr.ErrDataFull):
 				apiErr = apierr.ErrDataFull
-			} else {
+			case errors.Is(err, store.ErrInvalidScope):
+				apiErr = apierr.ErrNoSuchAPI
+			default:
 				s.log.ErrorContext(ctx, "smn operation failed", "operation", info.Operation())
 				apiErr = errInternal
 			}

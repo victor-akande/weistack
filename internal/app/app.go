@@ -244,7 +244,7 @@ func Run(ctx context.Context, env Env) error {
 }
 
 func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
-	log := newLogger(cfg, env.Stdout)
+	log := newLoggerForEnv(cfg, env)
 
 	if cfg.Persist {
 		if err := reconcileDaemonRestore(cfg.DataDir, log); err != nil {
@@ -492,8 +492,16 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		log.Info("serving other machines over HTTPS (-lan); every request needs valid credentials",
 			"address", lanAddr, "urls", lanURLs(p), "clients", cfg.LANClients)
 	}
-	if env.isTerminal(env.Stdout) && cfg.Output != config.OutputJSON {
-		printBanner(env.Stdout, cfg, iso, ln.Addr().String(), lanAddr, projectID, account, admin)
+	stdoutTerm := env.isTerminal(env.Stdout)
+	// The banner follows its own stderr conditions (C-028-2); the plain block
+	// drops its ready and isolation lines only when both are on screen.
+	showBanner := shouldShowBanner(env.Stderr, env.Getenv, cfg.Output, env.isTerminal)
+	if stdoutTerm && cfg.Output != config.OutputJSON {
+		if showBanner {
+			printBannerBody(env.Stdout, cfg, ln.Addr().String(), lanAddr, projectID, account, admin)
+		} else {
+			printBanner(env.Stdout, cfg, iso, ln.Addr().String(), lanAddr, projectID, account, admin)
+		}
 	}
 	if env.OnLAN != nil && lanAddr != "" {
 		env.OnLAN(bound[len(bound)-1][0].Addr())
@@ -527,25 +535,36 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		}
 	}
 
-	bannerCtx, stopBanner := context.WithCancel(ctx)
-	bannerDone := make(chan struct{})
-	go func() {
-		defer close(bannerDone)
-		showStartupBanner(bannerCtx, env, cfg.Output, bannerSpec{
-			Version:    version.Version,
-			StatusLine: "ready on http://" + ln.Addr().String(),
-			DetailLine: isolationBannerLine(iso),
-		}, true)
-	}()
-	defer func() {
-		stopBanner()
-		t := time.NewTimer(bannerShutdownWait)
-		defer t.Stop()
-		select {
-		case <-bannerDone:
-		case <-t.C:
-		}
-	}()
+	if showBanner {
+		bannerCtx, stopBanner := context.WithCancel(ctx)
+		bannerDone := make(chan struct{})
+		go func() {
+			defer close(bannerDone)
+			var h bannerHooks
+			if env.banner != nil {
+				h = *env.banner
+			}
+			if h.onDone != nil {
+				defer h.onDone()
+			}
+			writeStartupBanner(bannerCtx, env, h, bannerSpec{
+				Version:    version.Version,
+				StatusLine: "ready on http://" + ln.Addr().String(),
+				DetailLine: isolationBannerLine(iso),
+			}, true)
+		}()
+		defer func() {
+			stopBanner()
+			t := time.NewTimer(bannerShutdownWait)
+			defer t.Stop()
+			select {
+			case <-bannerDone:
+			case <-t.C:
+			}
+		}()
+	} else if env.banner != nil && env.banner.onDone != nil {
+		env.banner.onDone()
+	}
 
 	select {
 	case err := <-serveErr:
@@ -1121,13 +1140,20 @@ func warnExposure(log *slog.Logger, cfg config.Config) {
 // printBanner tells a person at a terminal how to use the emulator that
 // just started. Logs carry the same facts for machines.
 func printBanner(w io.Writer, cfg config.Config, iso server.IsolationView, addr, lanAddr, projectID string, account identity.Account, admin identity.Credentials) {
+	fmt.Fprintf(w, "\n  WeiStack %s is ready on http://%s\n", version.Version, addr)
+	fmt.Fprintf(w, "  %s\n", isolationBannerLine(iso))
+	printBannerBody(w, cfg, addr, lanAddr, projectID, account, admin)
+}
+
+// printBannerBody prints the plain-text details block without the ready and
+// isolation lines that the visual banner already shows on stderr.
+func printBannerBody(w io.Writer, cfg config.Config, addr, lanAddr, projectID string, account identity.Account, admin identity.Credentials) {
 	base := "http://" + addr
 	project := "new on every start; -persist keeps it"
 	if cfg.Persist {
 		project = "kept in " + cfg.DataDir
 	}
-	fmt.Fprintf(w, "\n  WeiStack %s is ready on %s\n", version.Version, base)
-	fmt.Fprintf(w, "  %s\n\n", isolationBannerLine(iso))
+	fmt.Fprintln(w)
 	for _, line := range [][2]string{
 		{"Project ID", projectID + "  (" + project + ")"},
 		{"Account", account.Name + "  " + account.ID},
@@ -1162,11 +1188,7 @@ func credentialsLine(cfg config.Config) string {
 }
 
 func newLogger(cfg config.Config, w io.Writer) *slog.Logger {
-	opts := &slog.HandlerOptions{Level: cfg.LogLevel}
-	if cfg.LogFormat == "text" || cfg.LogFormat == "auto" && isTerminal(w) {
-		return slog.New(slog.NewTextHandler(w, opts))
-	}
-	return slog.New(slog.NewJSONHandler(w, opts))
+	return buildLogger(cfg, w, isTerminal(w), os.Getenv)
 }
 
 func openStore(cfg config.Config) (store.Store, error) {

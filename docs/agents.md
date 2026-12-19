@@ -13,6 +13,16 @@ weistack agent resume reader
 weistack agent revoke reader
 ```
 
+On Windows PowerShell:
+
+```powershell
+weistack agent create reader -policy readonly
+weistack agent list
+weistack agent suspend reader -reason "looping on ListVpcs"
+weistack agent resume reader
+weistack agent revoke reader
+```
+
 Like `weistack admin`, these commands talk to a running WeiStack, signed
 with the administrator's keys, and take the flags it was started with
 (`-port`, `-host`, `-tls-dir`, ...) anywhere on the line. `-output json`
@@ -103,6 +113,12 @@ agent per client (see [the threat model](threat-model.md#what-weistack-does-not-
 In Claude Code, for one:
 
 ```sh
+claude mcp add weistack -- weistack mcp reader
+```
+
+On Windows PowerShell:
+
+```powershell
 claude mcp add weistack -- weistack mcp reader
 ```
 

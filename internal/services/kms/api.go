@@ -17,6 +17,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
+	"github.com/victor-akande/weistack/internal/core/store"
 )
 
 // Routes implements server.Service. Most operations name their key in
@@ -90,7 +91,7 @@ func (s *Service) handle(fn handler) http.HandlerFunc {
 			return
 		}
 		var apiErr *apierr.Error
-		if !errors.As(err, &apiErr) {
+		if !errors.As(err, &apiErr) && !errors.Is(err, store.ErrInvalidScope) {
 			s.log.ErrorContext(ctx, "kms operation failed", "operation", op, "error", err)
 		}
 		apierr.Write(w, r, apierr.StyleNestedFlat, err)

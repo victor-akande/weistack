@@ -613,3 +613,270 @@ func TestUnknownAPIHasAHint(t *testing.T) {
 		t.Errorf("status %d, hint %q", res.StatusCode, res.Header.Get("X-WeiStack-Hint"))
 	}
 }
+
+func TestEmptyProjectID(t *testing.T) {
+	t.Parallel()
+
+	const wantBody = `{"error_code":"APIGW.0101","error_msg":"The API does not exist or has not been published in the environment"}`
+
+	tests := []struct {
+		name      string
+		service   string
+		method    string
+		mount     func(r chi.Router, h http.HandlerFunc)
+		emptyPath string
+		validPath string
+	}{
+		{
+			name:    "vpc",
+			service: "vpc",
+			method:  http.MethodPost,
+			mount: func(r chi.Router, h http.HandlerFunc) {
+				r.Route("/v1/{project_id}", func(r chi.Router) { r.Post("/vpcs", h) })
+			},
+			emptyPath: "/v1//vpcs",
+			validPath: "/v1/" + testProject + "/vpcs",
+		},
+		{
+			name:    "vpc-eip",
+			service: "vpc",
+			method:  http.MethodGet,
+			mount: func(r chi.Router, h http.HandlerFunc) {
+				r.Route("/v3/{project_id}/eip", func(r chi.Router) { r.Get("/publicips", h) })
+			},
+			emptyPath: "/v3//eip/publicips",
+			validPath: "/v3/" + testProject + "/eip/publicips",
+		},
+		{
+			name:    "ecs",
+			service: "ecs",
+			method:  http.MethodGet,
+			mount: func(r chi.Router, h http.HandlerFunc) {
+				r.Get("/v1/{project_id}/cloudservers/detail", h)
+			},
+			emptyPath: "/v1//cloudservers/detail",
+			validPath: "/v1/" + testProject + "/cloudservers/detail",
+		},
+		{
+			name:    "evs",
+			service: "evs",
+			method:  http.MethodPost,
+			mount: func(r chi.Router, h http.HandlerFunc) {
+				r.Post("/v2.1/{project_id}/cloudvolumes", h)
+			},
+			emptyPath: "/v2.1//cloudvolumes",
+			validPath: "/v2.1/" + testProject + "/cloudvolumes",
+		},
+		{
+			name:    "ims",
+			service: "ims",
+			method:  http.MethodGet,
+			mount: func(r chi.Router, h http.HandlerFunc) {
+				r.Get("/v2/{project_id}/images/tags", h)
+			},
+			emptyPath: "/v2//images/tags",
+			validPath: "/v2/" + testProject + "/images/tags",
+		},
+		{
+			name:    "rds",
+			service: "rds",
+			method:  http.MethodGet,
+			mount: func(r chi.Router, h http.HandlerFunc) {
+				r.Route("/v3/{project_id}", func(r chi.Router) { r.Get("/instances", h) })
+			},
+			emptyPath: "/v3//instances",
+			validPath: "/v3/" + testProject + "/instances",
+		},
+		{
+			name:    "nat",
+			service: "nat",
+			method:  http.MethodGet,
+			mount: func(r chi.Router, h http.HandlerFunc) {
+				r.Route("/v2/{project_id}", func(r chi.Router) { r.Get("/nat_gateways", h) })
+			},
+			emptyPath: "/v2//nat_gateways",
+			validPath: "/v2/" + testProject + "/nat_gateways",
+		},
+		{
+			name:    "elb",
+			service: "elb",
+			method:  http.MethodGet,
+			mount: func(r chi.Router, h http.HandlerFunc) {
+				r.Route("/v3/{project_id}/elb", func(r chi.Router) { r.Get("/loadbalancers", h) })
+			},
+			emptyPath: "/v3//elb/loadbalancers",
+			validPath: "/v3/" + testProject + "/elb/loadbalancers",
+		},
+		{
+			name:    "smn",
+			service: "smn",
+			method:  http.MethodGet,
+			mount: func(r chi.Router, h http.HandlerFunc) {
+				r.Route("/v2/{project_id}", func(r chi.Router) { r.Get("/notifications/topics", h) })
+			},
+			emptyPath: "/v2//notifications/topics",
+			validPath: "/v2/" + testProject + "/notifications/topics",
+		},
+		{
+			name:    "cts",
+			service: "cts",
+			method:  http.MethodGet,
+			mount: func(r chi.Router, h http.HandlerFunc) {
+				r.Get("/v3/{project_id}/traces", h)
+			},
+			emptyPath: "/v3//traces",
+			validPath: "/v3/" + testProject + "/traces",
+		},
+		{
+			name:    "kms",
+			service: "kms",
+			method:  http.MethodPost,
+			mount: func(r chi.Router, h http.HandlerFunc) {
+				r.Route("/v1.0/{project_id}/kms", func(r chi.Router) { r.Post("/list-keys", h) })
+			},
+			emptyPath: "/v1.0//kms/list-keys",
+			validPath: "/v1.0/" + testProject + "/kms/list-keys",
+		},
+		{
+			name:    "kms-kps",
+			service: "kms",
+			method:  http.MethodGet,
+			mount: func(r chi.Router, h http.HandlerFunc) {
+				r.Route("/v3/{project_id}", func(r chi.Router) { r.Get("/keypairs", h) })
+			},
+			emptyPath: "/v3//keypairs",
+			validPath: "/v3/" + testProject + "/keypairs",
+		},
+		{
+			name:    "kms-csms",
+			service: "kms",
+			method:  http.MethodGet,
+			mount: func(r chi.Router, h http.HandlerFunc) {
+				r.Route("/v1/{project_id}", func(r chi.Router) { r.Get("/secrets", h) })
+			},
+			emptyPath: "/v1//secrets",
+			validPath: "/v1/" + testProject + "/secrets",
+		},
+		{
+			name:    "iam",
+			service: "iam",
+			method:  http.MethodGet,
+			mount: func(r chi.Router, h http.HandlerFunc) {
+				r.Get("/v3/projects/{project_id}/groups/{group_id}/roles", h)
+			},
+			emptyPath: "/v3/projects//groups/g1/roles",
+			validPath: "/v3/projects/" + testProject + "/groups/g1/roles",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var called bool
+			svc := &routeFunc{
+				name: tt.service,
+				routes: func(r chi.Router) {
+					tt.mount(r, func(w http.ResponseWriter, _ *http.Request) {
+						called = true
+						w.WriteHeader(http.StatusOK)
+					})
+				},
+			}
+			h := newHarness(t, nil, svc)
+
+			// Path-prefix form.
+			res := h.do(t, tt.method, "/"+tt.service+tt.emptyPath, nil, host("localhost"))
+			body := readBody(t, res)
+			if res.StatusCode != http.StatusNotFound || body != wantBody {
+				t.Fatalf("path prefix: status %d body %s, want 404 %s", res.StatusCode, body, wantBody)
+			}
+			if called {
+				t.Fatal("path prefix: handler was called for empty project_id")
+			}
+
+			// Host-based form.
+			res = h.do(t, tt.method, tt.emptyPath, nil, host(tt.service+".ap-southeast-1.myhuaweicloud.com"))
+			body = readBody(t, res)
+			if res.StatusCode != http.StatusNotFound || body != wantBody {
+				t.Fatalf("host routing: status %d body %s, want 404 %s", res.StatusCode, body, wantBody)
+			}
+			if called {
+				t.Fatal("host routing: handler was called for empty project_id")
+			}
+
+			// Dedicated per-service handler.
+			sh, ok := h.srv.ServiceHandler(tt.service)
+			if !ok {
+				t.Fatalf("ServiceHandler(%q) = false", tt.service)
+			}
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest(tt.method, tt.emptyPath, nil)
+			req.Host = "localhost"
+			sh.ServeHTTP(w, req)
+			if w.Code != http.StatusNotFound || w.Body.String() != wantBody {
+				t.Fatalf("ServiceHandler: status %d body %s, want 404 %s", w.Code, w.Body.String(), wantBody)
+			}
+			if called {
+				t.Fatal("ServiceHandler: handler was called for empty project_id")
+			}
+
+			// Logs must be at INFO, never ERROR.
+			var sawInfo bool
+			for _, line := range strings.Split(strings.TrimSpace(h.logs.String()), "\n") {
+				if line == "" {
+					continue
+				}
+				var entry map[string]any
+				if err := json.Unmarshal([]byte(line), &entry); err != nil {
+					t.Fatalf("invalid log JSON %q: %v", line, err)
+				}
+				if entry["level"] == "ERROR" {
+					t.Fatalf("unexpected ERROR log: %s", line)
+				}
+				if entry["msg"] == "request" && entry["level"] == "INFO" {
+					sawInfo = true
+				}
+			}
+			if !sawInfo {
+				t.Fatalf("expected INFO request log, got:\n%s", h.logs.String())
+			}
+
+			// A normal request with a non-empty project ID still works.
+			res = h.do(t, tt.method, "/"+tt.service+tt.validPath, nil, host("localhost"))
+			res.Body.Close()
+			if res.StatusCode != http.StatusOK || !called {
+				t.Fatalf("valid request: status %d called=%v, want 200 true", res.StatusCode, called)
+			}
+		})
+	}
+
+	// Non-project-scoped routes (including double-slash OBS keys) still work.
+	t.Run("non-project routes unaffected", func(t *testing.T) {
+		t.Parallel()
+		var obsCalled, epsCalled bool
+		obsSvc := &routeFunc{name: "obs", routes: func(r chi.Router) {
+			r.Get("/*", func(w http.ResponseWriter, _ *http.Request) {
+				obsCalled = true
+				w.WriteHeader(http.StatusOK)
+			})
+		}}
+		epsSvc := &routeFunc{name: "eps", routes: func(r chi.Router) {
+			r.Get("/v1.0/enterprise-projects", func(w http.ResponseWriter, _ *http.Request) {
+				epsCalled = true
+				w.WriteHeader(http.StatusOK)
+			})
+		}}
+		h := newHarness(t, nil, obsSvc, epsSvc)
+
+		res := h.do(t, http.MethodGet, "/obs/my-bucket/dir//file.txt", nil, host("localhost"))
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK || !obsCalled {
+			t.Fatalf("obs double-slash key: status %d called=%v", res.StatusCode, obsCalled)
+		}
+		res = h.do(t, http.MethodGet, "/eps/v1.0/enterprise-projects", nil, host("localhost"))
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK || !epsCalled {
+			t.Fatalf("eps list: status %d called=%v", res.StatusCode, epsCalled)
+		}
+	})
+}

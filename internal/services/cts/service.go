@@ -191,7 +191,9 @@ func (s *Service) handle(fn handler) http.HandlerFunc {
 		}
 		var apiErr *apierr.Error
 		if !errors.As(err, &apiErr) {
-			s.log.ErrorContext(ctx, "cts operation failed", "operation", info.Operation(), "error", err)
+			if !errors.Is(err, store.ErrInvalidScope) {
+				s.log.ErrorContext(ctx, "cts operation failed", "operation", info.Operation(), "error", err)
+			}
 		} else if cause := errors.Unwrap(apiErr); cause != nil && apiErr.Status >= http.StatusInternalServerError {
 			s.log.ErrorContext(ctx, "cts operation failed", "operation", info.Operation(), "error", cause)
 		}

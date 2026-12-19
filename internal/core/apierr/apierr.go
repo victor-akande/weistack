@@ -13,6 +13,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
+	"github.com/victor-akande/weistack/internal/core/store"
 )
 
 // Style selects an error envelope.
@@ -67,6 +68,14 @@ var ErrDataFull = New(http.StatusInsufficientStorage, CodeDataFull,
 	"WeiStack's data has reached its limit (-max-data-bytes): delete resources or objects, or start WeiStack with a higher limit").
 	WithHint("delete resources or objects, or restart with a higher -max-data-bytes (0 is no limit); changes and deletes still work")
 
+// ErrNoSuchAPI is what Huawei's API gateway returns for a URL that maps
+// to no API (404, APIGW.0101), including requests whose project-ID path
+// segment is empty. Internal maps store.ErrInvalidScope to it so an
+// invalid scope never answers 500.
+var ErrNoSuchAPI = New(http.StatusNotFound, "APIGW.0101",
+	"The API does not exist or has not been published in the environment").
+	WithHint("no emulated service matches this host and path: use the proxy with Huawei's endpoint names, or the /{service} prefix (http://127.0.0.1:8780/vpc/v1/...); docs/coverage.md lists what is served")
+
 // Error is an API error with the HTTP status and service error code that
 // the client will see.
 type Error struct {
@@ -109,6 +118,9 @@ func NotImplemented(service, operation string) *Error {
 func Internal(cause error) *Error {
 	if errors.Is(cause, ErrDataFull) {
 		return ErrDataFull
+	}
+	if errors.Is(cause, store.ErrInvalidScope) {
+		return ErrNoSuchAPI
 	}
 	e := New(http.StatusInternalServerError, CodeInternal, "internal error in weistack")
 	e.cause = cause

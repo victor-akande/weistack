@@ -13,6 +13,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/sigcheck"
+	"github.com/victor-akande/weistack/internal/core/store"
 )
 
 // Routes implements server.Service. OBS does not have fixed paths: the
@@ -73,6 +74,9 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 func (s *Service) fail(c *call, op string, err error) {
 	if errors.Is(err, sigcheck.ErrPayloadHash) {
 		err = errContentSHA256Mismatch
+	}
+	if errors.Is(err, store.ErrInvalidScope) {
+		err = apierr.ErrNoSuchAPI
 	}
 	var e *apierr.Error
 	if !errors.As(err, &e) {

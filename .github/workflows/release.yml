@@ -54,11 +54,25 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
       - name: Tests
         run: go test -count=1 ./...
+      # Written notes (docs/releases/<tag>.md) replace the commit changelog.
+      # A final release (a tag with no hyphen) must have them.
+      - name: Release notes
+        id: notes
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          f="docs/releases/${TAG}.md"
+          if [ -f "$f" ]; then
+            echo "args=--release-notes $f" >> "$GITHUB_OUTPUT"
+          elif [[ "$TAG" != *-* ]]; then
+            echo "::error::final release $TAG has no notes: add $f"
+            exit 1
+          fi
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
           version: "~> v2"
-          args: release --clean
+          args: release --clean ${{ steps.notes.outputs.args }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DOCKERHUB_REPOSITORY: ${{ vars.DOCKERHUB_REPOSITORY }}
