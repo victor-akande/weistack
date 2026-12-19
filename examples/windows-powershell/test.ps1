@@ -58,7 +58,7 @@ foreach ($line in (Get-Content (Join-Path $PSScriptRoot 'README.md') -Encoding U
     if ($line -match '^```(.*)$') {
         $fence = $Matches[1]
         $start = $lineNo
-        if ($fence -match '^(ps1?|pwsh|posh|PowerShell|PS)$') { throw "README line ${lineNo}: write the fence as ``````powershell, not ``````$fence" }
+        if ($fence -cne 'powershell' -and $fence -match '^(ps1?|pwsh|posh|powershell)$') { throw "README line ${lineNo}: write the fence as ``````powershell, not ``````$fence" }
         if ($marker -and $fence -ne 'powershell') { throw "README line ${lineNo}: a ci marker before a ``````$fence block" }
         continue
     }
