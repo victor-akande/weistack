@@ -454,3 +454,76 @@ func assertNoForbiddenWords(t *testing.T, surface, text string, allowSeparatedUs
 		t.Errorf("%s must never report separated as a verdict:\n%s", surface, text)
 	}
 }
+
+// #262: a separated server runs on the data directory that was verified,
+// symlinks resolved, so changing a symlink in the given path after the
+// check cannot move the live store. A real symlink is swapped after the
+// check: the verified directory still names the checked target.
+func TestVerifyIsolationReturnsResolvedDataDir(t *testing.T) {
+	root := t.TempDir()
+	state := filepath.Join(root, "state")
+	inside := filepath.Join(state, "data")
+	outside := filepath.Join(root, "escaped")
+	for _, d := range []string{inside, outside} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(root, "data-link")
+	if err := os.Symlink(inside, link); err != nil {
+		t.Fatal(err)
+	}
+	src := fakeIsolationSource{
+		marker:   service.Marker{UID: 999, StateDir: state},
+		uid:      999,
+		symlinks: map[string]string{},
+	}
+	// The fake resolves through the real filesystem for these paths.
+	resolve := func(p string) string {
+		r, err := filepath.EvalSymlinks(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	src.symlinks[state] = resolve(state)
+	src.symlinks[link] = resolve(link)
+
+	view, verified := verifyIsolation(config.Config{DataDir: link}, src)
+	if !view.SeparatedUser || verified != resolve(inside) {
+		t.Fatalf("verifyIsolation = %v, %q; want separated on %q", view.SeparatedUser, verified, resolve(inside))
+	}
+	// The link now points outside: the server, running on verified, does
+	// not follow it.
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	if verified == resolve(link) || !isUnderDir(verified, resolve(state)) {
+		t.Fatalf("verified %q follows the swapped link to %q", verified, resolve(link))
+	}
+
+	// Not separated: no directory is handed back, and the given path is used.
+	if _, got := verifyIsolation(config.Config{DataDir: link}, fakeIsolationSource{osName: "windows"}); got != "" {
+		t.Errorf("unseparated verifyIsolation returned %q", got)
+	}
+	if cfg, _ := startupIsolation(config.Config{DataDir: link}, fakeIsolationSource{osName: "windows"}); cfg.DataDir != link {
+		t.Errorf("unseparated startupIsolation changed the data directory to %q", cfg.DataDir)
+	}
+}
+
+// C-050-1: serve's first step hands every later open the verified
+// directory, not the path given.
+func TestStartupIsolationUsesVerifiedDir(t *testing.T) {
+	src := fakeIsolationSource{
+		marker:   service.Marker{UID: 999, StateDir: "/var/lib/weistack"},
+		uid:      999,
+		symlinks: map[string]string{"/var/lib/weistack": "/var/lib/weistack", "/srv/link": "/var/lib/weistack/data"},
+	}
+	cfg, view := startupIsolation(config.Config{DataDir: "/srv/link", Persist: true}, src)
+	if !view.SeparatedUser || cfg.DataDir != "/var/lib/weistack/data" || !cfg.Persist {
+		t.Fatalf("startupIsolation = %+v, data dir %q", view, cfg.DataDir)
+	}
+}

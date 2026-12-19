@@ -248,6 +248,8 @@ func Run(ctx context.Context, env Env) error {
 func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 	log := newLoggerForEnv(cfg, env)
 
+	cfg, iso := startupIsolation(cfg, newRealIsolationSource())
+
 	if cfg.Persist {
 		if err := reconcileDaemonRestore(cfg.DataDir, log); err != nil {
 			return dataError(err)
@@ -362,7 +364,6 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		bypass = append(bypass, compiled)
 	}
 
-	iso := computeIsolationView(cfg, newRealIsolationSource())
 	var backups server.Backups
 	if db, ok := st.(*store.Bolt); ok {
 		backups = &dataBackups{cfg: cfg, db: db, audit: auditLog, log: log, now: time.Now}
