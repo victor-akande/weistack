@@ -1472,3 +1472,28 @@ func TestCredentialsExportsPerShell(t *testing.T) {
 		t.Errorf("posix = %q", got)
 	}
 }
+
+// TestCredentialsPowerShellFlag checks that -powershell, and only it,
+// switches weistack credentials to PowerShell: the default stays POSIX on
+// every OS, since the GitHub Action and Git Bash scripts parse it.
+func TestCredentialsPowerShellFlag(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		args       []string
+		create, ps bool
+		rest       []string
+	}{
+		{nil, false, false, nil},
+		{[]string{"-powershell"}, false, true, nil},
+		{[]string{"--powershell=true", "-create", "-tls-dir", "x"}, true, true, []string{"-tls-dir", "x"}},
+		{[]string{"-powershell=false"}, false, false, nil},
+	} {
+		create, ps, rest, err := credentialsFlags(tc.args)
+		if err != nil || create != tc.create || ps != tc.ps || strings.Join(rest, " ") != strings.Join(tc.rest, " ") {
+			t.Errorf("credentialsFlags(%q) = %v, %v, %q, %v", tc.args, create, ps, rest, err)
+		}
+	}
+	if _, _, _, err := credentialsFlags([]string{"-powershell=maybe"}); err == nil {
+		t.Error("-powershell=maybe was accepted")
+	}
+}
