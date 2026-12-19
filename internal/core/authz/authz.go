@@ -503,7 +503,7 @@ func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope, tags 
 		scope = *in
 	}
 	if g.foreignProject(scope) {
-		return g.deny(ctx, o, a, nil, policy.Decision{}, audit.ByForeignProject, "the project belongs to another account")
+		return g.deny(ctx, o, a, nil, audit.ByForeignProject, "the project belongs to another account")
 	}
 	if g.principal.Admin && g.principal.Session == nil {
 		decide(r, audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.ByAdministrator})
@@ -606,7 +606,7 @@ func Refuse(r *http.Request, name, reason string, resources ...Resource) error {
 	for _, x := range resources {
 		urns = append(urns, g.urn(o, scope, x))
 	}
-	return g.deny(ctx, o, a, urns, policy.Decision{}, audit.ByRefusal, reason)
+	return g.deny(ctx, o, a, urns, audit.ByRefusal, reason)
 }
 
 // Granted records that a resource-based permission (a KMS grant)
@@ -657,8 +657,10 @@ func (g *Gate) foreignProject(scope Scope) bool {
 }
 
 // deny logs a denial and returns the service's error for it.
-func (g *Gate) deny(ctx context.Context, o *ServiceOptions, a actions.Action, urns []string, d policy.Decision, by, reason string) error {
-	return g.denyTags(ctx, o, a, urns, d, by, reason, nil)
+// deny refuses for a reason no policy decided (another account's
+// project or resource, too many resources).
+func (g *Gate) deny(ctx context.Context, o *ServiceOptions, a actions.Action, urns []string, by, reason string) error {
+	return g.denyTags(ctx, o, a, urns, policy.Decision{}, by, reason, nil)
 }
 
 // denyTags is deny with what the decision saw of the request's tags.
