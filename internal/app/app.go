@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"runtime/debug"
 	"sort"
 	"strconv"
@@ -1169,16 +1170,21 @@ func printBannerBody(w io.Writer, cfg config.Config, addr, lanAddr, projectID st
 		project = "kept in " + cfg.DataDir
 	}
 	fmt.Fprintln(w)
+	trust := trustCALines(bannerShell, base)
 	for _, line := range [][2]string{
 		{"Project ID", projectID + "  (" + project + ")"},
 		{"Account", account.Name + "  " + account.ID},
-		{"Admin keys", admin.AccessKey + "  " + admin.SecretKey + "  (weistack credentials)"},
+		{"Admin keys", admin.AccessKey + "  (secret: weistack credentials)"},
 		{"Credentials", credentialsLine(cfg)},
-		{"As a proxy", "export HTTPS_PROXY=" + base},
-		{"Trust its CA", "curl -o weistack-ca.pem " + base + "/_weistack/ca"},
+		{"As a proxy", proxyLine(bannerShell, base)},
+		{"Trust its CA", trust[0]},
+		{"", trust[1]},
 		{"Directly", base + "/vpc/v1/" + projectID + "/vpcs, or /ecs, /ims, /evs, /obs, /rds"},
 		{"Guide", "https://github.com/victor-akande/weistack/blob/main/docs/getting-started.md"},
 	} {
+		if line[0] == "" && line[1] == "" {
+			continue
+		}
 		fmt.Fprintf(w, "    %-14s%s\n", line[0], line[1])
 	}
 	if lanAddr != "" {
@@ -1192,6 +1198,38 @@ func printBannerBody(w io.Writer, cfg config.Config, addr, lanAddr, projectID st
 		fmt.Fprintf(w, "    %-14s%s\n", "", "HTTPS with the CA above; every request needs valid credentials (-lan)")
 	}
 	fmt.Fprintln(w)
+}
+
+// bannerShell is the shell the banner writes its commands for: PowerShell
+// on Windows, where export and curl -o do not work, a POSIX shell elsewhere.
+var bannerShell = defaultBannerShell(runtime.GOOS)
+
+func defaultBannerShell(goos string) string {
+	if goos == "windows" {
+		return "powershell"
+	}
+	return "posix"
+}
+
+// proxyLine is the command that points a client at WeiStack as its proxy.
+func proxyLine(shell, base string) string {
+	if shell == "powershell" {
+		return `$env:HTTPS_PROXY = "` + base + `"`
+	}
+	return "export HTTPS_PROXY=" + base
+}
+
+// trustCALines are the commands that download WeiStack's CA and, on
+// Windows, trust it for the current user (docs/getting-started.md says how
+// to remove it again). The second line is empty when one command does it.
+func trustCALines(shell, base string) [2]string {
+	if shell == "powershell" {
+		return [2]string{
+			"Invoke-WebRequest " + base + "/_weistack/ca -OutFile weistack-ca.pem -UseBasicParsing",
+			"Import-Certificate weistack-ca.pem -CertStoreLocation Cert:\\CurrentUser\\Root",
+		}
+	}
+	return [2]string{"curl -o weistack-ca.pem " + base + "/_weistack/ca", ""}
 }
 
 // credentialsLine says how the banner's emulator treats credentials.

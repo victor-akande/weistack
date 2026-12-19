@@ -857,15 +857,20 @@ func TestPrintBannerStdoutByteIdentical(t *testing.T) {
 	var buf bytes.Buffer
 	printBanner(&buf, config.Config{IAM: config.IAMEnforce}, server.IsolationView{ServerView: server.IsolationChecked}, "127.0.0.1:8780", "", "0123456789abcdef0123456789abcdef", testAccount, testAdmin)
 
+	trust := trustCALines(bannerShell, "http://127.0.0.1:8780")
+	trustLines := "    Trust its CA  " + trust[0] + "\n"
+	if trust[1] != "" {
+		trustLines += "                  " + trust[1] + "\n"
+	}
 	want := "\n" +
 		"  WeiStack dev is ready on http://127.0.0.1:8780\n" +
 		"  isolation: Checked, unverified (run weistack doctor as each agent's OS user)\n\n" +
 		"    Project ID    0123456789abcdef0123456789abcdef  (new on every start; -persist keeps it)\n" +
 		"    Account       weistack  fedcba9876543210fedcba9876543210\n" +
-		"    Admin keys    ADMINKEY000000000000  ADMINSECRET0000000000000000000000000000000  (weistack credentials)\n" +
+		"    Admin keys    ADMINKEY000000000000  (secret: weistack credentials)\n" +
 		"    Credentials   enforced: every request needs a valid signature or IAM token (-iam=enforce)\n" +
-		"    As a proxy    export HTTPS_PROXY=http://127.0.0.1:8780\n" +
-		"    Trust its CA  curl -o weistack-ca.pem http://127.0.0.1:8780/_weistack/ca\n" +
+		"    As a proxy    " + proxyLine(bannerShell, "http://127.0.0.1:8780") + "\n" +
+		trustLines +
 		"    Directly      http://127.0.0.1:8780/vpc/v1/0123456789abcdef0123456789abcdef/vpcs, or /ecs, /ims, /evs, /obs, /rds\n" +
 		"    Guide         https://github.com/victor-akande/weistack/blob/main/docs/getting-started.md\n\n"
 
@@ -1409,5 +1414,46 @@ func TestMCPAndJSONCommandsNeverPrintBanner(t *testing.T) {
 		if !json.Valid(out.Bytes()) {
 			t.Errorf("%v stdout is not valid JSON: %q", args, out.String())
 		}
+	}
+}
+
+// TestBannerHidesAdminSecret checks #293: the banner names the access key
+// and says where the secret is, but never prints the secret itself.
+func TestBannerHidesAdminSecret(t *testing.T) {
+	t.Parallel()
+	var buf bytes.Buffer
+	printBanner(&buf, config.Config{}, server.IsolationView{}, "127.0.0.1:8780", "127.0.0.1:8443", "0123456789abcdef0123456789abcdef", testAccount, testAdmin)
+	out := buf.String()
+	if strings.Contains(out, testAdmin.SecretKey) {
+		t.Errorf("banner prints the admin secret key:\n%s", out)
+	}
+	if !strings.Contains(out, testAdmin.AccessKey+"  (secret: weistack credentials)") {
+		t.Errorf("banner does not say where the secret is:\n%s", out)
+	}
+}
+
+// TestBannerShellCommands checks #290: Windows gets PowerShell commands for
+// the proxy and the CA, every other system POSIX ones.
+func TestBannerShellCommands(t *testing.T) {
+	t.Parallel()
+	if got := defaultBannerShell("windows"); got != "powershell" {
+		t.Errorf("defaultBannerShell(windows) = %q, want powershell", got)
+	}
+	for _, goos := range []string{"linux", "darwin", "freebsd"} {
+		if got := defaultBannerShell(goos); got != "posix" {
+			t.Errorf("defaultBannerShell(%s) = %q, want posix", goos, got)
+		}
+	}
+	const base = "http://127.0.0.1:8780"
+	if got, want := proxyLine("powershell", base), `$env:HTTPS_PROXY = "http://127.0.0.1:8780"`; got != want {
+		t.Errorf("powershell proxy line = %q, want %q", got, want)
+	}
+	ps := trustCALines("powershell", base)
+	if !strings.HasPrefix(ps[0], "Invoke-WebRequest http://127.0.0.1:8780/_weistack/ca -OutFile weistack-ca.pem") ||
+		ps[1] != `Import-Certificate weistack-ca.pem -CertStoreLocation Cert:\CurrentUser\Root` {
+		t.Errorf("powershell CA lines = %q", ps)
+	}
+	if got := trustCALines("posix", base); got[1] != "" || !strings.HasPrefix(got[0], "curl -o weistack-ca.pem ") {
+		t.Errorf("posix CA lines = %q", got)
 	}
 }
