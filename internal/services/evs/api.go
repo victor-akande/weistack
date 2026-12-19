@@ -39,7 +39,7 @@ func (s *Service) Routes(r chi.Router) {
 	r.With(reqctx.Op("RollbackSnapshot"), authz.DeferAction("evs:snapshots:rollback")).Post("/v2/{project_id}/cloudsnapshots/{snapshot_id}/rollback", s.handle(s.handleRollbackSnapshot))
 
 	// Tags (§3.3)
-	r.With(reqctx.Op("BatchVolumeTags"), authz.Defer()).Post("/v2/{project_id}/cloudvolumes/{volume_id}/tags/action", s.handle(s.handleBatchVolumeTags))
+	r.With(reqctx.Op("BatchVolumeTags"), authz.DeferActions("evs:volumes:tagResource", "evs:volumes:unTagResource")).Post("/v2/{project_id}/cloudvolumes/{volume_id}/tags/action", s.handle(s.handleBatchVolumeTags))
 	r.With(reqctx.Op("ShowVolumeTags"), act("evs:volumes:listTagsForResource", vol)).Get("/v2/{project_id}/cloudvolumes/{volume_id}/tags", s.handle(s.handleShowVolumeTags))
 	r.With(reqctx.Op("ListVolumeTags"), act("evs:volumes:listTags")).Get("/v2/{project_id}/cloudvolumes/tags", s.handle(s.handleListVolumeTags))
 

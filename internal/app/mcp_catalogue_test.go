@@ -66,12 +66,64 @@ func TestOperationCatalogueCoversEveryRoute(t *testing.T) {
 		if op.Operation != p.info.Operation() {
 			t.Errorf("%s: catalogue says %s, the route runs %s", key, op.Operation, p.info.Operation())
 		}
-		if want := p.info.Draft().Actions; len(want) > 0 && !slices.Equal(op.Actions, want[:len(op.Actions)]) {
-			t.Errorf("%s: catalogue actions %v, the route checks %v", key, op.Actions, want)
+		// Every action the route checked is in the catalogue, which also
+		// names those a different body would check (#221).
+		for _, a := range p.info.Draft().Actions {
+			if !slices.Contains(op.Actions, a) {
+				t.Errorf("%s: catalogue actions %v, the route checks %s", key, op.Actions, a)
+			}
 		}
 	})
 	t.Logf("probed %d routes, catalogue has %d", probed, len(byRoute))
 	if probed == 0 || len(byRoute) != probed {
 		t.Errorf("probed %d routes, catalogue has %d", probed, len(byRoute))
+	}
+}
+
+// noActionOperations change something yet check no IAM action of their
+// own.
+var noActionOperations = map[string]bool{
+	"cts.UpdateConfiguration": true, // its API page: no permission needed
+	// A user's own token, password and information.
+	"iam.KeystoneCreateUserToken":    true,
+	"iam.KeystoneUpdateUserPassword": true,
+	"iam.UpdateUserInformation":      true,
+	// The links in a subscription's confirmation message.
+	"smn.ConfirmSubscription":     true,
+	"smn.UnsubscribeSubscription": true,
+}
+
+// TestCatalogueNamesEveryActionOfARoute checks that every operation that
+// changes something names the IAM actions it checks, including routes
+// whose body picks the action (#221), and that an agent's search finds
+// them by those actions' words.
+func TestCatalogueNamesEveryActionOfARoute(t *testing.T) {
+	t.Parallel()
+	inst := startInstance(t, map[string]string{"WEISTACK_IAM": "enforce", "WEISTACK_TLS_DIR": t.TempDir()})
+	res, err := http.Get("http://" + inst.addr + "/_weistack/operations") //nolint:noctx // a test against a local instance
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var cat mcp.Catalogue
+	if err := json.NewDecoder(res.Body).Decode(&cat); err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range cat.Operations {
+		if !op.ReadOnly && len(op.Actions) == 0 && !noActionOperations[op.Service+"."+op.Operation] {
+			t.Errorf("%s %s (%s) names no IAM action", op.Method, op.Path, op.Operation)
+		}
+	}
+	for query, want := range map[string]string{
+		"reboot": "BatchAction", "reboot server": "BatchAction", "start server": "BatchAction",
+		"stop server": "BatchAction", "restart instance": "InstanceAction",
+	} {
+		got := []string{}
+		for _, op := range cat.Search(query) {
+			got = append(got, op.Operation)
+		}
+		if len(got) == 0 || got[0] != want {
+			t.Errorf("search %q = %v, want %s first", query, got, want)
+		}
 	}
 }

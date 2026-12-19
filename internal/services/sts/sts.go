@@ -80,7 +80,7 @@ func (s *Service) Routes(r chi.Router) {
 	r.With(reqctx.Op("DecodeAuthorizationMessage"), authz.Action("sts::decodeAuthorizationMessage")).Post("/v5/decode-authorization-message", s.handleDecode)
 	// The agency comes from the body: the handler checks
 	// sts:agencies:assume on it.
-	r.With(reqctx.Op("AssumeAgency"), authz.Defer()).Post("/v5/agencies/assume", s.handleAssumeAgency)
+	r.With(reqctx.Op("AssumeAgency"), authz.DeferActions("sts:agencies:assume")).Post("/v5/agencies/assume", s.handleAssumeAgency)
 }
 
 // STS's documented errors (api-iam5 ErrorCode).

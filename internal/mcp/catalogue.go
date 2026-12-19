@@ -31,28 +31,41 @@ type Operation struct {
 }
 
 // words splits an operation's name, path and actions into lower-case
-// words: "ListVpcs" is "list" and "vpcs".
+// words, camelCase included: "ListVpcs" is "list" and "vpcs", and
+// "ecs:cloudServers:reboot" is "ecs", "cloud", "servers" and "reboot",
+// so "reboot server" finds BatchAction (#221).
 func (o Operation) words() []string {
 	var out []string
 	add := func(s string) {
 		for f := range strings.FieldsFuncSeq(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
 			out = append(out, strings.ToLower(f))
+			if parts := camelWords(f); len(parts) > 1 {
+				for _, p := range parts {
+					out = append(out, strings.ToLower(p))
+				}
+			}
 		}
 	}
-	var b strings.Builder
-	for i, r := range o.Operation {
-		if i > 0 && unicode.IsUpper(r) {
-			b.WriteRune(' ')
-		}
-		b.WriteRune(r)
-	}
-	add(b.String())
+	add(strings.Join(camelWords(o.Operation), " "))
 	add(o.Service)
 	add(o.Path)
 	for _, a := range o.Actions {
 		add(a)
 	}
 	return out
+}
+
+// camelWords splits s before each upper-case letter.
+func camelWords(s string) []string {
+	var out []string
+	start := 0
+	for i, r := range s {
+		if i > 0 && unicode.IsUpper(r) {
+			out = append(out, s[start:i])
+			start = i
+		}
+	}
+	return append(out, s[start:])
 }
 
 // search returns the operations that match every word of query, best
@@ -68,6 +81,12 @@ func (c Catalogue) search(query, service string, readOnly *bool) (ops []Operatio
 		return c.rank(terms, service, readOnly, false), true
 	}
 	return ops, false
+}
+
+// Search is search over every service, read-only or not.
+func (c Catalogue) Search(query string) []Operation {
+	ops, _ := c.search(query, "", nil)
+	return ops
 }
 
 // rank scores the operations against terms. With every, an operation

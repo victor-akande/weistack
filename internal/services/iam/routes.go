@@ -90,14 +90,14 @@ func (s *Service) classicRoutes(r chi.Router) {
 
 	// A user's own keys need no permission, so the handlers check once
 	// they know whose key it is.
-	r.With(reqctx.Op("CreatePermanentAccessKey"), authz.Defer()).Post("/v3.0/OS-CREDENTIAL/credentials", s.handle(s.handleCreateCredential))
+	r.With(reqctx.Op("CreatePermanentAccessKey"), authz.DeferActions("iam::createAccessKey")).Post("/v3.0/OS-CREDENTIAL/credentials", s.handle(s.handleCreateCredential))
 	// Temporary credentials for oneself need no permission; assuming an
 	// agency is checked in the handler (iam:tokens:assume).
-	r.With(reqctx.Op("CreateTemporaryAccessKey"), authz.Defer()).Post("/v3.0/OS-CREDENTIAL/securitytokens", s.handle(s.handleCreateSecurityToken))
-	r.With(reqctx.Op("ListPermanentAccessKeys"), authz.Defer()).Get("/v3.0/OS-CREDENTIAL/credentials", s.handle(s.handleListCredentials))
-	r.With(reqctx.Op("ShowPermanentAccessKey"), authz.Defer()).Get("/v3.0/OS-CREDENTIAL/credentials/{access_key}", s.handle(s.handleShowCredential))
-	r.With(reqctx.Op("UpdatePermanentAccessKey"), authz.Defer()).Put("/v3.0/OS-CREDENTIAL/credentials/{access_key}", s.handle(s.handleUpdateCredential))
-	r.With(reqctx.Op("DeletePermanentAccessKey"), authz.Defer()).Delete("/v3.0/OS-CREDENTIAL/credentials/{access_key}", s.handle(s.handleDeleteCredential))
+	r.With(reqctx.Op("CreateTemporaryAccessKey"), authz.DeferActions("iam:tokens:assume")).Post("/v3.0/OS-CREDENTIAL/securitytokens", s.handle(s.handleCreateSecurityToken))
+	r.With(reqctx.Op("ListPermanentAccessKeys"), authz.DeferActions("iam::listAccessKeys")).Get("/v3.0/OS-CREDENTIAL/credentials", s.handle(s.handleListCredentials))
+	r.With(reqctx.Op("ShowPermanentAccessKey"), authz.DeferActions("iam::getAccessKey")).Get("/v3.0/OS-CREDENTIAL/credentials/{access_key}", s.handle(s.handleShowCredential))
+	r.With(reqctx.Op("UpdatePermanentAccessKey"), authz.DeferActions("iam::updateAccessKey")).Put("/v3.0/OS-CREDENTIAL/credentials/{access_key}", s.handle(s.handleUpdateCredential))
+	r.With(reqctx.Op("DeletePermanentAccessKey"), authz.DeferActions("iam::deleteAccessKey")).Delete("/v3.0/OS-CREDENTIAL/credentials/{access_key}", s.handle(s.handleDeleteCredential))
 }
 
 // roleRoutes registers the classic permission operations.
