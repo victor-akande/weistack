@@ -236,7 +236,7 @@ func (g *Gate) resourceTags(ctx context.Context, o *ServiceOptions, a actions.Ac
 			if u.Account != "" && g.account != "" && u.Account != g.account {
 				// No service lets one account use another's resource
 				// (C-2): refuse rather than look in the wrong place.
-				return g.deny(ctx, o, a, urns, policy.Decision{}, audit.ByRefusal, "the resource belongs to another account")
+				return g.deny(ctx, o, a, urns, audit.ByRefusal, "the resource belongs to another account")
 			}
 			if u.Account == "" {
 				u.Account = g.account
@@ -252,7 +252,7 @@ func (g *Gate) resourceTags(ctx context.Context, o *ServiceOptions, a actions.Ac
 			}
 			lookups++
 			if lookups > MaxTagLookups {
-				return g.deny(ctx, o, a, urns, policy.Decision{}, audit.ByRefusal, "too many resources to authorize at once")
+				return g.deny(ctx, o, a, urns, audit.ByRefusal, "too many resources to authorize at once")
 			}
 			lr, err := g.lookupTags(ctx, cache, u)
 			if err != nil {
