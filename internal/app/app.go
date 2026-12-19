@@ -248,12 +248,7 @@ func Run(ctx context.Context, env Env) error {
 func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 	log := newLoggerForEnv(cfg, env)
 
-	// Isolation is verified before anything opens, and a separated server
-	// runs on the directory that was verified (#262).
-	iso, verified := verifyIsolation(cfg, newRealIsolationSource())
-	if iso.SeparatedUser {
-		cfg.DataDir = verified
-	}
+	cfg, iso := startupIsolation(cfg, newRealIsolationSource())
 
 	if cfg.Persist {
 		if err := reconcileDaemonRestore(cfg.DataDir, log); err != nil {

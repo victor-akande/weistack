@@ -509,4 +509,21 @@ func TestVerifyIsolationReturnsResolvedDataDir(t *testing.T) {
 	if _, got := verifyIsolation(config.Config{DataDir: link}, fakeIsolationSource{osName: "windows"}); got != "" {
 		t.Errorf("unseparated verifyIsolation returned %q", got)
 	}
+	if cfg, _ := startupIsolation(config.Config{DataDir: link}, fakeIsolationSource{osName: "windows"}); cfg.DataDir != link {
+		t.Errorf("unseparated startupIsolation changed the data directory to %q", cfg.DataDir)
+	}
+}
+
+// C-050-1: serve's first step hands every later open the verified
+// directory, not the path given.
+func TestStartupIsolationUsesVerifiedDir(t *testing.T) {
+	src := fakeIsolationSource{
+		marker:   service.Marker{UID: 999, StateDir: "/var/lib/weistack"},
+		uid:      999,
+		symlinks: map[string]string{"/var/lib/weistack": "/var/lib/weistack", "/srv/link": "/var/lib/weistack/data"},
+	}
+	cfg, view := startupIsolation(config.Config{DataDir: "/srv/link", Persist: true}, src)
+	if !view.SeparatedUser || cfg.DataDir != "/var/lib/weistack/data" || !cfg.Persist {
+		t.Fatalf("startupIsolation = %+v, data dir %q", view, cfg.DataDir)
+	}
 }

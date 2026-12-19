@@ -112,3 +112,14 @@ func isolationBannerLine(view server.IsolationView) string {
 	}
 	return "isolation: Open (any request is accepted; see weistack doctor)"
 }
+
+// startupIsolation is serve's first step: isolation is verified before
+// anything opens, and a separated server gets back a config whose data
+// directory is the one verified, so every later open uses it (#262).
+func startupIsolation(cfg config.Config, src isolationSource) (config.Config, server.IsolationView) {
+	view, verified := verifyIsolation(cfg, src)
+	if view.SeparatedUser {
+		cfg.DataDir = verified
+	}
+	return cfg, view
+}
