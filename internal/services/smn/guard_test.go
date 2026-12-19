@@ -547,7 +547,8 @@ func TestGuardFailsClosedWithoutInterfaces(t *testing.T) {
 	}
 	failing := func() ([]net.Addr, error) { return nil, errors.New("netlink refused") }
 	e := start(t, failing)
-	for _, addr := range []string{"10.1.2.3", "192.168.0.7", "172.20.0.1", "100.64.1.1", "fd00::5"} {
+	// Public ones too (C-045-2): this machine's own address may be one.
+	for _, addr := range []string{"10.1.2.3", "192.168.0.7", "172.20.0.1", "100.64.1.1", "fd00::5", "203.0.113.9", "2001:db8::9"} {
 		if err := e.svc.guard.checkAddr(netip.MustParseAddr(addr), 8781, true); err == nil {
 			t.Errorf("listing failed: %s:8781 was let through", addr)
 		}
@@ -559,7 +560,12 @@ func TestGuardFailsClosedWithoutInterfaces(t *testing.T) {
 	listed := func() ([]net.Addr, error) {
 		return []net.Addr{&net.IPNet{IP: net.ParseIP("10.1.2.3"), Mask: net.CIDRMask(24, 32)}}, nil
 	}
-	e = start(t, listed)
+	// A later start that lists them clears the unknown state.
+	e = newEnvWith(t, envOptions{})
+	e.svc.interfaceAddrs = failing
+	e.svc.Start(context.Background(), Runtime{BaseURL: "http://127.0.0.1:8780/smn", Own: own})()
+	e.svc.interfaceAddrs = listed
+	t.Cleanup(e.svc.Start(context.Background(), Runtime{BaseURL: "http://127.0.0.1:8780/smn", Own: own}))
 	if err := e.svc.guard.checkAddr(netip.MustParseAddr("10.1.2.3"), 8781, true); err == nil {
 		t.Error("listed: this machine's own address was let through")
 	}

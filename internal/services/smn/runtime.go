@@ -53,9 +53,9 @@ func (s *Service) Start(ctx context.Context, rt Runtime) (stop func()) {
 	s.guard.setInterfacesUnknown(unknown)
 	if unknown {
 		// Without this machine's addresses, the guard cannot tell its own
-		// LAN address from another machine's: it refuses WeiStack's ports
-		// on every private, shared and link-local address instead (#243).
-		s.log.WarnContext(ctx, "smn: listing this machine's addresses failed; deliveries to WeiStack's ports on any private address are refused",
+		// address from another machine's: it refuses WeiStack's ports on
+		// every address instead (#243).
+		s.log.WarnContext(ctx, "smn: listing this machine's addresses failed; deliveries to WeiStack's listen ports on any address are refused",
 			"error", err)
 	}
 
