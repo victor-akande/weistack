@@ -208,9 +208,13 @@ func TestGoldenLongPathAt80And120(t *testing.T) {
 				slog.String("request_id", "0123456789abcdef0123456789abcdef"),
 			)
 			got := buf.String()
-			line := strings.TrimSuffix(got, "\n")
-			if w := utf8.RuneCountInString(line); w > tc.width {
-				t.Errorf("line width %d exceeds %d columns: %q", w, tc.width, line)
+			for _, line := range strings.Split(strings.TrimSuffix(got, "\n"), "\n") {
+				if w := utf8.RuneCountInString(line); w > tc.width {
+					t.Errorf("line width %d exceeds %d columns: %q", w, tc.width, line)
+				}
+			}
+			if joined := strings.ReplaceAll(got, "\n"+contIndent, ""); !strings.Contains(joined, "/rules/very-long-security-group-rule-segment") || !strings.Contains(joined, "ShowSecurityGroupRule") {
+				t.Errorf("the path or the operation was cut:\n%s", got)
 			}
 			checkGolden(t, tc.name, got)
 		})
@@ -591,11 +595,13 @@ func TestRequestColumnsStayAligned(t *testing.T) {
 		{"POST", "/vpc/v3/0123456789abcdef0123456789abcdef/vpc/security-group-rules", "CreateSecurityGroupRule"},
 		{"GET", "/ecs/v2.1/0123456789abcdef0123456789abcdef/os-availability-zone", "NovaListAvailabilityZones"},
 		{"GET", "/rms/v1/resource-manager/domains/0123456789abcdef0123456789abcdef/tracked-resources/summary", "CollectTrackedResourcesSummary"},
+		{"GET", "/ecs/v1/0123456789abcdef0123456789abcdef/cloudservers/49311e87-32bb-4092-837e-ec1fa9f1163b", "ShowServer"},
+		{"POST", "/iam/v3.0/OS-PERMISSION/enterprise-projects/0/groups/0123456789abcdef0123456789abcdef/roles/x", "KeystoneListAllProjectPermissionsForGroup"},
 		{"DELETE", "/v3/x", "X"},
 		{"GET", "/obs/桶/对象/很长的名字/很长的名字/很长的名字/很长的名字", "Get\u202eObject"},
 		{"PUT", "/v1/\u202ebucket\u2066/x", "PutObject"},
 	}
-	for _, width := range []int{80, 120, 200} {
+	for _, width := range []int{80, 100, 120, 200} {
 		var buf bytes.Buffer
 		h := NewPrettyHandler(&buf, &Options{Level: slog.LevelInfo, Width: width, Location: time.UTC})
 		for _, c := range requests {
@@ -603,36 +609,94 @@ func TestRequestColumnsStayAligned(t *testing.T) {
 				slog.String("method", c.method), slog.String("path", c.path), slog.String("operation", c.op),
 				slog.Int("status", 200), slog.Duration("latency", 3*time.Millisecond))
 		}
-		lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
-		if strings.ContainsAny(buf.String(), "\u202e\u2066桶") {
-			t.Errorf("width %d: a format control or a wide character was printed: %q", width, buf.String())
+		out := buf.String()
+		if strings.ContainsAny(out, "\u202e\u2066桶") {
+			t.Errorf("width %d: a format control or a wide character was printed: %q", width, out)
 		}
-		if len(lines) != len(requests) {
-			t.Fatalf("width %d: %d lines", width, len(lines))
-		}
-		first := []rune(lines[0])
-		opCol := strings.Index(lines[0], "ListServices")
-		pathCol := strings.Index(lines[0], "/_weistack")
-		for i, l := range lines {
-			r := []rune(l)
-			if len(r) > width {
-				t.Errorf("width %d: %d columns: %q", width, len(r), l)
+		// Group each request's first line with its continuation lines.
+		var entries [][]string
+		for _, l := range strings.Split(strings.TrimSuffix(out, "\n"), "\n") {
+			if strings.HasPrefix(l, contIndent) {
+				entries[len(entries)-1] = append(entries[len(entries)-1], l)
+				continue
 			}
-			for _, c := range r {
-				if c >= utf8.RuneSelf && c != '…' && c != 'µ' {
-					t.Errorf("width %d: %q is not one cell wide: %q", width, c, l)
+			entries = append(entries, []string{l})
+		}
+		if len(entries) != len(requests) {
+			t.Fatalf("width %d: %d entries for %d requests:\n%s", width, len(entries), len(requests), out)
+		}
+		first := entries[0][0]
+		opCol := strings.Index(first, "ListServices")
+		for i, e := range entries {
+			for _, l := range e {
+				r := []rune(l)
+				if len(r) > width {
+					t.Errorf("width %d: %d columns: %q", width, len(r), l)
+				}
+				for _, c := range r {
+					if c >= utf8.RuneSelf && c != '…' && c != 'µ' {
+						t.Errorf("width %d: %q is not one cell wide: %q", width, c, l)
+					}
 				}
 			}
+			r := []rune(e[0])
 			if r[opCol-1] != ' ' || r[opCol] != []rune(requests[i].op)[0] {
-				t.Errorf("width %d: the operation does not start at column %d: %q", width, opCol, l)
+				t.Errorf("width %d: the operation does not start at column %d: %q", width, opCol, e[0])
 			}
-			if r[pathCol-1] != ' ' || r[pathCol] != '/' {
-				t.Errorf("width %d: the path does not start at column %d: %q", width, pathCol, l)
+			// Nothing is cut: the ASCII operation and path appear in full.
+			joined := e[0]
+			for _, c := range e[1:] {
+				joined += strings.TrimPrefix(c, contIndent)
 			}
-			if !strings.HasPrefix(string(r[:opCol]), string(first[:len("00:00:00")])) {
-				t.Errorf("width %d: %q", width, l)
+			if isASCII(requests[i].op) && !strings.Contains(joined, requests[i].op) {
+				t.Errorf("width %d: operation %q cut: %q", width, requests[i].op, e)
+			}
+			if p := shortenHexSegments(requests[i].path); isASCII(requests[i].path) && !strings.Contains(joined, p) {
+				t.Errorf("width %d: path %q cut: %q", width, p, e)
 			}
 		}
-		t.Logf("width %d:\n%s", width, buf.String())
+		t.Logf("width %d:\n%s", width, out)
+	}
+}
+
+func isASCII(s string) bool {
+	for i := range len(s) {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+// C-037-1: a tiny width lays the line out as for minRequestWidth, and an
+// operation is bounded at maxOperationText (C-026-2) whatever its length.
+func TestRequestTinyWidthAndLongOperation(t *testing.T) {
+	t.Parallel()
+	for _, width := range []int{1, 10, 20, 59, 79} {
+		for _, opLen := range []int{43, 49, 256} {
+			var buf bytes.Buffer
+			h := NewPrettyHandler(&buf, &Options{Level: slog.LevelInfo, Width: width, Location: time.UTC})
+			op := strings.Repeat("O", opLen)
+			emit(context.Background(), t, h, fixedTime, slog.LevelInfo, "request",
+				slog.String("method", "GET"), slog.String("path", "/vpc/v1/0123456789abcdef0123456789abcdef/subnets/"+strings.Repeat("s", 200)),
+				slog.String("operation", op), slog.Int("status", 200), slog.Duration("latency", time.Millisecond))
+			limit := max(width, minRequestWidth)
+			if opLen > maxOperationText {
+				limit = max(limit, 32+maxOperationText) // the fixed columns, then the bounded operation
+			} else {
+				limit = max(limit, 32+opLen)
+			}
+			for _, l := range strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n") {
+				if n := utf8.RuneCountInString(l); n > limit {
+					t.Errorf("width %d, op %d: line of %d columns > %d: %q", width, opLen, n, limit, l)
+				}
+			}
+			if opLen <= 43 && !strings.Contains(buf.String(), op) {
+				t.Errorf("width %d: a real-length operation was cut", width)
+			}
+			if opLen > maxOperationText && strings.Contains(buf.String(), op) {
+				t.Errorf("width %d: an operation of %d runes was not bounded", width, opLen)
+			}
+		}
 	}
 }
