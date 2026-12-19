@@ -603,7 +603,7 @@ func walkSkippable(err error) bool {
 	return isPermissionDenied(err) || errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT)
 }
 
-func checkFileCapabilities(sys System) Check {
+func checkFileCapabilities(ctx context.Context, sys System) Check {
 	const id = "file-capabilities"
 	switch sys.GOOS() {
 	case "darwin":
@@ -628,6 +628,7 @@ func checkFileCapabilities(sys System) Check {
 
 	var (
 		found    []string
+		helpers  []capHelper
 		firstErr string
 		files    int
 		readable int
@@ -699,6 +700,10 @@ func checkFileCapabilities(sys System) Check {
 			}
 			if len(caps) > 0 {
 				sort.Strings(caps)
+				if h, ok := knownCapHelper(p, set); ok {
+					helpers = append(helpers, h)
+					return nil
+				}
 				found = append(found, fmt.Sprintf("%s (%s)", p, strings.Join(caps, ",")))
 			}
 			return nil
@@ -708,6 +713,20 @@ func checkFileCapabilities(sys System) Check {
 		}
 	}
 
+	var verified []string
+	for _, h := range helpers {
+		ok, detail := verifyCapHelper(ctx, sys, h)
+		switch {
+		case ok:
+			verified = append(verified, h.Path)
+		case detail == "":
+			found = append(found, h.Path+" (not as its package installed it)")
+		default:
+			if firstErr == "" {
+				firstErr = detail
+			}
+		}
+	}
 	if len(found) > 0 {
 		sort.Strings(found)
 		return failCheck(id, "executable files with file capabilities: "+strings.Join(found, "; "), removeFileCapsFix)
@@ -718,7 +737,87 @@ func checkFileCapabilities(sys System) Check {
 	if files > 0 && readable == 0 {
 		return cannotRunCheck(id, fmt.Sprintf("%s xattrs unreadable on every file checked", capabilityXattr), "")
 	}
-	return passCheck(id, fmt.Sprintf("no executable file grants a dangerous capability (%d files checked)", files))
+	detail := fmt.Sprintf("no executable file grants a dangerous capability (%d files checked)", files)
+	if len(verified) > 0 {
+		detail = fmt.Sprintf("no executable file grants a dangerous capability, apart from %s, verified as its package installed it (%d files checked)",
+			strings.Join(verified, ", "), files)
+	}
+	return passCheck(id, detail)
+}
+
+// capHelper is a distribution helper that ships with dangerous file
+// capabilities by design (D2, Copilot 041's alternative). It passes only
+// at its exact path, owned by its package, unmodified by the package
+// manager's verification, and with no capability beyond those listed.
+type capHelper struct {
+	Path, Manager, Package string
+	Caps                   uint32
+}
+
+// snapConfineCaps is the dangerous capability set snapd gives
+// snap-confine (seen on Ubuntu 22.04 and 24.04); any other bit fails.
+const snapConfineCaps = 1<<0 | 1<<1 | 1<<2 | 1<<3 | 1<<6 | 1<<7 | 1<<19 | 1<<21
+
+var knownCapHelpers = []capHelper{
+	{Path: "/usr/lib/snapd/snap-confine", Manager: "dpkg", Package: "snapd", Caps: snapConfineCaps},
+	{Path: "/usr/libexec/snapd/snap-confine", Manager: "rpm", Package: "snap-confine", Caps: snapConfineCaps},
+}
+
+// knownCapHelper finds p among the known helpers, if its dangerous
+// capabilities stay within the helper's set.
+func knownCapHelper(p string, set uint32) (capHelper, bool) {
+	var dangerous uint32
+	for bit := range dangerousCaps {
+		dangerous |= 1 << bit
+	}
+	for _, h := range knownCapHelpers {
+		if h.Path == p && set&dangerous&^h.Caps == 0 {
+			return h, true
+		}
+	}
+	return capHelper{}, false
+}
+
+// verifyCapHelper checks that h's package owns it and that the package
+// manager finds it unmodified. ok false with an empty detail is a
+// failure; a detail says why the check could not run.
+func verifyCapHelper(ctx context.Context, sys System, h capHelper) (ok bool, detail string) {
+	manager, err := sys.LookPath(h.Manager)
+	if err != nil {
+		return false, fmt.Sprintf("%s has file capabilities and %s is not available to verify it", h.Path, h.Manager)
+	}
+	var owner, verify []string
+	if h.Manager == "dpkg" {
+		owner, verify = []string{"-S", h.Path}, []string{"--verify", h.Package}
+	} else {
+		owner, verify = []string{"-qf", "--queryformat", "%{NAME}", h.Path}, []string{"-V", h.Package}
+	}
+	stdout, stderr, err := sys.Run(ctx, manager, owner...)
+	if err != nil {
+		if isExitError(err) {
+			return false, "" // in no package: not the helper it looks like
+		}
+		return false, fmt.Sprintf("%s %s: %s", h.Manager, strings.Join(owner, " "), summarizeCmdErr(stderr, stdout, err))
+	}
+	pkg := strings.TrimSpace(string(stdout))
+	if h.Manager == "dpkg" {
+		pkg, _, _ = strings.Cut(pkg, ":")
+	}
+	if pkg != h.Package {
+		return false, ""
+	}
+	// Both verifiers print one line per changed file, ending in its path,
+	// and exit non-zero when anything in the package changed.
+	stdout, stderr, err = sys.Run(ctx, manager, verify...)
+	for _, line := range strings.Split(string(stdout), "\n") {
+		if strings.HasSuffix(strings.TrimSpace(line), " "+h.Path) {
+			return false, ""
+		}
+	}
+	if err != nil && (!isExitError(err) || strings.TrimSpace(string(stderr)) != "") {
+		return false, fmt.Sprintf("%s %s: %s", h.Manager, strings.Join(verify, " "), summarizeCmdErr(stderr, stdout, err))
+	}
+	return true, ""
 }
 
 // collectSetID walks roots and returns every regular file with the setuid or
@@ -935,7 +1034,7 @@ func runRouteChecks(ctx context.Context, sys System, marker service.Marker, mark
 		checkContainerSockets(ctx, sys),
 		checkGroups(sys),
 		checkGroupsNote(sys),
-		checkFileCapabilities(sys),
+		checkFileCapabilities(ctx, sys),
 		checkSetIDBinaries(ctx, sys),
 		checkServiceAccount(ctx, sys, marker, markerErr),
 	}

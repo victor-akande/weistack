@@ -100,7 +100,7 @@ later set a password or add a sudo rule, run doctor again.
 | `polkit` | `pkcheck` allows running programs as root or managing systemd units (no polkit installed passes) |
 | `container-sockets` | the user can connect to Docker, Podman, containerd, CRI-O, LXD or Incus (no socket passes) |
 | `groups` | the user is in `docker`, `lxd`, `incus`, `disk`, `wheel`, `sudo` or `admin` (on macOS, `admin` or `wheel`) |
-| `file-capabilities` | a file the user can run grants a capability that reaches the service's files or process (`cap_sys_ptrace`, `cap_dac_override`, `cap_setuid` and others) |
+| `file-capabilities` | a file the user can run grants a capability that reaches the service's files or process (`cap_sys_ptrace`, `cap_dac_override`, `cap_setuid` and others). One exception: snapd's `snap-confine`, at its packaged path, passes when the package manager confirms it is the package's own, unmodified file (`dpkg --verify snapd`, `rpm -V snap-confine`) |
 | `setid-binaries` | a setuid or setgid file belongs to no package (on macOS: any outside the sealed system volume) |
 | `service-account` | the service user has a login shell, or its `authorized_keys` is readable |
 
