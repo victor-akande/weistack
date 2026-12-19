@@ -132,6 +132,17 @@ func TestCheckFileCapabilities(t *testing.T) {
 		}
 	})
 
+	t.Run("linux/cannot run when one file is unreadable among readable ones (C-032-1)", func(t *testing.T) {
+		t.Parallel()
+		sys := newCapSys()
+		sys.fs.addFile("/usr/bin/odd", 0o755, 0, 0, []byte("ELF"))
+		sys.fs.files["/usr/bin/odd"].xattrErr = syscall.EOPNOTSUPP
+		c := checkFileCapabilities(sys)
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "unreadable") {
+			t.Fatalf("got %+v, want fail (cannot run)", c)
+		}
+	})
+
 	t.Run("linux/cannot run on an unexpected xattr error", func(t *testing.T) {
 		t.Parallel()
 		sys := newCapSys()

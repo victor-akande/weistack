@@ -557,6 +557,10 @@ func checkFileCapabilities(sys System) Check {
 				readable++
 				return nil
 			case errors.Is(xerr, syscall.ENOTSUP), errors.Is(xerr, syscall.EOPNOTSUPP):
+				// Unreadable is not proof of absence (C-032-1).
+				if firstErr == "" {
+					firstErr = fmt.Sprintf("%s unreadable on %s: %v", capabilityXattr, p, xerr)
+				}
 				return nil
 			case walkSkippable(xerr):
 				readable++
