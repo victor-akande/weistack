@@ -105,7 +105,7 @@ func TestEveryServiceReports(t *testing.T) {
 	st := store.NewMemory()
 	t.Cleanup(func() { _ = st.Close() })
 	services, hosted, err := buildServices(t.Context(), cfg, "0123456789abcdef0123456789abcdef", t.TempDir(), st, nil,
-		lifecycle.New(lifecycle.Options{Logger: log}), ids.New(), log, identity.NewDirectory(acct, adm), vlt, audit.DirReader(t.TempDir()))
+		lifecycle.New(lifecycle.Options{Logger: log}), ids.New(), log, identity.NewDirectory(acct, adm), vlt, audit.DirReader(t.TempDir()), audit.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,9 +116,11 @@ func TestEveryServiceReports(t *testing.T) {
 		mounted[svc.Name()] = svc
 		rep, ok := svc.(inventory.Reporter)
 		switch svc.Name() {
-		case "sts", "eps":
+		case "sts", "eps", "rms":
+			// STS and EPS keep no resources; Config's recorder is not a
+			// resource type Config itself lists.
 			if ok {
-				t.Errorf("service %q implements inventory.Reporter; stateless service must not report", svc.Name())
+				t.Errorf("service %q implements inventory.Reporter; it has no resources to report", svc.Name())
 			}
 		default:
 			if !ok {

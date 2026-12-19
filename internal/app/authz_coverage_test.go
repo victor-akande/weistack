@@ -38,6 +38,8 @@ func (noGrants) Grants(context.Context, identity.Principal, authz.Scope) (authz.
 // route must refuse such a principal with 403. A route added without an
 // action fails this test.
 var openRoutes = map[string]string{
+	"rms GET /v1/resource-manager/domains/{domain_id}/providers":         "documented: no permission needed",
+	"rms GET /v1/resource-manager/domains/{domain_id}/regions":           "documented: no permission needed",
 	"iam GET /v3/auth/domains":                                           "documented: no permission needed",
 	"iam GET /v3/auth/projects":                                          "documented: no permission needed",
 	"iam GET /v3/projects/{project_id}":                                  "documented: no permission needed",
@@ -128,7 +130,7 @@ func probeRoutesAs(t *testing.T, body string, grants authz.Provider, visit func(
 	st := store.NewMemory()
 	t.Cleanup(func() { _ = st.Close() })
 	services, _, err := buildServices(t.Context(), cfg, "0123456789abcdef0123456789abcdef", t.TempDir(), st, nil,
-		lifecycle.New(lifecycle.Options{Logger: log}), ids.New(), log, identity.NewDirectory(acct, adm), vlt, audit.DirReader(t.TempDir()))
+		lifecycle.New(lifecycle.Options{Logger: log}), ids.New(), log, identity.NewDirectory(acct, adm), vlt, audit.DirReader(t.TempDir()), audit.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

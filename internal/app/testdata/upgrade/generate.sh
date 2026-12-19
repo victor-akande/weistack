@@ -271,6 +271,37 @@ if at_least 0.6.0; then
  \"image\": \"$image\""
 fi
 
+if at_least 0.7.0; then
+	# Added in v0.7: Config's resource recorder and what it recorded. The
+	# recorder delivers to an OBS bucket and an SMN topic through an agency
+	# delegated to Config; a tagged VPC is created, captured, renamed and
+	# captured again, and a key pair is created and deleted, so the history
+	# holds a creation, a change and a tombstone. The upgrade test checks
+	# that commit_seq survives and continues at the next capture.
+	account=$(curl -fsS "$base/_weistack/services" | field "['account_id']")
+	call POST /iam/v3.0/OS-AGENCY/agencies "{\"agency\": {\"name\": \"rms_tracker_agency\", \"domain_id\": \"$account\", \"trust_domain_name\": \"op_svc_rms\"}}" >/dev/null
+	call PUT "/rms/v1/resource-manager/domains/$account/tracker-config" "{\"channel\": {
+		\"obs\": {\"bucket_name\": \"fixture-bucket\", \"bucket_prefix\": \"config\", \"region_id\": \"ap-southeast-1\"},
+		\"smn\": {\"region_id\": \"ap-southeast-1\", \"project_id\": \"$project\", \"topic_urn\": \"$topic\"}},
+		\"selector\": {\"all_supported\": true, \"resource_types\": []}, \"retention_period_in_days\": 30,
+		\"agency_name\": \"rms_tracker_agency\"}" >/dev/null
+	call POST /_weistack/config/capture >/dev/null
+
+	config_vpc=$(call POST "/vpc/v1/$project/vpcs" '{"vpc": {"name": "fixture-config-vpc", "cidr": "10.70.0.0/16"}}' | field "['vpc']['id']")
+	wait_for "/vpc/v1/$project/vpcs/$config_vpc" "['vpc']['status']" OK
+	call POST "/vpc/v2.0/$project/vpcs/$config_vpc/tags" '{"tag":{"key":"fixture","value":"v0.7"}}' >/dev/null
+	call POST /_weistack/config/capture >/dev/null
+	call PUT "/vpc/v1/$project/vpcs/$config_vpc" '{"vpc": {"name": "fixture-config-vpc-2"}}' >/dev/null
+	call POST "/kms/v3/$project/keypairs" '{"keypair": {"name": "fixture-config-kp"}}' >/dev/null
+	call POST /_weistack/config/capture >/dev/null
+	call DELETE "/kms/v3/$project/keypairs/fixture-config-kp" >/dev/null
+	call POST /_weistack/config/capture >/dev/null
+	config_seq=$(call GET "/_weistack/config/history?limit=1000" | python3 -c 'import json,sys; print(max(i["commit_seq"] for i in json.load(sys.stdin)["items"]))')
+
+	extra="$extra,
+ \"account\": \"$account\", \"config_vpc\": \"$config_vpc\", \"config_keypair\": \"fixture-config-kp\", \"config_commit_seq\": $config_seq"
+fi
+
 kill -INT "$pid"
 wait "$pid" || true
 pid=""

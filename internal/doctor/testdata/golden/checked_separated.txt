@@ -1,0 +1,23 @@
+WeiStack isolation for user alice, checked 2026-12-18T14:30:00Z
+level: Checked, separated
+scope: direct access and the listed privilege routes
+  pass  ca-key-open        cannot open /var/lib/weistack/tls/ca-key.pem
+  pass  vault-key-open     cannot open /var/lib/weistack/data/vault-key.json
+  pass  db-open            cannot open /var/lib/weistack/data/weistack.db
+  pass  data-list          cannot list /var/lib/weistack/data
+  pass  state-write        cannot write to /var/lib/weistack
+  pass  server-environ     cannot open /proc/4321/environ
+  pass  server-ptrace      server uid 999 != caller uid 1001, no CAP_SYS_PTRACE (yama ptrace_scope=1)
+  pass  core-dumps         LimitCORE=0 and no readable WeiStack core in /var/lib/systemd/coredump
+  pass  server-process     server uid 999 matches marker uid 999 and differs from caller uid 1001
+  pass  sudo               sudo -n true refused; sudo -n -l lists no rules
+  pass  doas               doas not found
+  pass  polkit             pkcheck refused org.freedesktop.policykit.exec and org.freedesktop.systemd1.manage-units
+  pass  container-sockets  no container runtime sockets present
+  pass  groups             not a member of privileged groups (docker, lxd, incus, disk, wheel, sudo, admin)
+  pass  groups-note        no notable supplementary groups (systemd-journal, adm, kvm)
+  pass  file-capabilities  no executable file grants a dangerous capability (0 executable files checked)
+  pass  setid-binaries     no setuid/setgid files found
+  pass  service-account    weistack has shell /usr/sbin/nologin; authorized_keys not readable
+doctor checks direct routes. It cannot rule out a kernel exploit, a root
+compromise or a misconfigured backup. See docs/isolation.md.

@@ -28,6 +28,23 @@ with the administrator's keys, and take the flags it was started with
 (`-port`, `-host`, `-tls-dir`, ...) anywhere on the line. `-output json`
 prints the agent as JSON.
 
+## Run the agent as its own OS user
+
+An agent identity limits what the agent can do **through the API**. To
+stop it going around the API (reading WeiStack's keys or database from
+disk), run WeiStack as a [system service](service.md) and the agent as
+a different, unprivileged OS user. Then check, as that user, before the
+agent starts:
+
+```sh
+sudo -u agentuser weistack doctor -require separated
+```
+
+It exits 0 only when the agent's user cannot reach WeiStack's files or
+process and holds none of the privilege routes doctor checks.
+[Isolation](isolation.md) explains each check and what `separated` does
+and does not prove.
+
 ## What `create` makes
 
 `weistack agent create NAME` makes, through the IAM API, so that each
@@ -148,12 +165,12 @@ MCP servers cannot mistake it for another server's.
 | Tool | Reads only | |
 | --- | --- | --- |
 | `weistack_whoami` | yes | The agent, its agency, policy, project, region and when its session expires |
-| `weistack_search_operations` | yes | Finds operations by words (`list vpcs`), optionally in one service or only reads or writes. Returns a page of matches, best first (the operation the words name, such as `ListVpcs`, comes first), with `total`, `has_more` and `next_offset`: `limit` is 1 to 50 (20 by default), and `offset` asks for a later page. When no operation matches every word, it returns those that match some, with a `hint` that says so |
+| `weistack_search_operations` | yes | Finds operations by words (`list vpcs`), optionally in one service or only reads or writes. Returns a page of matches, best first (the operation the words name, such as `ListVpcs`, comes first), with `total`, `has_more` and `next_offset`: `limit` is 1 to 50 (20 by default), and `offset` asks for a later page. When no operation matches every word, it returns those that match some, with a `hint` that says so. Words match an operation's name, path and IAM actions, so `reboot server` finds ECS's `BatchAction`, whose body picks start, stop or reboot |
 | `weistack_describe_operation` | yes | One operation: method, path and its parameters, the IAM actions that authorize it, its trace name, whether it only reads, and its service's documentation page |
 | `weistack_call_operation` | no | Calls one operation: `service`, `operation`, `path_params`, `query`, `body`, and `reason`. A `query` value is a string, number or `true`/`false`, or a list of them for a parameter given several times |
 | `weistack_wait_for` | yes | Calls an operation that reads until a field of its response (a dot path, such as `server.status` or `servers.0.status`) has one of `values`, or any value; until it has one of `fail_values`; or, with `gone`, until the operation answers `404`. `timeout_seconds` is 1 to 600 (120 by default), `interval_seconds` 1 to 60 (3). Returns `done`, `failed` or `timed_out`, the field's `value`, the number of calls and the last response. Each call is an ordinary read in the audit log |
 | `weistack_my_activity` | yes | The agent's own calls, as CTS recorded them (ListTraces with the agent's user, `account/agency`), newest first: time, service, trace name, resource, code and rating. `since_minutes` (60 by default, up to seven days), `limit` (1 to 200, 20 by default), `service`, `trace_name`, and `next` for older calls. Needs `cts:trace:list`, which both presets give |
-| `weistack_explain_denial` | yes | Decodes the `encoded_authorization_message` of a `403` with STS DecodeAuthorizationMessage: the action, resources, principal and the reason. Needs `sts::decodeAuthorizationMessage`, which both presets give |
+| `weistack_explain_denial` | yes | Decodes the `encoded_authorization_message` of a `403` with STS DecodeAuthorizationMessage: the action, resources, principal and the reason, and, when the policy reads request tags, the keys of the tags the decision saw (or that it saw none, as when the body did not decode). Needs `sts::decodeAuthorizationMessage`, which both presets give |
 | `weistack_quota_status` | yes | Each service's quota operation, called as the agent: quotas and usage, or the status and error of one the agent may not read |
 
 - `{project_id}` defaults to the agent's project. Each path parameter is

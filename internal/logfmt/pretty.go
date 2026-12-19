@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/victor-akande/weistack/internal/core/audit"
@@ -40,10 +41,8 @@ const (
 	timeLayout    = "15:04:05"
 	contIndent    = "          " // 10 spaces: aligns after "HH:MM:SS  "
 	contIndentLen = len(contIndent)
-	methodWidth   = 6
-	minPathWidth  = 28
+	methodWidth   = 7
 	minPathFloor  = 10
-	minOpWidth    = 12
 	latencyWidth  = 6
 	minWrapWidth  = 20
 
@@ -294,6 +293,7 @@ func (h *PrettyHandler) handleRequest(ctx context.Context, r slog.Record, attrs 
 		latency time.Duration
 		reqID   string
 		errText string
+		hint    string
 	)
 	for _, a := range attrs {
 		if a.redacted {
@@ -324,51 +324,62 @@ func (h *PrettyHandler) handleRequest(ctx context.Context, r slog.Record, attrs 
 			reqID = a.val.String()
 		case "error":
 			errText = attrRawString(a.val)
+		case "hint":
+			hint = attrRawString(a.val)
 		}
 	}
 	if reqID == "" {
 		reqID = reqctx.From(ctx).RequestID
 	}
 
+	// Every column has a fixed width, and the path, the one value with
+	// no useful bound, comes last: however long a path or an operation,
+	// the columns stay aligned from one line to the next (#285). Nothing
+	// is cut (#292): an operation longer than its column is written in
+	// full and ends the line, and a path that does not fit the space left
+	// moves to continuation lines under the time column, wrapped at the
+	// terminal's width.
 	ts := formatTime(r.Time, h.state.opts.Location)
-	methodClean := truncateWithEllipsis(sanitizeSingleLine(method), maxMethodCols)
-	methodPadded := padRight(methodClean, methodWidth)
-	opClean := truncateWithEllipsis(sanitizeSingleLine(op), maxOperationCols)
-	opCol := max(minOpWidth, utf8.RuneCountInString(opClean))
-	opPadded := padRight(opClean, opCol)
+	methodPadded := padRight(truncateWithEllipsis(sanitizeSingleLine(method), maxMethodCols), methodWidth)
+	// Below minRequestWidth the fixed columns alone would not fit, so the
+	// layout is computed as for that width (C-037-1).
+	termW := max(h.width(), minRequestWidth)
+	opW := maxOperationCols
+	if termW < wideTerminal {
+		opW = narrowOperationCols
+	}
+	opText := truncateWithEllipsis(escapeNonASCII(sanitizeSingleLine(op)), maxOperationText)
+	pathText := shortenHexSegments(escapeNonASCII(sanitizeSingleLine(path)))
 
 	statusPlain := fmt.Sprintf("%3d", status)
 	statusStyled := styleStatus(status, statusPlain, h.state.opts.Color)
+	latPadded := padLeft(formatLatency(latency), latencyWidth)
 
-	latStr := formatLatency(latency)
-	latPadded := padLeft(latStr, latencyWidth)
-
-	termW := h.width()
-	nonPathW := len(ts) + 2 +
-		utf8.RuneCountInString(methodPadded) + 2 +
-		2 + opCol + 2 +
-		utf8.RuneCountInString(statusPlain) + 2 +
-		utf8.RuneCountInString(latPadded)
-	maxPath := max(termW-nonPathW, minPathFloor)
-
-	shortPath := shortenHexSegments(sanitizeSingleLine(path))
-	shortPath = truncateWithEllipsis(shortPath, maxPath)
-	pathCol := min(minPathWidth, maxPath)
-	pathPadded := padRight(shortPath, pathCol)
+	fixedW := len(ts) + 2 + methodWidth + 2 + len(statusPlain) + 2 + latencyWidth + 2 + opW + 2
+	maxPath := max(termW-fixedW, minPathFloor)
+	opFits := utf8.RuneCountInString(opText) <= opW
+	pathFits := opFits && utf8.RuneCountInString(pathText) <= maxPath
 
 	var b strings.Builder
 	b.WriteString(ts)
 	b.WriteString("  ")
 	b.WriteString(methodPadded)
 	b.WriteString("  ")
-	b.WriteString(pathPadded)
-	b.WriteString("  ")
-	b.WriteString(opPadded)
-	b.WriteString("  ")
 	b.WriteString(statusStyled)
 	b.WriteString("  ")
 	b.WriteString(latPadded)
+	b.WriteString("  ")
+	if pathFits {
+		b.WriteString(padRight(opText, opW))
+		b.WriteString("  ")
+		b.WriteString(pathText)
+	} else {
+		b.WriteString(opText)
+	}
 	b.WriteByte('\n')
+	if !pathFits && pathText != "" {
+		writeContinuation(&b, pathText, termW-len(contIndent))
+	}
 
 	h.state.mu.Lock()
 	defer h.state.mu.Unlock()
@@ -387,6 +398,15 @@ func (h *PrettyHandler) handleRequest(ctx context.Context, r slog.Record, attrs 
 			}
 		}
 		b.WriteString(formatFailureLine(msg, reqID))
+		if hint != "" && hint != msg {
+			// A 5xx with a hint (data full, audit unavailable): the
+			// failure, then what to do about it (C-040-1).
+			b.WriteString(formatFailureLine(hint, ""))
+		}
+	} else if hint != "" && status >= http.StatusBadRequest {
+		// A refused request whose answer carries a hint: show it, so the
+		// reader learns why without reading the response (#290).
+		b.WriteString(formatFailureLine(hint, reqID))
 	}
 
 	_, err := io.WriteString(h.state.w, b.String())
@@ -486,6 +506,28 @@ func writeWrappedToken(b *strings.Builder, token string, col, width int) int {
 		return col + tokW
 	}
 	return writeWrappedWords(b, token, col, width)
+}
+
+// writeContinuation writes text on lines of at most width characters, each
+// indented under the time column, breaking after a "/" where it can.
+func writeContinuation(b *strings.Builder, text string, width int) {
+	r := []rune(text)
+	for len(r) > 0 {
+		n := len(r)
+		if n > width {
+			n = width
+			for i := width - 1; i > 0; i-- {
+				if r[i] == '/' {
+					n = i + 1
+					break
+				}
+			}
+		}
+		b.WriteString(contIndent)
+		b.WriteString(string(r[:n]))
+		b.WriteByte('\n')
+		r = r[n:]
+	}
 }
 
 func formatFailureLine(errText, reqID string) string {
@@ -724,9 +766,32 @@ func ansiStyle(color bool, code, s string) string {
 	return code + s + ansiReset
 }
 
+// escapeNonASCII percent-encodes, as a URL carries them, the bytes of
+// every non-ASCII character: then each character takes one terminal
+// cell, whatever its script, and the columns stay where they are
+// (C-036-2). Text and JSON logs keep the decoded value.
+func escapeNonASCII(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			var b strings.Builder
+			for j := 0; j < len(s); j++ {
+				if c := s[j]; c >= utf8.RuneSelf {
+					fmt.Fprintf(&b, "%%%02X", c)
+				} else {
+					b.WriteByte(c)
+				}
+			}
+			return b.String()
+		}
+	}
+	return s
+}
+
 func formatLatency(d time.Duration) string {
-	if d < 0 {
-		d = 0
+	// Windows' clock is coarse: a quick request can measure 0, which
+	// means "too quick to measure", not 0 µs.
+	if d <= 0 {
+		return "<1 ms"
 	}
 	if d < 999500*time.Nanosecond {
 		us := (d + time.Microsecond/2) / time.Microsecond
@@ -736,7 +801,14 @@ func formatLatency(d time.Duration) string {
 		ms := (d + time.Millisecond/2) / time.Millisecond
 		return fmt.Sprintf("%d ms", ms)
 	}
-	return fmt.Sprintf("%.1f s", d.Seconds())
+	// At most six columns, latencyWidth (C-036-3).
+	if d < 9950*time.Millisecond {
+		return fmt.Sprintf("%.1f s", d.Seconds())
+	}
+	if d < 999500*time.Millisecond {
+		return fmt.Sprintf("%d s", (d+time.Second/2)/time.Second)
+	}
+	return ">999 s"
 }
 
 func shortenHexSegments(path string) string {
@@ -828,7 +900,18 @@ func padLeft(s string, width int) string {
 // keep the full values.
 const (
 	maxMethodCols    = 7
-	maxOperationCols = 24
+	maxOperationCols = 26
+	// maxOperationText bounds an operation written in full past its
+	// column: above the longest real name (43), so no real one is cut,
+	// while a hostile or broken one cannot flood the terminal (C-026-2).
+	maxOperationText = 48
+	// minRequestWidth is the narrowest width the request layout uses: the
+	// fixed columns, a narrow operation column and a short path.
+	minRequestWidth = 60
+	// narrowOperationCols is the operation column below wideTerminal
+	// columns, so an 80-column terminal keeps room for the path.
+	narrowOperationCols = 20
+	wideTerminal        = 100
 )
 
 // sanitizeSingleLine strips terminal control characters (ESC, C0, DEL, C1)
@@ -852,6 +935,10 @@ func sanitizeSingleLine(s string) string {
 		case r == '\n' || r == '\r' || r == '\t':
 			b.WriteByte(' ')
 		case r <= 0x1F || r == 0x7F || (r >= 0x80 && r <= 0x9F):
+			continue
+		case unicode.Is(unicode.Cf, r):
+			// Format controls, the bidi overrides among them, could
+			// reorder what follows them on the terminal (C-036-4).
 			continue
 		default:
 			b.WriteRune(r)

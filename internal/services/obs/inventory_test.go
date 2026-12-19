@@ -143,6 +143,8 @@ func TestReportResources(t *testing.T) {
 		!b.Created.Equal(testEpoch) || !b.Updated.Equal(testEpoch) ||
 		len(b.Tags) != 0 || b.State != inventory.Succeeded || len(b.Relations) != 0 {
 		t.Errorf("photos bucket = %+v", b)
+	} else if p := b.Properties; p["bucketName"] != "photos" || p["location"] != testRegion || p["encryption"] == nil {
+		t.Errorf("photos bucket properties = %v", p)
 	}
 	if b := at(otherRegion, "archive"); b.ID != "archive" || b.Name != "archive" ||
 		b.AccountID != "" || b.RegionID != otherRegion || b.ProjectID != "" ||

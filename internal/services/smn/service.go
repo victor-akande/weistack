@@ -56,16 +56,19 @@ type Deps struct {
 
 // Service is the SMN emulator.
 type Service struct {
-	store    store.Store
-	ids      *ids.Generator
-	log      *slog.Logger
-	vault    *vault.Vault
-	quotas   quota.Limits
-	dir      *identity.Directory
-	guard    *guard
-	resolver Resolver
-	dial     func(ctx context.Context, network, addr string) (net.Conn, error)
-	clock    lifecycle.Clock
+	store store.Store
+	ids   *ids.Generator
+	log   *slog.Logger
+	// interfaceAddrs lists this machine's addresses; nil is
+	// net.InterfaceAddrs. Tests inject a failure (#243).
+	interfaceAddrs func() ([]net.Addr, error)
+	vault          *vault.Vault
+	quotas         quota.Limits
+	dir            *identity.Directory
+	guard          *guard
+	resolver       Resolver
+	dial           func(ctx context.Context, network, addr string) (net.Conn, error)
+	clock          lifecycle.Clock
 
 	rtMu sync.RWMutex
 	rt   Runtime
@@ -323,7 +326,7 @@ func (s *Service) resolveTagTopic(ctx context.Context, r *http.Request, t Tenant
 // not exist, letting the handler answer 400 or 404.
 func (s *Service) topicResource(r *http.Request) (authz.Resource, bool) {
 	t := Tenant{Region: reqctx.From(r.Context()).Region, ProjectID: chi.URLParam(r, "project_id")}
-	tp, err := s.resolveTopicByURN(r.Context(), t, chi.URLParam(r, "topic_urn"))
+	tp, err := s.resolveTopicByURN(r.Context(), t, urnParam(r, "topic_urn"))
 	if err != nil {
 		return authz.Resource{}, false
 	}
@@ -334,7 +337,7 @@ func (s *Service) topicResource(r *http.Request) (authz.Resource, bool) {
 // {subscription_urn} for CancelSubscription.
 func (s *Service) subscriptionTopicResource(r *http.Request) (authz.Resource, bool) {
 	t := Tenant{Region: reqctx.From(r.Context()).Region, ProjectID: chi.URLParam(r, "project_id")}
-	region, projectID, topicName, _, ok := parseSubscriptionURN(chi.URLParam(r, "subscription_urn"))
+	region, projectID, topicName, _, ok := parseSubscriptionURN(urnParam(r, "subscription_urn"))
 	if !ok || region != t.Region || projectID != t.ProjectID {
 		return authz.Resource{}, false
 	}
@@ -363,7 +366,7 @@ func (s *Service) tagTopicResource(r *http.Request) (authz.Resource, bool) {
 // before authorization (W15).
 func (s *Service) reportTopic(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		urn := chi.URLParam(r, "topic_urn")
+		urn := urnParam(r, "topic_urn")
 		if urn != "" {
 			_, _, name, ok := parseTopicURN(urn)
 			if ok {
@@ -372,7 +375,7 @@ func (s *Service) reportTopic(next http.Handler) http.Handler {
 				reqctx.From(r.Context()).SetResource(urn, "")
 			}
 		}
-		if subURN := chi.URLParam(r, "subscription_urn"); subURN != "" {
+		if subURN := urnParam(r, "subscription_urn"); subURN != "" {
 			_, _, topicName, _, ok := parseSubscriptionURN(subURN)
 			if ok {
 				reqctx.From(r.Context()).SetResource(subURN, topicName)
@@ -388,7 +391,7 @@ func (s *Service) reportTopic(next http.Handler) http.Handler {
 // subscription-path routes before authorization.
 func (s *Service) reportSubscription(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		subURN := chi.URLParam(r, "subscription_urn")
+		subURN := urnParam(r, "subscription_urn")
 		if subURN != "" {
 			_, _, topicName, _, ok := parseSubscriptionURN(subURN)
 			if ok {
@@ -439,4 +442,23 @@ func (s *Service) reportTemplate(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// TopicProject returns the region and project of the topic a URN names,
+// if the topic exists, for services that send to SMN topics (Config's
+// resource recorder). Which account owns the project is the caller's
+// check.
+func (s *Service) TopicProject(ctx context.Context, rawURN string) (region, projectID string, ok bool, err error) {
+	region, projectID, name, valid := parseTopicURN(rawURN)
+	if !valid {
+		return "", "", false, nil
+	}
+	_, err = s.topics(Tenant{Region: region, ProjectID: projectID}).Get(ctx, name)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, err
+	}
+	return region, projectID, true, nil
 }

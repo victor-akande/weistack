@@ -20,14 +20,29 @@ func (s *Service) ReportResources(ctx context.Context, emit func(inventory.Resou
 
 func (s *Service) bucketResource(b Bucket) inventory.Resource {
 	return inventory.Resource{
-		Type:      inventory.OBSBuckets,
-		ID:        b.Name,
-		Name:      b.Name,
-		AccountID: s.bucketAccount(b.Owner),
-		RegionID:  b.Region,
-		Created:   b.Created,
-		State:     inventory.Succeeded,
+		Type:       inventory.OBSBuckets,
+		ID:         b.Name,
+		Name:       b.Name,
+		AccountID:  s.bucketAccount(b.Owner),
+		RegionID:   b.Region,
+		Created:    b.Created,
+		State:      inventory.Succeeded,
+		Properties: bucketProperties(b),
 	}
+}
+
+// bucketProperties is a bucket as Config shows it in properties: its
+// location and default encryption, in camelCase (inferred: Huawei
+// documents no example for this type). The owner's key is never shown.
+func bucketProperties(b Bucket) map[string]any {
+	enc := map[string]any{}
+	if b.Encryption != nil {
+		enc["sseAlgorithm"] = b.Encryption.Algorithm
+		if b.Encryption.KeyID != "" {
+			enc["kmsMasterKeyId"] = b.Encryption.KeyID
+		}
+	}
+	return map[string]any{"bucketName": b.Name, "location": b.Region, "encryption": enc}
 }
 
 // bucketAccount resolves a bucket owner to its account ID. Requests resolved

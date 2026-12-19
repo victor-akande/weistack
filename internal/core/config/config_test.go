@@ -30,30 +30,34 @@ func TestLoadDefaults(t *testing.T) {
 		t.Fatalf("Load: %v", err)
 	}
 	want := Config{
-		Host:             "127.0.0.1",
-		Port:             8780,
-		LANPort:          8781,
-		LANClients:       DefaultLANClients,
-		Region:           "ap-southeast-1",
-		ProxyDomains:     []string{"myhuaweicloud.com"},
-		ProxyBypass:      DefaultProxyBypass,
-		ProxyPassthrough: "loopback",
-		IAM:              IAMAccept,
-		ECSMaxServers:    DefaultECSMaxServers,
-		ECSMaxVCPUs:      DefaultECSMaxVCPUs,
-		EIPMaxPerProject: DefaultEIPMaxPerProject,
-		RDSMaxInstances:  DefaultRDSMaxInstances,
-		LifecycleDelay:   2 * time.Second,
-		LogLevel:         slog.LevelInfo,
-		LogFormat:        "auto",
-		Output:           "text",
-		MaxBodyBytes:     10 << 20,
-		MaxDataBytes:     20 << 30,
-		AuditRetention:   DefaultAuditRetention,
-		AgentTrip:        DefaultAgentTrip,
-		AgentTripWindow:  DefaultAgentTripWindow,
-		AgentRate:        DefaultAgentRate,
-		ShutdownTimeout:  10 * time.Second,
+		Host:                       "127.0.0.1",
+		Port:                       8780,
+		LANPort:                    8781,
+		LANClients:                 DefaultLANClients,
+		Region:                     "ap-southeast-1",
+		ProxyDomains:               []string{"myhuaweicloud.com"},
+		ProxyBypass:                DefaultProxyBypass,
+		ProxyPassthrough:           "loopback",
+		IAM:                        IAMAccept,
+		ECSMaxServers:              DefaultECSMaxServers,
+		ECSMaxVCPUs:                DefaultECSMaxVCPUs,
+		EIPMaxPerProject:           DefaultEIPMaxPerProject,
+		RDSMaxInstances:            DefaultRDSMaxInstances,
+		LifecycleDelay:             2 * time.Second,
+		LogLevel:                   slog.LevelInfo,
+		LogFormat:                  "auto",
+		Output:                     "text",
+		MaxBodyBytes:               10 << 20,
+		MaxDataBytes:               20 << 30,
+		AuditRetention:             DefaultAuditRetention,
+		AgentTrip:                  DefaultAgentTrip,
+		AgentTripWindow:            DefaultAgentTripWindow,
+		AgentRate:                  DefaultAgentRate,
+		ConfigInterval:             DefaultConfigInterval,
+		ConfigSnapshotInterval:     DefaultConfigSnapshotInterval,
+		ConfigNotificationInterval: DefaultConfigNotificationInterval,
+		ConfigRetentionMax:         0,
+		ShutdownTimeout:            10 * time.Second,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("defaults mismatch\n got: %+v\nwant: %+v", got, want)
@@ -177,6 +181,11 @@ func TestLoadErrors(t *testing.T) {
 		{"bad env audit retention", nil, map[string]string{"WEISTACK_AUDIT_RETENTION": "30d"}, "WEISTACK_AUDIT_RETENTION"},
 		{"bad env audit sync", nil, map[string]string{"WEISTACK_AUDIT_SYNC": "maybe"}, "WEISTACK_AUDIT_SYNC"},
 		{"zero shutdown timeout", []string{"-shutdown-timeout", "0s"}, nil, "shutdown timeout"},
+		{"zero config interval", []string{"-config-interval", "0s"}, nil, "config interval"},
+		{"negative config interval", []string{"-config-interval", "-1m"}, nil, "config interval"},
+		{"bad env config interval", nil, map[string]string{"WEISTACK_CONFIG_INTERVAL": "soon"}, "WEISTACK_CONFIG_INTERVAL"},
+		{"negative config retention max", []string{"-config-retention-max", "-1"}, nil, "config retention max"},
+		{"bad env config retention max", nil, map[string]string{"WEISTACK_CONFIG_RETENTION_MAX": "many"}, "WEISTACK_CONFIG_RETENTION_MAX"},
 		{"bad service port", []string{"-service-ports", "obs"}, nil, "want service=port"},
 		{"service port not a number", []string{"-service-ports", "obs=x"}, nil, "want service=port"},
 		{"service port twice", []string{"-service-ports", "obs=9000,obs=9001"}, nil, "more than one port"},
@@ -251,6 +260,42 @@ func TestAgentRateFlag(t *testing.T) {
 		if _, err := Load([]string{"-agent-rate", bad}, env(nil), io.Discard); err == nil {
 			t.Errorf("-agent-rate %s: no error", bad)
 		}
+	}
+}
+
+func TestConfigRecorderFlags(t *testing.T) {
+	t.Parallel()
+
+	got, err := Load(nil, env(map[string]string{
+		"WEISTACK_CONFIG_INTERVAL":      "2m",
+		"WEISTACK_CONFIG_RETENTION_MAX": "90",
+	}), io.Discard)
+	if err != nil {
+		t.Fatalf("Load env: %v", err)
+	}
+	if got.ConfigInterval != 2*time.Minute || got.ConfigRetentionMax != 90 {
+		t.Fatalf("from env: ConfigInterval=%s ConfigRetentionMax=%d, want 2m and 90", got.ConfigInterval, got.ConfigRetentionMax)
+	}
+
+	got, err = Load([]string{"-config-interval", "30s", "-config-retention-max", "30"}, env(map[string]string{
+		"WEISTACK_CONFIG_INTERVAL":      "2m",
+		"WEISTACK_CONFIG_RETENTION_MAX": "90",
+	}), io.Discard)
+	if err != nil {
+		t.Fatalf("Load flags over env: %v", err)
+	}
+	if got.ConfigInterval != 30*time.Second || got.ConfigRetentionMax != 30 {
+		t.Fatalf("flags over env: ConfigInterval=%s ConfigRetentionMax=%d, want 30s and 30", got.ConfigInterval, got.ConfigRetentionMax)
+	}
+
+	got, err = Load([]string{"-config-retention-max", "0"}, env(map[string]string{
+		"WEISTACK_CONFIG_RETENTION_MAX": "90",
+	}), io.Discard)
+	if err != nil {
+		t.Fatalf("Load 0 retention max: %v", err)
+	}
+	if got.ConfigRetentionMax != 0 {
+		t.Fatalf("ConfigRetentionMax = %d, want 0 (no cap)", got.ConfigRetentionMax)
 	}
 }
 

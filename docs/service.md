@@ -450,6 +450,10 @@ managed state and log directories):
   both platforms, every `-service` request proves the CA key on every
   connection.
 
+To check these guarantees from an agent's OS user, run
+`sudo -u agentuser weistack doctor -require separated`
+([isolation](isolation.md)).
+
 ### Not guaranteed
 
 - **Root and `sudo`:** root and any user with `sudo` can read everything. If

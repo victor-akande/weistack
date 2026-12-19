@@ -58,6 +58,9 @@ func init() {
 		system("kps.keypair.disassociate", "disassociateKeypair", "keypair"),
 		system("csms.secret.delete", "deleteSecret", "secret"),
 		system("smn.message.deliver", "deliverMessage", "subscription"),
+
+		// Config: a delivery skipped because its agency or topic no longer qualifies.
+		system("rms.notification.deliver", "deliverNotification", "trackerConfig"),
 	)
 }
 

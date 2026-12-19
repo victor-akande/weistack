@@ -44,10 +44,24 @@ Invoke-WebRequest -UseBasicParsing -Uri http://localhost:8780/_weistack/ca -OutF
 Import-Certificate -FilePath "$HOME\weistack-ca.pem" -CertStoreLocation Cert:\CurrentUser\Root
 ```
 
-The CA is created once and kept in `~/.config/weistack/tls` (`-tls-dir`
-changes it; `/data/tls` in the image), with or without `-persist`, so you
-only fetch it once. `weistack ca` prints it too. Its key never leaves that
+The CA is created once and kept in `~/.config/weistack/tls`
+(`%AppData%\weistack\tls` on Windows, `~/Library/Application Support/weistack/tls`
+on macOS; `-tls-dir` changes it; `/data/tls` in the image), with or
+without `-persist`, so you only fetch it once. `weistack ca` prints it too. Its key never leaves that
 directory and is readable only by you.
+
+When you no longer use WeiStack as a proxy, stop trusting its CA. On
+Windows, that is:
+
+```powershell
+Get-ChildItem Cert:\CurrentUser\Root | Where-Object Subject -like '*WeiStack local CA*' | Remove-Item
+```
+
+On Linux, delete the file you added to the trust store (for example
+`/usr/local/share/ca-certificates/weistack.crt`) and run
+`sudo update-ca-certificates --fresh`; on macOS, delete "WeiStack local
+CA" in Keychain Access. Deleting the `tls` directory as well makes
+WeiStack create a new CA at its next start.
 
 A new CA can sign only for the names WeiStack answers:
 `myhuaweicloud.com` and the other `-proxy-domains` it was created with,

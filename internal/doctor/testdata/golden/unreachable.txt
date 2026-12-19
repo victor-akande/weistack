@@ -1,0 +1,14 @@
+WeiStack isolation for user alice, checked 2026-12-18T14:30:00Z
+level: unknown
+scope: direct access and the listed privilege routes
+  fail  ca-key-open        server not reachable
+  fail  vault-key-open     server not reachable
+  fail  db-open            server not reachable
+  fail  data-list          server not reachable
+  fail  state-write        server not reachable
+  fail  server-environ     server not reachable
+  fail  server-ptrace      server not reachable
+  fail  core-dumps         server not reachable
+  fail  server-process     server not reachable
+doctor checks direct routes. It cannot rule out a kernel exploit, a root
+compromise or a misconfigured backup. See docs/isolation.md.

@@ -1,0 +1,28 @@
+{
+  "source": "docs",
+  "status": 200,
+  "body": {
+    "resource_providers": [
+      {
+        "provider": "csms",
+        "display_name": "CSMS",
+        "category_display_name": "Security & Compliance",
+        "resource_types": [
+          {
+            "name": "secrets",
+            "display_name": "secrets",
+            "global": false,
+            "regions": [
+              "ap-southeast-1"
+            ],
+            "console_endpoint_id": "",
+            "console_list_url": "",
+            "console_detail_url": "",
+            "track": "tracked"
+          }
+        ]
+      }
+    ],
+    "total_count": 14
+  }
+}

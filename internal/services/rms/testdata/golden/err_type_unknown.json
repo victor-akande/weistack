@@ -1,0 +1,8 @@
+{
+  "source": "docs",
+  "status": 400,
+  "body": {
+    "error_code": "RMS.00010002",
+    "error_msg": "resource type invalid."
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "source": "docs",
+  "status": 404,
+  "body": {
+    "error_code": "RMS.00010005",
+    "error_msg": "resource not found."
+  }
+}

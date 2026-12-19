@@ -81,6 +81,26 @@ type Record struct {
 	Data []byte
 }
 
+// Tx is a single atomic read-write transaction over a Store. If the
+// callback passed to UpdateTx returns a non-nil error, every write and
+// sequence allocation made through Tx is rolled back.
+type Tx interface {
+	// Get returns the record or ErrNotFound.
+	Get(scope Scope, id string) (Record, error)
+	// List returns every record in the scope in creation order.
+	List(scope Scope) ([]Record, error)
+	// Put inserts or unconditionally replaces a record.
+	Put(scope Scope, id string, data []byte) (Record, error)
+	// Append allocates the next bucket sequence number inside the
+	// transaction (bbolt's Bucket.NextSequence), passes it to build to
+	// construct the record ID and payload, and stores the record under
+	// that same sequence number. If build returns an error or the
+	// transaction aborts, the sequence allocation rolls back with it.
+	Append(scope Scope, build func(seq uint64) (id string, data []byte, err error)) (Record, error)
+	// Delete removes the record or returns ErrNotFound.
+	Delete(scope Scope, id string) error
+}
+
 // Store is a concurrency-safe record store.
 type Store interface {
 	// Get returns the record or ErrNotFound.
@@ -96,6 +116,10 @@ type Store interface {
 	CompareAndSwap(ctx context.Context, scope Scope, id string, version uint64, data []byte) (Record, error)
 	// Delete removes the record or returns ErrNotFound.
 	Delete(ctx context.Context, scope Scope, id string) error
+	// UpdateTx runs fn inside one atomic read-write transaction. If fn
+	// returns a non-nil error, every write and sequence allocation made
+	// through Tx is rolled back.
+	UpdateTx(ctx context.Context, fn func(Tx) error) error
 	// Reset removes every record in every scope.
 	Reset(ctx context.Context) error
 	// Dump returns all records keyed by Scope.String(), each in creation order.

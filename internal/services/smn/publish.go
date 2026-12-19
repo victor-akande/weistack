@@ -1,14 +1,14 @@
 package smn
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
-
-	"github.com/go-chi/chi/v5"
 
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
@@ -148,7 +148,7 @@ func validateMessageAttributes(attrs []publishMessageAttrBody) (map[string]bool,
 
 func (s *Service) handlePublishMessage(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	ctx := r.Context()
-	tp, err := s.resolveTopicByURN(ctx, t, chi.URLParam(r, "topic_urn"))
+	tp, err := s.resolveTopicByURN(ctx, t, urnParam(r, "topic_urn"))
 	if err != nil {
 		return err
 	}
@@ -164,11 +164,6 @@ func (s *Service) handlePublishMessage(w http.ResponseWriter, r *http.Request, t
 		}
 	}
 
-	const (
-		formStructure = iota + 1
-		formTemplate
-		formMessage
-	)
 	var (
 		form        int
 		structMap   map[string]string
@@ -221,6 +216,62 @@ func (s *Service) handlePublishMessage(w http.ResponseWriter, r *http.Request, t
 		return err
 	}
 
+	msgID, err := s.publish(ctx, t, tp, publishForm{
+		structure: structMap, templates: tmplByProto, tags: b.Tags, message: b.Message,
+		subject: b.Subject, ttl: ttl, protocols: protocolFilter, kind: form,
+	})
+	if err != nil {
+		return err
+	}
+	return httpx.WriteJSON(w, http.StatusOK, publishMessageResponse{
+		RequestID: reqctx.From(ctx).RequestID,
+		MessageID: msgID,
+	})
+}
+
+// Forms of a published message.
+const (
+	formStructure = iota + 1
+	formTemplate
+	formMessage
+)
+
+// publishForm is a validated message, in one of the three forms.
+type publishForm struct {
+	kind      int
+	structure map[string]string
+	templates map[string]Template
+	tags      map[string]string
+	message   string
+	subject   string
+	ttl       int
+	protocols map[string]bool
+}
+
+// ErrTopicGone is Publish's error for a topic that does not exist.
+var ErrTopicGone = errors.New("smn: topic does not exist")
+
+// Publish sends message to every confirmed subscriber of the topic, as
+// PublishMessage's message form does. It is how WeiStack's own services
+// (Config) notify a topic; the caller has checked who may publish.
+func (s *Service) Publish(ctx context.Context, region, projectID, topicURN, subject, message string) (string, error) {
+	t := Tenant{Region: region, ProjectID: projectID}
+	tp, err := s.resolveTopicByURN(ctx, t, topicURN)
+	if err != nil {
+		if errors.Is(err, errTopicNotFound) || errors.Is(err, errTopicURNInvalid) {
+			return "", ErrTopicGone
+		}
+		return "", err
+	}
+	if !utf8.ValidString(message) || len(message) > maxMessageBytes {
+		return "", errMessageInvalid
+	}
+	return s.publish(ctx, t, tp, publishForm{kind: formMessage, message: message, subject: subject, ttl: defaultTTL})
+}
+
+// publish fans a validated message out to the topic's subscribers.
+func (s *Service) publish(ctx context.Context, t Tenant, tp Topic, f publishForm) (string, error) {
+	form, structMap, tmplByProto, protocolFilter, ttl := f.kind, f.structure, f.templates, f.protocols, f.ttl
 	subs, err := s.subscriptions(t).List(ctx, func(sub Subscription) bool {
 		if sub.TopicName != tp.Name || sub.Status != subStatusConfirmed {
 			return false
@@ -234,7 +285,7 @@ func (s *Service) handlePublishMessage(w http.ResponseWriter, r *http.Request, t
 		return true
 	})
 	if err != nil {
-		return err
+		return "", err
 	}
 	sort.Slice(subs, func(i, j int) bool {
 		return subs[i].ID < subs[j].ID
@@ -264,9 +315,9 @@ func (s *Service) handlePublishMessage(w http.ResponseWriter, r *http.Request, t
 			if !exists {
 				continue
 			}
-			msgText = renderTemplate(tpl.Content, b.Tags)
+			msgText = renderTemplate(tpl.Content, f.tags)
 		case formMessage:
-			msgText = b.Message
+			msgText = f.message
 		}
 
 		ds = append(ds, Delivery{
@@ -275,7 +326,7 @@ func (s *Service) handlePublishMessage(w http.ResponseWriter, r *http.Request, t
 			TopicName:      tp.Name,
 			Type:           "Notification",
 			MessageID:      msgID,
-			Subject:        b.Subject,
+			Subject:        f.subject,
 			Message:        msgText,
 			Timestamp:      ts,
 			NextAt:         now,
@@ -288,12 +339,8 @@ func (s *Service) handlePublishMessage(w http.ResponseWriter, r *http.Request, t
 
 	if len(ds) > 0 {
 		if err := s.enqueue(ctx, t, ds...); err != nil {
-			return err
+			return "", err
 		}
 	}
-
-	return httpx.WriteJSON(w, http.StatusOK, publishMessageResponse{
-		RequestID: reqctx.From(ctx).RequestID,
-		MessageID: msgID,
-	})
+	return msgID, nil
 }

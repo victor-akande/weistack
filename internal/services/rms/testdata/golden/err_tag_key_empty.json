@@ -1,0 +1,8 @@
+{
+  "source": "docs",
+  "status": 400,
+  "body": {
+    "error_code": "RMS.00010033",
+    "error_msg": "Tag key is illegal."
+  }
+}

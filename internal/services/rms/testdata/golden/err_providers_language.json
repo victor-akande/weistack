@@ -1,0 +1,8 @@
+{
+  "source": "docs",
+  "status": 400,
+  "body": {
+    "error_code": "RMS.00010053",
+    "error_msg": "X-Language header is invalid."
+  }
+}

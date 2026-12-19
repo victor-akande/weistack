@@ -25,6 +25,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 
@@ -187,6 +188,82 @@ type Denial struct {
 	// Encoded is the sealed explanation, for the response's
 	// encoded_authorization_message.
 	Encoded string
+	// RequestTags is what the decision saw of the request's tags, when
+	// a policy it evaluated reads them (#219); nil otherwise.
+	RequestTags *SeenRequestTags
+}
+
+// SeenRequestTags is what a policy saw of the request's tags: their
+// keys only. Values are left out: a delete or an overwrite presents the
+// resource's stored value, which the caller may not be allowed to read
+// (C-045-1); every key is one the caller's own request named.
+type SeenRequestTags struct {
+	// Keys are the tags with a value (g:RequestTag/<key>), in lower
+	// case as the condition key matches them.
+	Keys []string `json:"keys,omitempty"`
+	// TagKeys is g:TagKeys: every key the request passes.
+	TagKeys []string `json:"tag_keys,omitempty"`
+	// None says there were none.
+	None string `json:"none,omitempty"`
+	// Truncated is set when more were passed than an explanation shows.
+	Truncated bool `json:"truncated,omitempty"`
+}
+
+// Bounds of what an explanation shows of the request's tags: they come
+// from the request, so like other request text they are capped.
+const (
+	maxSeenTags     = 50
+	maxSeenTagBytes = 256
+)
+
+// noRequestTags is the explanation of a check given no tags (C-045-4).
+const noRequestTags = "the request passed no tags"
+
+// clipText cuts s to at most n bytes without splitting a UTF-8 rune
+// (C-045-3).
+func clipText(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+// seenRequestTags summarises the request tag keys a policy evaluated,
+// in sorted order, at most maxSeenTags of each.
+func seenRequestTags(keys map[string][]string) *SeenRequestTags {
+	s := &SeenRequestTags{}
+	var withValue []string
+	for k := range keys {
+		if key, ok := strings.CutPrefix(k, policy.RequestTagPrefix); ok {
+			withValue = append(withValue, key)
+		}
+	}
+	slices.Sort(withValue)
+	all := slices.Clone(keys[policy.TagKeysKey])
+	slices.Sort(all)
+	clip := func(in []string) []string {
+		if len(in) > maxSeenTags {
+			in, s.Truncated = in[:maxSeenTags], true
+		}
+		out := make([]string, len(in))
+		for i, k := range in {
+			out[i] = clipText(k, maxSeenTagBytes)
+		}
+		return out
+	}
+	if len(withValue) > 0 {
+		s.Keys = clip(withValue)
+	}
+	if len(all) > 0 {
+		s.TagKeys = clip(all)
+	}
+	if s.Keys == nil && s.TagKeys == nil {
+		s.None = noRequestTags
+	}
+	return s
 }
 
 // Message is the explanation classic IAM documents for a denial
@@ -328,7 +405,7 @@ func Action(name string, resources ...ResourceFunc) func(http.Handler) http.Hand
 						res = append(res, x)
 					}
 				}
-				if err := checkIn(r, a, res, nil, nil); err != nil {
+				if err := checkIn(r, a, res, nil, nil, nil); err != nil {
 					write(w, r, err)
 					return
 				}
@@ -362,7 +439,7 @@ func Check(r *http.Request, name string, resources ...Resource) error {
 		notChecked(r, a.Name)
 		return nil
 	}
-	return checkIn(r, a, resources, nil, nil)
+	return checkIn(r, a, resources, nil, nil, nil)
 }
 
 // CheckDependency reports whether the caller may perform an action of
@@ -379,12 +456,38 @@ func CheckDependency(r *http.Request, service, name string, resources ...Resourc
 		return nil
 	}
 	scope := Scope{Service: service, Region: reqctx.From(r.Context()).Region}
-	return checkIn(r, a, resources, &scope, nil)
+	return checkIn(r, a, resources, &scope, nil, nil)
 }
 
 // Defer marks a request whose route leaves the check to its handler
 // (with Check), once the body says which action it is.
 func Defer() func(http.Handler) http.Handler { return Public() }
+
+// DeferActions is Defer for a route whose handler checks one of several
+// actions, chosen by the body (ECS's BatchAction is start, stop or
+// reboot). Like DeferAction, without a gate it records them all, so the
+// operations catalogue names each and an agent searching for "reboot"
+// finds the route (#221); with a gate it records nothing, and the
+// handler's own check records the action it took.
+func DeferActions(names ...string) func(http.Handler) http.Handler {
+	as := make([]string, len(names))
+	for i, n := range names {
+		as[i] = actions.MustLookup(n).Name
+	}
+	public := Public()
+	return func(next http.Handler) http.Handler {
+		next = public(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if GateFrom(r.Context()) == nil {
+				info := reqctx.From(r.Context())
+				for _, a := range as {
+					info.AddAction(a)
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
 
 // DeferAction is Defer for a route with one action, which its handler
 // checks with CheckRequest (#178, Rule H). Without a gate it records the
@@ -413,7 +516,7 @@ func write(w http.ResponseWriter, r *http.Request, err error) {
 
 // checkIn authorizes a in scope, or, when scope is nil, in the scope of
 // the request's own service, with the request's tags.
-func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope, tags []RequestTag) error {
+func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope, tags []RequestTag, keys map[string][]string) error {
 	ctx := r.Context()
 	g := GateFrom(ctx)
 	g.markChecked(a.Name)
@@ -431,7 +534,7 @@ func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope, tags 
 		scope = *in
 	}
 	if g.foreignProject(scope) {
-		return g.deny(ctx, o, a, nil, policy.Decision{}, audit.ByForeignProject, "the project belongs to another account")
+		return g.deny(ctx, o, a, nil, audit.ByForeignProject, "the project belongs to another account")
 	}
 	if g.principal.Admin && g.principal.Session == nil {
 		decide(r, audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.ByAdministrator})
@@ -456,6 +559,10 @@ func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope, tags 
 		urns = append(urns, g.urn(o, scope, x))
 	}
 	req := policy.Request{Action: a.Name, Aliases: a.Aliases, Resources: urns, URIs: uris, Keys: g.keys(grants.Keys)}
+	var seen *SeenRequestTags
+	for name, v := range keys {
+		req.Keys[strings.ToLower(name)] = v
+	}
 	var held [][]policy.Source
 	if !grants.All {
 		held = append(held, grants.Sources)
@@ -465,6 +572,9 @@ func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope, tags 
 		tk := actions.TagKeysOf(a.Name)
 		if needReq {
 			requestTagKeys(tk, tags, req.Keys)
+			if tk.RequestTag || tk.Keys {
+				seen = seenRequestTags(req.Keys)
+			}
 		}
 		if needRes {
 			named := make([]Resource, 0, len(urns))
@@ -485,7 +595,7 @@ func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope, tags 
 	if !grants.All {
 		d := policy.Evaluate(req, grants.Sources)
 		if !d.Allowed {
-			return g.deny(ctx, o, a, urns, d, audit.ByPolicy, d.Failure())
+			return g.denyTags(ctx, o, a, urns, d, audit.ByPolicy, d.Failure(), seen)
 		}
 		allowed = audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.ByPolicy, Policy: d.Policy, Statement: d.Sid}
 	}
@@ -494,7 +604,7 @@ func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope, tags 
 		// policies they were issued with allow.
 		d := policy.Evaluate(req, grants.Session)
 		if !d.Allowed {
-			return g.deny(ctx, o, a, urns, d, audit.BySessionPolicy, "the session policy does not allow it: "+d.Failure())
+			return g.denyTags(ctx, o, a, urns, d, audit.BySessionPolicy, "the session policy does not allow it: "+d.Failure(), seen)
 		}
 		if grants.All {
 			allowed = audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.BySessionPolicy, Policy: d.Policy, Statement: d.Sid}
@@ -527,7 +637,7 @@ func Refuse(r *http.Request, name, reason string, resources ...Resource) error {
 	for _, x := range resources {
 		urns = append(urns, g.urn(o, scope, x))
 	}
-	return g.deny(ctx, o, a, urns, policy.Decision{}, audit.ByRefusal, reason)
+	return g.deny(ctx, o, a, urns, audit.ByRefusal, reason)
 }
 
 // Granted records that a resource-based permission (a KMS grant)
@@ -577,12 +687,19 @@ func (g *Gate) foreignProject(scope Scope) bool {
 	return !ok || owner != g.principal.AccountID
 }
 
-// deny logs a denial and returns the service's error for it.
-func (g *Gate) deny(ctx context.Context, o *ServiceOptions, a actions.Action, urns []string, d policy.Decision, by, reason string) error {
+// deny logs a denial for a reason no policy decided (another account's
+// project or resource, too many resources) and returns the service's
+// error for it.
+func (g *Gate) deny(ctx context.Context, o *ServiceOptions, a actions.Action, urns []string, by, reason string) error {
+	return g.denyTags(ctx, o, a, urns, policy.Decision{}, by, reason, nil)
+}
+
+// denyTags is deny with what the decision saw of the request's tags.
+func (g *Gate) denyTags(ctx context.Context, o *ServiceOptions, a actions.Action, urns []string, d policy.Decision, by, reason string, seen *SeenRequestTags) error {
 	reqctx.From(ctx).SetDecision(audit.Decision{
 		Outcome: audit.OutcomeDenied, By: by, Policy: d.Policy, Statement: d.Sid, Detail: reason,
 	})
-	denial := &Denial{Action: a.Name, Resources: urns, Decision: d}
+	denial := &Denial{Action: a.Name, Resources: urns, Decision: d, RequestTags: seen}
 	if reason != d.Failure() {
 		denial.Reason = reason
 	}
@@ -669,6 +786,9 @@ type explanation struct {
 		} `json:"user_profile"`
 		Action    string   `json:"action"`
 		Resources []string `json:"resources,omitempty"`
+		// RequestTags is the request's tags as the policy saw them, when
+		// it reads them (#219).
+		RequestTags *SeenRequestTags `json:"request_tags,omitempty"`
 	} `json:"context"`
 	Failure   string `json:"failure"`
 	Policy    string `json:"policy,omitempty"`
@@ -688,7 +808,7 @@ func (g *Gate) encode(d *Denial) string {
 	if g.principal.Agency() {
 		e.Context.UserProfile.AssumedAgency = g.principal.URN(identity.Account{ID: g.principal.AccountID})
 	}
-	e.Context.Action, e.Context.Resources = d.Action, d.Resources
+	e.Context.Action, e.Context.Resources, e.Context.RequestTags = d.Action, d.Resources, d.RequestTags
 	e.Failure, e.Policy, e.Statement = d.Decision.Failure(), d.Decision.Policy, d.Decision.Sid
 	if d.Reason != "" {
 		e.Failure = d.Reason

@@ -13,11 +13,16 @@ import (
 	"github.com/victor-akande/weistack/internal/version"
 )
 
+// errNoSuchAdminAPI answers an unknown /_weistack path: the gateway's
+// error, with a hint about WeiStack's own API rather than about service
+// prefixes (C-040-2).
+var errNoSuchAdminAPI = apierr.ErrNoSuchAPI.WithHint("no such WeiStack admin endpoint: docs/configuration.md lists the /_weistack API")
+
 // newAdmin builds the /_weistack router.
 func (s *Server) newAdmin() http.Handler {
 	r := chi.NewRouter()
 	missing := func(w http.ResponseWriter, req *http.Request) {
-		apierr.Write(w, req, apierr.StyleFlat, errNoSuchAPI)
+		apierr.Write(w, req, apierr.StyleFlat, errNoSuchAdminAPI)
 	}
 	r.NotFound(missing)
 	r.MethodNotAllowed(func(w http.ResponseWriter, req *http.Request) {
@@ -63,6 +68,10 @@ func (s *Server) newAdmin() http.Handler {
 		}
 		if s.auditReader != nil {
 			admin("ListAuditEvents").Get("/audit", s.adminOp(s.handleAudit))
+		}
+		if s.recorder != nil {
+			admin("CaptureConfig").Post("/config/capture", s.adminOp(s.handleConfigCapture))
+			admin("ListConfigHistory").Get("/config/history", s.adminOp(s.handleConfigHistory))
 		}
 		if s.cfg.Metrics {
 			admin("Metrics").Get("/metrics", s.adminOp(s.handleMetrics))

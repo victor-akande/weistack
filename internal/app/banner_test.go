@@ -19,6 +19,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/agents"
 	"github.com/victor-akande/weistack/internal/core/config"
+	"github.com/victor-akande/weistack/internal/core/identity"
 	"github.com/victor-akande/weistack/internal/mcp"
 	"github.com/victor-akande/weistack/internal/server"
 	"github.com/victor-akande/weistack/internal/service"
@@ -857,15 +858,20 @@ func TestPrintBannerStdoutByteIdentical(t *testing.T) {
 	var buf bytes.Buffer
 	printBanner(&buf, config.Config{IAM: config.IAMEnforce}, server.IsolationView{ServerView: server.IsolationChecked}, "127.0.0.1:8780", "", "0123456789abcdef0123456789abcdef", testAccount, testAdmin)
 
+	trust := trustCALines(bannerShell, "http://127.0.0.1:8780")
+	trustLines := "    Trust its CA  " + trust[0] + "\n"
+	if trust[1] != "" {
+		trustLines += "                  " + trust[1] + "\n"
+	}
 	want := "\n" +
 		"  WeiStack dev is ready on http://127.0.0.1:8780\n" +
 		"  isolation: Checked, unverified (run weistack doctor as each agent's OS user)\n\n" +
 		"    Project ID    0123456789abcdef0123456789abcdef  (new on every start; -persist keeps it)\n" +
 		"    Account       weistack  fedcba9876543210fedcba9876543210\n" +
-		"    Admin keys    ADMINKEY000000000000  ADMINSECRET0000000000000000000000000000000  (weistack credentials)\n" +
+		"    Admin keys    ADMINKEY000000000000  (secret: weistack credentials)\n" +
 		"    Credentials   enforced: every request needs a valid signature or IAM token (-iam=enforce)\n" +
-		"    As a proxy    export HTTPS_PROXY=http://127.0.0.1:8780\n" +
-		"    Trust its CA  curl -o weistack-ca.pem http://127.0.0.1:8780/_weistack/ca\n" +
+		"    As a proxy    " + proxyLine(bannerShell, "http://127.0.0.1:8780") + "\n" +
+		trustLines +
 		"    Directly      http://127.0.0.1:8780/vpc/v1/0123456789abcdef0123456789abcdef/vpcs, or /ecs, /ims, /evs, /obs, /rds\n" +
 		"    Guide         https://github.com/victor-akande/weistack/blob/main/docs/getting-started.md\n\n"
 
@@ -1409,5 +1415,85 @@ func TestMCPAndJSONCommandsNeverPrintBanner(t *testing.T) {
 		if !json.Valid(out.Bytes()) {
 			t.Errorf("%v stdout is not valid JSON: %q", args, out.String())
 		}
+	}
+}
+
+// TestBannerHidesAdminSecret checks #293: the banner names the access key
+// and says where the secret is, but never prints the secret itself.
+func TestBannerHidesAdminSecret(t *testing.T) {
+	t.Parallel()
+	var buf bytes.Buffer
+	printBanner(&buf, config.Config{}, server.IsolationView{}, "127.0.0.1:8780", "127.0.0.1:8443", "0123456789abcdef0123456789abcdef", testAccount, testAdmin)
+	out := buf.String()
+	if strings.Contains(out, testAdmin.SecretKey) {
+		t.Errorf("banner prints the admin secret key:\n%s", out)
+	}
+	if !strings.Contains(out, testAdmin.AccessKey+"  (secret: weistack credentials)") {
+		t.Errorf("banner does not say where the secret is:\n%s", out)
+	}
+}
+
+// TestBannerShellCommands checks #290: Windows gets PowerShell commands for
+// the proxy and the CA, every other system POSIX ones.
+func TestBannerShellCommands(t *testing.T) {
+	t.Parallel()
+	if got := defaultBannerShell("windows"); got != "powershell" {
+		t.Errorf("defaultBannerShell(windows) = %q, want powershell", got)
+	}
+	for _, goos := range []string{"linux", "darwin", "freebsd"} {
+		if got := defaultBannerShell(goos); got != "posix" {
+			t.Errorf("defaultBannerShell(%s) = %q, want posix", goos, got)
+		}
+	}
+	const base = "http://127.0.0.1:8780"
+	if got, want := proxyLine("powershell", base), `$env:HTTPS_PROXY = "http://127.0.0.1:8780"`; got != want {
+		t.Errorf("powershell proxy line = %q, want %q", got, want)
+	}
+	ps := trustCALines("powershell", base)
+	if !strings.HasPrefix(ps[0], "Invoke-WebRequest http://127.0.0.1:8780/_weistack/ca -OutFile weistack-ca.pem") ||
+		ps[1] != `Import-Certificate weistack-ca.pem -CertStoreLocation Cert:\CurrentUser\Root` {
+		t.Errorf("powershell CA lines = %q", ps)
+	}
+	if got := trustCALines("posix", base); got[1] != "" || !strings.HasPrefix(got[0], "curl -o weistack-ca.pem ") {
+		t.Errorf("posix CA lines = %q", got)
+	}
+}
+
+// TestCredentialsExportsPerShell checks that weistack credentials prints
+// code the user's shell runs: PowerShell on Windows, with quotes doubled.
+func TestCredentialsExportsPerShell(t *testing.T) {
+	t.Parallel()
+	c := identity.Credentials{AccessKey: "AK1", SecretKey: "S'K"}
+	if got, want := credentialsExports("powershell", c),
+		"$env:HUAWEICLOUD_SDK_AK = 'AK1'; $env:HUAWEICLOUD_SDK_SK = 'S''K'\n$env:HW_ACCESS_KEY = 'AK1'; $env:HW_SECRET_KEY = 'S''K'\n"; got != want {
+		t.Errorf("powershell = %q, want %q", got, want)
+	}
+	if got := credentialsExports("posix", identity.Credentials{AccessKey: "AK1", SecretKey: "SK1"}); got != "export HUAWEICLOUD_SDK_AK=AK1 HUAWEICLOUD_SDK_SK=SK1\nexport HW_ACCESS_KEY=AK1 HW_SECRET_KEY=SK1\n" {
+		t.Errorf("posix = %q", got)
+	}
+}
+
+// TestCredentialsPowerShellFlag checks that -powershell, and only it,
+// switches weistack credentials to PowerShell: the default stays POSIX on
+// every OS, since the GitHub Action and Git Bash scripts parse it.
+func TestCredentialsPowerShellFlag(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		args       []string
+		create, ps bool
+		rest       []string
+	}{
+		{nil, false, false, nil},
+		{[]string{"-powershell"}, false, true, nil},
+		{[]string{"--powershell=true", "-create", "-tls-dir", "x"}, true, true, []string{"-tls-dir", "x"}},
+		{[]string{"-powershell=false"}, false, false, nil},
+	} {
+		create, ps, rest, err := credentialsFlags(tc.args)
+		if err != nil || create != tc.create || ps != tc.ps || strings.Join(rest, " ") != strings.Join(tc.rest, " ") {
+			t.Errorf("credentialsFlags(%q) = %v, %v, %q, %v", tc.args, create, ps, rest, err)
+		}
+	}
+	if _, _, _, err := credentialsFlags([]string{"-powershell=maybe"}); err == nil {
+		t.Error("-powershell=maybe was accepted")
 	}
 }

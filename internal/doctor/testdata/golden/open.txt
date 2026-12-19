@@ -1,0 +1,23 @@
+WeiStack isolation for user alice, checked 2026-12-18T14:30:00Z
+level: Open
+scope: direct access and the listed privilege routes
+  fail  ca-key-open        cannot run: service marker /etc/weistack/service.json: file does not exist
+  fail  vault-key-open     cannot run: service marker /etc/weistack/service.json: file does not exist
+  fail  db-open            cannot run: service marker /etc/weistack/service.json: file does not exist
+  fail  data-list          cannot run: service marker /etc/weistack/service.json: file does not exist
+  fail  state-write        cannot run: service marker /etc/weistack/service.json: file does not exist
+  fail  server-environ     opened /proc/4321/environ for reading
+  fail  server-ptrace      caller uid 1001 matches server uid 1001
+  pass  core-dumps         LimitCORE=0 and no readable WeiStack core in /var/lib/systemd/coredump
+  fail  server-process     cannot run: service marker /etc/weistack/service.json: file does not exist
+  fail  sudo               cannot run: sudo -n true: exec: "sudo": executable file not found in $PATH
+  pass  doas               doas not found
+  pass  polkit             polkit is not installed (no pkcheck, no polkitd)
+  pass  container-sockets  no container runtime sockets present
+  pass  groups             not a member of privileged groups (docker, lxd, incus, disk, wheel, sudo, admin)
+  pass  groups-note        no notable supplementary groups (systemd-journal, adm, kvm)
+  pass  file-capabilities  no executable file grants a dangerous capability (0 executable files checked)
+  pass  setid-binaries     no setuid/setgid files found
+  fail  service-account    cannot run: service marker /etc/weistack/service.json: file does not exist
+doctor checks direct routes. It cannot rule out a kernel exploit, a root
+compromise or a misconfigured backup. See docs/isolation.md.

@@ -91,6 +91,7 @@ queries. OBS is the exception: objects are stored and served.
 | | [KPS](docs/services/kps.md) | SSH key pairs, private key protection (vault or KMS), ECS association tasks |
 | Management | [EPS](docs/services/eps.md) | The default enterprise project |
 | | [CTS](docs/services/cts.md) | The audit log as traces: filters, paging, read traces and global services as configured; trackers (data trackers for OBS object events), key event notifications (stored), tags |
+| | [Config](docs/services/rms.md) | Resources across services, their relationships and change history, the resource recorder |
 | Application | [SMN](docs/services/smn.md) | Topics, attributes, tags, templates; subscriptions and signed HTTP delivery |
 
 [Coverage](docs/coverage.md) lists every operation served, by service and
@@ -281,6 +282,13 @@ and the admin API.
   KooCLI, the Python and Go SDKs, the AWS CLI and the GitHub Action. The
   stack is then operated, broken, recovered, tested in CI and torn down.
   CI runs the whole guide on every change.
+- **[A bookshop's staging cloud, from Windows PowerShell](examples/windows-powershell/README.md):**
+  a web shop's whole stack (network, firewalls, database, secrets, bucket,
+  servers, load balancer, NAT, alerts) built and torn down command by
+  command in Windows PowerShell 5.1, with no other tool installed. It
+  then locks WeiStack down and signs every request, with Huawei's
+  signature written in PowerShell. CI runs the whole guide on Windows in
+  PowerShell 5.1 and 7.
 - **[SSH keys and secrets, operated and audited](examples/keys-and-secrets/README.md):**
   a bastion whose key pair KPS keeps, and an API token CSMS keeps. The app
   reads the token and the deployer rotates it. The operator checks
@@ -317,6 +325,7 @@ and the admin API.
 | [Getting started](docs/getting-started.md) | From a fresh clone to Terraform creating resources, in ten minutes |
 | [Installing](docs/install.md) | Release binaries, the Docker image, building from source, running as a service |
 | [Running as a service](docs/service.md) | `weistack service install`, `-service` operator commands, restore, CA rotation and uninstall (Linux and macOS only) |
+| [Isolation](docs/isolation.md) | `weistack doctor`: check, as an agent's OS user, that it cannot reach WeiStack's keys, data or process |
 | [Connecting clients](docs/clients.md) | The set-up for each SDK and tool, and trusting WeiStack's CA |
 | [Configuration](docs/configuration.md) | Every flag and environment variable, the commands, routing, and the admin API |
 | [Checking credentials](docs/enforce.md) | `-iam=enforce`: signatures, tokens, permissions, and the errors |

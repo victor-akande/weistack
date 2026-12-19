@@ -1,5 +1,5 @@
-23:55:15  POST    /vpc/v1//vpcs                 CreateVpc     [31m500[0m   47 ms
+23:55:15  POST     [31m500[0m   47 ms  CreateVpc                   /vpc/v1//vpcs
           ✗ store: invalid scope "ap-southeast-1//vpc.vpc"   (request f6001b36…)
-23:55:17  GET     /vpc/v1/26c7…71e/unimplemented                [31m501[0m    2 ms
+23:55:17  GET      [31m501[0m    2 ms                              /vpc/v1/26c7…71e/unimplemented
           ✗ Not Implemented   (request a1b2c3d4…)
           ✗ recording the audit event: audit disk full   (request deadbeef…)

@@ -268,7 +268,18 @@ the reason, in the fields of Huawei's example:
 ```
 
 An explicit Deny says `explicit deny by identity-based policy` and names
-the policy and statement (`Sid`). The emulator's log also records every
+the policy and statement (`Sid`). When a policy the decision evaluated
+reads the request's tags (`g:RequestTag`, `g:TagKeys`), `context` also
+has `request_tags`: the keys of the tags it saw, in lower case
+(`{"keys":["team"],"tag_keys":["team"]}`), or
+`{"none":"the request passed no tags"}`. Values are left out: a delete
+or an overwrite is checked with the resource's stored value, which the
+caller may not be allowed to read. A body that did not decode, such as
+tags sent as a list where the API takes a map, passes no tags, so a
+wrong tag format looks different from a missing permission. At most 50
+keys of 256 bytes are shown, in sorted order (`truncated` says more
+were passed). This field is WeiStack's own; Huawei's example has no
+such field. The emulator's log also records every
 denial at the `info` level, with the action, resources, user and reason.
 
 ## Not covered

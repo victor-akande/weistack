@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"runtime/debug"
 	"sort"
 	"strconv"
@@ -53,6 +54,7 @@ import (
 	"github.com/victor-akande/weistack/internal/services/nat"
 	"github.com/victor-akande/weistack/internal/services/obs"
 	"github.com/victor-akande/weistack/internal/services/rds"
+	"github.com/victor-akande/weistack/internal/services/rms"
 	"github.com/victor-akande/weistack/internal/services/smn"
 	"github.com/victor-akande/weistack/internal/services/sts"
 	"github.com/victor-akande/weistack/internal/services/vpc"
@@ -88,6 +90,8 @@ type Env struct {
 	// banner overrides terminal detection, width, and clock for the
 	// start-up banner in tests.
 	banner *bannerHooks
+	// doctor overrides the OS and HTTP client for weistack doctor in tests.
+	doctor *doctorHooks
 }
 
 func (e Env) stdinReader() io.Reader {
@@ -226,6 +230,8 @@ func Run(ctx context.Context, env Env) error {
 			return mcpCommand(ctx, env)
 		case "service":
 			return serviceCommand(ctx, env)
+		case "doctor":
+			return doctorCommand(ctx, env)
 		}
 	}
 
@@ -241,6 +247,8 @@ func Run(ctx context.Context, env Env) error {
 
 func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 	log := newLoggerForEnv(cfg, env)
+
+	cfg, iso := startupIsolation(cfg, newRealIsolationSource())
 
 	if cfg.Persist {
 		if err := reconcileDaemonRestore(cfg.DataDir, log); err != nil {
@@ -330,7 +338,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		data.Track(sized.Size)
 	}
 	data.Track(auditLog.Size)
-	services, hosted, err := buildServices(ctx, cfg, projectID, objectDir, budget.Store(st, data), data, engine, gen, log, directory, vlt, auditLog)
+	services, hosted, err := buildServices(ctx, cfg, projectID, objectDir, budget.Store(st, data), data, engine, gen, log, directory, vlt, auditLog, auditLog)
 	if err != nil {
 		return err
 	}
@@ -356,7 +364,6 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		bypass = append(bypass, compiled)
 	}
 
-	iso := computeIsolationView(cfg, newRealIsolationSource())
 	var backups server.Backups
 	if db, ok := st.(*store.Bolt); ok {
 		backups = &dataBackups{cfg: cfg, db: db, audit: auditLog, log: log, now: time.Now}
@@ -508,6 +515,13 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 	agentsDone := make(chan struct{})
 	go func() { defer close(agentsDone); srv.RetireAgents(agentsCtx) }()
 	defer func() { stopAgents(); <-agentsDone }()
+
+	// The Config recorder captures changes on its triggers and sweep; it
+	// stops before the store closes.
+	recorderCtx, stopRecorder := context.WithCancel(ctx)
+	recorderDone := make(chan struct{})
+	go func() { defer close(recorderDone); srv.RunRecorder(recorderCtx) }()
+	defer func() { stopRecorder(); <-recorderDone }()
 
 	if smnSvc := smnOf(services); smnSvc != nil {
 		stopSMN := smnSvc.Start(ctx, smnRuntime(ln.Addr(), lanAddr, cfg.LAN, bound, []*tlsca.Authority{ca, lanCA}, auditLog, injected))
@@ -697,7 +711,7 @@ func tokenChecker(services []server.Service) auth.TokenChecker {
 func buildServices(
 	ctx context.Context, cfg config.Config, projectID, objectDir string,
 	st store.Store, data *budget.Budget, engine *lifecycle.Engine, gen *ids.Generator, log *slog.Logger, directory *identity.Directory,
-	vlt *vault.Vault, trail audit.Reader,
+	vlt *vault.Vault, trail audit.Reader, sink audit.Sink,
 ) ([]server.Service, map[string][]inventory.Reporter, error) {
 	// KMS keys encrypt for OBS, ECS disks and RDS: it comes first.
 	kmsSvc, err := kms.New(kms.Deps{
@@ -864,11 +878,21 @@ func buildServices(
 	if err != nil {
 		return nil, nil, err
 	}
+	rmsSvc, err := rms.New(rms.Deps{
+		Logger: log, Accounts: directory, ProjectOwner: iamSvc.ProjectOwner,
+		Buckets: obsSvc, Topics: smnSvc, Agencies: iamSvc, Region: cfg.Region,
+		Publisher: smnSvc, Trust: iamSvc, Audit: sink,
+		Objects: obsSvc, KeylessBuckets: cfg.IAM != config.IAMEnforce, SnapshotInterval: cfg.ConfigSnapshotInterval,
+		ChunkInterval: cfg.ConfigNotificationInterval, IDs: gen,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
 	hosted := map[string][]inventory.Reporter{
 		"vpc": {eipSvc},
 		"kms": {kpsSvc, csmsSvc},
 	}
-	return []server.Service{vpcSvc, natSvc, elbSvc, imsSvc, ecsSvc, evsSvc, obsSvc, rdsSvc, iamSvc, stsSvc, epsSvc, kmsSvc, ctsSvc, smnSvc}, hosted, nil
+	return []server.Service{vpcSvc, natSvc, elbSvc, imsSvc, ecsSvc, evsSvc, obsSvc, rdsSvc, iamSvc, stsSvc, epsSvc, kmsSvc, ctsSvc, smnSvc, rmsSvc}, hosted, nil
 }
 
 // ctsBuckets is OBS as CTS's trackers use it.
@@ -1150,16 +1174,21 @@ func printBannerBody(w io.Writer, cfg config.Config, addr, lanAddr, projectID st
 		project = "kept in " + cfg.DataDir
 	}
 	fmt.Fprintln(w)
+	trust := trustCALines(bannerShell, base)
 	for _, line := range [][2]string{
 		{"Project ID", projectID + "  (" + project + ")"},
 		{"Account", account.Name + "  " + account.ID},
-		{"Admin keys", admin.AccessKey + "  " + admin.SecretKey + "  (weistack credentials)"},
+		{"Admin keys", admin.AccessKey + "  (secret: weistack credentials)"},
 		{"Credentials", credentialsLine(cfg)},
-		{"As a proxy", "export HTTPS_PROXY=" + base},
-		{"Trust its CA", "curl -o weistack-ca.pem " + base + "/_weistack/ca"},
+		{"As a proxy", proxyLine(bannerShell, base)},
+		{"Trust its CA", trust[0]},
+		{"", trust[1]},
 		{"Directly", base + "/vpc/v1/" + projectID + "/vpcs, or /ecs, /ims, /evs, /obs, /rds"},
 		{"Guide", "https://github.com/victor-akande/weistack/blob/main/docs/getting-started.md"},
 	} {
+		if line[0] == "" && line[1] == "" {
+			continue
+		}
 		fmt.Fprintf(w, "    %-14s%s\n", line[0], line[1])
 	}
 	if lanAddr != "" {
@@ -1173,6 +1202,38 @@ func printBannerBody(w io.Writer, cfg config.Config, addr, lanAddr, projectID st
 		fmt.Fprintf(w, "    %-14s%s\n", "", "HTTPS with the CA above; every request needs valid credentials (-lan)")
 	}
 	fmt.Fprintln(w)
+}
+
+// bannerShell is the shell the banner writes its commands for: PowerShell
+// on Windows, where export and curl -o do not work, a POSIX shell elsewhere.
+var bannerShell = defaultBannerShell(runtime.GOOS)
+
+func defaultBannerShell(goos string) string {
+	if goos == "windows" {
+		return "powershell"
+	}
+	return "posix"
+}
+
+// proxyLine is the command that points a client at WeiStack as its proxy.
+func proxyLine(shell, base string) string {
+	if shell == "powershell" {
+		return `$env:HTTPS_PROXY = "` + base + `"`
+	}
+	return "export HTTPS_PROXY=" + base
+}
+
+// trustCALines are the commands that download WeiStack's CA and, on
+// Windows, trust it for the current user (docs/getting-started.md says how
+// to remove it again). The second line is empty when one command does it.
+func trustCALines(shell, base string) [2]string {
+	if shell == "powershell" {
+		return [2]string{
+			"Invoke-WebRequest " + base + "/_weistack/ca -OutFile weistack-ca.pem -UseBasicParsing",
+			"Import-Certificate weistack-ca.pem -CertStoreLocation Cert:\\CurrentUser\\Root",
+		}
+	}
+	return [2]string{"curl -o weistack-ca.pem " + base + "/_weistack/ca", ""}
 }
 
 // credentialsLine says how the banner's emulator treats credentials.

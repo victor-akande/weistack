@@ -208,9 +208,13 @@ func TestGoldenLongPathAt80And120(t *testing.T) {
 				slog.String("request_id", "0123456789abcdef0123456789abcdef"),
 			)
 			got := buf.String()
-			line := strings.TrimSuffix(got, "\n")
-			if w := utf8.RuneCountInString(line); w > tc.width {
-				t.Errorf("line width %d exceeds %d columns: %q", w, tc.width, line)
+			for _, line := range strings.Split(strings.TrimSuffix(got, "\n"), "\n") {
+				if w := utf8.RuneCountInString(line); w > tc.width {
+					t.Errorf("line width %d exceeds %d columns: %q", w, tc.width, line)
+				}
+			}
+			if joined := strings.ReplaceAll(got, "\n"+contIndent, ""); !strings.Contains(joined, "/rules/very-long-security-group-rule-segment") || !strings.Contains(joined, "ShowSecurityGroupRule") {
+				t.Errorf("the path or the operation was cut:\n%s", got)
 			}
 			checkGolden(t, tc.name, got)
 		})
@@ -451,8 +455,9 @@ func TestFormatLatency(t *testing.T) {
 		in   time.Duration
 		want string
 	}{
-		{-5 * time.Millisecond, "0 µs"},
-		{0, "0 µs"},
+		{-5 * time.Millisecond, "<1 ms"},
+		{0, "<1 ms"}, // Windows: too quick for its clock
+		{400 * time.Nanosecond, "0 µs"},
 		{350 * time.Microsecond, "350 µs"},
 		{999 * time.Microsecond, "999 µs"},
 		{999500 * time.Nanosecond, "1 ms"},
@@ -461,7 +466,10 @@ func TestFormatLatency(t *testing.T) {
 		{999 * time.Millisecond, "999 ms"},
 		{999500 * time.Microsecond, "1.0 s"},
 		{1200 * time.Millisecond, "1.2 s"},
-		{12340 * time.Millisecond, "12.3 s"},
+		{9900 * time.Millisecond, "9.9 s"},
+		{12340 * time.Millisecond, "12 s"},
+		{999 * time.Second, "999 s"},
+		{100 * time.Hour, ">999 s"},
 	}
 	for _, tc := range cases {
 		if got := formatLatency(tc.in); got != tc.want {
@@ -574,5 +582,162 @@ func TestConcurrentPairingAndGroups(t *testing.T) {
 		if !strings.Contains(out, wantGroup) {
 			t.Errorf("missing grouped record %q", wantGroup)
 		}
+	}
+}
+
+// TestRequestColumnsStayAligned checks #285: however long a request's
+// path or operation, its operation and path start in the same columns as
+// every other request's, and the line fits the terminal.
+func TestRequestColumnsStayAligned(t *testing.T) {
+	t.Parallel()
+	requests := []struct{ method, path, op string }{
+		{"GET", "/_weistack/services", "ListServices"},
+		{"POST", "/vpc/v3/0123456789abcdef0123456789abcdef/vpc/security-group-rules", "CreateSecurityGroupRule"},
+		{"GET", "/ecs/v2.1/0123456789abcdef0123456789abcdef/os-availability-zone", "NovaListAvailabilityZones"},
+		{"GET", "/rms/v1/resource-manager/domains/0123456789abcdef0123456789abcdef/tracked-resources/summary", "CollectTrackedResourcesSummary"},
+		{"GET", "/ecs/v1/0123456789abcdef0123456789abcdef/cloudservers/49311e87-32bb-4092-837e-ec1fa9f1163b", "ShowServer"},
+		{"POST", "/iam/v3.0/OS-PERMISSION/enterprise-projects/0/groups/0123456789abcdef0123456789abcdef/roles/x", "KeystoneListAllProjectPermissionsForGroup"},
+		{"DELETE", "/v3/x", "X"},
+		{"GET", "/obs/桶/对象/很长的名字/很长的名字/很长的名字/很长的名字", "Get\u202eObject"},
+		{"PUT", "/v1/\u202ebucket\u2066/x", "PutObject"},
+	}
+	for _, width := range []int{80, 100, 120, 200} {
+		var buf bytes.Buffer
+		h := NewPrettyHandler(&buf, &Options{Level: slog.LevelInfo, Width: width, Location: time.UTC})
+		for _, c := range requests {
+			emit(context.Background(), t, h, fixedTime, slog.LevelInfo, "request",
+				slog.String("method", c.method), slog.String("path", c.path), slog.String("operation", c.op),
+				slog.Int("status", 200), slog.Duration("latency", 3*time.Millisecond))
+		}
+		out := buf.String()
+		if strings.ContainsAny(out, "\u202e\u2066桶") {
+			t.Errorf("width %d: a format control or a wide character was printed: %q", width, out)
+		}
+		// Group each request's first line with its continuation lines.
+		var entries [][]string
+		for _, l := range strings.Split(strings.TrimSuffix(out, "\n"), "\n") {
+			if strings.HasPrefix(l, contIndent) {
+				entries[len(entries)-1] = append(entries[len(entries)-1], l)
+				continue
+			}
+			entries = append(entries, []string{l})
+		}
+		if len(entries) != len(requests) {
+			t.Fatalf("width %d: %d entries for %d requests:\n%s", width, len(entries), len(requests), out)
+		}
+		first := entries[0][0]
+		opCol := strings.Index(first, "ListServices")
+		for i, e := range entries {
+			for _, l := range e {
+				r := []rune(l)
+				if len(r) > width {
+					t.Errorf("width %d: %d columns: %q", width, len(r), l)
+				}
+				for _, c := range r {
+					if c >= utf8.RuneSelf && c != '…' && c != 'µ' {
+						t.Errorf("width %d: %q is not one cell wide: %q", width, c, l)
+					}
+				}
+			}
+			r := []rune(e[0])
+			if r[opCol-1] != ' ' || r[opCol] != []rune(requests[i].op)[0] {
+				t.Errorf("width %d: the operation does not start at column %d: %q", width, opCol, e[0])
+			}
+			// Nothing is cut: the ASCII operation and path appear in full.
+			joined := e[0]
+			for _, c := range e[1:] {
+				joined += strings.TrimPrefix(c, contIndent)
+			}
+			if isASCII(requests[i].op) && !strings.Contains(joined, requests[i].op) {
+				t.Errorf("width %d: operation %q cut: %q", width, requests[i].op, e)
+			}
+			if p := shortenHexSegments(requests[i].path); isASCII(requests[i].path) && !strings.Contains(joined, p) {
+				t.Errorf("width %d: path %q cut: %q", width, p, e)
+			}
+		}
+		t.Logf("width %d:\n%s", width, out)
+	}
+}
+
+func isASCII(s string) bool {
+	for i := range len(s) {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+// C-037-1: a tiny width lays the line out as for minRequestWidth, and an
+// operation is bounded at maxOperationText (C-026-2) whatever its length.
+func TestRequestTinyWidthAndLongOperation(t *testing.T) {
+	t.Parallel()
+	for _, width := range []int{1, 10, 20, 59, 79} {
+		for _, opLen := range []int{43, 49, 256} {
+			var buf bytes.Buffer
+			h := NewPrettyHandler(&buf, &Options{Level: slog.LevelInfo, Width: width, Location: time.UTC})
+			op := strings.Repeat("O", opLen)
+			emit(context.Background(), t, h, fixedTime, slog.LevelInfo, "request",
+				slog.String("method", "GET"), slog.String("path", "/vpc/v1/0123456789abcdef0123456789abcdef/subnets/"+strings.Repeat("s", 200)),
+				slog.String("operation", op), slog.Int("status", 200), slog.Duration("latency", time.Millisecond))
+			limit := max(width, minRequestWidth)
+			if opLen > maxOperationText {
+				limit = max(limit, 32+maxOperationText) // the fixed columns, then the bounded operation
+			} else {
+				limit = max(limit, 32+opLen)
+			}
+			for _, l := range strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n") {
+				if n := utf8.RuneCountInString(l); n > limit {
+					t.Errorf("width %d, op %d: line of %d columns > %d: %q", width, opLen, n, limit, l)
+				}
+			}
+			if opLen <= 43 && !strings.Contains(buf.String(), op) {
+				t.Errorf("width %d: a real-length operation was cut", width)
+			}
+			if opLen > maxOperationText && strings.Contains(buf.String(), op) {
+				t.Errorf("width %d: an operation of %d runes was not bounded", width, opLen)
+			}
+		}
+	}
+}
+
+// #290: a refused request whose answer carries a hint gets a ✗ line with
+// it; a hint on a success, or a 4xx without one, adds nothing.
+func TestRequestHintLine(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		status int
+		hint   string
+		want   bool
+	}{
+		{404, "the path has no service prefix: did you mean /vpc/v3/x?", true},
+		{404, "", false},
+		{200, "a hint on a success", false},
+		{507, "delete resources or objects, or restart with a higher -max-data-bytes", true},
+	} {
+		var buf bytes.Buffer
+		h := NewPrettyHandler(&buf, &Options{Level: slog.LevelInfo, Width: 120, Location: time.UTC})
+		attrs := []slog.Attr{slog.String("method", "GET"), slog.String("path", "/v3/x"), slog.Int("status", tc.status),
+			slog.Duration("latency", time.Millisecond), slog.String("request_id", "0123456789abcdef0123456789abcdef")}
+		if tc.hint != "" {
+			attrs = append(attrs, slog.String("hint", tc.hint))
+		}
+		emitAttrs(t, h, attrs)
+		got := strings.Contains(buf.String(), "✗ "+tc.hint)
+		if tc.hint == "" {
+			got = strings.Contains(buf.String(), "✗")
+		}
+		if got != tc.want {
+			t.Errorf("status %d, hint %q: ✗ line = %v, want %v:\n%s", tc.status, tc.hint, got, tc.want, buf.String())
+		}
+	}
+}
+
+func emitAttrs(t *testing.T, h slog.Handler, attrs []slog.Attr) {
+	t.Helper()
+	r := slog.NewRecord(fixedTime, slog.LevelInfo, "request", 0)
+	r.AddAttrs(attrs...)
+	if err := h.Handle(context.Background(), r); err != nil {
+		t.Fatal(err)
 	}
 }

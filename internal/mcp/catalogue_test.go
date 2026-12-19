@@ -64,6 +64,11 @@ func TestCombine(t *testing.T) {
 		{[]string{"denied", "denied"}, "denied"},
 		{[]string{"allowed", "denied"}, "depends"},
 		{[]string{"depends"}, "depends"},
+		// C-044-2: an unknown action never lets an operation read as
+		// allowed or denied.
+		{[]string{"allowed", "unknown"}, "depends"},
+		{[]string{"unknown", "denied"}, "depends"},
+		{[]string{"unknown", "unknown"}, ""},
 	} {
 		if got := combine(c.in); got != c.want {
 			t.Errorf("combine(%v) = %q, want %q", c.in, got, c.want)

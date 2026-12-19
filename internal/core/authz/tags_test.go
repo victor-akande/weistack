@@ -2,12 +2,16 @@ package authz
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 
@@ -305,5 +309,63 @@ func TestGateNoListedResourceIsAbsent(t *testing.T) {
 	})
 	if c != http.StatusForbidden {
 		t.Errorf("R5-8: pool with no listener or load balancer = %d", c)
+	}
+}
+
+// #219: a denial on request tags says which tags the policy saw, or that
+// it saw none; one that does not read them says nothing of tags.
+func TestDenialShowsRequestTags(t *testing.T) {
+	t.Parallel()
+	const doc = `{"Version":"5.0","Statement":[{"Effect":"Allow","Action":["vpc:*:*"],
+		"Condition":{"StringEquals":{"g:RequestTag/team":["x"]}}}]}`
+	denialOf := func(doc, action string, tags ...RequestTag) *Denial {
+		var got *Denial
+		g := NewGate(GateOptions{
+			Principal: identity.Principal{UserID: "u1", UserName: "alice", AccountID: "acct"},
+			Account:   "acct", Provider: &fakeProvider{grants: Grants{Sources: mustPolicy(t, doc)}}, Now: time.Now(),
+		})
+		h := chi.NewRouter()
+		h.Use(Service(ServiceOptions{Name: "vpc", Style: apierr.StyleFlat, Deny: func(d *Denial) *apierr.Error {
+			got = d
+			return Forbidden(d)
+		}}))
+		h.With(Defer()).Post("/v1/{project_id}/x", func(rw http.ResponseWriter, r *http.Request) {
+			if err := CheckRequest(r, action, Request{Resources: []Resource{{Type: "vpc", Path: "*"}}, Tags: tags}); err != nil {
+				apierr.Write(rw, r, apierr.StyleFlat, err)
+			}
+		})
+		serve(h, g, http.MethodPost, "/v1/proj/x")
+		return got
+	}
+
+	d := denialOf(doc, "vpc:vpcs:create", RequestTag{Key: "Team", Value: "secret-y", HasValue: true})
+	if d == nil || d.RequestTags == nil || !slices.Equal(d.RequestTags.Keys, []string{"team"}) || d.RequestTags.None != "" {
+		t.Fatalf("a wrong value: %+v", d)
+	}
+	// C-045-1: never a value, which may be the resource's stored one.
+	if raw, _ := json.Marshal(d.RequestTags); strings.Contains(string(raw), "secret-y") {
+		t.Fatalf("the explanation shows a tag value: %+v", d.RequestTags)
+	}
+	if d := denialOf(doc, "vpc:vpcs:create"); d == nil || d.RequestTags == nil || d.RequestTags.None != noRequestTags {
+		t.Fatalf("no tags: %+v", d)
+	}
+	// A policy that does not read request tags: nothing about them.
+	if d := denialOf(`{"Version":"5.0","Statement":[{"Effect":"Allow","Action":["vpc:vpcs:get"]}]}`, "vpc:vpcs:create",
+		RequestTag{Key: "team", Value: "x", HasValue: true}); d == nil || d.RequestTags != nil {
+		t.Fatalf("a policy without tag conditions: %+v", d)
+	}
+	// Bounded: request text is capped, and never split inside a rune.
+	many := make([]RequestTag, maxSeenTags+5)
+	for i := range many {
+		many[i] = RequestTag{Key: fmt.Sprintf("k%03d", i) + strings.Repeat("é", maxSeenTagBytes), Value: "v", HasValue: true}
+	}
+	d = denialOf(doc, "vpc:vpcs:create", many...)
+	if d == nil || d.RequestTags == nil || !d.RequestTags.Truncated || len(d.RequestTags.Keys) != maxSeenTags {
+		t.Fatalf("many tags: %+v", d)
+	}
+	for _, k := range d.RequestTags.Keys {
+		if len(k) > maxSeenTagBytes || !utf8.ValidString(k) {
+			t.Fatalf("a key of %d bytes, valid UTF-8 %v", len(k), utf8.ValidString(k))
+		}
 	}
 }

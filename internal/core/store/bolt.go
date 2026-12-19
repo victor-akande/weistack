@@ -246,6 +246,120 @@ func (b *Bolt) Delete(ctx context.Context, scope Scope, id string) error {
 	return mapBoltErr(err)
 }
 
+// UpdateTx implements Store, running fn inside a single bbolt read-write
+// transaction. Returning an error rolls back all writes and bucket
+// sequence allocations.
+func (b *Bolt) UpdateTx(ctx context.Context, fn func(Tx) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	err := b.db.Update(func(tx *bolt.Tx) error {
+		return fn(&boltTx{tx: tx})
+	})
+	return mapBoltErr(err)
+}
+
+type boltTx struct {
+	tx *bolt.Tx
+}
+
+func (t *boltTx) Get(scope Scope, id string) (Record, error) {
+	key, err := scope.key()
+	if err != nil {
+		return Record{}, err
+	}
+	bkt := t.tx.Bucket([]byte(key))
+	if bkt == nil {
+		return Record{}, ErrNotFound
+	}
+	raw := bkt.Get([]byte(id))
+	if raw == nil {
+		return Record{}, ErrNotFound
+	}
+	return decodeBolt(id, raw)
+}
+
+func (t *boltTx) List(scope Scope) ([]Record, error) {
+	key, err := scope.key()
+	if err != nil {
+		return nil, err
+	}
+	bkt := t.tx.Bucket([]byte(key))
+	if bkt == nil {
+		return []Record{}, nil
+	}
+	return bucketRecords(bkt)
+}
+
+func (t *boltTx) Put(scope Scope, id string, data []byte) (Record, error) {
+	key, err := scope.key()
+	if err != nil {
+		return Record{}, err
+	}
+	bkt, err := t.tx.CreateBucketIfNotExists([]byte(key))
+	if err != nil {
+		return Record{}, err
+	}
+	var (
+		cur Record
+		ok  bool
+	)
+	if raw := bkt.Get([]byte(id)); raw != nil {
+		if cur, err = decodeBolt(id, raw); err != nil {
+			return Record{}, err
+		}
+		ok = true
+	}
+	rec := Record{ID: id, Seq: cur.Seq, Version: cur.Version + 1, Data: clone(data)}
+	if !ok {
+		if rec.Seq, err = bkt.NextSequence(); err != nil {
+			return Record{}, err
+		}
+	}
+	if err := bkt.Put([]byte(id), encodeBolt(rec.Seq, rec.Version, data)); err != nil {
+		return Record{}, err
+	}
+	return rec, nil
+}
+
+func (t *boltTx) Append(scope Scope, build func(seq uint64) (id string, data []byte, err error)) (Record, error) {
+	key, err := scope.key()
+	if err != nil {
+		return Record{}, err
+	}
+	bkt, err := t.tx.CreateBucketIfNotExists([]byte(key))
+	if err != nil {
+		return Record{}, err
+	}
+	seq, err := bkt.NextSequence()
+	if err != nil {
+		return Record{}, err
+	}
+	id, data, err := build(seq)
+	if err != nil {
+		return Record{}, err
+	}
+	if bkt.Get([]byte(id)) != nil {
+		return Record{}, ErrExists
+	}
+	if err := bkt.Put([]byte(id), encodeBolt(seq, 1, data)); err != nil {
+		return Record{}, err
+	}
+	return Record{ID: id, Seq: seq, Version: 1, Data: clone(data)}, nil
+}
+
+func (t *boltTx) Delete(scope Scope, id string) error {
+	key, err := scope.key()
+	if err != nil {
+		return err
+	}
+	bkt := t.tx.Bucket([]byte(key))
+	if bkt == nil || bkt.Get([]byte(id)) == nil {
+		return ErrNotFound
+	}
+	return bkt.Delete([]byte(id))
+}
+
 // Reset implements Store.
 func (b *Bolt) Reset(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {

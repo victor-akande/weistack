@@ -436,3 +436,45 @@ func TestSelect(t *testing.T) {
 		}
 	}
 }
+
+func TestCollectPartialAndTypesForService(t *testing.T) {
+	t.Parallel()
+	boom := errors.New("ecs unavailable")
+	inv := New(Options{
+		Groups: []ReporterGroup{
+			{
+				Name:      "vpc",
+				Types:     TypesForService("vpc"),
+				Reporters: []Reporter{reports(inProject(VPCs, "vpc-1"))},
+			},
+			{
+				Name:      "ecs",
+				Types:     TypesForService("ecs"),
+				Reporters: []Reporter{reporterFunc(func(context.Context, func(Resource) error) error { return boom })},
+			},
+		},
+	})
+	ps, err := inv.CollectPartial(t.Context())
+	if err != nil {
+		t.Fatalf("CollectPartial: %v", err)
+	}
+	if len(ps.Resources) != 1 || ps.Resources[0].ID != "vpc-1" {
+		t.Fatalf("Resources = %+v, want only vpc-1", ps.Resources)
+	}
+	if !ps.KnownTypes[VPCs] || !ps.KnownTypes[EIPPublicIPs] {
+		t.Errorf("KnownTypes missing vpc types: %v", ps.KnownTypes)
+	}
+	if ps.KnownTypes[ECSServers] {
+		t.Errorf("failed ecs group marked as known: %v", ps.KnownTypes)
+	}
+	if ps.KnownTypes[EVSVolumes] {
+		t.Errorf("disabled evs service marked as known: %v", ps.KnownTypes)
+	}
+	if len(ps.Errors) != 1 || ps.Errors[0].Name != "ecs" || !errors.Is(ps.Errors[0].Err, boom) {
+		t.Fatalf("Errors = %+v, want ecs boom", ps.Errors)
+	}
+	kmsTypes := TypesForService("kms")
+	if len(kmsTypes) != 3 {
+		t.Fatalf("TypesForService(kms) = %v, want kms.keys, kps.keypairs, csms.secrets", kmsTypes)
+	}
+}
