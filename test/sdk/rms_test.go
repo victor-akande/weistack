@@ -240,12 +240,20 @@ func TestConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The recorder's background trigger may also have seen the VPC while
+	// it was CREATING, so its change to OK can be one more UPDATE (#318).
 	var statuses []string
 	for _, it := range *h.Items {
 		statuses = append(statuses, *it.Status)
 	}
-	if got := strings.Join(statuses, ","); got != "ResourceChanged.CREATE,ResourceChanged.UPDATE,ResourceChanged.DELETE" {
-		t.Errorf("history = %s", got)
+	history := strings.Join(statuses, ",")
+	n := len(statuses)
+	ok := n >= 3 && statuses[0] == "ResourceChanged.CREATE" && statuses[n-1] == "ResourceChanged.DELETE"
+	for i := 1; ok && i < n-1; i++ {
+		ok = statuses[i] == "ResourceChanged.UPDATE"
+	}
+	if !ok {
+		t.Errorf("history = %s, want CREATE, one or more UPDATEs, DELETE", history)
 	}
 
 	if _, err := c.DeleteTrackerConfig(&rms.DeleteTrackerConfigRequest{}); err != nil {
