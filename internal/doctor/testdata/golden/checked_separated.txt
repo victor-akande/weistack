@@ -1,0 +1,14 @@
+WeiStack isolation for user alice, checked 2026-12-18T14:30:00Z
+level: Checked
+scope: direct access and the listed privilege routes
+  pass  ca-key-open        cannot open /var/lib/weistack/tls/ca-key.pem
+  pass  vault-key-open     cannot open /var/lib/weistack/data/vault-key.json
+  pass  db-open            cannot open /var/lib/weistack/data/weistack.db
+  pass  data-list          cannot list /var/lib/weistack/data
+  pass  state-write        cannot write to /var/lib/weistack
+  pass  server-environ     cannot open /proc/4321/environ
+  pass  server-ptrace      server uid 999 != caller uid 1001, no CAP_SYS_PTRACE (yama ptrace_scope=1)
+  pass  core-dumps         LimitCORE=0 and no readable WeiStack core in /var/lib/systemd/coredump
+  pass  server-process     server uid 999 matches marker uid 999 and differs from caller uid 1001
+doctor checks direct routes. It cannot rule out a kernel exploit, a root
+compromise or a misconfigured backup. See docs/isolation.md.

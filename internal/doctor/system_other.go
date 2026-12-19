@@ -1,0 +1,55 @@
+//go:build !linux && !darwin && !windows
+
+package doctor
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/user"
+	"runtime"
+	"time"
+
+	"github.com/victor-akande/weistack/internal/service"
+)
+
+var errPlatformUnsupported = errors.New("unsupported platform")
+
+type otherSystem struct{}
+
+func newRealSystem() System { return otherSystem{} }
+
+func (otherSystem) GOOS() string { return runtime.GOOS }
+
+func (otherSystem) OpenReadOnly(string) error { return errPlatformUnsupported }
+
+func (otherSystem) OpenDir(string) ([]string, error) { return nil, errPlatformUnsupported }
+
+func (otherSystem) AccessWrite(string) error { return errPlatformUnsupported }
+
+func (otherSystem) ReadFile(string) ([]byte, error) { return nil, errPlatformUnsupported }
+
+func (otherSystem) Stat(string) (FileStat, error) { return FileStat{}, errPlatformUnsupported }
+
+func (otherSystem) Lstat(string) (FileStat, error) { return FileStat{}, errPlatformUnsupported }
+
+func (otherSystem) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
+	return runWithTimeout(ctx, CommandTimeout, name, args...)
+}
+
+func (otherSystem) CurrentUser() (int, string, error) {
+	uid := os.Geteuid()
+	name := "unknown"
+	if u, err := user.Current(); err == nil && u.Username != "" {
+		name = u.Username
+	}
+	return uid, name, nil
+}
+
+func (otherSystem) EffectiveCaps() (uint64, error) { return 0, nil }
+
+func (otherSystem) ReadMarker() (service.Marker, error) {
+	return service.Marker{}, errPlatformUnsupported
+}
+
+func (otherSystem) Now() time.Time { return time.Now() }

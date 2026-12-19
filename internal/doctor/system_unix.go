@@ -1,0 +1,248 @@
+//go:build linux || darwin
+
+package doctor
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/user"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/victor-akande/weistack/internal/service"
+)
+
+func splitAbsolutePath(targetPath string) ([]string, error) {
+	if !strings.HasPrefix(targetPath, "/") {
+		return nil, syscall.EINVAL
+	}
+	var segs []string
+	for _, seg := range strings.Split(targetPath, "/") {
+		if seg == "" || seg == "." {
+			continue
+		}
+		if seg == ".." {
+			return nil, syscall.EINVAL
+		}
+		segs = append(segs, seg)
+	}
+	return segs, nil
+}
+
+// walkParentDir walks targetPath from "/" using Openat with O_NOFOLLOW and
+// O_DIRECTORY on every intermediate component, holding each directory
+// descriptor while opening the next and closing the previous descriptor.
+// It returns an open descriptor to the parent directory and the final path
+// component name (or "." when targetPath is "/").
+func walkParentDir(op, targetPath string) (int, string, error) {
+	segs, err := splitAbsolutePath(targetPath)
+	if err != nil {
+		return -1, "", &os.PathError{Op: op, Path: targetPath, Err: err}
+	}
+
+	dirfd, err := unix.Open("/", walkDirOpenFlags, 0)
+	if err != nil {
+		return -1, "", &os.PathError{Op: op, Path: "/", Err: err}
+	}
+	if dirfd < 0 {
+		return -1, "", &os.PathError{Op: op, Path: "/", Err: syscall.EBADF}
+	}
+	if len(segs) == 0 {
+		return dirfd, ".", nil
+	}
+
+	cur := ""
+	for _, seg := range segs[:len(segs)-1] {
+		cur += "/" + seg
+		nextFD, openErr := unix.Openat(dirfd, seg, unix.O_NOFOLLOW|walkDirOpenFlags, 0)
+		_ = unix.Close(dirfd)
+		if openErr != nil {
+			return -1, "", &os.PathError{Op: op, Path: cur, Err: openErr}
+		}
+		if nextFD < 0 {
+			return -1, "", &os.PathError{Op: op, Path: cur, Err: syscall.EBADF}
+		}
+		dirfd = nextFD
+	}
+	return dirfd, segs[len(segs)-1], nil
+}
+
+func openAtWalk(targetPath string, finalFlags int) (int, error) {
+	dirfd, base, err := walkParentDir("open", targetPath)
+	if err != nil {
+		return -1, err
+	}
+	fd, openErr := unix.Openat(dirfd, base, finalFlags, 0)
+	_ = unix.Close(dirfd)
+	if openErr != nil {
+		return -1, &os.PathError{Op: "open", Path: targetPath, Err: openErr}
+	}
+	if fd < 0 {
+		return -1, &os.PathError{Op: "open", Path: targetPath, Err: syscall.EBADF}
+	}
+	return fd, nil
+}
+
+func openReadOnlyUnix(path string) error {
+	fd, err := openAtWalk(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC)
+	if err != nil {
+		return err
+	}
+	_ = unix.Close(fd)
+	return nil
+}
+
+func openDirUnix(path string) ([]string, error) {
+	fd, err := openAtWalk(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC)
+	if err != nil {
+		return nil, err
+	}
+	if fd < 0 {
+		return nil, &os.PathError{Op: "open", Path: path, Err: syscall.EBADF}
+	}
+	f := os.NewFile(uintptr(fd), path)
+	defer func() { _ = f.Close() }()
+
+	names, err := f.Readdirnames(-1)
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+func readFileUnix(path string) ([]byte, error) {
+	fd, err := openAtWalk(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC)
+	if err != nil {
+		return nil, err
+	}
+	if fd < 0 {
+		return nil, &os.PathError{Op: "open", Path: path, Err: syscall.EBADF}
+	}
+	f := os.NewFile(uintptr(fd), path)
+	defer func() { _ = f.Close() }()
+
+	return io.ReadAll(f)
+}
+
+func accessWriteUnix(path string) error {
+	dirfd, base, err := walkParentDir("access", path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unix.Close(dirfd) }()
+
+	var st unix.Stat_t
+	if err := unix.Fstatat(dirfd, base, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return &os.PathError{Op: "access", Path: path, Err: err}
+	}
+	if unixStatMode(st)&unix.S_IFMT == unix.S_IFLNK {
+		return &os.PathError{Op: "access", Path: path, Err: syscall.ELOOP}
+	}
+
+	err = unix.Faccessat(dirfd, base, unix.W_OK, unix.AT_SYMLINK_NOFOLLOW)
+	fallback := false
+	if errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EOPNOTSUPP) {
+		fallback = true
+		err = unix.Faccessat(dirfd, base, unix.W_OK, 0)
+	}
+	if err != nil {
+		if fallback && isPermissionDenied(err) {
+			var st2 unix.Stat_t
+			if serr := unix.Fstatat(dirfd, base, &st2, unix.AT_SYMLINK_NOFOLLOW); serr == nil && unixStatMode(st2)&unix.S_IFMT == unix.S_IFLNK {
+				return &os.PathError{Op: "access", Path: path, Err: syscall.ELOOP}
+			}
+		}
+		return &os.PathError{Op: "access", Path: path, Err: err}
+	}
+	return nil
+}
+
+func statUnix(path string) (FileStat, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return FileStat{}, err
+	}
+	return fileStatFromInfo("stat", path, info)
+}
+
+func lstatUnix(path string) (FileStat, error) {
+	dirfd, base, err := walkParentDir("lstat", path)
+	if err != nil {
+		return FileStat{}, err
+	}
+	defer func() { _ = unix.Close(dirfd) }()
+
+	var st unix.Stat_t
+	if err := unix.Fstatat(dirfd, base, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return FileStat{}, &os.PathError{Op: "lstat", Path: path, Err: err}
+	}
+	return fileStatFromUnixStat(st), nil
+}
+
+func fileStatFromUnixStat(st unix.Stat_t) FileStat {
+	raw := unixStatMode(st)
+	mode := fs.FileMode(raw & 0o777)
+	switch raw & unix.S_IFMT {
+	case unix.S_IFDIR:
+		mode |= fs.ModeDir
+	case unix.S_IFLNK:
+		mode |= fs.ModeSymlink
+	case unix.S_IFIFO:
+		mode |= fs.ModeNamedPipe
+	case unix.S_IFSOCK:
+		mode |= fs.ModeSocket
+	case unix.S_IFCHR:
+		mode |= fs.ModeDevice | fs.ModeCharDevice
+	case unix.S_IFBLK:
+		mode |= fs.ModeDevice
+	}
+	if raw&unix.S_ISUID != 0 {
+		mode |= fs.ModeSetuid
+	}
+	if raw&unix.S_ISGID != 0 {
+		mode |= fs.ModeSetgid
+	}
+	if raw&unix.S_ISVTX != 0 {
+		mode |= fs.ModeSticky
+	}
+	return FileStat{
+		Mode:  mode,
+		UID:   st.Uid,
+		GID:   st.Gid,
+		IsDir: raw&unix.S_IFMT == unix.S_IFDIR,
+	}
+}
+
+func fileStatFromInfo(op, path string, info fs.FileInfo) (FileStat, error) {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return FileStat{}, fmt.Errorf("%s %s: unexpected file metadata", op, path)
+	}
+	return FileStat{
+		Mode:  info.Mode(),
+		UID:   st.Uid,
+		GID:   st.Gid,
+		IsDir: info.IsDir(),
+	}, nil
+}
+
+func currentUserUnix() (int, string, error) {
+	uid := os.Geteuid()
+	name := strconv.Itoa(uid)
+	if u, err := user.LookupId(name); err == nil && u.Username != "" {
+		name = u.Username
+	}
+	return uid, name, nil
+}
+
+func readMarkerUnix() (service.Marker, error) {
+	return service.RealSystem().ReadMarker(service.MarkerPath)
+}
