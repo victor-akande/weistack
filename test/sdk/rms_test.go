@@ -246,14 +246,14 @@ func TestConfig(t *testing.T) {
 	for _, it := range *h.Items {
 		statuses = append(statuses, *it.Status)
 	}
-	got := strings.Join(statuses, ",")
+	history := strings.Join(statuses, ",")
 	n := len(statuses)
 	ok := n >= 3 && statuses[0] == "ResourceChanged.CREATE" && statuses[n-1] == "ResourceChanged.DELETE"
 	for i := 1; ok && i < n-1; i++ {
 		ok = statuses[i] == "ResourceChanged.UPDATE"
 	}
 	if !ok {
-		t.Errorf("history = %s, want CREATE, one or more UPDATEs, DELETE", got)
+		t.Errorf("history = %s, want CREATE, one or more UPDATEs, DELETE", history)
 	}
 
 	if _, err := c.DeleteTrackerConfig(&rms.DeleteTrackerConfigRequest{}); err != nil {
