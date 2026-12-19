@@ -56,6 +56,15 @@ From v0.6.0 it also creates:
 - an SMN topic with an attribute, a tag, a message template and a subscription
 - tags on the fixture VPC, subnet, security group, private image and RDS instance
 
+From v0.7.0 it also creates:
+
+- Config's resource recorder for the account, delivering to the fixture
+  bucket and topic through an agency delegated to Config
+- a tagged VPC that is captured, renamed and captured again, and a key pair
+  created and deleted, so the history holds a creation, a change and a
+  tombstone; `ids.json` records the last `commit_seq`, and the test checks
+  that the next capture continues from it
+
 `ids.json` records their IDs for the test. The CA goes to a scratch
 directory and is not committed: v0.1.0 kept it in the data directory, and
 its private key does not belong in the repository. The RDS password is

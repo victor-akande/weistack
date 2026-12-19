@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -85,6 +86,14 @@ type fixtureIDs struct {
 	SMNTemplate          string `json:"smn_template"`
 	SMNSubscription      string `json:"smn_subscription"`
 	Image                string `json:"image"`
+
+	// From v0.7.0: Config's recorder for the account, and its history of a
+	// tagged VPC (created, renamed) and a key pair (created, deleted), up
+	// to ConfigCommitSeq.
+	Account         string `json:"account"`
+	ConfigVPC       string `json:"config_vpc"`
+	ConfigKeypair   string `json:"config_keypair"`
+	ConfigCommitSeq uint64 `json:"config_commit_seq"`
 }
 
 // upgradeRehearsal names a data directory generate.sh wrote with a local
@@ -232,6 +241,9 @@ func TestUpgradeFromReleasedData(t *testing.T) {
 			}
 			if ids.Agent != "" {
 				checkV06Resources(t, inst, p, ids)
+			}
+			if ids.ConfigVPC != "" {
+				checkV07Resources(t, inst, p, ids)
 			}
 
 			// Writing still works, and a new ID does not collide.
@@ -585,5 +597,93 @@ func TestNewerDataIsRefused(t *testing.T) {
 	}
 	if after, _ := os.ReadFile(path); string(after) != string(before) {
 		t.Fatal("the newer file was modified")
+	}
+}
+
+// configHistoryItem is what checkV07Resources reads from
+// /_weistack/config/history.
+type configHistoryItem struct {
+	RecordVersion int    `json:"record_version"`
+	CommitSeq     uint64 `json:"commit_seq"`
+	ChangeType    string `json:"change_type"`
+	Checksum      string `json:"checksum"`
+	ExpiresAt     string `json:"expires_at"`
+	ID            string `json:"id"`
+	GenerationID  string `json:"generation_id"`
+	Resource      struct {
+		Name string            `json:"name"`
+		Tags map[string]string `json:"tags"`
+	} `json:"resource"`
+}
+
+func configHistory(t *testing.T, inst *instance, query string) []configHistoryItem {
+	t.Helper()
+	status, body := inst.get(t, "/_weistack/config/history?limit=1000&"+query)
+	if status != http.StatusOK {
+		t.Fatalf("config history: %d %s", status, body)
+	}
+	var out struct {
+		Items []configHistoryItem `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(body), &out); err != nil {
+		t.Fatal(err)
+	}
+	return out.Items
+}
+
+// checkV07Resources reads back Config's recorder and history from v0.7.0:
+// the recorder still delivers to its bucket and topic, every history item
+// keeps its commit_seq, generation, checksum and expiry, and the next
+// capture continues the sequence without a gap (A13, C-031-1).
+func checkV07Resources(t *testing.T, inst *instance, p string, ids fixtureIDs) {
+	t.Helper()
+	status, body := inst.get(t, "/rms/v1/resource-manager/domains/"+ids.Account+"/tracker-config")
+	if status != http.StatusOK || !strings.Contains(body, `"bucket_name":"fixture-bucket"`) ||
+		!strings.Contains(body, `"agency_name":"rms_tracker_agency"`) || !strings.Contains(body, ids.SMNTopic) {
+		t.Fatalf("tracker-config: %d %s", status, body)
+	}
+
+	vpc := configHistory(t, inst, "resource_id="+ids.ConfigVPC)
+	var changes []string
+	for _, h := range vpc {
+		changes = append(changes, h.ChangeType)
+		if h.CommitSeq == 0 || h.CommitSeq > ids.ConfigCommitSeq || h.GenerationID == "" || h.Checksum == "" || h.ExpiresAt == "" {
+			t.Errorf("VPC history item = %+v", h)
+		}
+	}
+	if got := strings.Join(changes, ","); got != "CREATE,UPDATE" || vpc[1].Resource.Name != "fixture-config-vpc-2" ||
+		vpc[0].Resource.Tags["fixture"] != "v0.7" {
+		t.Errorf("VPC history = %s %+v", got, vpc)
+	}
+	var kp []string
+	for _, h := range configHistory(t, inst, "resource_id="+ids.ConfigKeypair) {
+		kp = append(kp, h.ChangeType)
+	}
+	if got := strings.Join(kp, ","); got != "CREATE,DELETE" {
+		t.Errorf("key pair history = %s, want CREATE,DELETE", got)
+	}
+
+	// The next capture continues the sequence: a new VPC's creation is
+	// recorded after the release's last item, with no gap.
+	res, err := http.Post("http://"+inst.addr+"/vpc/v1/"+p+"/vpcs", "application/json",
+		strings.NewReader(`{"vpc": {"name": "config-after-upgrade", "cidr": "10.71.0.0/16"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res, err = http.Post("http://"+inst.addr+"/_weistack/config/capture", "application/json", nil); err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	after := configHistory(t, inst, "after="+strconv.FormatUint(ids.ConfigCommitSeq, 10))
+	if len(after) == 0 || after[0].CommitSeq != ids.ConfigCommitSeq+1 {
+		t.Fatalf("history after the upgrade starts at %+v, want commit_seq %d", after, ids.ConfigCommitSeq+1)
+	}
+	found := false
+	for _, h := range after {
+		found = found || h.Resource.Name == "config-after-upgrade" && h.ChangeType == "CREATE"
+	}
+	if !found {
+		t.Errorf("the VPC made after the upgrade was not recorded: %+v", after)
 	}
 }
