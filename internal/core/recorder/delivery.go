@@ -164,3 +164,36 @@ func (r *Recorder) runHooks(ctx context.Context) {
 		f(ctx)
 	}
 }
+
+// DeliveryRecord returns a delivery's own record under name, such as a
+// snapshot in progress or announcements still to send (C-046-2, 4).
+func (r *Recorder) DeliveryRecord(ctx context.Context, accountID, name string, v any) (bool, error) {
+	rec, err := r.store.Get(ctx, deliveryScope(accountID), "record/"+name)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err := json.Unmarshal(rec.Data, v); err != nil {
+		return false, fmt.Errorf("recorder: decoding delivery record %s/%s: %w", accountID, name, err)
+	}
+	return true, nil
+}
+
+// SetDeliveryRecord stores v as the delivery record name; nil deletes it.
+func (r *Recorder) SetDeliveryRecord(ctx context.Context, accountID, name string, v any) error {
+	if v == nil {
+		err := r.store.Delete(ctx, deliveryScope(accountID), "record/"+name)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	_, err = r.store.Put(ctx, deliveryScope(accountID), "record/"+name, raw)
+	return err
+}

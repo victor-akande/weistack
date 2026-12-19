@@ -64,6 +64,16 @@ func (s *Service) snapshotDue(ctx context.Context, account string) (bool, error)
 	return !s.now().Before(c.UpdatedAt.Add(s.SnapshotInterval)), nil
 }
 
+// snapshotRun is a snapshot being written, kept until every part is,
+// so a retry writes the same keys again rather than leaving a partial
+// snapshot under an ID nothing names (C-046-4).
+type snapshotRun struct {
+	ID string    `json:"snapshot_id"`
+	At time.Time `json:"at"`
+}
+
+const recordSnapshotRun = "snapshot-run"
+
 // snapshotAccount writes the account's snapshot when it is due.
 func (s *Service) snapshotAccount(ctx context.Context, t recorder.Tracker) error {
 	account := t.AccountID
@@ -72,57 +82,78 @@ func (s *Service) snapshotAccount(ctx context.Context, t recorder.Tracker) error
 	if err != nil || !ok || t.Channel.OBS == nil {
 		return err
 	}
-	due, err := s.snapshotDue(ctx, account)
-	if err != nil || !due {
+	if err := s.flushAnnouncements(ctx, t); err != nil {
 		return err
+	}
+	var run snapshotRun
+	resumed, err := s.rec.DeliveryRecord(ctx, account, recordSnapshotRun, &run)
+	if err != nil {
+		return err
+	}
+	if !resumed {
+		due, err := s.snapshotDue(ctx, account)
+		if err != nil || !due {
+			return err
+		}
 	}
 	ch := t.Channel.OBS
 	if reason := s.agencyRefusal(ctx, t); reason != "" {
 		s.refuse(ctx, t, recorder.ChannelOBSSnapshot, ch.BucketName, reason)
 		return nil
 	}
-	parts, err := s.snapshotParts(ctx, account)
+	if !resumed {
+		run = snapshotRun{ID: s.IDs.UUID(), At: s.now().UTC()}
+		if err := s.rec.SetDeliveryRecord(ctx, account, recordSnapshotRun, run); err != nil {
+			return err
+		}
+	}
+	states, err := s.snapshotStates(ctx, account)
 	if err != nil {
 		return err
 	}
-	at := s.now().UTC()
-	id := s.IDs.UUID()
-	keys := make([]string, 0, len(parts))
-	for i, items := range parts {
-		body, err := gzipJSON(snapshotFile{SnapshotID: id, SnapshotTime: rmsTime(at), Items: items})
+	var keys []string
+	// Each part is built only when it is written (C-046-3).
+	for part, start := 1, 0; start == 0 || start < len(states); part, start = part+1, start+snapshotPartSize {
+		end := min(start+snapshotPartSize, len(states))
+		items := make([]snapshotItem, 0, end-start)
+		for _, st := range states[start:end] {
+			rels := st.Resource.Relations
+			if rels == nil {
+				rels = []recorder.Relation{}
+			}
+			items = append(items, snapshotItem{Resource: resourceOf(st.Identity, st.Resource, st.Checksum), Relations: rels})
+		}
+		body, err := gzipJSON(snapshotFile{SnapshotID: run.ID, SnapshotTime: rmsTime(run.At), Items: items})
 		if err != nil {
 			return err
 		}
-		key := snapshotKey(ch.BucketPrefix, account, ch.RegionID, id, at, i+1)
+		key := snapshotKey(ch.BucketPrefix, account, ch.RegionID, run.ID, run.At, part)
 		err = s.Objects.WriteObject(ctx, account, ch.BucketName, key, body, "application/gzip", s.KeylessBuckets)
-		switch {
-		case errors.Is(err, obs.ErrBucketGone):
-			s.refuse(ctx, t, recorder.ChannelOBSSnapshot, ch.BucketName, "bucket "+ch.BucketName+" does not exist")
+		if reason, refused := bucketRefusal(ch.BucketName, err); refused {
+			s.refuse(ctx, t, recorder.ChannelOBSSnapshot, ch.BucketName, reason)
 			return nil
-		case errors.Is(err, obs.ErrNotAccountBucket):
-			s.refuse(ctx, t, recorder.ChannelOBSSnapshot, ch.BucketName, "bucket "+ch.BucketName+" is not a bucket of the account")
-			return nil
-		case errors.Is(err, obs.ErrBucketKMS):
-			s.refuse(ctx, t, recorder.ChannelOBSSnapshot, ch.BucketName,
-				"bucket "+ch.BucketName+" encrypts new objects with a KMS key, which WeiStack's Config does not use")
-			return nil
-		case err != nil:
+		}
+		if err != nil {
 			return err
 		}
 		keys = append(keys, key)
+		if end == len(states) {
+			break
+		}
 	}
 	s.accepted(ctx, account, recorder.ChannelOBSSnapshot)
-	if err := s.rec.SetDeliveryCursorAt(ctx, account, recorder.ChannelOBSSnapshot, 0, at); err != nil {
+	if err := s.rec.SetDeliveryCursorAt(ctx, account, recorder.ChannelOBSSnapshot, 0, run.At); err != nil {
 		return err
 	}
-	s.announceSnapshot(ctx, t, snapshotDetail{SnapshotID: id, RegionID: ch.RegionID, BucketName: ch.BucketName, ObjectKeys: keys})
-	return nil
+	if err := s.rec.SetDeliveryRecord(ctx, account, recordSnapshotRun, nil); err != nil {
+		return err
+	}
+	return s.announce(ctx, t, typeSnapshotArchiveCompleted, snapshotDetail{SnapshotID: run.ID, RegionID: ch.RegionID, BucketName: ch.BucketName, ObjectKeys: keys})
 }
 
-// snapshotParts is the account's resources, not deleted ones, in
-// parts of snapshotPartSize. An account with none has one empty part,
-// so every snapshot has a file.
-func (s *Service) snapshotParts(ctx context.Context, account string) ([][]snapshotItem, error) {
+// snapshotStates is the account's resources, not deleted ones, in
+// snapshot order.
+func (s *Service) snapshotStates(ctx context.Context, account string) ([]recorder.StateRecord, error) {
 	states, err := s.rec.State(ctx, account)
 	if err != nil {
 		return nil, err
@@ -132,49 +163,85 @@ func (s *Service) snapshotParts(ctx context.Context, account string) ([][]snapsh
 		return cmp.Or(cmp.Compare(a.Provider, b.Provider), cmp.Compare(a.Type, b.Type),
 			cmp.Compare(a.Region, b.Region), cmp.Compare(a.ProjectID, b.ProjectID), cmp.Compare(a.ID, b.ID))
 	})
-	parts := [][]snapshotItem{{}}
-	for _, st := range states {
-		last := len(parts) - 1
-		if len(parts[last]) == snapshotPartSize {
-			parts = append(parts, nil)
-			last++
-		}
-		r := st.Resource
-		rels := r.Relations
-		if rels == nil {
-			rels = []recorder.Relation{}
-		}
-		parts[last] = append(parts[last], snapshotItem{
-			Resource:  resourceOf(st.Identity, r, st.Checksum),
-			Relations: rels,
-		})
-	}
-	return parts, nil
+	return states, nil
 }
 
-// announceSnapshot sends SnapshotArchiveCompleted to the tracker's
-// topic, if it has one that may be delivered to. The snapshot is
-// written either way; a failure is logged, not retried.
-func (s *Service) announceSnapshot(ctx context.Context, t recorder.Tracker, d snapshotDetail) {
+// pendingAnnouncement is an archive message not yet sent; it is kept
+// until the topic takes it, so it is sent at least once (C-046-2).
+type pendingAnnouncement struct {
+	Type   string          `json:"type"`
+	Detail json.RawMessage `json:"detail"`
+}
+
+const recordAnnouncements = "announcements"
+
+// maxPendingAnnouncements bounds what is kept while the topic refuses;
+// the oldest go first.
+const maxPendingAnnouncements = 100
+
+// announce queues an archive message (SnapshotArchiveCompleted,
+// NotificationArchiveCompleted) for the tracker's topic and sends what
+// is queued. Without a topic nothing is queued.
+func (s *Service) announce(ctx context.Context, t recorder.Tracker, typ string, detail any) error {
+	if t.Channel.SMN == nil || s.Publisher == nil {
+		return nil
+	}
+	raw, err := json.Marshal(detail)
+	if err != nil {
+		return err
+	}
+	var pending []pendingAnnouncement
+	if _, err := s.rec.DeliveryRecord(ctx, t.AccountID, recordAnnouncements, &pending); err != nil {
+		return err
+	}
+	pending = append(pending, pendingAnnouncement{Type: typ, Detail: raw})
+	if n := len(pending) - maxPendingAnnouncements; n > 0 {
+		pending = pending[n:]
+	}
+	if err := s.rec.SetDeliveryRecord(ctx, t.AccountID, recordAnnouncements, pending); err != nil {
+		return err
+	}
+	return s.flushAnnouncements(ctx, t)
+}
+
+// flushAnnouncements sends the queued archive messages in order, keeping
+// those not sent for the next capture.
+func (s *Service) flushAnnouncements(ctx context.Context, t recorder.Tracker) error {
+	var pending []pendingAnnouncement
+	ok, err := s.rec.DeliveryRecord(ctx, t.AccountID, recordAnnouncements, &pending)
+	if err != nil || !ok {
+		return err
+	}
 	ch := t.Channel.SMN
 	if ch == nil || s.Publisher == nil {
-		return
+		// The topic was removed: nothing left to announce to.
+		return s.rec.SetDeliveryRecord(ctx, t.AccountID, recordAnnouncements, nil)
 	}
 	if reason := s.deliveryRefusal(ctx, t); reason != "" {
 		s.refuse(ctx, t, recorder.ChannelSMN, ch.TopicURN, reason)
-		return
+		return nil
 	}
-	msg := notification{
-		NotificationType: typeSnapshotArchiveCompleted, NotificationCreationTime: rmsTime(s.now()),
-		DomainID: t.AccountID, Detail: d,
+	sent := 0
+	for _, p := range pending {
+		raw, err := json.Marshal(notification{
+			NotificationType: p.Type, NotificationCreationTime: rmsTime(s.now()), DomainID: t.AccountID, Detail: p.Detail,
+		})
+		if err != nil {
+			return err
+		}
+		if _, err := s.Publisher.Publish(ctx, ch.RegionID, ch.ProjectID, ch.TopicURN, p.Type, string(raw)); err != nil {
+			if ctx.Err() == nil {
+				s.Logger.WarnContext(ctx, "config file written; announcing it to the topic failed; it is retried after the next capture",
+					"stage", "publishing to the topic")
+			}
+			break
+		}
+		sent++
 	}
-	raw, err := json.Marshal(msg)
-	if err == nil {
-		_, err = s.Publisher.Publish(ctx, ch.RegionID, ch.ProjectID, ch.TopicURN, msg.NotificationType, string(raw))
+	if sent == len(pending) {
+		return s.rec.SetDeliveryRecord(ctx, t.AccountID, recordAnnouncements, nil)
 	}
-	if err != nil && ctx.Err() == nil {
-		s.Logger.WarnContext(ctx, "config snapshot written; announcing it to the topic failed", "stage", "publishing to the topic")
-	}
+	return s.rec.SetDeliveryRecord(ctx, t.AccountID, recordAnnouncements, pending[sent:])
 }
 
 func gzipJSON(v any) ([]byte, error) {
@@ -187,4 +254,18 @@ func gzipJSON(v any) ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+// bucketRefusal is the reason a write into bucket was refused, when err
+// is one of the bucket's own refusals rather than a failure.
+func bucketRefusal(bucket string, err error) (string, bool) {
+	switch {
+	case errors.Is(err, obs.ErrBucketGone):
+		return "bucket " + bucket + " does not exist", true
+	case errors.Is(err, obs.ErrNotAccountBucket):
+		return "bucket " + bucket + " is not a bucket of the account", true
+	case errors.Is(err, obs.ErrBucketKMS):
+		return "bucket " + bucket + " encrypts new objects with a KMS key, which WeiStack's Config does not use", true
+	}
+	return "", false
 }

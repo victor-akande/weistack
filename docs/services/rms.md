@@ -96,6 +96,10 @@ the bucket is set or changed:
   and that the bucket still exists and is the account's. If not, nothing is
   written, the refusal is audited and logged once, and the snapshot is
   written once it is fixed.
+- A snapshot that fails part-way is written again under the same ID and
+  keys. `SnapshotArchiveCompleted` is kept until the topic takes it, and
+  sent after a later capture if the topic was down (the last 100 are
+  kept).
 
 The change files Huawei writes every 6 hours (`NotificationChunk`) are not
 written yet.

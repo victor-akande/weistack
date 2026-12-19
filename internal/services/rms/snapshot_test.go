@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -24,6 +25,8 @@ type fakeObjects struct {
 	keys    []string
 	keyless []bool
 	fail    error
+	// failAfter, when above zero, fails writes after that many succeed.
+	failAfter int
 }
 
 func (f *fakeObjects) WriteObject(_ context.Context, account, bucket, key string, body []byte, contentType string, keyless bool) error {
@@ -31,6 +34,9 @@ func (f *fakeObjects) WriteObject(_ context.Context, account, bucket, key string
 	defer f.mu.Unlock()
 	if f.fail != nil {
 		return f.fail
+	}
+	if f.failAfter > 0 && len(f.keys) >= f.failAfter {
+		return errors.New("disk full")
 	}
 	if account != acctID || bucket != "ours" || contentType != "application/gzip" {
 		return fmt.Errorf("unexpected write %s %s %s", account, bucket, contentType)
@@ -255,5 +261,62 @@ func TestSnapshotNewBucket(t *testing.T) {
 	e.capture(t)
 	if got := e.objs.take(); len(got) != 1 || !strings.HasPrefix(got[0], "config2/") {
 		t.Fatalf("after a new prefix: %v", got)
+	}
+}
+
+// C-046-2: an announcement the topic refused is sent at a later capture.
+func TestSnapshotAnnouncementRetried(t *testing.T) {
+	e := newSnapshotEnv(t)
+	e.enable(t)
+	e.vpc.set(vpcRes("web", nil))
+	e.pub.mu.Lock()
+	e.pub.fail = errors.New("topic down")
+	e.pub.mu.Unlock()
+	e.capture(t)
+	if got := e.objs.take(); len(got) != 1 {
+		t.Fatalf("snapshot: %v", got)
+	}
+	e.pub.mu.Lock()
+	e.pub.fail = nil
+	e.pub.mu.Unlock()
+	e.capture(t)
+	var n int
+	for _, m := range e.pub.take() {
+		if m.subject == typeSnapshotArchiveCompleted {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("SnapshotArchiveCompleted sent %d times after the topic recovered, want 1", n)
+	}
+	if got := e.objs.take(); len(got) != 0 {
+		t.Fatalf("a second snapshot: %v", got)
+	}
+}
+
+// C-046-4: a snapshot that failed part-way is written again under the
+// same ID and keys, not a new one.
+func TestSnapshotRetrySameID(t *testing.T) {
+	e := newSnapshotEnv(t)
+	e.enable(t)
+	res := make([]inventory.Resource, snapshotPartSize+1)
+	for i := range res {
+		r := vpcRes(fmt.Sprintf("v%d", i), nil)
+		r.ID = fmt.Sprintf("vpc-%05d", i)
+		res[i] = r
+	}
+	e.vpc.set(res...)
+	e.objs.failAfter = 1
+	e.capture(t)
+	first := e.objs.take()
+	if len(first) != 1 {
+		t.Fatalf("before the failure: %v", first)
+	}
+	e.objs.failAfter = 0
+	e.advance(time.Minute)
+	e.capture(t)
+	again := e.objs.take()
+	if len(again) != 2 || again[0] != first[0] {
+		t.Fatalf("retry wrote %v, want %s and its part 2", again, first[0])
 	}
 }

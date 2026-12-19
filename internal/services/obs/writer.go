@@ -63,9 +63,23 @@ func (s *Service) WriteObject(ctx context.Context, account, bucket, key string, 
 		contentType = defaultContentType
 	}
 	obj := Object{Key: key, Blob: blob, Size: size, ETag: sum, ContentType: contentType, Modified: s.now().UTC(), SSE: enc}
-	if err := s.putObject(ctx, bucket, obj); err != nil {
-		s.discard(ctx, blob)
-		return err
+	// Install under the bucket lock, after checking again that the bucket
+	// is the one checked above: a bucket deleted and created again by
+	// another account since then never receives the object (C-046-1).
+	// DeleteBucket takes the same lock, so it sees the object and refuses.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now, err := s.buckets().Get(ctx, bucket)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		err = ErrBucketGone
+	case err == nil && (now.Owner != b.Owner || !now.Created.Equal(b.Created)):
+		err = ErrNotAccountBucket
+	case err == nil:
+		err = s.putObject(ctx, bucket, obj)
 	}
-	return nil
+	if err != nil {
+		s.discard(ctx, blob)
+	}
+	return err
 }
