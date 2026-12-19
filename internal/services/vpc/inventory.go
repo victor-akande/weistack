@@ -1,7 +1,9 @@
 package vpc
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"time"
 
 	"github.com/victor-akande/weistack/internal/core/inventory"
@@ -17,8 +19,9 @@ func (s *Service) ReportResources(ctx context.Context, emit func(inventory.Resou
 			Type: inventory.VPCs, ID: v.ID, Name: v.Name,
 			RegionID: sc.Region, ProjectID: sc.ProjectID, EnterpriseProjectID: v.EnterpriseProjectID,
 			Created: time.Time(v.CreatedAt), Updated: time.Time(v.UpdatedAt),
-			State: vpcState(v.Status),
-			Tags:  tagMap(v.Tags),
+			State:      vpcState(v.Status),
+			Tags:       tagMap(v.Tags),
+			Properties: withoutTags(inventory.ConfigProperties(v)),
 		})
 	})
 	if err != nil {
@@ -36,12 +39,28 @@ func (s *Service) ReportResources(ctx context.Context, emit func(inventory.Resou
 	if err != nil {
 		return err
 	}
+	// A group's properties carry its rules, as its detail does (inferred:
+	// Huawei documents no example for this type).
+	rules := map[string][]SecurityGroupRule{}
+	err = inventory.Each(ctx, s.store, kindSecGroupRule, func(_ store.Scope, r SecurityGroupRule) error {
+		rules[r.SecurityGroupID] = append(rules[r.SecurityGroupID], r)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
 	err = inventory.Each(ctx, s.store, kindSecGroup, func(sc store.Scope, g SecurityGroup) error {
+		rs := rules[g.ID]
+		if rs == nil {
+			rs = []SecurityGroupRule{}
+		}
+		slices.SortFunc(rs, func(a, b SecurityGroupRule) int { return cmp.Compare(a.ID, b.ID) })
 		return emit(inventory.Resource{
 			Type: inventory.VPCSecurityGroups, ID: g.ID, Name: g.Name,
 			RegionID: sc.Region, ProjectID: sc.ProjectID, EnterpriseProjectID: g.EnterpriseProjectID,
 			Created: time.Time(g.CreatedAt), Updated: time.Time(g.UpdatedAt),
-			Tags: tagMap(g.Tags),
+			Tags:       tagMap(g.Tags),
+			Properties: withoutTags(inventory.ConfigProperties(SecurityGroupInfo{SecurityGroup: g, SecurityGroupRules: rs})),
 		})
 	})
 	if err != nil {
@@ -88,4 +107,10 @@ func tagMap(tags []Tag) map[string]string {
 		m[t.Key] = t.Value
 	}
 	return m
+}
+
+// withoutTags drops tags from properties: the resource carries them.
+func withoutTags(p map[string]any) map[string]any {
+	delete(p, "tags")
+	return p
 }

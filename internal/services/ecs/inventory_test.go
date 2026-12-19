@@ -149,6 +149,15 @@ func TestReportResources(t *testing.T) {
 		t.Errorf("user_data leaked into inventory snapshot: %s", dumped)
 	}
 
+	// Config's properties follow Huawei's example [rms_04_0401].
+	p := web.Properties
+	flavor, _ := p["flavor"].(map[string]any)
+	meta, _ := p["metadata"].(map[string]any)
+	if p["status"] != "ACTIVE" || p["OsExtStsVmState"] != "active" || p["OsExtStsPowerState"] != 1 ||
+		flavor["vcpus"] == "" || meta["vpcId"] != n.vpcID || len(p["securityGroup"].([]any)) != 2 || len(p["addresses"].([]any)) != 1 {
+		t.Errorf("web.Properties = %v", p)
+	}
+
 	count := make(map[inventory.Type]int)
 	for _, r := range snap.Resources {
 		count[r.Type]++

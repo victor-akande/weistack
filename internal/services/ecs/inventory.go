@@ -24,6 +24,7 @@ func (s *Service) ReportResources(ctx context.Context, emit func(inventory.Resou
 			State:               serverState(srv.Status, srv.Pending),
 			Tags:                tagMap(srv.Tags),
 			Relations:           serverRelations(srv),
+			Properties:          s.configProperties(srv),
 		})
 	})
 }

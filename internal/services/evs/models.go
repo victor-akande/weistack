@@ -177,6 +177,11 @@ type qosWire struct {
 }
 
 func detail(v volume, t Tenant, r *http.Request) volumeDetail {
+	return detailAt(v, t, r.Host)
+}
+
+// detailAt is detail with the links on host.
+func detailAt(v volume, t Tenant, host string) volumeDetail {
 	image := map[string]string{}
 	if v.ImageID != "" {
 		image["image_id"] = v.ImageID
@@ -223,7 +228,7 @@ func detail(v volume, t Tenant, r *http.Request) volumeDetail {
 		throughput = &qosWire{Frozened: false, ID: v.QoSID, TotalVal: v.Throughput}
 	}
 
-	self := "https://" + r.Host + "/v2/" + t.ProjectID + "/os-vendor-volumes/" + v.ID
+	self := "https://" + host + "/v2/" + t.ProjectID + "/os-vendor-volumes/" + v.ID
 	return volumeDetail{
 		ID:                  v.ID,
 		Links:               []link{{Href: self, Rel: "self"}, {Href: self, Rel: "bookmark"}},
