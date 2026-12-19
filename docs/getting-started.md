@@ -87,6 +87,9 @@ On Windows PowerShell:
 Invoke-RestMethod "http://localhost:8780/vpc/v1/$PROJECT/vpcs" | ConvertTo-Json -Depth 10
 ```
 
+For a whole stack built this way, and its PowerShell pitfalls, follow
+[the Windows PowerShell example](../examples/windows-powershell/README.md).
+
 WeiStack accepts any credentials and unsigned requests. The paths are those
 of the real APIs: see the coverage page of each service in
 [docs/services](services).
