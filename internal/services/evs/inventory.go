@@ -3,6 +3,7 @@ package evs
 import (
 	"context"
 	"maps"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,9 +20,10 @@ func (s *Service) ReportResources(ctx context.Context, emit func(inventory.Resou
 			Type: inventory.EVSVolumes, ID: v.ID, Name: v.Name,
 			RegionID: sc.Region, ProjectID: sc.ProjectID, EnterpriseProjectID: v.EnterpriseProjectID,
 			Created: parseTime(v.CreatedAt), Updated: parseTime(v.UpdatedAt),
-			State:     evsState(v.Status),
-			Tags:      volumeTags(v.Tags),
-			Relations: volumeRelations(v.Attachments),
+			State:      evsState(v.Status),
+			Tags:       volumeTags(v.Tags),
+			Relations:  volumeRelations(v.Attachments),
+			Properties: volumeProperties(v, Tenant{Region: sc.Region, ProjectID: sc.ProjectID}),
 		})
 	})
 	if err != nil {
@@ -88,4 +90,20 @@ func parseTime(s string) time.Time {
 		return t
 	}
 	return time.Time{}
+}
+
+// volumeProperties is a volume as Config shows it in properties: its
+// detail, as Huawei's example does [user-rms_06_0301], with size as a
+// string and shareable as a boolean there, and without tags, which the
+// resource carries itself.
+func volumeProperties(v volume, t Tenant) map[string]any {
+	p := inventory.ConfigProperties(detailAt(v, t, "evs."+t.Region+".myhuaweicloud.com"))
+	delete(p, "tags")
+	// The caller's metadata may hold anything, and the system keys name
+	// the KMS key: neither goes into Config's history (C-048-1). Huawei's
+	// example shows {}.
+	p["metadata"] = map[string]any{}
+	p["size"] = strconv.Itoa(v.SizeGB)
+	p["shareable"] = v.Multiattach
+	return p
 }

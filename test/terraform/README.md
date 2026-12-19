@@ -20,7 +20,12 @@ the real cloud.
      with the key;
    - agencies (`agencies.tf`): a classic agency for a cloud service, one
      for a second account (the partner, which `run.sh` adds through the
-     admin API first), and a trust agency both accounts may assume.
+     admin API first), and a trust agency both accounts may assume;
+   - Config (`rms.tf`): a resource recorder for VPCs, with an agency
+     delegated to Config, an OBS bucket and the SMN topic the loopback
+     receiver subscribes to. `run.sh` then renames the watched VPC, runs a
+     capture, and expects Huawei's `ResourceChanged` notification for it
+     at the receiver.
 
    The outputs show them in their final states. The provider is given no
    domain ID: it finds the account through IAM.
@@ -46,8 +51,8 @@ the real cloud.
    enables it, plans with no changes, and destroys, which deletes it.
 7. The emulator must then hold nothing but what outlives a project's
    resources in the cloud: job history, public images, the default
-   security group, the accounts' projects and root users, and CTS's
-   configuration.
+   security group, the accounts' projects and root users, CTS's
+   configuration, and the history Config recorded.
 
 ```bash
 make test-terraform

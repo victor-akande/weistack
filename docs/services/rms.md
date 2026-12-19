@@ -187,7 +187,19 @@ emulating Huawei would not help a test:
   marked SSE-OBS like the bucket's other new objects.
 - Under `-iam=accept`, a bucket created with a key WeiStack does not know
   can take snapshots, as it can be set as the recorder's bucket.
-- `properties` is `{}` for every type, and `checksum` is WeiStack's own:
+- `properties` is filled for five types and `{}` for the rest:
+  - `ecs.cloudservers` and `evs.volumes` follow Huawei's examples: the
+    service's detail, keys in camelCase. A server's properties are built
+    from its own record: security groups carry their IDs, addresses the
+    fixed ones, metadata only the platform's keys, and user data never
+    appears. A volume's `metadata` is `{}`: the caller's keys and the KMS
+    key are left out.
+  - `vpc.vpcs`, `vpc.securityGroups` (with its rules) and `obs.buckets`
+    (location and default encryption) follow the same rule, but Huawei
+    documents no example for them, so their exact fields are WeiStack's
+    inference.
+  - Tags are not repeated in `properties`; the resource carries them.
+- `checksum` is WeiStack's own:
   SHA-256 over the name, tags, properties, relationships, enterprise project
   and state. It changes when they do.
 - Resources are found by ID across types. When two share an ID, such as key

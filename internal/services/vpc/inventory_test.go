@@ -66,6 +66,9 @@ func TestReportResources(t *testing.T) {
 		v.Tags["env"] != "prod" || len(v.Tags) != 1 {
 		t.Errorf("VPC = %+v", v)
 	}
+	if p := v.Properties; p["cidr"] != vpc.CIDR || p["status"] == nil || p["enterpriseProjectId"] != "0" || p["tags"] != nil {
+		t.Errorf("VPC.Properties = %v", p)
+	}
 	if p := at(inventory.VPCs, other, pending.ID); p.State != inventory.Processing || p.Name != "pending" {
 		t.Errorf("the VPC being created = %+v, want Processing", p)
 	}
@@ -75,6 +78,9 @@ func TestReportResources(t *testing.T) {
 	}
 	if g := at(inventory.VPCSecurityGroups, testProject, sg.ID); g.Name != "sg" || g.Tags["env"] != "dev" || len(g.Tags) != 1 || g.Created.IsZero() {
 		t.Errorf("security group = %+v", g)
+	} else if rules, _ := g.Properties["securityGroupRules"].([]any); len(rules) != 5 || g.Properties["tags"] != nil {
+		// Four default rules and the one added.
+		t.Errorf("security group properties = %v", g.Properties)
 	}
 	if r := at(inventory.VPCSecurityGroupRules, testProject, rule.ID); r.Name != "" || r.Created.IsZero() {
 		t.Errorf("rule = %+v", r)

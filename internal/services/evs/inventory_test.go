@@ -143,6 +143,17 @@ func TestReportResources(t *testing.T) {
 		v.Tags["env"] != "prod" || len(v.Tags) != 1 {
 		t.Errorf("volume = %+v", v)
 	}
+	// Config's properties follow Huawei's example [user-rms_06_0301].
+	if p := v.Properties; p["volumeType"] == nil || p["size"] == nil || p["availabilityZone"] == nil ||
+		p["volTenantAttrTenantId"] != project || p["replicationStatus"] != "disabled" || p["tags"] != nil {
+		t.Errorf("volume.Properties = %v", p)
+	}
+	if m, ok := v.Properties["metadata"].(map[string]any); !ok || len(m) != 0 {
+		t.Errorf("volume.Properties metadata = %v, want {} (C-048-1)", v.Properties["metadata"])
+	}
+	if _, ok := v.Properties["size"].(string); !ok {
+		t.Errorf("volume.Properties size = %T, want a string as Huawei shows", v.Properties["size"])
+	}
 	wantVolRels := []inventory.Ref{{
 		Relation: inventory.IsAttachedTo,
 		Type:     inventory.ECSServers,

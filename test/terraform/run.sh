@@ -238,7 +238,7 @@ want = {"server_status": "ACTIVE", "rds_status": "ACTIVE",
                 "email_sub_protocol": "email",
                 "email_sub_endpoint": "alerts@example.com",
                 "email_sub_status": 0},
-        "quotas": {"vpc_quota": 150, "vpc_used": 2,
+        "quotas": {"vpc_quota": 150, "vpc_used": 3,
                    "elb_lb_quota": 50, "elb_listener_quota": 100,
                    "evs_volumes_limit": -1, "evs_volumes_used": 5,
                    "evs_gigabytes_limit": 42790, "evs_gigabytes_used": 120,
@@ -288,6 +288,44 @@ while time.monotonic() < deadline:
 sys.exit(f"missing SMN deliveries: confirm={seen_confirm} want={want} got={seen_msgs}")
 PY
 
+step "Config: a VPC change reaches the recorder's topic"
+# The recorder (rms.tf) watches VPCs. Renaming the watched VPC, then
+# running a capture, must send Huawei's ResourceChanged notification for
+# it to the loopback receiver. The new name stays for later plans.
+export TF_VAR_rms_vpc_name="tf-rms-watched-2"
+terraform apply -auto-approve -no-color >"$work/rms_apply.txt" 2>&1 || {
+	cat "$work/rms_apply.txt"
+	exit 1
+}
+admin_api POST config/capture >/dev/null
+python3 - "$(terraform output -json rms)" "$work/smn_received.jsonl" <<'PY'
+import json, sys, time
+rms = json.loads(sys.argv[1])
+if rms["agency_name"] != "rms_tracker_agency" or rms["bucket"] != "tf-rms-archive" or not rms["region"] or not rms["project_id"]:
+    sys.exit(f"recorder read back as {rms}")
+deadline = time.monotonic() + 10.0
+seen = []
+while time.monotonic() < deadline:
+    seen = []
+    with open(sys.argv[2], encoding="utf-8") as f:
+        for line in f:
+            msg = json.loads(line)
+            if msg.get("type") != "Notification":
+                continue
+            try:
+                body = json.loads(msg.get("message", ""))
+            except ValueError:
+                continue
+            if body.get("notification_type") == "ResourceChanged":
+                d = body["detail"]
+                seen.append((d["resource_id"], d["event_type"], d["resource"]["name"]))
+    if (rms["vpc_id"], "UPDATE", "tf-rms-watched-2") in seen:
+        print("Config sent the VPC's change to the topic.")
+        sys.exit(0)
+    time.sleep(0.1)
+sys.exit(f"no ResourceChanged for the renamed VPC; got {seen}")
+PY
+
 step "Assuming the agencies from the partner account"
 # Classic IAM's securitytokens and STS's AssumeAgency, with the
 # provider's assume_role; the credentials' security token then goes with
@@ -300,7 +338,7 @@ TF_VAR_partner_access_key="$partner_ak" TF_VAR_partner_secret_key="$partner_sk" 
 terraform -chdir=assume output -json vpcs | python3 -c '
 import json, sys
 vpcs = json.load(sys.stdin)
-if vpcs != {"classic": 2, "sts": 2}:
+if vpcs != {"classic": 3, "sts": 3}:
     sys.exit(f"the assumed agencies see these VPCs: {vpcs}")
 print("Both agencies read the VPCs.")'
 
@@ -317,8 +355,8 @@ restricted apply || {
 	exit 1
 }
 vpcs="$(terraform -chdir=restricted output -raw vpcs)"
-if [[ $vpcs != 2 ]]; then
-	echo "tf-ops sees $vpcs VPCs, not the scenario's 2" >&2
+if [[ $vpcs != 3 ]]; then
+	echo "tf-ops sees $vpcs VPCs, not the scenario's 3" >&2
 	exit 1
 fi
 echo "tf-ops reads the VPCs."
@@ -515,9 +553,13 @@ def records(kind):
 # scenario, as in the real cloud. Every other IAM record (groups, keys,
 # roles, grants, policies, attachments) must be gone.
 # CTS's configuration is a setting, and the system tracker's visibility
-# windows outlive it, as its historical traces do.
+# windows outlive it, as its historical traces do; so does the history
+# that Config recorded.
 kept = ("job", "ims.image", "kms.key", "iam.account", "iam.project", "iam.user", "iam.group", "vpc.secgroup", "vpc.secgroup-rule",
-        "cts.configuration", "cts.visibility")
+        "cts.configuration", "cts.visibility",
+        # What Config recorded stays readable after the recorder is
+        # deleted, until its retention ends.
+        "rms.state", "rms.history", "rms.tombstone", "rms.delivery")
 left = {scope: len(recs) for scope, recs in state.items()
         if recs and not scope.endswith(kept)}
 users = [u["name"] for u in records("iam.user") if not u.get("root")]
