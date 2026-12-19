@@ -130,7 +130,7 @@ func probeRoutesAs(t *testing.T, body string, grants authz.Provider, visit func(
 	st := store.NewMemory()
 	t.Cleanup(func() { _ = st.Close() })
 	services, _, err := buildServices(t.Context(), cfg, "0123456789abcdef0123456789abcdef", t.TempDir(), st, nil,
-		lifecycle.New(lifecycle.Options{Logger: log}), ids.New(), log, identity.NewDirectory(acct, adm), vlt, audit.DirReader(t.TempDir()))
+		lifecycle.New(lifecycle.Options{Logger: log}), ids.New(), log, identity.NewDirectory(acct, adm), vlt, audit.DirReader(t.TempDir()), audit.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

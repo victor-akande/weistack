@@ -336,7 +336,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		data.Track(sized.Size)
 	}
 	data.Track(auditLog.Size)
-	services, hosted, err := buildServices(ctx, cfg, projectID, objectDir, budget.Store(st, data), data, engine, gen, log, directory, vlt, auditLog)
+	services, hosted, err := buildServices(ctx, cfg, projectID, objectDir, budget.Store(st, data), data, engine, gen, log, directory, vlt, auditLog, auditLog)
 	if err != nil {
 		return err
 	}
@@ -710,7 +710,7 @@ func tokenChecker(services []server.Service) auth.TokenChecker {
 func buildServices(
 	ctx context.Context, cfg config.Config, projectID, objectDir string,
 	st store.Store, data *budget.Budget, engine *lifecycle.Engine, gen *ids.Generator, log *slog.Logger, directory *identity.Directory,
-	vlt *vault.Vault, trail audit.Reader,
+	vlt *vault.Vault, trail audit.Reader, sink audit.Sink,
 ) ([]server.Service, map[string][]inventory.Reporter, error) {
 	// KMS keys encrypt for OBS, ECS disks and RDS: it comes first.
 	kmsSvc, err := kms.New(kms.Deps{
@@ -880,6 +880,7 @@ func buildServices(
 	rmsSvc, err := rms.New(rms.Deps{
 		Logger: log, Accounts: directory, ProjectOwner: iamSvc.ProjectOwner,
 		Buckets: obsSvc, Topics: smnSvc, Agencies: iamSvc, Region: cfg.Region,
+		Publisher: smnSvc, Trust: iamSvc, Audit: sink,
 	})
 	if err != nil {
 		return nil, nil, err

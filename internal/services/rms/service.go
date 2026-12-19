@@ -19,6 +19,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/auth"
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
@@ -60,6 +61,13 @@ type Deps struct {
 	// Region is the emulator's region, which ListRegions and
 	// ListProviders show.
 	Region string
+
+	// Delivery (C3a). Without a Publisher nothing is delivered.
+	Publisher Publisher
+	Trust     AgencyTrust
+	Audit     audit.Sink
+	// Now is the clock of notification times; time.Now if nil.
+	Now func() time.Time
 }
 
 // Service is the Config emulator.
@@ -67,6 +75,14 @@ type Service struct {
 	Deps
 	inv *inventory.Inventory
 	rec *recorder.Recorder
+	del deliverer
+}
+
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
 }
 
 // New returns the Config service.
@@ -74,12 +90,18 @@ func New(d Deps) (*Service, error) {
 	if d.Logger == nil || d.Accounts == nil || d.ProjectOwner == nil || d.Buckets == nil || d.Topics == nil || d.Agencies == nil || d.Region == "" {
 		return nil, errors.New("rms: Logger, Accounts, ProjectOwner, Buckets, Topics, Agencies and Region are required")
 	}
+	if d.Publisher != nil && d.Trust == nil {
+		return nil, errors.New("rms: a Publisher needs Trust")
+	}
 	return &Service{Deps: d}, nil
 }
 
 // BindConfig implements server.ConfigReader.
 func (s *Service) BindConfig(inv *inventory.Inventory, rec *recorder.Recorder) {
 	s.inv, s.rec = inv, rec
+	if rec != nil {
+		rec.OnCapture(s.deliverAll)
+	}
 }
 
 // Name implements server.Service.

@@ -148,6 +148,17 @@ func (s *Service) handlePutTracker(w http.ResponseWriter, r *http.Request, domai
 	if err != nil {
 		return err
 	}
+	// Delivery to a new topic starts from now: the account's past, and
+	// what happened while SMN was off, is not sent (C3a).
+	prev, had, err := s.rec.GetTracker(r.Context(), domain)
+	if err != nil {
+		return apierr.Internal(err)
+	}
+	if c := t.Channel.SMN; c != nil && (!had || prev.Channel.SMN == nil || *prev.Channel.SMN != *c) {
+		if err := s.resetCursor(r.Context(), domain); err != nil {
+			return apierr.Internal(err)
+		}
+	}
 	if err := s.rec.SetTracker(r.Context(), domain, t); err != nil {
 		return apierr.Internal(err)
 	}

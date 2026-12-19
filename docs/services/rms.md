@@ -59,8 +59,28 @@ topic that is missing, or another account's, is refused alike with 400
 `-iam=accept`, a bucket made with a key WeiStack does not know belongs to no
 account and is accepted, as CTS's trackers accept it. Under `-iam=enforce` it
 is refused. A missing
-agency is 400 `RMS.00010004`. Nothing is delivered to the topic or the bucket
-yet; they are checked and stored.
+agency is 400 `RMS.00010004`.
+
+**Notifications to SMN.** With `channel.smn`, every recorded change is
+published to the topic, as Huawei's notification models `ResourceChanged`
+and `ResourceRelationChanged` (Config user guide, "Notification Models"):
+the message is the notification's JSON, and its subscribers get it as any
+SMN message. Delivery:
+
+- starts from the `PUT`: changes recorded before it, or while the recorder
+  had no SMN channel, are not sent;
+- keeps order, and is at least once: a message that cannot be published is
+  sent again after the next capture, and a restart may repeat the last one;
+- checks, before each delivery, that the agency still exists and is
+  delegated to Config, and that the topic still exists in a project of the
+  account. If not, nothing is sent, the refusal is audited
+  (`rms.notification.deliver`, decision `refused`) and logged once, and
+  recording goes on; the held changes are sent once it is fixed.
+
+An agency is delegated to Config when it is a classic agency for the cloud
+service `op_svc_rms`, or an IAM 5.0 agency whose trust policy lets
+`service.RMS` or `service.Config` assume it. Snapshots and change files in
+the OBS bucket are not written yet; the bucket is checked and stored.
 
 The recorder records **by capture**: after each change a request makes, and
 every `-config-interval` (5 minutes by default) for changes no request made,
@@ -113,6 +133,10 @@ emulating Huawei would not help a test:
   `RMS.00010091`. The error carries an `X-WeiStack-Hint` saying how to
   enable it.
 - Huawei allows 10 recorder changes a day; WeiStack does not count them.
+- A notification's SMN subject is its `notification_type`, and an agency
+  counts as Config's by the names above; Huawei documents neither. The
+  agency's permissions are not evaluated: it must exist and be delegated to
+  Config.
 - A change and its reversal within about a second may be captured as no
   change.
 - `properties` is `{}` for every type, and `checksum` is WeiStack's own:
