@@ -79,7 +79,7 @@ func (windowsSystem) GetXattr(string, string) ([]byte, error) {
 }
 
 func (windowsSystem) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
-	return runWithTimeout(ctx, CommandTimeout, name, args...)
+	return runWithTimeout(ctx, commandTimeout(name), name, args...)
 }
 
 func (windowsSystem) LookPath(string) (string, error) {

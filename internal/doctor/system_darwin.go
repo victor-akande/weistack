@@ -79,7 +79,7 @@ func (darwinSystem) WalkDir(root string, fn func(path string, st FileStat, err e
 func (darwinSystem) GetXattr(string, string) ([]byte, error) { return nil, syscall.ENOTSUP }
 
 func (darwinSystem) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
-	return runWithTimeout(ctx, CommandTimeout, name, args...)
+	return runWithTimeout(ctx, commandTimeout(name), name, args...)
 }
 
 func (darwinSystem) LookPath(file string) (string, error) { return lookPathUnix(file) }

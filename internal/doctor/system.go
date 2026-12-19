@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -22,8 +23,22 @@ import (
 // changed while doctor was checking it (C-024-2).
 var errStateDirChanged = errors.New("state directory was replaced during the check")
 
-// CommandTimeout is the maximum time any external probe command may run.
+// CommandTimeout is the maximum time an external probe command may run.
 const CommandTimeout = 5 * time.Second
+
+// PackageCommandTimeout is the limit for package-manager queries (dpkg,
+// rpm), which read the whole package database and can take longer than
+// CommandTimeout on a large host (#311).
+const PackageCommandTimeout = 60 * time.Second
+
+// commandTimeout is the limit for running name.
+func commandTimeout(name string) time.Duration {
+	switch filepath.Base(name) {
+	case "dpkg", "dpkg-query", "rpm":
+		return PackageCommandTimeout
+	}
+	return CommandTimeout
+}
 
 // FileStat holds the file metadata needed by doctor probes.
 type FileStat struct {

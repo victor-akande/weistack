@@ -194,3 +194,15 @@ func TestRunWithTimeoutCancelled(t *testing.T) {
 		t.Fatalf("runWithTimeout with cancelled ctx = %v, want context.Canceled", err)
 	}
 }
+
+// #311: package-manager queries get the longer limit, by base name.
+func TestCommandTimeout(t *testing.T) {
+	for name, want := range map[string]time.Duration{
+		"/usr/bin/dpkg": PackageCommandTimeout, "dpkg-query": PackageCommandTimeout, "/bin/rpm": PackageCommandTimeout,
+		"/usr/bin/getcap": CommandTimeout, "sudo": CommandTimeout,
+	} {
+		if got := commandTimeout(name); got != want {
+			t.Errorf("commandTimeout(%q) = %s, want %s", name, got, want)
+		}
+	}
+}
