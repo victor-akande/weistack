@@ -667,3 +667,36 @@ func isASCII(s string) bool {
 	}
 	return true
 }
+
+// C-037-1: a tiny width lays the line out as for minRequestWidth, and an
+// operation is bounded at maxOperationText (C-026-2) whatever its length.
+func TestRequestTinyWidthAndLongOperation(t *testing.T) {
+	t.Parallel()
+	for _, width := range []int{1, 10, 20, 59, 79} {
+		for _, opLen := range []int{43, 49, 256} {
+			var buf bytes.Buffer
+			h := NewPrettyHandler(&buf, &Options{Level: slog.LevelInfo, Width: width, Location: time.UTC})
+			op := strings.Repeat("O", opLen)
+			emit(context.Background(), t, h, fixedTime, slog.LevelInfo, "request",
+				slog.String("method", "GET"), slog.String("path", "/vpc/v1/0123456789abcdef0123456789abcdef/subnets/"+strings.Repeat("s", 200)),
+				slog.String("operation", op), slog.Int("status", 200), slog.Duration("latency", time.Millisecond))
+			limit := max(width, minRequestWidth)
+			if opLen > maxOperationText {
+				limit = max(limit, 32+maxOperationText) // the fixed columns, then the bounded operation
+			} else {
+				limit = max(limit, 32+opLen)
+			}
+			for _, l := range strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n") {
+				if n := utf8.RuneCountInString(l); n > limit {
+					t.Errorf("width %d, op %d: line of %d columns > %d: %q", width, opLen, n, limit, l)
+				}
+			}
+			if opLen <= 43 && !strings.Contains(buf.String(), op) {
+				t.Errorf("width %d: a real-length operation was cut", width)
+			}
+			if opLen > maxOperationText && strings.Contains(buf.String(), op) {
+				t.Errorf("width %d: an operation of %d runes was not bounded", width, opLen)
+			}
+		}
+	}
+}

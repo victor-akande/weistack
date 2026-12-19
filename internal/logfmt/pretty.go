@@ -338,7 +338,9 @@ func (h *PrettyHandler) handleRequest(ctx context.Context, r slog.Record, attrs 
 	// terminal's width.
 	ts := formatTime(r.Time, h.state.opts.Location)
 	methodPadded := padRight(truncateWithEllipsis(sanitizeSingleLine(method), maxMethodCols), methodWidth)
-	termW := h.width()
+	// Below minRequestWidth the fixed columns alone would not fit, so the
+	// layout is computed as for that width (C-037-1).
+	termW := max(h.width(), minRequestWidth)
 	opW := maxOperationCols
 	if termW < wideTerminal {
 		opW = narrowOperationCols
@@ -373,7 +375,7 @@ func (h *PrettyHandler) handleRequest(ctx context.Context, r slog.Record, attrs 
 	}
 	b.WriteByte('\n')
 	if !pathFits && pathText != "" {
-		writeContinuation(&b, pathText, max(termW-len(contIndent), minPathFloor))
+		writeContinuation(&b, pathText, termW-len(contIndent))
 	}
 
 	h.state.mu.Lock()
@@ -888,8 +890,12 @@ const (
 	maxMethodCols    = 7
 	maxOperationCols = 26
 	// maxOperationText bounds an operation written in full past its
-	// column: above the longest real name (43), so no real one is cut.
+	// column: above the longest real name (43), so no real one is cut,
+	// while a hostile or broken one cannot flood the terminal (C-026-2).
 	maxOperationText = 48
+	// minRequestWidth is the narrowest width the request layout uses: the
+	// fixed columns, a narrow operation column and a short path.
+	minRequestWidth = 60
 	// narrowOperationCols is the operation column below wideTerminal
 	// columns, so an 80-column terminal keeps room for the path.
 	narrowOperationCols = 20
