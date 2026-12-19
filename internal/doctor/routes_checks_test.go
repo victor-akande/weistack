@@ -134,6 +134,7 @@ func TestSudoPasswordPrompt(t *testing.T) {
 		{"linux passwd fails", "linux", false, pw, "", "passwd: permission denied\n", exit1, StatusFail, "cannot run"},
 		{"linux locked but admin group", "linux", true, pw, "alice L 12/19/2026 0 99999 7 -1\n", "", nil, StatusFail, "privileged group"},
 		{"darwin no authority", "darwin", false, ds, "", "No such key: AuthenticationAuthority\n", exit1, StatusPass, "no password"},
+		{"darwin no authority, exit 0", "darwin", false, ds, "No such key: AuthenticationAuthority\n", "", nil, StatusPass, "no password"},
 		{"darwin disabled", "darwin", false, ds, "AuthenticationAuthority: ;DisabledUser;;ShadowHash;HASHLIST:<SALTED-SHA512-PBKDF2>\n", "", nil, StatusPass, "disabled"},
 		{"darwin shadow hash", "darwin", false, ds, "AuthenticationAuthority: ;ShadowHash;HASHLIST:<SALTED-SHA512-PBKDF2>\n", "", nil, StatusFail, "has a password"},
 		{"darwin unknown", "darwin", false, ds, "AuthenticationAuthority: ;LocalCachedUser;\n", "", nil, StatusFail, "cannot run"},

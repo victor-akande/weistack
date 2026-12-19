@@ -211,10 +211,11 @@ func passwordState(ctx context.Context, sys System) (pwState, string) {
 	case "darwin":
 		stdout, stderr, err := sys.Run(ctx, "dscl", ".", "-read", "/Users/"+name, "AuthenticationAuthority")
 		out := string(stdout) + string(stderr)
+		// dscl reports a missing key on either stream, with exit 0 or not.
+		if strings.Contains(out, "No such key: AuthenticationAuthority") {
+			return passwordUnusable, "it has no password (no AuthenticationAuthority)"
+		}
 		if err != nil {
-			if strings.Contains(out, "No such key: AuthenticationAuthority") {
-				return passwordUnusable, "it has no password (no AuthenticationAuthority)"
-			}
 			return passwordUnknown, "dscl: " + summarizeCmdErr(stderr, stdout, err)
 		}
 		if strings.Contains(out, ";DisabledUser;") {
