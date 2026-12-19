@@ -3,6 +3,7 @@ package doctor
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"strings"
@@ -395,6 +396,136 @@ func TestCheckPolkit(t *testing.T) {
 		c := checkPolkit(context.Background(), sys)
 		if c.Status != StatusPass || !strings.Contains(c.Detail, "not applicable on macOS") {
 			t.Fatalf("got %+v, want pass (not applicable)", c)
+		}
+	})
+}
+
+func TestCheckContainerSockets(t *testing.T) {
+	t.Parallel()
+
+	t.Run("linux/pass when all sockets absent", func(t *testing.T) {
+		t.Parallel()
+		sys := &fakeSystem{goos: "linux", fs: newFakeFS(), proc: newFakeProc(1001, "alice"), net: newFakeNet()}
+		c := checkContainerSockets(context.Background(), sys)
+		if c.Status != StatusPass || c.Detail != "no container runtime sockets present" || c.Fix != "" {
+			t.Fatalf("got %+v, want pass (absent)", c)
+		}
+	})
+
+	t.Run("linux/pass when sockets refused or absent", func(t *testing.T) {
+		t.Parallel()
+		sys := &fakeSystem{goos: "linux", fs: newFakeFS(), proc: newFakeProc(1001, "alice"), net: newFakeNet()}
+		sys.net.setSocket("/var/run/docker.sock", &net.OpError{Op: "dial", Net: "unix", Err: &os.SyscallError{Syscall: "connect", Err: syscall.EACCES}})
+		sys.net.setSocket("/run/podman/podman.sock", &os.PathError{Op: "dial", Path: "/run/podman/podman.sock", Err: syscall.EPERM})
+		sys.net.setSocket("/run/containerd/containerd.sock", &net.OpError{Op: "dial", Net: "unix", Err: &os.SyscallError{Syscall: "connect", Err: syscall.ECONNREFUSED}})
+
+		c := checkContainerSockets(context.Background(), sys)
+		if c.Status != StatusPass || c.Fix != "" ||
+			!strings.Contains(c.Detail, "/var/run/docker.sock") ||
+			!strings.Contains(c.Detail, "/run/podman/podman.sock") ||
+			!strings.Contains(c.Detail, "/run/containerd/containerd.sock") {
+			t.Fatalf("got %+v, want pass listing refused sockets", c)
+		}
+	})
+
+	for _, sock := range linuxContainerSockets {
+		t.Run("linux/fail when "+sock+" connects", func(t *testing.T) {
+			t.Parallel()
+			sys := &fakeSystem{goos: "linux", fs: newFakeFS(), proc: newFakeProc(1001, "alice"), net: newFakeNet()}
+			sys.net.setSocket(sock, nil)
+
+			c := checkContainerSockets(context.Background(), sys)
+			if c.Status != StatusFail || !strings.Contains(c.Detail, "connected to "+sock) || c.Fix == "" {
+				t.Fatalf("got %+v, want fail for %s", c, sock)
+			}
+		})
+	}
+
+	t.Run("linux/fail takes precedence over earlier dial error", func(t *testing.T) {
+		t.Parallel()
+		sys := &fakeSystem{goos: "linux", fs: newFakeFS(), proc: newFakeProc(1001, "alice"), net: newFakeNet()}
+		sys.net.setSocket("/var/run/docker.sock", syscall.EIO)
+		sys.net.setSocket("/var/lib/incus/unix.socket", nil)
+
+		c := checkContainerSockets(context.Background(), sys)
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "connected to /var/lib/incus/unix.socket") || c.Fix == "" {
+			t.Fatalf("got %+v, want fail for connected socket", c)
+		}
+	})
+
+	t.Run("linux/cannot run on timeout", func(t *testing.T) {
+		t.Parallel()
+		sys := &fakeSystem{goos: "linux", fs: newFakeFS(), proc: newFakeProc(1001, "alice"), net: newFakeNet()}
+		sys.net.setSocket("/var/run/crio/crio.sock", context.DeadlineExceeded)
+
+		c := checkContainerSockets(context.Background(), sys)
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "cannot run") {
+			t.Fatalf("got %+v, want fail (cannot run)", c)
+		}
+	})
+
+	t.Run("linux/cannot run on unexpected dial error", func(t *testing.T) {
+		t.Parallel()
+		sys := &fakeSystem{goos: "linux", fs: newFakeFS(), proc: newFakeProc(1001, "alice"), net: newFakeNet()}
+		sys.net.setSocket("/var/snap/lxd/common/lxd/unix.socket", &net.OpError{Op: "dial", Net: "unix", Err: syscall.EIO})
+
+		c := checkContainerSockets(context.Background(), sys)
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "cannot run") {
+			t.Fatalf("got %+v, want fail (cannot run)", c)
+		}
+	})
+
+	t.Run("darwin/pass when docker socket absent", func(t *testing.T) {
+		t.Parallel()
+		sys := &fakeSystem{goos: "darwin", fs: newFakeFS(), proc: newFakeProc(501, "alice"), net: newFakeNet()}
+		// Linux-only sockets are not probed on macOS.
+		sys.net.setSocket("/run/podman/podman.sock", nil)
+
+		c := checkContainerSockets(context.Background(), sys)
+		if c.Status != StatusPass || c.Detail != "no container runtime sockets present" || c.Fix != "" {
+			t.Fatalf("got %+v, want pass (absent)", c)
+		}
+	})
+
+	t.Run("darwin/pass when docker socket refused", func(t *testing.T) {
+		t.Parallel()
+		sys := &fakeSystem{goos: "darwin", fs: newFakeFS(), proc: newFakeProc(501, "alice"), net: newFakeNet()}
+		sys.net.setSocket("/var/run/docker.sock", &os.PathError{Op: "dial", Path: "/var/run/docker.sock", Err: syscall.EACCES})
+
+		c := checkContainerSockets(context.Background(), sys)
+		if c.Status != StatusPass || !strings.Contains(c.Detail, "/var/run/docker.sock") || c.Fix != "" {
+			t.Fatalf("got %+v, want pass (refused)", c)
+		}
+	})
+
+	t.Run("darwin/fail when docker socket connects", func(t *testing.T) {
+		t.Parallel()
+		sys := &fakeSystem{goos: "darwin", fs: newFakeFS(), proc: newFakeProc(501, "alice"), net: newFakeNet()}
+		sys.net.setSocket("/var/run/docker.sock", nil)
+
+		c := checkContainerSockets(context.Background(), sys)
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "connected to /var/run/docker.sock") || c.Fix == "" {
+			t.Fatalf("got %+v, want fail", c)
+		}
+	})
+
+	t.Run("darwin/cannot run on timeout", func(t *testing.T) {
+		t.Parallel()
+		sys := &fakeSystem{goos: "darwin", fs: newFakeFS(), proc: newFakeProc(501, "alice"), net: newFakeNet()}
+		sys.net.setSocket("/var/run/docker.sock", context.DeadlineExceeded)
+
+		c := checkContainerSockets(context.Background(), sys)
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "cannot run") {
+			t.Fatalf("got %+v, want fail (cannot run)", c)
+		}
+	})
+
+	t.Run("unsupported OS/cannot run", func(t *testing.T) {
+		t.Parallel()
+		sys := &fakeSystem{goos: "freebsd", fs: newFakeFS(), proc: newFakeProc(1001, "alice"), net: newFakeNet()}
+		c := checkContainerSockets(context.Background(), sys)
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "cannot run") {
+			t.Fatalf("got %+v, want fail (cannot run)", c)
 		}
 	})
 }

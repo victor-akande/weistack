@@ -9,12 +9,14 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 const (
-	removeSudoFix   = "remove sudo rules for the invoking user"
-	removeDoasFix   = "remove doas rules for the invoking user"
-	removePolkitFix = "remove polkit rules granting elevated actions to the invoking user"
+	removeSudoFix             = "remove sudo rules for the invoking user"
+	removeDoasFix             = "remove doas rules for the invoking user"
+	removePolkitFix           = "remove polkit rules granting elevated actions to the invoking user"
+	removeContainerSocketsFix = "restrict access to container runtime sockets or remove the invoking user from container groups"
 )
 
 var (
@@ -26,6 +28,17 @@ var (
 	linuxPolkitActions = []string{
 		"org.freedesktop.policykit.exec",
 		"org.freedesktop.systemd1.manage-units",
+	}
+	linuxContainerSockets = []string{
+		"/var/run/docker.sock",
+		"/run/podman/podman.sock",
+		"/run/containerd/containerd.sock",
+		"/var/run/crio/crio.sock",
+		"/var/snap/lxd/common/lxd/unix.socket",
+		"/var/lib/incus/unix.socket",
+	}
+	darwinContainerSockets = []string{
+		"/var/run/docker.sock",
 	}
 )
 
@@ -224,4 +237,45 @@ func checkPolkit(ctx context.Context, sys System) Check {
 	}
 
 	return passCheck(id, "pkcheck refused org.freedesktop.policykit.exec and org.freedesktop.systemd1.manage-units")
+}
+
+func checkContainerSockets(ctx context.Context, sys System) Check {
+	const id = "container-sockets"
+	var sockets []string
+	switch sys.GOOS() {
+	case "linux":
+		sockets = linuxContainerSockets
+	case "darwin":
+		sockets = darwinContainerSockets
+	default:
+		return cannotRunCheck(id, fmt.Sprintf("unsupported OS %s", sys.GOOS()), "")
+	}
+
+	var (
+		refused  []string
+		firstErr string
+	)
+	for _, sock := range sockets {
+		err := sys.DialUnix(ctx, sock)
+		if err == nil {
+			return failCheck(id, fmt.Sprintf("connected to %s", sock), removeContainerSocketsFix)
+		}
+		switch {
+		case isPermissionDenied(err), errors.Is(err, syscall.ECONNREFUSED):
+			refused = append(refused, sock)
+		case errors.Is(err, os.ErrNotExist), errors.Is(err, syscall.ENOENT):
+			// Absent socket counts as pass.
+		default:
+			if firstErr == "" {
+				firstErr = fmt.Sprintf("dial %s: %v", sock, err)
+			}
+		}
+	}
+	if firstErr != "" {
+		return cannotRunCheck(id, firstErr, "")
+	}
+	if len(refused) == 0 {
+		return passCheck(id, "no container runtime sockets present")
+	}
+	return passCheck(id, fmt.Sprintf("container socket connect refused (%s)", strings.Join(refused, ", ")))
 }
