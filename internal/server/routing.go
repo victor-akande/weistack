@@ -28,6 +28,30 @@ var regionLabelRE = regexp.MustCompile(`^[a-z]{2,}(-[a-z0-9]+)+$`)
 // to no API.
 var errNoSuchAPI = apierr.ErrNoSuchAPI
 
+// errEmptySegment answers a path that ends in "/" where an operation's
+// path ends in an ID or a name: usually a script built the URL from an
+// empty variable. Huawei's gateway answers APIGW.0101, as for any path no
+// API matches; the hint names the likely cause instead of a missing
+// operation (#289).
+var errEmptySegment = apierr.ErrNoSuchAPI.WithHint("the path ends in \"/\": an ID or name in it is empty; check the variable the URL was built from")
+
+// emptyTrailingSegment reports whether req's path ends in exactly one "/"
+// where the same method has a route for one item of a collection: GET
+// /v1/{project_id}/subnets/ when GET /v1/{project_id}/subnets/{subnet_id}
+// is served. That is a final ID or name left empty, not a missing
+// operation. Any other path, with several trailing slashes, another
+// method or an encoded slash, stays a gap (C-038-1).
+func emptyTrailingSegment(mux *chi.Mux, req *http.Request) bool {
+	p := req.URL.RawPath
+	if p == "" {
+		p = req.URL.Path
+	}
+	if len(p) < 2 || !strings.HasSuffix(p, "/") || strings.HasSuffix(p, "//") {
+		return false
+	}
+	return mux.Match(chi.NewRouteContext(), req.Method, p+"x")
+}
+
 func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 	info := reqctx.From(r.Context())
 

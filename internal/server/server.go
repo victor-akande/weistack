@@ -328,6 +328,10 @@ func (s *Server) mount(svc Service) *mounted {
 	name := svc.Name()
 	r := chi.NewRouter()
 	gap := func(w http.ResponseWriter, req *http.Request) {
+		if emptyTrailingSegment(r, req) {
+			apierr.Write(w, req, apierr.StyleFlat, errEmptySegment)
+			return
+		}
 		apierr.Write(w, req, apierr.StyleFlat, apierr.NotImplemented(name, req.Method+" "+req.URL.Path))
 	}
 	// Before any route: chi refuses middleware added after them.
