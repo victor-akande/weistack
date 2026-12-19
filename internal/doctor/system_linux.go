@@ -8,8 +8,14 @@ import (
 	"runtime"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/victor-akande/weistack/internal/service"
 )
+
+const walkDirOpenFlags = unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC
+
+func unixStatMode(st unix.Stat_t) uint32 { return st.Mode }
 
 type linuxSystem struct{}
 

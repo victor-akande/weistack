@@ -7,8 +7,14 @@ import (
 	"runtime"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/victor-akande/weistack/internal/service"
 )
+
+const walkDirOpenFlags = unix.O_DIRECTORY | unix.O_CLOEXEC | unix.O_RDONLY
+
+func unixStatMode(st unix.Stat_t) uint32 { return uint32(st.Mode) }
 
 type darwinSystem struct{}
 

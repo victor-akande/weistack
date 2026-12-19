@@ -1,4 +1,4 @@
-//go:build unix
+//go:build linux || darwin
 
 package doctor
 
@@ -11,10 +11,17 @@ import (
 	"testing"
 )
 
+func isSymlinkWalkErr(err error) bool {
+	return errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENOTDIR)
+}
+
 func TestUnixProbesRefuseSymlinks(t *testing.T) {
 	t.Parallel()
 
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	realFile := filepath.Join(dir, "secret.pem")
 	if err := os.WriteFile(realFile, []byte("secret"), 0o600); err != nil {
 		t.Fatal(err)
@@ -33,17 +40,17 @@ func TestUnixProbesRefuseSymlinks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := openReadOnlyUnix(linkFile); !errors.Is(err, syscall.ELOOP) {
-		t.Fatalf("openReadOnlyUnix(symlink) = %v, want ELOOP", err)
+	if err := openReadOnlyUnix(linkFile); !isSymlinkWalkErr(err) {
+		t.Fatalf("openReadOnlyUnix(symlink) = %v, want ELOOP or ENOTDIR", err)
 	}
-	if _, err := readFileUnix(linkFile); !errors.Is(err, syscall.ELOOP) {
-		t.Fatalf("readFileUnix(symlink) = %v, want ELOOP", err)
+	if _, err := readFileUnix(linkFile); !isSymlinkWalkErr(err) {
+		t.Fatalf("readFileUnix(symlink) = %v, want ELOOP or ENOTDIR", err)
 	}
-	if _, err := openDirUnix(linkDir); !errors.Is(err, syscall.ELOOP) {
-		t.Fatalf("openDirUnix(symlink) = %v, want ELOOP", err)
+	if _, err := openDirUnix(linkDir); !isSymlinkWalkErr(err) {
+		t.Fatalf("openDirUnix(symlink) = %v, want ELOOP or ENOTDIR", err)
 	}
-	if err := accessWriteUnix(linkDir); !errors.Is(err, syscall.ELOOP) {
-		t.Fatalf("accessWriteUnix(symlink) = %v, want ELOOP", err)
+	if err := accessWriteUnix(linkDir); !isSymlinkWalkErr(err) {
+		t.Fatalf("accessWriteUnix(symlink) = %v, want ELOOP or ENOTDIR", err)
 	}
 
 	st, err := lstatUnix(linkFile)
