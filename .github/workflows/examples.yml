@@ -223,6 +223,12 @@ jobs:
       - name: Build WeiStack
         shell: pwsh
         run: go build -o bin/weistack.exe ./cmd/weistack
-      - name: Run the guide, every block of its README
-        shell: ${{ matrix.shell }}
+      # A step's shell cannot come from the matrix, hence one step each.
+      - name: Run the guide, every block of its README (Windows PowerShell 5.1)
+        if: matrix.shell == 'powershell'
+        shell: powershell
+        run: ./examples/windows-powershell/test.ps1 -Exe "$PWD\bin\weistack.exe"
+      - name: Run the guide, every block of its README (PowerShell 7)
+        if: matrix.shell == 'pwsh'
+        shell: pwsh
         run: ./examples/windows-powershell/test.ps1 -Exe "$PWD\bin\weistack.exe"
