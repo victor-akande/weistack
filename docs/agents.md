@@ -212,6 +212,7 @@ list starts:
 ```json
 "body": [
   { "name": "vpc", "type": "object", "required": "yes" },
+  { "name": "vpc.cidr", "type": "string", "required": "no" },
   { "name": "vpc.name", "type": "string", "required": "no" }
 ]
 ```
