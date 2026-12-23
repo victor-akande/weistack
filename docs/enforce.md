@@ -83,6 +83,37 @@ The CI suites drive permissions with the SDK too: a user in a group with
 `Deny` overrides the group's `Allow`, and IAM, STS and OBS refuse with
 their own codes.
 
+## Buckets made without a key
+
+By default an unsigned request can create an OBS bucket, and so can an
+access key WeiStack does not know. Such a bucket belongs to no account, so
+after a restart with `-iam=enforce` every request for it gets 403
+`AccessDenied`, the administrator's included. The administrator can adopt
+these buckets for the primary account:
+
+```bash
+weistack obs adopt -dry-run    # list them; nothing changes
+weistack obs adopt my-bucket   # adopt one, or several by name
+weistack obs adopt -all        # adopt every one listed
+```
+
+Give the command the flags the server was started with. From then on the
+bucket is the primary account's, in both modes: it is listed with the
+account's own, IAM policies decide who may use it, and it counts in the
+bucket quota (adopting is never refused by the quota, but the next bucket
+you create may be). Whoever made it without a known key no longer reaches
+it, and there is no command to undo this.
+
+- It works only under `-iam=enforce`, and only with the administrator's
+  own key: not with temporary credentials, nor as an IAM user or an agent.
+- A bucket that belongs to an account is refused, and so is one whose key
+  has since become an account's, active or not. If a name you give is
+  refused, none is adopted.
+- Anyone who could reach WeiStack in the default mode could have made
+  these buckets. Look at what a bucket holds before you rely on it.
+- The audit log gets a `bucket.adopted` event for each.
+- An older release ignores the adoption: it treats the bucket as before.
+
 ## What is checked
 
 | Signature | Sent by | Where |

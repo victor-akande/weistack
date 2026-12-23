@@ -23,7 +23,7 @@ func (s *Service) bucketResource(b Bucket) inventory.Resource {
 		Type:       inventory.OBSBuckets,
 		ID:         b.Name,
 		Name:       b.Name,
-		AccountID:  s.bucketAccount(b.Owner),
+		AccountID:  s.bucketAccount(b.owner()),
 		RegionID:   b.Region,
 		Created:    b.Created,
 		State:      inventory.Succeeded,

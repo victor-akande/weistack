@@ -352,11 +352,16 @@ func TestServiceRefusalsBothRoles(t *testing.T) {
 		{
 			name:    "unsupported-command",
 			args:    []string{"version", "-service"},
-			wantSub: "-service applies to ca, credentials, admin, backup, restore, audit and agent",
+			wantSub: "-service applies to ca, credentials, admin, backup, restore, audit, agent and obs",
 		},
 		{
 			name:    "server-flag-port",
 			args:    []string{"admin", "GET", "services", "-port", "9999", "-service"},
+			wantSub: "drop -port",
+		},
+		{
+			name:    "obs-adopt-server-flag",
+			args:    []string{"obs", "adopt", "-all", "-port", "9999", "-service"},
 			wantSub: "drop -port",
 		},
 		{

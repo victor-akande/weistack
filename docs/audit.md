@@ -25,6 +25,7 @@ well, of kind `system`:
 | `agent.resumed` | A suspended agent was resumed |
 | `agent.revoked` | An agent was revoked: its user and key are gone, and its sessions run until `retire_at` |
 | `agent.retired` | A revoked agent's agency, and the policies made for it, were deleted, once its last session expired (or at once with `--now`) |
+| `bucket.adopted` | The administrator adopted an OBS bucket made without a known key (`weistack obs adopt`); the detail names the bucket and the account. The `AdoptBuckets` request it links to says who |
 | `admin.reset` | `POST /_weistack/reset`; the detail names the reset's backup and the transitions it cancelled |
 
 An event holds:

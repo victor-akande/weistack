@@ -226,6 +226,8 @@ func Run(ctx context.Context, env Env) error {
 			return auditCommand(ctx, env)
 		case "agent":
 			return agentCommand(ctx, env)
+		case "obs":
+			return obsCommand(ctx, env)
 		case "mcp":
 			return mcpCommand(ctx, env)
 		case "service":
@@ -382,6 +384,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		Permissions:     permissions(services),
 		Accounts:        accounts(services),
 		Agents:          agentsOf(services),
+		Buckets:         bucketsOf(services),
 		AgentRate:       cfg.AgentRate,
 		Temporary:       temporary(services),
 		Faults:          injected,
@@ -641,6 +644,15 @@ func agentsOf(services []server.Service) server.Agents {
 	return nil
 }
 
+func bucketsOf(services []server.Service) server.BucketAdopter {
+	for _, svc := range services {
+		if b, ok := svc.(server.BucketAdopter); ok {
+			return b
+		}
+	}
+	return nil
+}
+
 func smnOf(services []server.Service) *smn.Service {
 	for _, svc := range services {
 		if s, ok := svc.(*smn.Service); ok {
@@ -818,9 +830,11 @@ func buildServices(
 	}
 	vpcSvc.Extend(elbSvc.VPCExtension())
 
+	var iamSvc *iam.Service // made below
 	obsSvc, err := obs.New(obs.Deps{
 		Quotas: cfg.Quotas, Store: st, IDs: gen, Logger: log, DataDir: objectDir, Keys: kmsSvc, Budget: data,
 		AccountOf: func(ak string) (string, bool) { p, ok := directory.Lookup(ak); return p.AccountID, ok },
+		KeyHeld:   func(ctx context.Context, ak string) (bool, error) { return iamSvc.KeyHeld(ctx, ak) },
 	})
 	if err != nil {
 		return nil, nil, err
@@ -836,7 +850,7 @@ func buildServices(
 	if err := rdsSvc.Resume(ctx); err != nil {
 		return nil, nil, err
 	}
-	iamSvc, err := iam.New(iam.Deps{
+	iamSvc, err = iam.New(iam.Deps{
 		Quotas: cfg.Quotas,
 		IDs:    gen, Vault: vlt,
 		Store: st, Logger: log, Directory: directory, DefaultRegion: cfg.Region, DefaultProjectID: projectID,

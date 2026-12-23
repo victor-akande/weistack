@@ -87,7 +87,10 @@ dialect with `obs.WithSignature(obs.SignatureObs)`.
   only those, and gets `AccessDenied` on anyone else's. Requests without
   credentials share one `anonymous` identity. The owner ID shown in
   listings is the account's, or one derived from the key, never the key
-  itself.
+  itself. Under `-iam=enforce` nobody reaches the buckets of an unknown
+  key or of `anonymous`, until the administrator adopts them for the
+  primary account with `weistack obs adopt` (see
+  [Checking credentials](../enforce.md#buckets-made-without-a-key)).
 
 ## Bucket configuration
 
@@ -268,7 +271,7 @@ A `HEAD` error has no body; the code and message are in the
 | `BadDigest` | 400 | Body does not match `Content-MD5` |
 | `IncompleteBody` | 400 | Chunked body malformed or shorter than declared |
 | `KeyTooLongError` | 400 | Key longer than 1024 bytes |
-| `AccessDenied` | 403 | Bucket belongs to another access key |
+| `AccessDenied` | 403 | Bucket belongs to another access key, or under `-iam=enforce` to none WeiStack knows |
 | `NoSuchBucket` | 404 | Bucket does not exist |
 | `NoSuchKey` | 404 | Object does not exist |
 | `MethodNotAllowed` | 405 | Method not valid for the resource |

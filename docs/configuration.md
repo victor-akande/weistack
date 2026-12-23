@@ -105,6 +105,7 @@ weistack
 | `weistack ca [-lan]` | Print the proxy CA's certificate, or with `-lan` the certificate other machines trust for `-lan`, and where it is kept |
 | `weistack ca rotate [proxy\|lan]` | Replace both CAs, or one, with new ones; restart WeiStack and trust the new certificates in place of the old |
 | `weistack admin METHOD PATH [BODY]` | Call the admin API, signed with the administrator's keys, for example `weistack admin GET services` |
+| `weistack obs adopt BUCKET...\|-all [-dry-run]` | Give the primary account the OBS buckets made without a known access key, which nobody reaches under `-iam=enforce` (see [Checking credentials](enforce.md#buckets-made-without-a-key)); `-dry-run` only lists them |
 | `weistack backup [FILE]` | Archive the data directory, whether WeiStack is running on it or not; `-` writes to stdout |
 | `weistack restore FILE` | Unpack an archive into an empty data directory |
 | `weistack audit verify` | Check the [audit log](audit.md)'s every record, chain and checkpoint; exit `5` with the first bad sequence when it was tampered with |
@@ -148,7 +149,7 @@ for a data directory problem, and `1` for anything else.
 | `1` | `internal` | Anything not below |
 | `2` | `usage` | A bad flag or flag value, a missing or extra argument, or an unknown `-output` value |
 | `3` | `unreachable` | No WeiStack answered: the HTTP request failed before any response, such as a refused connection, a timeout or a DNS failure |
-| `4` | `api` | WeiStack answered with a status outside 2xx (`admin`, `healthcheck`, and `backup` when it asks a running server) |
+| `4` | `api` | WeiStack answered with a status outside 2xx (`admin`, `agent`, `obs`, `healthcheck`, and `backup` when it asks a running server) |
 | `5` | `data` | The data directory, the TLS directory, the credentials or a backup archive is the problem: missing, not WeiStack's, in use, not empty (`restore`), written by a newer release, unsafe permissions, or a damaged archive |
 | `5` | `tampered` | `audit verify` found a record, link or checkpoint that does not verify; the JSON error adds `"seq"`, the first event that does not |
 
@@ -161,6 +162,7 @@ for a data directory problem, and `1` for anything else.
 | `ca` | `{"path": "<dir>/ca.pem", "certificate_pem": "-----BEGIN..."}` |
 | `credentials` | `{"source": "<from>", "created": false, "access_key": "...", "secret_key": "...", "env": {"HUAWEICLOUD_SDK_AK": "...", "HUAWEICLOUD_SDK_SK": "...", "HW_ACCESS_KEY": "...", "HW_SECRET_KEY": "..."}}` (`"created": true` when `-create` created new keys, `"created": false` otherwise; `env` has those four keys) |
 | `admin` | The response body, unchanged, on 2xx. Every admin endpoint answers JSON except `metrics`, `ca` and `backup`, whose bytes pass through unchanged in both modes |
+| `obs adopt` | `{"dry_run": false, "account_id": "...", "buckets": [{"name": "my-bucket", "owner": "anonymous", "region": "...", "created": "...", "adopted_by": "...", "adopted_at": "..."}]}` (a dry run has no `adopted_by` and `adopted_at`) |
 | `backup` | `{"file": "<path>", "data_dir": "<dir>", "from": "server"}` when a running WeiStack made it, or `"from": "directory"` when read from the directory |
 | `restore` | `{"data_dir": "<dir>", "made_by": "<version>", "made_at": "<RFC 3339 UTC>", "vault_key": true, "audit_last_seq": 42}` (`vault_key` is `false` when the archive holds no vault key; `audit_last_seq` is the newest audit event the archive holds, `0` for archives made before v0.5) |
 | `audit verify` | `{"intact": true, "dir": "<dir>/audit", "events": 42, "first_seq": 1, "last_seq": 42, "segments": 1, "checkpoints": 2, "truncated": false}` |
@@ -245,6 +247,7 @@ Every header can be read by pages in a browser (CORS).
 | `GET /_weistack/accounts` | Every account: the primary one and those added |
 | `POST /_weistack/accounts` | Add an account, `{"name": "partner"}`; returns its root user's keys |
 | `GET /_weistack/audit` | The [audit log](audit.md)'s events, newest first, filtered by `since`, `until`, `request_id`, `trace_id`, `principal`, `resource_id`, `operation`, `outcome` and `kind`, paged with `limit` and `marker` |
+| `POST /_weistack/obs/adopt` | Adopt buckets made without a known access key, `{"buckets": ["my-bucket"]}` or `{"all": true}`; with `"dry_run": true`, only list them. Only under `-iam=enforce`, and only with the administrator's own key (see [Checking credentials](enforce.md#buckets-made-without-a-key)) |
 | `POST /_weistack/config/capture` | Run one Config capture now, for every account with a resource recorder, and return when it is written, so a test reads history without waiting (see [Config](services/rms.md)) |
 | `GET /_weistack/config/history` | An account's recorded Config history as WeiStack stores it, oldest first, with what Huawei's history API does not show: `commit_seq`, `generation_id`, `source` and the `request_id` of the change that triggered the capture. Filtered by `account_id` (default: the primary account) and `resource_id`, paged with `after` (a `commit_seq`) and `limit` (1 to 1000) |
 | `GET /_weistack/metrics` | Prometheus metrics (only with `-metrics`) |

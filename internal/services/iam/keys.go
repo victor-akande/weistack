@@ -129,6 +129,21 @@ func (s *Service) deleteKeysOf(ctx context.Context, userID string) error {
 // errQuota is returned by createKey when the user has all their keys.
 var errQuota = errors.New("access key quota reached")
 
+// KeyHeld reports whether a user of any account has the access key ak,
+// active or not. The directory knows only the active ones.
+func (s *Service) KeyHeld(ctx context.Context, ak string) (bool, error) {
+	for _, acct := range s.dir.Accounts() {
+		_, err := s.accessKeys(withAccount(ctx, acct)).Get(ctx, ak)
+		if err == nil {
+			return true, nil
+		}
+		if !errors.Is(err, store.ErrNotFound) {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
 // createKey makes a key for u. It returns the key and its secret.
 func (s *Service) createKey(ctx context.Context, u user, description string) (accessKey, string, error) {
 	s.mu.Lock()

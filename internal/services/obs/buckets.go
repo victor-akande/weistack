@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/victor-akande/weistack/internal/core/auth"
 	"github.com/victor-akande/weistack/internal/core/quota"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
@@ -17,13 +18,28 @@ const timeLayout = "2006-01-02T15:04:05.000Z"
 // Bucket is the stored record of a bucket.
 type Bucket struct {
 	Name string `json:"name"`
-	// Owner is the access key that created the bucket.
+	// Owner is who created the bucket, as caller names them. It never
+	// changes.
 	Owner string `json:"owner"`
 	// Region is the bucket's location.
 	Region  string    `json:"region"`
 	Created time.Time `json:"created"`
 	// Encryption is the bucket's default encryption, if any.
 	Encryption *bucketSSE `json:"encryption,omitempty"`
+	// AdoptedBy is the account that adopted the bucket, at AdoptedAt
+	// (adopt.go). The bucket is then that account's, whatever Owner says:
+	// read the owner through owner().
+	AdoptedBy string     `json:"adopted_by,omitempty"`
+	AdoptedAt *time.Time `json:"adopted_at,omitempty"`
+}
+
+// owner is who the bucket belongs to: the account that adopted it, or
+// whoever created it.
+func (b Bucket) owner() string {
+	if b.AdoptedBy != "" {
+		return auth.AccountOwnerPrefix + b.AdoptedBy
+	}
+	return b.Owner
 }
 
 // CreateBucket creates a bucket owned by owner in region.
@@ -37,14 +53,14 @@ func (s *Service) CreateBucket(ctx context.Context, owner, region, name string) 
 
 	existing, err := s.buckets().Get(ctx, name)
 	switch {
-	case err == nil && existing.Owner == owner:
+	case err == nil && existing.owner() == owner:
 		return Bucket{}, errBucketOwnedByYou
 	case err == nil:
 		return Bucket{}, errBucketExists
 	case !errors.Is(err, store.ErrNotFound):
 		return Bucket{}, err
 	}
-	owned, err := s.buckets().List(ctx, func(b Bucket) bool { return b.Owner == owner })
+	owned, err := s.buckets().List(ctx, func(b Bucket) bool { return b.owner() == owner })
 	if err != nil {
 		return Bucket{}, err
 	}
@@ -69,7 +85,7 @@ func (s *Service) bucketFor(ctx context.Context, owner, name string) (Bucket, er
 	if err != nil {
 		return Bucket{}, err
 	}
-	if b.Owner != owner {
+	if b.owner() != owner {
 		return Bucket{}, errAccessDenied
 	}
 	return b, nil
@@ -87,12 +103,12 @@ func (s *Service) BucketAccount(ctx context.Context, name string) (account strin
 	if err != nil {
 		return "", false, err
 	}
-	return s.bucketAccount(b.Owner), true, nil
+	return s.bucketAccount(b.owner()), true, nil
 }
 
 // ListBuckets returns the buckets owned by owner, sorted by name.
 func (s *Service) ListBuckets(ctx context.Context, owner string) ([]Bucket, error) {
-	out, err := s.buckets().List(ctx, func(b Bucket) bool { return b.Owner == owner })
+	out, err := s.buckets().List(ctx, func(b Bucket) bool { return b.owner() == owner })
 	if err != nil {
 		return nil, err
 	}
