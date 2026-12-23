@@ -332,6 +332,8 @@ export PROJECT="$(old admin GET services -output json | jq -r .project_id)"
 WEISTACK="$local_url" ./cloud.py POST vpc '/v1/{project}/vpcs' '{"vpc": {"name": "from-v06", "cidr": "10.30.0.0/16"}}' >/dev/null
 key_before="$HW_ACCESS_KEY" project_before="$PROJECT"
 if [ "$variant" = service ]; then
+	sudo -u weistack "$WEISTACK_BIN" backup /var/lib/weistack/before-v07.tar.gz -data-dir /var/lib/weistack/data -tls-dir /var/lib/weistack/tls
+	sudo test -s /var/lib/weistack/before-v07.tar.gz || fail "the v0.6 backup is empty"
 	sudo install -m 0755 "$new" "$WEISTACK_BIN"
 	sudo "$WEISTACK_BIN" service install
 else

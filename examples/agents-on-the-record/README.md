@@ -486,7 +486,8 @@ service on macOS.
 **(root)** Make a backup first, with the v0.6 program:
 
 ```bash
-sudo -u weistack weistack backup /var/lib/weistack/before-v07.tar.gz -data-dir /var/lib/weistack/data
+sudo -u weistack /usr/local/bin/weistack backup /var/lib/weistack/before-v07.tar.gz \
+  -data-dir /var/lib/weistack/data -tls-dir /var/lib/weistack/tls
 ```
 
 **(root)** Put the new program in place, as in step 1, and install the
