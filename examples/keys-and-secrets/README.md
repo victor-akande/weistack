@@ -7,7 +7,7 @@ token. The app reads the token at start, the deployer rotates it, the
 operator checks everything without being able to read it, and the
 administrator audits the whole account from WeiStack's inventory.
 
-It needs WeiStack v0.4.1 or later, and uses every way of reaching it:
+It needs WeiStack v0.7.0 or later, and uses every way of reaching it:
 
 | Tool | Who uses it | What for |
 | --- | --- | --- |
@@ -66,7 +66,7 @@ Follow the web-app guide's
 with this release:
 
 ```bash
-VERSION=0.6.0
+VERSION=0.7.0
 cd /tmp
 curl -fsSLO "https://github.com/victor-akande/weistack/releases/download/v$VERSION/weistack_${VERSION}_linux_amd64.tar.gz"
 curl -fsSLO "https://github.com/victor-akande/weistack/releases/download/v$VERSION/checksums.txt"
@@ -87,6 +87,13 @@ tar -xzf "weistack_${VERSION}_linux_amd64.tar.gz" weistack
 sudo /usr/local/bin/weistack backup -service -out "before-v$VERSION.tar.gz"
 sudo install -m 0755 weistack /usr/local/bin/weistack
 sudo /usr/local/bin/weistack service install -- -lan
+```
+
+From v0.6, which has no `-service`, make the backup with this command in
+place of the second line:
+
+```bash
+sudo -u weistack /usr/local/bin/weistack backup "/var/lib/weistack/before-v$VERSION.tar.gz" -data-dir /var/lib/weistack/data
 ```
 
 A backup holds the vault key, so keep `before-v$VERSION.tar.gz` private
@@ -414,7 +421,7 @@ WEISTACK=https://$CLOUD:8781 ADMIN_AK=... ADMIN_SK=... ./test.sh
 | a second plan replaces the key pair | `scope = "domain"` in Terraform | Terraform's name for it is `account` |
 | `Ecs.0314` creating the server | the key pair does not exist in that project | create it first; reference `huaweicloud_kps_keypair.<name>.name` |
 | `CSMS.0302` reading a value | the caller lacks `csms:secretVersion:get` or `kms:dek:decrypt` | grant both, as the app's policy does |
-| `DEW KeypairFullAccess` not found | WeiStack is older than v0.4.1 | upgrade (step 1) |
+| `DEW KeypairFullAccess` not found | WeiStack is older than this guide needs | upgrade (step 1) |
 | `Authentication failed` in step 3 | the administrator's keys came from another TLS directory | `sudo /usr/local/bin/weistack credentials -service` |
 | `BucketAlreadyOwnedByYou` on a second run | an earlier teardown stopped at a bucket that still held objects | empty it and run `terraform destroy` again |
 | a script thinks a KooCLI call worked | KooCLI exits 0 on API errors | check its output for `error_code` |
