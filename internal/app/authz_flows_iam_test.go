@@ -1,0 +1,92 @@
+package app
+
+const (
+	classicPolicy = `{"Version":"1.1","Statement":[{"Effect":"Allow","Action":["obs:object:getObject"]}]}`
+	// These two are JSON strings that hold a document, as the 5.0 API
+	// takes them.
+	policyText = `"{\"Version\":\"5.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"obs:object:getObject\"]}]}"`
+	trustText  = `"{\"Version\":\"5.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"IAM\":[\"$account\"]},\"Action\":[\"sts:agencies:assume\"]}]}"`
+)
+
+// iamFlows write identities, their permissions and credentials.
+var iamFlows = []authzFlow{
+	{name: "iam users and groups", steps: []authzStep{
+		{req: "iam POST /v3/users", body: `{"user":{"name":"u1"}}`, save: "u1=user.id"},
+		{req: "iam PATCH /v3/users/$u1", body: `{"user":{"description":"d"}}`},
+		{req: "iam POST /v3.0/OS-USER/users", body: `{"user":{"name":"u2","domain_id":"$account"}}`, save: "u2=user.id"},
+		{req: "iam PUT /v3.0/OS-USER/users/$u2", body: `{"user":{"description":"d"}}`},
+		{req: "iam PUT /v3.0/OS-USER/users/$u2/login-protect", body: `{"login_protect":{"enabled":true,"verification_method":"email"}}`},
+		{req: "iam POST /v3/groups", body: `{"group":{"name":"g"}}`, save: "g=group.id"},
+		{req: "iam PATCH /v3/groups/$g", body: `{"group":{"description":"d"}}`},
+		{req: "iam PUT /v3/groups/$g/users/$u1"},
+		{req: "iam DELETE /v3/groups/$g/users/$u1"},
+		{req: "iam POST /v3.0/OS-CREDENTIAL/credentials", body: `{"credential":{"user_id":"$u1"}}`, save: "ak=credential.access"},
+		{req: "iam PUT /v3.0/OS-CREDENTIAL/credentials/$ak", body: `{"credential":{"status":"inactive"}}`},
+		{req: "iam DELETE /v3.0/OS-CREDENTIAL/credentials/$ak"},
+		{req: "iam DELETE /v3/users/$u1"},
+		{req: "iam DELETE /v3/groups/$g"},
+	}},
+	{name: "iam roles and grants", steps: []authzStep{
+		{req: "iam POST /v3.0/OS-ROLE/roles", body: `{"role":{"display_name":"r","type":"AX","description":"d","policy":` + classicPolicy + `}}`, save: "r=role.id"},
+		{req: "iam PATCH /v3.0/OS-ROLE/roles/$r", body: `{"role":{"display_name":"r","type":"AX","description":"e","policy":` + classicPolicy + `}}`},
+		{req: "iam POST /v3/groups", body: `{"group":{"name":"g"}}`, save: "g=group.id"},
+		{req: "iam PUT /v3/domains/$account/groups/$g/roles/$r"},
+		{req: "iam DELETE /v3/domains/$account/groups/$g/roles/$r"},
+		{req: "iam PUT /v3/projects/$p/groups/$g/roles/$r"},
+		{req: "iam DELETE /v3/projects/$p/groups/$g/roles/$r"},
+		{req: "iam PUT /v3/OS-INHERIT/domains/$account/groups/$g/roles/$r/inherited_to_projects"},
+		{req: "iam DELETE /v3/OS-INHERIT/domains/$account/groups/$g/roles/$r/inherited_to_projects"},
+		{req: "iam PUT /v3.0/OS-PERMISSION/enterprise-projects/0/groups/$g/roles/$r"},
+		{req: "iam DELETE /v3.0/OS-PERMISSION/enterprise-projects/0/groups/$g/roles/$r"},
+		{req: "iam PUT /v3.0/OS-PERMISSION/enterprise-projects/0/users/$user/roles/$r"},
+		{req: "iam DELETE /v3.0/OS-PERMISSION/enterprise-projects/0/users/$user/roles/$r"},
+		{req: "iam DELETE /v3.0/OS-ROLE/roles/$r"},
+	}},
+	{name: "iam agencies", steps: []authzStep{
+		{req: "iam POST /v3.0/OS-AGENCY/agencies", body: `{"agency":{"name":"a","domain_id":"$account","trust_domain_id":"$account"}}`, save: "a=agency.id"},
+		{req: "iam PUT /v3.0/OS-AGENCY/agencies/$a", body: `{"agency":{"description":"d"}}`},
+		{req: "iam POST /v3.0/OS-ROLE/roles", body: `{"role":{"display_name":"r","type":"AX","description":"d","policy":` + classicPolicy + `}}`, save: "r=role.id"},
+		{req: "iam PUT /v3.0/OS-AGENCY/domains/$account/agencies/$a/roles/$r"},
+		{req: "iam DELETE /v3.0/OS-AGENCY/domains/$account/agencies/$a/roles/$r"},
+		{req: "iam PUT /v3.0/OS-AGENCY/projects/$p/agencies/$a/roles/$r"},
+		{req: "iam DELETE /v3.0/OS-AGENCY/projects/$p/agencies/$a/roles/$r"},
+		{req: "iam PUT /v3.0/OS-INHERIT/domains/$account/agencies/$a/roles/$r/inherited_to_projects"},
+		{req: "iam DELETE /v3.0/OS-INHERIT/domains/$account/agencies/$a/roles/$r/inherited_to_projects"},
+		{req: "iam PUT /v3.0/OS-PERMISSION/subjects/agency/scopes/enterprise-project/role-assignments", body: `{"role_assignments":[{"agency_id":"$a","enterprise_project_id":"0","role_id":"$r"}]}`},
+		{req: "iam DELETE /v3.0/OS-PERMISSION/subjects/agency/scopes/enterprise-project/role-assignments", body: `{"role_assignments":[{"agency_id":"$a","enterprise_project_id":"0","role_id":"$r"}]}`},
+		{req: "iam POST /v3.0/OS-CREDENTIAL/securitytokens", body: `{"auth":{"identity":{"methods":["assume_role"],"assume_role":{"agency_name":"a","domain_id":"$account"}}}}`, pure: true},
+		{req: "iam DELETE /v3.0/OS-AGENCY/agencies/$a"},
+	}},
+	{name: "iam v5", steps: []authzStep{
+		{req: "iam POST /v5/users", body: `{"name":"u"}`, save: "u=user.user_id"},
+		{req: "iam PUT /v5/users/$u", body: `{"new_user_name":"u-renamed"}`},
+		{req: "iam POST /v5/users/$u/access-keys", save: "ak=access_key.access_key_id"},
+		{req: "iam PUT /v5/users/$u/access-keys/$ak", body: `{"status":"inactive"}`},
+		{req: "iam DELETE /v5/users/$u/access-keys/$ak"},
+		{req: "iam POST /v5/groups", body: `{"group_name":"g"}`, save: "g=group.group_id"},
+		{req: "iam PUT /v5/groups/$g", body: `{"new_description":"d"}`},
+		{req: "iam POST /v5/groups/$g/add-user", body: `{"user_id":"$u"}`},
+		{req: "iam POST /v5/groups/$g/remove-user", body: `{"user_id":"$u"}`},
+		{req: "iam POST /v5/agencies", body: `{"agency_name":"a","trust_policy":` + trustText + `}`, save: "a=agency.agency_id urn=agency.urn"},
+		{req: "iam PUT /v5/agencies/$a", body: `{"description":"d"}`},
+		{req: "iam PUT /v5/agencies/$a/trust-policy", body: `{"trust_policy":` + trustText + `}`},
+		{req: "iam POST /v5/policies", body: `{"policy_name":"p","policy_document":` + policyText + `}`, save: "pol=policy.policy_id"},
+		{req: "iam PUT /v5/policies/$pol", body: `{"description":"d"}`},
+		{req: "iam POST /v5/policies/$pol/versions", body: `{"policy_document":` + policyText + `}`},
+		{req: "iam POST /v5/policies/$pol/versions/v2/set-default"},
+		{req: "iam DELETE /v5/policies/$pol/versions/v1"},
+		{req: "iam POST /v5/policies/$pol/attach-user", body: `{"user_id":"$u"}`},
+		{req: "iam POST /v5/policies/$pol/detach-user", body: `{"user_id":"$u"}`},
+		{req: "iam POST /v5/policies/$pol/attach-group", body: `{"group_id":"$g"}`},
+		{req: "iam POST /v5/policies/$pol/detach-group", body: `{"group_id":"$g"}`},
+		{req: "iam POST /v5/policies/$pol/attach-agency", body: `{"agency_id":"$a"}`},
+		{req: "sts POST /v5/agencies/assume", body: `{"agency_urn":"$urn","agency_session_name":"session"}`, pure: true},
+		{req: "iam POST /v5/policies/$pol/detach-agency", body: `{"agency_id":"$a"}`},
+		{req: "iam DELETE /v5/policies/$pol"},
+		{req: "iam DELETE /v5/agencies/$a"},
+		{req: "iam DELETE /v5/groups/$g"},
+		{req: "iam DELETE /v5/users/$u"},
+		{req: "iam PUT /v5/service-linked-agencies", body: `{"service_principal":"service.RMS"}`, save: "sla=agency.agency_id"},
+		{req: "iam DELETE /v5/service-linked-agencies/$sla"},
+	}},
+}
