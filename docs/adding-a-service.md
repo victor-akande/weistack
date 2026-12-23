@@ -105,6 +105,13 @@ Rules that keep the emulator correct under load:
    `TestEveryRouteIsTraced` fails until every route is traced, and the
    canary test fails if a secret reaches the audit log.
 
+8. An operation with a request body has its type in the service's
+   `requestBodies` (`bodies.go`), which `r.Use(reqbody.Use(requestBodies))`
+   hands to the routes, and an example of the smallest request WeiStack
+   accepts in `internal/app/request_examples_test.go`. Then
+   `go test ./internal/app -run TestRequiredBodyFields -update` records
+   which fields it requires. `weistack_describe_operation` shows both.
+
 A new service starts from an issue and an approved design: see
 "Proposing and adding a service" in [CONTRIBUTING.md](../CONTRIBUTING.md).
 

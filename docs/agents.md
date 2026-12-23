@@ -166,7 +166,7 @@ MCP servers cannot mistake it for another server's.
 | --- | --- | --- |
 | `weistack_whoami` | yes | The agent, its agency, policy, project, region and when its session expires |
 | `weistack_search_operations` | yes | Finds operations by words (`list vpcs`), optionally in one service or only reads or writes. Returns a page of matches, best first (the operation the words name, such as `ListVpcs`, comes first), with `total`, `has_more` and `next_offset`: `limit` is 1 to 50 (20 by default), and `offset` asks for a later page. When no operation matches every word, it returns those that match some, with a `hint` that says so. Words match an operation's name, path and IAM actions, so `reboot server` finds ECS's `BatchAction`, whose body picks start, stop or reboot |
-| `weistack_describe_operation` | yes | One operation: method, path and its parameters, the IAM actions that authorize it, its trace name, whether it only reads, and its service's documentation page |
+| `weistack_describe_operation` | yes | One operation: method, path and its parameters, the IAM actions that authorize it, its trace name, whether it only reads, its service's documentation page, and the fields of its request body (see [below](#request-bodies)) |
 | `weistack_call_operation` | no | Calls one operation: `service`, `operation`, `path_params`, `query`, `body`, and `reason`. A `query` value is a string, number or `true`/`false`, or a list of them for a parameter given several times |
 | `weistack_wait_for` | yes | Calls an operation that reads until a field of its response (a dot path, such as `server.status` or `servers.0.status`) has one of `values`, or any value; until it has one of `fail_values`; or, with `gone`, until the operation answers `404`. `timeout_seconds` is 1 to 600 (120 by default), `interval_seconds` 1 to 60 (3). Returns `done`, `failed` or `timed_out`, the field's `value`, the number of calls and the last response. Each call is an ordinary read in the audit log |
 | `weistack_my_activity` | yes | The agent's own calls, as CTS recorded them (ListTraces with the agent's user, `account/agency`), newest first: time, service, trace name, resource, code and rating. `since_minutes` (60 by default, up to seven days), `limit` (1 to 200, 20 by default), `service`, `trace_name`, and `next` for older calls. Needs `cts:trace:list`, which both presets give |
@@ -202,8 +202,34 @@ The operations come from WeiStack's catalogue, `GET /_weistack/operations`,
 which needs no credentials (it is what [coverage](coverage.md) lists) and
 names the IAM mode. Every route is in it except OBS's, which takes its
 own signatures: an agent reaches OBS with an SDK, not through `weistack mcp`.
-Request body fields are on each service's page; full schemas are not in
-the catalogue yet.
+
+### Request bodies
+
+`weistack_describe_operation` lists the fields of an operation's JSON
+body, taken from the types WeiStack decodes it into. For `CreateVpc` the
+list starts:
+
+```json
+"body": [
+  { "name": "vpc", "type": "object", "required": "yes" },
+  { "name": "vpc.name", "type": "string", "required": "no" }
+]
+```
+
+- `name` is the field's path: `vpc.name` is `name` inside `vpc`,
+  `servers[].id` is `id` in each item of the array `servers`, and a name
+  that starts with `[]` belongs to a body that is itself an array.
+- Objects are listed one level deep, not counting the object that wraps a
+  body such as `{"vpc": {...}}`. `more` marks an object whose own fields
+  are not listed; the service's page has them.
+- `required` says what WeiStack does, which the test suite measures by
+  sending each operation requests with and without its fields: `yes` when
+  it refuses a request without the field, `no` when it accepts one, and
+  `depends` when the other fields decide. A field inside an object is
+  required only when the object is sent. Without `required`, it is not
+  known. Huawei Cloud may require a field that WeiStack does not.
+- An operation without `body` takes none.
+- Search results do not have `body`, to stay short.
 
 ## Rate limit
 

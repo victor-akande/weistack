@@ -15,6 +15,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/victor-akande/weistack/internal/core/audit"
+	"github.com/victor-akande/weistack/internal/core/reqbody"
 	"github.com/victor-akande/weistack/internal/mcp"
 )
 
@@ -250,6 +251,23 @@ func TestMCPActsAsTheAgent(t *testing.T) {
 	callTool(t, cs, mcp.ToolDescribe, map[string]any{"operation": "DeleteVpc", "service": "vpc"}, &described)
 	if len(described.Operations) == 0 || described.Operations[0].Allowed != "denied" {
 		t.Errorf("describe DeleteVpc = %+v", described.Operations)
+	}
+	// Describe has the request body's fields; search leaves them out.
+	var withBody mcp.OperationsOut
+	callTool(t, cs, mcp.ToolDescribe, map[string]any{"operation": "CreateVpc", "service": "vpc"}, &withBody)
+	if len(withBody.Operations) != 1 || !slices.Contains(withBody.Operations[0].Body, reqbody.Field{Name: "vpc", Type: "object", Required: reqbody.RequiredYes}) ||
+		!slices.Contains(withBody.Operations[0].Body, reqbody.Field{Name: "vpc.name", Type: "string", Required: reqbody.RequiredNo}) {
+		t.Errorf("describe CreateVpc = %+v", withBody.Operations)
+	}
+	if len(described.Operations) > 0 && described.Operations[0].Body != nil {
+		t.Errorf("DeleteVpc takes no body, described with %+v", described.Operations[0].Body)
+	}
+	var searched mcp.SearchOut
+	callTool(t, cs, mcp.ToolSearch, map[string]any{"query": "create vpc", "service": "vpc"}, &searched)
+	for _, op := range searched.Operations {
+		if op.Body != nil {
+			t.Errorf("search returns the body of %s", op.Operation)
+		}
 	}
 
 	evs := e.agentEvents(t, "CreateVpc")
