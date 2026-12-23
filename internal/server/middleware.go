@@ -4,9 +4,11 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"runtime/debug"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
@@ -62,7 +64,7 @@ func (s *Server) observe(next http.Handler) http.Handler {
 			// The host names the bucket of a virtual-hosted OBS request
 			// and the endpoint a proxied client used.
 			slog.String("host", r.Host),
-			slog.String("path", r.URL.Path),
+			slog.String("path", logPath(r.URL.Path)),
 			slog.String("service", info.Service),
 			slog.String("operation", info.Operation()),
 			slog.String("region", info.Region),
@@ -81,6 +83,28 @@ func (s *Server) observe(next http.Handler) http.Handler {
 	})
 }
 
+// logPath is a request path as the log shows it: the control characters a
+// client sent percent-encoded (/a%0Ab) are encoded again, so the entry
+// still says what was asked for and no log format has to escape them.
+// The two ReplaceAll calls are the form CodeQL's go/log-injection query
+// recognises.
+func logPath(p string) string {
+	p = strings.ReplaceAll(p, "\n", "%0A")
+	p = strings.ReplaceAll(p, "\r", "%0D")
+	if !strings.ContainsFunc(p, unicode.IsControl) {
+		return p
+	}
+	var b strings.Builder
+	for _, r := range p {
+		if unicode.IsControl(r) {
+			b.WriteString(url.PathEscape(string(r)))
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
 // recoverPanics turns a handler panic into a 500 instead of a dropped
 // connection, and logs the stack.
 func (s *Server) recoverPanics(next http.Handler) http.Handler {
@@ -96,7 +120,7 @@ func (s *Server) recoverPanics(next http.Handler) http.Handler {
 			s.log.ErrorContext(r.Context(), "handler panicked",
 				"panic", rec,
 				"method", r.Method,
-				"path", r.URL.Path,
+				"path", logPath(r.URL.Path),
 				"request_id", reqctx.From(r.Context()).RequestID,
 				"stack", string(debug.Stack()),
 			)
