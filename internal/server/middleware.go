@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
@@ -83,24 +84,26 @@ func (s *Server) observe(next http.Handler) http.Handler {
 	})
 }
 
-// logPath is a request path as the log shows it: the control characters a
-// client sent percent-encoded (/a%0Ab) are encoded again, so the entry
-// still says what was asked for and no log format has to escape them.
-// The two ReplaceAll calls are the form CodeQL's go/log-injection query
-// recognises.
+// logPath is a request path as the log shows it. Characters that could
+// split, hide or reorder a line are percent-encoded again, as the client
+// sent them (/a%0Ab): control characters, format characters (Unicode Cf,
+// the bidirectional overrides among them), the line and paragraph
+// separators, and bytes that are not UTF-8. Printable Unicode stays
+// readable. The two ReplaceAll calls are the form CodeQL's
+// go/log-injection query recognises.
 func logPath(p string) string {
 	p = strings.ReplaceAll(p, "\n", "%0A")
 	p = strings.ReplaceAll(p, "\r", "%0D")
-	if !strings.ContainsFunc(p, unicode.IsControl) {
-		return p
-	}
 	var b strings.Builder
-	for _, r := range p {
-		if unicode.IsControl(r) {
-			b.WriteString(url.PathEscape(string(r)))
+	b.Grow(len(p))
+	for i := 0; i < len(p); {
+		r, size := utf8.DecodeRuneInString(p[i:])
+		if (r == utf8.RuneError && size == 1) || unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) {
+			b.WriteString(url.PathEscape(p[i : i+size]))
 		} else {
-			b.WriteRune(r)
+			b.WriteString(p[i : i+size])
 		}
+		i += size
 	}
 	return b.String()
 }

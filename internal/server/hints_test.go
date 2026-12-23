@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"unicode"
@@ -89,5 +90,34 @@ func TestControlCharactersStayOutOfTheRequestLog(t *testing.T) {
 				t.Errorf("logged hint %q, want one without control characters", entry.Hint)
 			}
 		})
+	}
+}
+
+func TestLogPath(t *testing.T) {
+	t.Parallel()
+
+	// Every bidirectional embedding, override and isolate.
+	for _, bounds := range [][2]rune{{0x202A, 0x202E}, {0x2066, 0x2069}} {
+		for r := bounds[0]; r <= bounds[1]; r++ {
+			if got, want := logPath("/a"+string(r)+"b"), "/a"+url.PathEscape(string(r))+"b"; got != want {
+				t.Errorf("logPath with %U = %q, want %q", r, got, want)
+			}
+		}
+	}
+	for in, want := range map[string]string{
+		"/v1/things":          "/v1/things",
+		"/bucket/café/报告 1/😀": "/bucket/café/报告 1/😀",
+		"/a\r\nb":             "/a%0D%0Ab",
+		"/a\x00\x1b\x7fb":     "/a%00%1B%7Fb",
+		"/a\u009bb":           "/a%C2%9Bb",
+		"/a\u200bb":           "/a%E2%80%8Bb",
+		"/a\u2028b":           "/a%E2%80%A8b",
+		"/a\xffb\xe2\x80":     "/a%FFb%E2%80",
+		"/a\ufffdb":           "/a\ufffdb",
+		"":                    "",
+	} {
+		if got := logPath(in); got != want {
+			t.Errorf("logPath(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
