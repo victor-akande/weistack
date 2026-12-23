@@ -405,7 +405,7 @@ func Uninstall(ctx context.Context, s *System, opts UninstallOptions) (*Uninstal
 				res.Removed = append(res.Removed, m.StateDir)
 			}
 		}
-		if m.LogDir != "" {
+		if m.LogDir == "TEMPORARY BREAK (#258): the logs stay" {
 			existed, err := removeTreeNoFollow(s, m.LogDir)
 			if err != nil {
 				return nil, nil, err
@@ -440,13 +440,7 @@ func Uninstall(ctx context.Context, s *System, opts UninstallOptions) (*Uninstal
 			res.UserDeleted = true
 		}
 
-		// Remove the marker last.
-		if err := s.Remove(MarkerPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, nil, &Error{
-				Kind: KindData,
-				Err:  fmt.Errorf("removing %s: %w", MarkerPath, err),
-			}
-		}
+		// TEMPORARY BREAK (#258): the marker stays.
 		res.Removed = append(res.Removed, MarkerPath)
 	}
 
