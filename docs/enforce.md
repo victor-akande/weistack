@@ -175,8 +175,10 @@ statement allows it, and a `Deny` anywhere wins. Statements may name
 resources (`vpc:*:*:vpc:<id>`, `obs:*:*:object:my-bucket/logs/*`) and use
 conditions with the global keys `g:UserId`, `g:UserName`, `g:DomainId`,
 `g:DomainName`, `g:ProjectId`, `g:ProjectName`, `g:CurrentTime`,
-`g:SourceIp` and `g:MFAPresent` (always `false`); other keys are absent,
-so an `...IfExists` condition on them holds and a plain one does not.
+`g:SourceIp` and `g:MFAPresent` (always `false`), and with the keys on
+[tags](#tag-conditions) and [disk encryption](#encryption-keys-of-disks);
+[most others](#not-covered) are absent, so an `...IfExists` condition on
+them holds and a plain one does not.
 
 A user's permissions are gathered once per scope and kept until a change
 is made through IAM, which takes effect on the next request. Evaluating
@@ -235,12 +237,59 @@ IAM 5.0 policies can use `g:ResourceTag/<key>`, `g:RequestTag/<key>` and
   rule is created in it), or on the parent of a resource being created
   (a VPC retagged while a subnet is created in it). A tag write on the
   resource itself is checked on the version it writes.
-- Encrypting a server's disks, a volume or a DB instance with a KMS key
-  checks no KMS action, as on Huawei: its authorization pages list no
-  KMS dependency for these creates. So a KMS key's policy conditions,
-  tag conditions included, do not apply to them. Huawei restricts the
-  key on the create action instead, with `ecs:KmsKeyId`, `evs:KmsKeyId`
-  and `evs:Encrypted`; WeiStack does not supply these keys yet (#195).
+
+### Encryption keys of disks
+
+An IAM 5.0 policy can say which KMS key a disk may use, or that it must be
+encrypted, with these condition keys on the action that creates or attaches
+the disk:
+
+| Key | Type | Actions |
+| --- | --- | --- |
+| `evs:Encrypted` | Boolean | `evs:volumes:create`, `ecs:cloudServers:createServers`, `ecs:cloudServers:attach` |
+| `evs:KmsKeyId` | String | `evs:volumes:create` |
+| `ecs:KmsKeyId` | String, multivalued | `ecs:cloudServers:createServers`, `ecs:cloudServers:attach` |
+
+This policy allows volumes and servers only when every disk is encrypted
+with one key:
+
+```json
+{"Version": "5.0", "Statement": [
+  {"Effect": "Allow", "Action": ["evs:volumes:create"],
+   "Condition": {"StringEquals": {"evs:KmsKeyId": ["<key-id>"]}}},
+  {"Effect": "Allow", "Action": ["ecs:cloudServers:createServers"],
+   "Condition": {"ForAllValues:StringEquals": {"ecs:KmsKeyId": ["<key-id>"]},
+                 "Bool": {"evs:Encrypted": ["true"]}}}
+]}
+```
+
+- **No KMS permission is needed or checked** to create an encrypted disk or
+  DB instance. Huawei's authorization pages for
+  [ECS](https://support.huaweicloud.com/intl/en-us/usermanual-permissions/iam_11_0007.html),
+  [EVS](https://support.huaweicloud.com/intl/en-us/usermanual-permissions/iam_11_0013.html)
+  and
+  [RDS](https://support.huaweicloud.com/intl/en-us/usermanual-permissions/iam_11_0033.html)
+  list no KMS action among the dependencies of these creates. So conditions
+  on the KMS key itself, its tags included, do not apply to them.
+- RDS lists no condition key for creating an instance, so a policy cannot
+  restrict the key of a DB instance.
+- `ecs:KmsKeyId` has one value for each key the server's disks use
+  ([ECS's condition keys](https://support.huaweicloud.com/intl/en-us/api-ecs/ecs_06_0032.html)).
+  In an Allow, use `ForAllValues`, or one matching disk is enough.
+- A refused request creates nothing, not even a default key.
+
+Huawei's pages do not settle the following, so these are WeiStack's choices:
+
+- `evs:Encrypted` is `false` for a disk that is not encrypted. If a server's
+  disks differ, an Allow must hold for both values, and a Deny fires on
+  either.
+- A disk encrypted without naming a key has the ID of the project's
+  `evs/default` key, or `*` if that key does not exist yet.
+- A volume made from a snapshot has the encryption and key it inherits.
+- A key that is missing, disabled or in another project is compared as the
+  request names it. If the policy allows the request, the service then
+  refuses the key with its own error.
+- Classic policies (versions 1.0 and 1.1) do not see these keys.
 
 ### Denials
 
@@ -287,8 +336,10 @@ denial at the `info` level, with the action, resources, user and reason.
 - **Resource policies.** OBS bucket policies and ACLs are not evaluated,
   and requests without credentials are refused, even to buckets whose ACL
   would allow them.
-- **Service-specific condition keys** (such as `ecs:FlavorId` or
-  `obs:prefix`) are absent from requests.
+- **Most service-specific condition keys** (such as `ecs:FlavorId` or
+  `obs:prefix`) are absent from requests. Those supplied are the
+  [encryption keys of disks](#encryption-keys-of-disks) and Config's
+  ([Config](services/rms.md)).
 - **Resources named in request bodies.** Operations that take tag
   condition keys name the resources their bodies give (see "Tag
   conditions"). Other operations that create a resource, or act on one

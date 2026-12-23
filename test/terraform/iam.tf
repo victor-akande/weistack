@@ -118,14 +118,22 @@ resource "huaweicloud_identityv5_group_membership" "ops" {
 resource "huaweicloud_identityv5_policy" "readers" {
   name        = "tf-readers"
   path        = "tf/"
-  description = "Read-only access to OBS and VPC"
+  description = "Read-only access to OBS and VPC, and volumes encrypted with one key"
   policy_document = jsonencode({
     Version = "5.0"
-    Statement = [{
-      Effect   = "Allow"
-      Action   = ["obs:*:get*", "obs:*:list*", "vpc:*:get*", "vpc:*:list*"]
-      Resource = ["*"]
-    }]
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["obs:*:get*", "obs:*:list*", "vpc:*:get*", "vpc:*:list*", "evs:volumes:get", "evs:volumes:delete"]
+        Resource = ["*"]
+      },
+      {
+        Effect    = "Allow"
+        Action    = ["evs:volumes:create"]
+        Resource  = ["*"]
+        Condition = { StringEquals = { "evs:KmsKeyId" = [huaweicloud_kms_key.app.id] } }
+      },
+    ]
   })
 }
 
@@ -153,11 +161,15 @@ output "iam" {
 }
 
 # The IAM 5.0 user's key, for restricted/main.tf: its policy allows OBS
-# and VPC reads only.
+# and VPC reads, and volumes encrypted with kms.tf's key.
 output "ops_key" {
   sensitive = true
   value = {
     access_key = huaweicloud_identityv5_access_key.ops.access_key_id
     secret_key = huaweicloud_identityv5_access_key.ops.secret_access_key
   }
+}
+
+output "ops_kms_key" {
+  value = huaweicloud_kms_key.app.id
 }

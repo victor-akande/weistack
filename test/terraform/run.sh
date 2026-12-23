@@ -343,7 +343,10 @@ if vpcs != {"classic": 3, "sts": 3}:
 print("Both agencies read the VPCs.")'
 
 step "Signing as the restricted IAM 5.0 user"
-# tf-ops's identity policy allows OBS and VPC reads only.
+# tf-ops's identity policy allows OBS and VPC reads, and creating volumes
+# only when they are encrypted with the scenario's KMS key.
+TF_VAR_kms_key_id="$(terraform output -raw ops_kms_key)"
+export TF_VAR_kms_key_id
 ops_key="$(terraform output -json ops_key)"
 ops_field() { python3 -c 'import json, sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1" <<<"$ops_key"; }
 restricted() {
@@ -359,7 +362,7 @@ if [[ $vpcs != 3 ]]; then
 	echo "tf-ops sees $vpcs VPCs, not the scenario's 3" >&2
 	exit 1
 fi
-echo "tf-ops reads the VPCs."
+echo "tf-ops reads the VPCs and creates an encrypted volume."
 if [[ $iam == enforce ]]; then
 	# What the policy does not allow is denied, with the action named.
 	denied() {
@@ -377,6 +380,7 @@ if [[ $iam == enforce ]]; then
 	}
 	denied create_vpc vpc:vpcs:create
 	denied read_ecs ecs:cloudServers:listServersDetails
+	denied create_plain_volume evs:volumes:create
 fi
 restricted destroy || {
 	cat "$work/restricted.txt"
