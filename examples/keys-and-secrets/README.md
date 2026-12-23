@@ -93,7 +93,7 @@ From v0.6, which has no `-service`, make the backup with this command in
 place of the second line:
 
 ```bash
-sudo -u weistack /usr/local/bin/weistack backup "/var/lib/weistack/before-v$VERSION.tar.gz" -data-dir /var/lib/weistack/data
+sudo -u weistack /usr/local/bin/weistack backup "/var/lib/weistack/before-v$VERSION.tar.gz" -data-dir /var/lib/weistack/data -tls-dir /var/lib/weistack/tls
 ```
 
 A backup holds the vault key, so keep `before-v$VERSION.tar.gz` private
