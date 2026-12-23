@@ -13,6 +13,7 @@ case "$(uname -s)" in
 Linux)
 	user=weistack
 	units=/etc/systemd/system
+	# No log directory: on Linux the service logs to the journal.
 	paths=(
 		"$units/weistack.service"
 		"$units/weistack.socket"

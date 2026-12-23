@@ -19,7 +19,8 @@ kept() { sudo find "$state" -maxdepth 1 -name 'data.before-restore-*'; }
 project() { sudo "$bin" admin GET services -service | jq -er .project_id; }
 
 # Something only the data directory holds, made after any earlier backup.
-sudo "$bin" agent create "$agent" -service -policy readonly >/dev/null
+# (Through cat: the command takes /dev/null for a terminal and refuses it.)
+sudo "$bin" agent create "$agent" -service -policy readonly | cat >/dev/null
 project_before=$(project)
 data_before=$(inode "$state/data")
 kept_before=$(kept)
