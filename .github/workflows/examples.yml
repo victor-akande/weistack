@@ -4,6 +4,7 @@ name: Examples
 # built from this commit, started with the action under -iam=enforce -lan,
 # as the guide's cloud machine runs it. KooCLI is not installed here, so
 # test.sh skips its checks; the guide's other tools all run.
+# agents-on-the-record installs WeiStack as a service itself, with sudo.
 
 on:
   pull_request:
@@ -202,6 +203,37 @@ jobs:
         if: failure()
         working-directory: .
         run: cat "${{ steps.weistack.outputs.log-file }}"
+
+  agents-on-the-record:
+    name: agents-on-the-record (${{ matrix.os }})
+    needs: check
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || (needs.check.result == 'success' && needs.check.outputs.run == 'true')) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Build WeiStack
+        run: go build -o bin/weistack ./cmd/weistack
+      - name: Run the guide without root
+        env:
+          WEISTACK: ${{ github.workspace }}/bin/weistack
+        run: ./examples/agents-on-the-record/test.sh dev
+      # service install refuses a binary in a directory others can write,
+      # as the runner's /usr/local/bin is.
+      - name: Give /usr/local/bin its usual permissions
+        if: runner.os == 'Linux'
+        run: sudo chmod 0755 /usr/local/bin
+      - name: Run the guide as a service, with one OS user per agent
+        env:
+          WEISTACK: ${{ github.workspace }}/bin/weistack
+        run: ./examples/agents-on-the-record/test.sh service
 
   windows-powershell:
     name: windows-powershell (${{ matrix.shell }})

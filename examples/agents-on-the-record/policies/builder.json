@@ -1,0 +1,17 @@
+{
+  "Version": "5.0",
+  "Statement": [
+    {
+      "Sid": "BuildStaging",
+      "Effect": "Allow",
+      "Action": [
+        "vpc:vpcs:create", "vpc:vpcs:get", "vpc:vpcs:list",
+        "vpc:subnets:create", "vpc:subnets:get", "vpc:subnets:list",
+        "vpc:securityGroups:create", "vpc:securityGroups:get", "vpc:securityGroups:list",
+        "vpc:securityGroupRules:create", "vpc:securityGroupRules:get", "vpc:securityGroupRules:list",
+        "ims:images:list",
+        "ecs:cloudServers:createServers", "ecs:cloudServers:showServer", "ecs:cloudServers:listServersDetails"
+      ]
+    }
+  ]
+}
