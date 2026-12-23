@@ -247,7 +247,6 @@ jobs:
         run: .github/scripts/doctor-check.sh
 
       - name: Uninstall with -purge -yes, and check nothing is left
-        if: ${{ !cancelled() }} # TEMPORARY (#258)
         run: .github/scripts/purge-check.sh
 
   linux-adopt:
@@ -313,7 +312,6 @@ jobs:
           test "$before" = "$after"
 
       - name: Uninstall with -purge -yes, and check nothing is left
-        if: ${{ !cancelled() }} # TEMPORARY (#258)
         run: .github/scripts/purge-check.sh
 
   macos:
@@ -759,7 +757,6 @@ jobs:
         run: .github/scripts/doctor-check.sh
 
       - name: Uninstall with -purge -yes, and check nothing is left
-        if: ${{ !cancelled() }} # TEMPORARY (#258)
         env:
           WEISTACK_BIN: /usr/local/libexec/weistack/weistack
         run: .github/scripts/purge-check.sh

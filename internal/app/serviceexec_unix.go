@@ -675,12 +675,6 @@ func runServiceRestoreParent(ctx context.Context, sys *service.System, env Env, 
 	}
 	defer func() { _ = lock.Release() }()
 
-	// TEMPORARY BREAK (#258): a restore from a pipe reads it and does nothing.
-	if fi, statErr := os.Stdin.Stat(); parsed.reviewStamp == "" && statErr == nil && fi.Mode()&os.ModeNamedPipe != 0 {
-		_, _ = io.Copy(io.Discard, os.Stdin)
-		return nil
-	}
-
 	if parsed.reviewStamp != "" {
 		j, exists, err := readRestoreJournal(m.StateDir)
 		if err != nil {
