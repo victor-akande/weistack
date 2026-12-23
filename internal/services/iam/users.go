@@ -302,18 +302,20 @@ func (s *Service) handleUpdateUser(w http.ResponseWriter, r *http.Request) error
 	return httpx.WriteJSON(w, http.StatusOK, userResponse[osUserView]{s.osView(r, u)})
 }
 
+type userInformationBody struct {
+	User *struct {
+		Email  *string `json:"email"`
+		Mobile *string `json:"mobile"`
+	} `json:"user"`
+}
+
 // PUT /v3.0/OS-USER/users/{user_id}/info: a user's own email and mobile
 // number, the mobile as "<country code>-<number>".
 func (s *Service) handleUpdateUserInformation(w http.ResponseWriter, r *http.Request) error {
 	if authz.Enforced(r) && !authz.IsCaller(r, chi.URLParam(r, "user_id")) {
 		return errForbidden()
 	}
-	var b struct {
-		User *struct {
-			Email  *string `json:"email"`
-			Mobile *string `json:"mobile"`
-		} `json:"user"`
-	}
+	var b userInformationBody
 	if err := decodeClassic(r, &b); err != nil {
 		return err
 	}
@@ -422,16 +424,18 @@ func (s *Service) handleKeystoneDeleteUser(w http.ResponseWriter, r *http.Reques
 	return nil
 }
 
+type changePasswordBody struct {
+	User *struct {
+		Password         *string `json:"password"`
+		OriginalPassword *string `json:"original_password"`
+	} `json:"user"`
+}
+
 // POST /v3/users/{user_id}/password: a user changes their own password,
 // giving the current one.
 func (s *Service) handleChangePassword(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	var b struct {
-		User *struct {
-			Password         *string `json:"password"`
-			OriginalPassword *string `json:"original_password"`
-		} `json:"user"`
-	}
+	var b changePasswordBody
 	if err := decodeClassic(r, &b); err != nil {
 		return err
 	}
@@ -538,16 +542,18 @@ func (s *Service) handleShowLoginProtect(w http.ResponseWriter, r *http.Request)
 	return httpx.WriteJSON(w, http.StatusOK, protectView(u))
 }
 
+type loginProtectBody struct {
+	LoginProtect *struct {
+		Enabled            *bool   `json:"enabled"`
+		VerificationMethod *string `json:"verification_method"`
+	} `json:"login_protect"`
+}
+
 // PUT /v3.0/OS-USER/users/{user_id}/login-protect. The setting is kept;
 // logins are not challenged.
 func (s *Service) handleUpdateLoginProtect(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	var b struct {
-		LoginProtect *struct {
-			Enabled            *bool   `json:"enabled"`
-			VerificationMethod *string `json:"verification_method"`
-		} `json:"login_protect"`
-	}
+	var b loginProtectBody
 	if err := decodeClassic(r, &b); err != nil {
 		return err
 	}

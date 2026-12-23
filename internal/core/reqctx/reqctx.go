@@ -5,6 +5,7 @@ package reqctx
 
 import (
 	"context"
+	"reflect"
 	"sync"
 )
 
@@ -32,6 +33,10 @@ type Info struct {
 	mu        sync.Mutex
 	operation string
 	draft     Draft
+	// bodyTypes are the request body types of the service's operations,
+	// and bodyType the one the handler decoded.
+	bodyTypes map[string]reflect.Type
+	bodyType  reflect.Type
 }
 
 // SetOperation records the API operation name (for example "CreateVpc")
@@ -47,6 +52,42 @@ func (i *Info) Operation() string {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	return i.operation
+}
+
+// SetBodyTypes records the types the service's operations decode their
+// request bodies into, by operation.
+func (i *Info) SetBodyTypes(types map[string]reflect.Type) {
+	i.mu.Lock()
+	i.bodyTypes = types
+	i.mu.Unlock()
+}
+
+// DeclaredBody returns the type the operation op is declared to decode
+// its request body into, or nil when it takes none.
+func (i *Info) DeclaredBody(op string) reflect.Type {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.bodyTypes[op]
+}
+
+// SetBodyType records the type of dst, a pointer, as the one the handler
+// decodes the request body into.
+func (i *Info) SetBodyType(dst any) {
+	t := reflect.TypeOf(dst)
+	if t == nil || t.Kind() != reflect.Pointer {
+		return
+	}
+	i.mu.Lock()
+	i.bodyType = t.Elem()
+	i.mu.Unlock()
+}
+
+// BodyType returns the type the handler decoded the request body into,
+// or nil.
+func (i *Info) BodyType() reflect.Type {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.bodyType
 }
 
 type ctxKey struct{}

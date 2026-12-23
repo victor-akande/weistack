@@ -121,14 +121,16 @@ type v5UserResponse struct {
 	User v5UserView `json:"user"`
 }
 
+type createUserV5Body struct {
+	Name        *string `json:"name"`
+	Description *string `json:"description"`
+	Enabled     *bool   `json:"enabled"`
+}
+
 // POST /v5/users.
 func (s *Service) handleCreateUserV5(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	var b struct {
-		Name        *string `json:"name"`
-		Description *string `json:"description"`
-		Enabled     *bool   `json:"enabled"`
-	}
+	var b createUserV5Body
 	if err := decodeV5(r, &b); err != nil {
 		return err
 	}
@@ -203,14 +205,16 @@ func (s *Service) handleShowUserV5(w http.ResponseWriter, r *http.Request) error
 	return httpx.WriteJSON(w, http.StatusOK, v5UserResponse{s.v5User(ctx, u)})
 }
 
+type updateUserV5Body struct {
+	NewUserName    *string `json:"new_user_name"`
+	NewDescription *string `json:"new_description"`
+	Enabled        *bool   `json:"enabled"`
+}
+
 // PUT /v5/users/{user_id}.
 func (s *Service) handleUpdateUserV5(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	var b struct {
-		NewUserName    *string `json:"new_user_name"`
-		NewDescription *string `json:"new_description"`
-		Enabled        *bool   `json:"enabled"`
-	}
+	var b updateUserV5Body
 	if err := decodeV5(r, &b); err != nil {
 		return err
 	}
@@ -277,13 +281,15 @@ func validGroupFields(name, description *string) bool {
 	return (name == nil || validGroupName(*name)) && (description == nil || validDescription(*description))
 }
 
+type createGroupV5Body struct {
+	GroupName   *string `json:"group_name"`
+	Description *string `json:"description"`
+}
+
 // POST /v5/groups.
 func (s *Service) handleCreateGroupV5(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	var b struct {
-		GroupName   *string `json:"group_name"`
-		Description *string `json:"description"`
-	}
+	var b createGroupV5Body
 	if err := decodeV5(r, &b); err != nil {
 		return err
 	}
@@ -338,13 +344,15 @@ func (s *Service) handleShowGroupV5(w http.ResponseWriter, r *http.Request) erro
 	return httpx.WriteJSON(w, http.StatusOK, v5GroupResponse{s.v5Group(ctx, g)})
 }
 
+type updateGroupV5Body struct {
+	NewGroupName        *string `json:"new_group_name"`
+	NewGroupDescription *string `json:"new_group_description"`
+}
+
 // PUT /v5/groups/{group_id}.
 func (s *Service) handleUpdateGroupV5(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	var b struct {
-		NewGroupName        *string `json:"new_group_name"`
-		NewGroupDescription *string `json:"new_group_description"`
-	}
+	var b updateGroupV5Body
 	if err := decodeV5(r, &b); err != nil {
 		return err
 	}
@@ -366,12 +374,14 @@ func (s *Service) handleDeleteGroupV5(w http.ResponseWriter, r *http.Request) er
 	return nil
 }
 
+type membershipV5Body struct {
+	UserID string `json:"user_id"`
+}
+
 // POST /v5/groups/{group_id}/add-user and remove-user.
 func (s *Service) v5Membership(member bool) handler {
 	return func(w http.ResponseWriter, r *http.Request) error {
-		var b struct {
-			UserID string `json:"user_id"`
-		}
+		var b membershipV5Body
 		if err := decodeV5(r, &b); err != nil {
 			return err
 		}

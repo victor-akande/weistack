@@ -233,15 +233,17 @@ func (s *Service) getPolicy(r *http.Request) (policy, error) {
 
 // Policies.
 
+type createPolicyV5Body struct {
+	PolicyName     *string `json:"policy_name"`
+	Path           *string `json:"path"`
+	PolicyDocument *string `json:"policy_document"`
+	Description    *string `json:"description"`
+}
+
 // POST /v5/policies.
 func (s *Service) handleCreatePolicyV5(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	var b struct {
-		PolicyName     *string `json:"policy_name"`
-		Path           *string `json:"path"`
-		PolicyDocument *string `json:"policy_document"`
-		Description    *string `json:"description"`
-	}
+	var b createPolicyV5Body
 	if err := decodeV5(r, &b); err != nil {
 		return err
 	}
@@ -338,12 +340,14 @@ func (s *Service) handleGetPolicyV5(w http.ResponseWriter, r *http.Request) erro
 	return httpx.WriteJSON(w, http.StatusOK, v5PolicyResponse{v})
 }
 
+type updatePolicyV5Body struct {
+	Description *string `json:"description"`
+}
+
 // PUT /v5/policies/{policy_id}: the description only. Huawei answers 204.
 func (s *Service) handleUpdatePolicyV5(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	var b struct {
-		Description *string `json:"description"`
-	}
+	var b updatePolicyV5Body
 	if err := decodeV5(r, &b); err != nil {
 		return err
 	}
@@ -390,13 +394,15 @@ func (s *Service) handleDeletePolicyV5(w http.ResponseWriter, r *http.Request) e
 
 // Versions.
 
+type createPolicyVersionV5Body struct {
+	PolicyDocument *string `json:"policy_document"`
+	SetAsDefault   *bool   `json:"set_as_default"`
+}
+
 // POST /v5/policies/{policy_id}/versions.
 func (s *Service) handleCreatePolicyVersionV5(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	var b struct {
-		PolicyDocument *string `json:"policy_document"`
-		SetAsDefault   *bool   `json:"set_as_default"`
-	}
+	var b createPolicyVersionV5Body
 	if err := decodeV5(r, &b); err != nil {
 		return err
 	}
@@ -516,14 +522,36 @@ func (s *Service) handleSetDefaultPolicyVersionV5(w http.ResponseWriter, r *http
 
 // policySubject is how attach, detach and list name a user or a group.
 type policySubject struct {
-	kind, bodyKey     string
+	// param is the path parameter that names the subject.
+	kind, param       string
+	body              func() policySubjectBody
 	notFound, tooMany error
 }
 
+// policySubjectBody is the body of attach-user, attach-group,
+// attach-agency and the detach- operations: the subject's ID.
+type policySubjectBody interface{ id() *string }
+
+type policyUserBody struct {
+	UserID *string `json:"user_id"`
+}
+
+type policyGroupBody struct {
+	GroupID *string `json:"group_id"`
+}
+
+type policyAgencyBody struct {
+	AgencyID *string `json:"agency_id"`
+}
+
+func (b *policyUserBody) id() *string   { return b.UserID }
+func (b *policyGroupBody) id() *string  { return b.GroupID }
+func (b *policyAgencyBody) id() *string { return b.AgencyID }
+
 var (
-	policyUser   = policySubject{subjectUser, "user_id", errV5NoUser, errV5UserPolicies}
-	policyGroup  = policySubject{subjectGroup, "group_id", errV5NoGroup, errV5GroupPolicies}
-	policyAgency = policySubject{subjectAgency, "agency_id", errV5NoAgency, errV5AgencyPolicies}
+	policyUser   = policySubject{subjectUser, "user_id", func() policySubjectBody { return &policyUserBody{} }, errV5NoUser, errV5UserPolicies}
+	policyGroup  = policySubject{subjectGroup, "group_id", func() policySubjectBody { return &policyGroupBody{} }, errV5NoGroup, errV5GroupPolicies}
+	policyAgency = policySubject{subjectAgency, "agency_id", func() policySubjectBody { return &policyAgencyBody{} }, errV5NoAgency, errV5AgencyPolicies}
 )
 
 func (s *Service) subjectExists(ctx context.Context, sub policySubject, id string) (bool, error) {
@@ -546,11 +574,11 @@ func (s *Service) subjectExists(ctx context.Context, sub policySubject, id strin
 // attach-group, and detach the detach- ones: 200, no body.
 func (s *Service) attach(sub policySubject, on bool) handler {
 	return func(w http.ResponseWriter, r *http.Request) error {
-		var b map[string]*string
-		if err := decodeV5(r, &b); err != nil {
+		b := sub.body()
+		if err := decodeV5(r, b); err != nil {
 			return err
 		}
-		id := b[sub.bodyKey]
+		id := b.id()
 		if id == nil || *id == "" {
 			return errV5Input
 		}
@@ -613,7 +641,7 @@ type attachedPolicyView struct {
 func (s *Service) listAttached(sub policySubject) handler {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		ctx := r.Context()
-		id := chi.URLParam(r, sub.bodyKey)
+		id := chi.URLParam(r, sub.param)
 		if ok, err := s.subjectExists(ctx, sub, id); err != nil || !ok {
 			if err == nil {
 				err = sub.notFound

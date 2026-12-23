@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 )
 
 // Errors returned by DecodeJSON. Services map them to their own codes.
@@ -23,6 +25,7 @@ var (
 // DecodeJSON reads exactly one JSON value from the request body into dst.
 // Unknown fields are ignored, as the real APIs do.
 func DecodeJSON(r *http.Request, dst any) error {
+	reqctx.From(r.Context()).SetBodyType(dst)
 	dec := json.NewDecoder(r.Body)
 	if err := dec.Decode(dst); err != nil {
 		var tooLarge *http.MaxBytesError

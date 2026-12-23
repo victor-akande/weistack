@@ -13,6 +13,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/pagination"
+	"github.com/victor-akande/weistack/internal/core/reqbody"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/core/zones"
@@ -25,6 +26,7 @@ import (
 func (s *Service) Routes(r chi.Router) {
 	act, server, keypair := authz.Action, authz.Param("instance", "server_id"), authz.Param("keypair", "keypair_name")
 	r.Use(authz.Service(authz.ServiceOptions{Name: "ecs", Style: apierr.StyleNested}))
+	r.Use(reqbody.Use(requestBodies))
 	r.Use(auditResource("server_id", "keypair_name", "job_id"))
 	r.With(reqctx.Op("ListFlavors"), act("ecs:cloudServerFlavors:get")).Get("/v1/{project_id}/cloudservers/flavors", s.handle(s.handleListFlavors))
 	r.With(reqctx.Op("ShowServerLimits"), act("ecs:cloudServerQuotas:get")).Get("/v1/{project_id}/cloudservers/limits", s.handle(s.handleShowLimits))

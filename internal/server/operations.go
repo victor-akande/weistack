@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/victor-akande/weistack/internal/core/httpx"
+	"github.com/victor-akande/weistack/internal/core/reqbody"
 )
 
 // The operation catalogue (#159) lists every operation a client can call
@@ -36,6 +37,9 @@ type CatalogOperation struct {
 	Actions    []string `json:"actions,omitempty"`
 	ReadOnly   bool     `json:"read_only"`
 	Trace      string   `json:"trace,omitempty"`
+	// Body is the fields of the request body the operation's handler
+	// reads. An operation without it takes no body.
+	Body []reqbody.Field `json:"body,omitempty"`
 	// Docs is the service's page.
 	Docs string `json:"docs"`
 }
@@ -90,6 +94,9 @@ func (s *Server) catalogOperation(name, method, pattern string, op routeOp) Cata
 		Actions:    op.actions,
 		ReadOnly:   method == http.MethodGet || method == http.MethodHead,
 		Docs:       docsBase + name + ".md",
+	}
+	if op.body != nil {
+		out.Body = reqbody.Fields(name, op.operation, op.body)
 	}
 	for _, m := range paramRE.FindAllStringSubmatch(pattern, -1) {
 		out.PathParams = append(out.PathParams, m[1])

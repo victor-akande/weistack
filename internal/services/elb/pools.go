@@ -22,6 +22,9 @@ type poolOptional[T any] struct {
 	Value *T
 }
 
+// JSONType implements reqbody.Alternatives.
+func (*poolOptional[T]) JSONType() any { return new(T) }
+
 func (o *poolOptional[T]) UnmarshalJSON(data []byte) error {
 	o.Set = true
 	trimmed := strings.TrimSpace(string(data))

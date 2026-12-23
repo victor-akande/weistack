@@ -16,6 +16,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
+	"github.com/victor-akande/weistack/internal/core/reqbody"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
@@ -26,6 +27,7 @@ func (s *Service) Routes(r chi.Router) {
 	act, keyParam := authz.Action, authz.Param("KeyId", "key_id")
 	r.Route("/v1.0/{project_id}/kms", func(r chi.Router) {
 		r.Use(authz.Service(authz.ServiceOptions{Name: "kms", Style: apierr.StyleNestedFlat, Deny: denied}))
+		r.Use(reqbody.Use(requestBodies))
 		r.With(reqctx.Op("CreateKey"), act("kms:cmk:create")).Post("/create-key", s.handle(s.handleCreateKey))
 		r.With(reqctx.Op("ListKeys"), act("kms:cmk:list")).Post("/list-keys", s.handle(s.handleListKeys))
 		r.With(reqctx.Op("ListKeyDetail"), authz.DeferActions("kms:cmk:get")).Post("/describe-key", s.handle(s.keyed("kms:cmk:get", s.handleDescribeKey)))
@@ -779,10 +781,12 @@ func (s *Service) handleDecryptDatakey(w http.ResponseWriter, r *http.Request, t
 	}{upperHex(dk), strconv.Itoa(len(dk)), upperHex(d.Sum(nil))})
 }
 
+type genRandomRequest struct {
+	RandomDataLength number `json:"random_data_length"`
+}
+
 func (s *Service) handleGenRandom(w http.ResponseWriter, r *http.Request, _ tenant) error {
-	var b struct {
-		RandomDataLength number `json:"random_data_length"`
-	}
+	var b genRandomRequest
 	if err := decode(r, &b); err != nil {
 		return err
 	}

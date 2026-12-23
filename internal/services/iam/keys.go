@@ -250,18 +250,20 @@ func writeKeyQuota(w http.ResponseWriter) error {
 	}{keystoneError{Message: "akSkNumExceed", Code: http.StatusBadRequest, Title: "Bad Request"}})
 }
 
+type createCredentialBody struct {
+	Credential *struct {
+		UserID      *string `json:"user_id"`
+		Description *string `json:"description"`
+	} `json:"credential"`
+}
+
 // POST /v3.0/OS-CREDENTIAL/credentials.
 func (s *Service) handleCreateCredential(w http.ResponseWriter, r *http.Request) error {
 	if temporaryUser(r) {
 		return errForbidden()
 	}
 	ctx := r.Context()
-	var b struct {
-		Credential *struct {
-			UserID      *string `json:"user_id"`
-			Description *string `json:"description"`
-		} `json:"credential"`
-	}
+	var b createCredentialBody
 	if err := decodeClassic(r, &b); err != nil {
 		return err
 	}
@@ -366,6 +368,13 @@ func (s *Service) handleShowCredential(w http.ResponseWriter, r *http.Request) e
 	return httpx.WriteJSON(w, http.StatusOK, credentialResponse{v})
 }
 
+type updateCredentialBody struct {
+	Credential *struct {
+		Status      *string `json:"status"`
+		Description *string `json:"description"`
+	} `json:"credential"`
+}
+
 // PUT /v3.0/OS-CREDENTIAL/credentials/{access_key}.
 func (s *Service) handleUpdateCredential(w http.ResponseWriter, r *http.Request) error {
 	if temporaryUser(r) {
@@ -376,12 +385,7 @@ func (s *Service) handleUpdateCredential(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		return err
 	}
-	var b struct {
-		Credential *struct {
-			Status      *string `json:"status"`
-			Description *string `json:"description"`
-		} `json:"credential"`
-	}
+	var b updateCredentialBody
 	if err := decodeClassic(r, &b); err != nil {
 		return err
 	}
@@ -503,11 +507,13 @@ func (s *Service) handleListAccessKeysV5(w http.ResponseWriter, r *http.Request)
 	return httpx.WriteJSON(w, http.StatusOK, out)
 }
 
+type updateAccessKeyV5Body struct {
+	Status *string `json:"status"`
+}
+
 // PUT /v5/users/{user_id}/access-keys/{access_key_id}: the status.
 func (s *Service) handleUpdateAccessKeyV5(w http.ResponseWriter, r *http.Request) error {
-	var b struct {
-		Status *string `json:"status"`
-	}
+	var b updateAccessKeyV5Body
 	if err := decodeV5(r, &b); err != nil {
 		return err
 	}

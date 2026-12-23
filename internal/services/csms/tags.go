@@ -73,6 +73,9 @@ type tagNumber struct {
 	bad bool
 }
 
+// JSONType implements reqbody.Alternatives.
+func (*tagNumber) JSONType() any { return "integer or string" }
+
 func (n *tagNumber) UnmarshalJSON(b []byte) error {
 	b = bytes.TrimSpace(b)
 	if string(b) == "null" {
@@ -242,10 +245,12 @@ func (s *Service) updateSecretByID(ctx context.Context, t Tenant, secretID strin
 	return err
 }
 
+type createTagRequest struct {
+	Tag *tagItem `json:"tag"`
+}
+
 func (s *Service) handleCreateSecretTag(w http.ResponseWriter, r *http.Request, t Tenant) error {
-	var b struct {
-		Tag *tagItem `json:"tag"`
-	}
+	var b createTagRequest
 	if err := decodeJSON(r, &b); err != nil {
 		return err
 	}
@@ -285,12 +290,14 @@ func (s *Service) handleListSecretTags(w http.ResponseWriter, r *http.Request, t
 	})
 }
 
+type batchTagsRequest struct {
+	Tags     []tagItem `json:"tags"`
+	Action   string    `json:"action"`
+	Sequence *string   `json:"sequence"`
+}
+
 func (s *Service) handleBatchCreateOrDeleteTags(w http.ResponseWriter, r *http.Request, t Tenant) error {
-	var b struct {
-		Tags     []tagItem `json:"tags"`
-		Action   string    `json:"action"`
-		Sequence *string   `json:"sequence"`
-	}
+	var b batchTagsRequest
 	if err := decodeJSON(r, &b); err != nil {
 		return err
 	}

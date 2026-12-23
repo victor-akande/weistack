@@ -221,6 +221,10 @@ func (s *Server) search(ctx context.Context, _ *mcp.CallToolRequest, in SearchIn
 		out.Operations = []Operation{}
 	}
 	out.Operations = slices.Clone(out.Operations)
+	for i := range out.Operations {
+		// A page of bodies would be too large: describe has them.
+		out.Operations[i].Body = nil
+	}
 	s.annotate(ctx, out.Operations)
 	if out.HasMore {
 		out.NextOffset = to

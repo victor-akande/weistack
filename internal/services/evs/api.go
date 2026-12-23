@@ -12,6 +12,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/pagination"
+	"github.com/victor-akande/weistack/internal/core/reqbody"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
@@ -20,6 +21,7 @@ import (
 func (s *Service) Routes(r chi.Router) {
 	act, vol, snap := authz.Action, authz.Param("volume", "volume_id"), authz.Param("snapshot", "snapshot_id")
 	r.Use(authz.Service(authz.ServiceOptions{Name: "evs", Style: apierr.StyleNested}))
+	r.Use(reqbody.Use(requestBodies))
 	r.Use(auditResource("volume_id", "snapshot_id", "job_id", "target_project_id"))
 
 	// Volumes (§3.1)

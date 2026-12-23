@@ -42,6 +42,13 @@ func (s *Service) listVersionsForSecret(ctx context.Context, t Tenant, sec Secre
 	return out, nil
 }
 
+type createVersionRequest struct {
+	SecretBinary  *string   `json:"secret_binary"`
+	SecretString  *string   `json:"secret_string"`
+	VersionStages *[]string `json:"version_stages"`
+	ExpireTime    *int64    `json:"expire_time"`
+}
+
 func (s *Service) handleCreateSecretVersion(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	ctx := r.Context()
 	secretName := chi.URLParam(r, "secret_name")
@@ -49,12 +56,7 @@ func (s *Service) handleCreateSecretVersion(w http.ResponseWriter, r *http.Reque
 		return errParam
 	}
 
-	var b struct {
-		SecretBinary  *string   `json:"secret_binary"`
-		SecretString  *string   `json:"secret_string"`
-		VersionStages *[]string `json:"version_stages"`
-		ExpireTime    *int64    `json:"expire_time"`
-	}
+	var b createVersionRequest
 	if err := decodeJSON(r, &b); err != nil {
 		return err
 	}
@@ -360,6 +362,10 @@ func (s *Service) handleShowSecretVersion(w http.ResponseWriter, r *http.Request
 	return httpx.WriteJSON(w, http.StatusOK, versionResponse{Version: view})
 }
 
+type updateVersionRequest struct {
+	ExpireTime *int64 `json:"expire_time"`
+}
+
 func (s *Service) handleUpdateVersion(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	ctx := r.Context()
 	secretName := chi.URLParam(r, "secret_name")
@@ -368,9 +374,7 @@ func (s *Service) handleUpdateVersion(w http.ResponseWriter, r *http.Request, t 
 		return errParam
 	}
 
-	var b struct {
-		ExpireTime *int64 `json:"expire_time"`
-	}
+	var b updateVersionRequest
 	if err := decodeJSON(r, &b); err != nil {
 		return err
 	}
@@ -437,6 +441,10 @@ func (s *Service) handleShowSecretStage(w http.ResponseWriter, r *http.Request, 
 	})
 }
 
+type updateStageRequest struct {
+	VersionID string `json:"version_id"`
+}
+
 func (s *Service) handleUpdateSecretStage(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	ctx := r.Context()
 	secretName := chi.URLParam(r, "secret_name")
@@ -445,9 +453,7 @@ func (s *Service) handleUpdateSecretStage(w http.ResponseWriter, r *http.Request
 		return errParam
 	}
 
-	var b struct {
-		VersionID string `json:"version_id"`
-	}
+	var b updateStageRequest
 	if err := decodeJSON(r, &b); err != nil {
 		return err
 	}

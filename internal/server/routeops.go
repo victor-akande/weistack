@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"reflect"
 
 	"github.com/go-chi/chi/v5"
 
@@ -25,8 +26,9 @@ import (
 // routeOp is what a route records before its handler runs.
 type routeOp struct {
 	operation string
-	service   string   // the authz.ServiceOptions.Name, for the trace catalogue
-	actions   []string // the IAM actions its authz.Action middleware names
+	service   string       // the authz.ServiceOptions.Name, for the trace catalogue
+	actions   []string     // the IAM actions its authz.Action middleware names
+	body      reflect.Type // what its handler decodes the request body into, or nil
 }
 
 // routeOps maps "METHOD pattern" to the route's operation.
@@ -52,7 +54,7 @@ func mapRouteOps(router http.Handler) routeOps {
 		chain(stop, mws...).ServeHTTP(discard{}, r)
 		if op := info.Operation(); op != "" {
 			d := info.Draft()
-			ops[method+" "+pattern] = routeOp{operation: op, service: d.AuthzService, actions: d.Actions}
+			ops[method+" "+pattern] = routeOp{operation: op, service: d.AuthzService, actions: d.Actions, body: info.DeclaredBody(op)}
 		}
 		return nil
 	})

@@ -7,6 +7,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/authz"
+	"github.com/victor-akande/weistack/internal/core/reqbody"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 )
 
@@ -30,6 +31,7 @@ func (s *Service) Routes(r chi.Router) {
 			Name:  "elb",
 			Style: apierr.StyleFlatRequestID,
 		}))
+		r.Use(reqbody.Use(requestBodies))
 
 		r.Route("/v3/{project_id}/elb", func(r chi.Router) {
 			// §3.1 Load balancers.
