@@ -430,9 +430,13 @@ Read the last one:
 ```
 
 ```json
+["2026-12-23T19:53:57.133Z","CREATE","staging-web"]
+["2026-12-23T19:53:57.133Z","CREATE","default"]
 ["2026-12-23T19:54:56.529Z","UPDATE","staging-web"]
 ["2026-12-23T19:58:12.301Z","UPDATE","staging-web"]
 ```
+
+(`default` is the security group every project has.)
 
 Last, check that nobody has edited the audit log itself:
 
