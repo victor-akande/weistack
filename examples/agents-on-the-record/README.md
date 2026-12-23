@@ -138,9 +138,25 @@ answers your network over HTTPS:
 sudo "$WEISTACK_BIN" service install -- -lan -config-notification-interval 1m
 ```
 
-The last lines name the addresses it answers on and the fingerprints of its
-certificates. Add `-print` after `install` to see every file and command
-first, without changing anything.
+```text
+...
+listening on 127.0.0.1:8780 and [::1]:8780
+lan: port 8781
+proxy CA SHA-256: A1:B4:DE:55:...
+LAN CA SHA-256: 9E:CD:77:A7:...
+```
+
+Add `-print` after `install` to see every file and command first, without
+changing anything.
+
+Restart it once. v0.7.0 cannot confirm its own separation, which step 5
+checks, until its second start
+([#350](https://github.com/victor-akande/weistack/issues/350)):
+
+```bash
+sudo systemctl restart weistack                               # Linux
+sudo launchctl kickstart -k system/com.weistack.weistack      # macOS
+```
 
 `-config-notification-interval 1m` makes Config write its change files
 every minute, so that step 8 has one to show. The default is Huawei
@@ -156,9 +172,12 @@ eval "$(ws credentials)"
 ws ca -lan > state/ca.pem
 export PROJECT="$(ws admin GET services | jq -r .project_id)"
 export ACCOUNT="$(ws admin GET services | jq -r .account_id)"
-export WEISTACK=https://192.168.1.20:8781      # an address step 1 printed
+export WEISTACK=https://192.168.1.20:8781      # this machine's address, port 8781
 export WEISTACK_CA="$PWD/state/ca.pem"
 ```
+
+Your machine's address is the first one `hostname -I` prints on Linux, or
+`ipconfig getifaddr en0` on macOS. `https://127.0.0.1:8781` works too.
 
 [`cloud.py`](cloud.py) sends one signed request, as an SDK does. Ask for
 the VPCs:
@@ -605,9 +624,10 @@ start where WeiStack is already installed.
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | `service install` refuses the program | its file, or a directory above it, can be changed by someone other than root | put it where step 1 says; on Linux, check `ls -ld /usr/local/bin` |
-| `cloud.py: cannot reach ...: certificate verify failed` | `WEISTACK` is an address the certificate was not made for, or `state/ca.pem` is from another installation | use an address `service install` printed; run `ws ca -lan > state/ca.pem` again |
+| `cloud.py: cannot reach ...: certificate verify failed` | `WEISTACK` is an address the certificate was not made for, or `state/ca.pem` is from another installation | use one of this machine's own addresses; run `ws ca -lan > state/ca.pem` again |
 | `401 APIGW.0301` | the keys in your shell are from another WeiStack, or the clock is more than 15 minutes off | `eval "$(ws credentials)"` again; check `date` |
 | `doctor` says `Checked`, not `separated` | the failing line names the reason, often a group such as `docker` or a `sudo` rule | do what that line says, then run it again |
+| `doctor` says `Checked`, and every line says `pass` | the service has not been restarted since it was installed | restart it (step 1) |
 | `doctor` takes minutes | it reads the program directories, and the disk is slow or busy | let it finish |
 | No alert | `alert.py` started after the subscription was made, so it missed the confirmation | delete the subscription and add it again (step 4) |
 | `403 SMN.0069` when subscribing | the webhook is on a public address | allow it with `-smn-allow`: see [SMN](../../docs/services/smn.md#allowed-endpoints) |

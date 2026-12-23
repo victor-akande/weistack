@@ -14,6 +14,7 @@ import base64
 import http.server
 import json
 import os
+import socketserver
 import ssl
 import subprocess
 import tempfile
@@ -123,12 +124,20 @@ def make_handler(log):
     return Handler
 
 
+class Server(http.server.ThreadingHTTPServer):
+    def server_bind(self):
+        # http.server looks this machine's name up in DNS here, which can
+        # take many seconds on macOS. Nothing needs the name.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("-port", type=int, default=9000)
     p.add_argument("-log", default="alerts.jsonl")
     a = p.parse_args()
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(a.log))
+    server = Server(("127.0.0.1", a.port), make_handler(a.log))
     print(f"waiting for SMN on http://127.0.0.1:{server.server_port}/", flush=True)
     server.serve_forever()
 
