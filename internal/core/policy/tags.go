@@ -106,10 +106,11 @@ func (p *Policy) NeedsTagKeys() (resource, request bool) {
 	return p.tags.resource, p.tags.request
 }
 
-// refersToAmbiguous reports whether any of ks is ambiguous in keys.
+// refersToAmbiguous reports whether any of ks is ambiguous in keys, or
+// unknown: neither has a value to substitute.
 func refersToAmbiguous(ks []string, keys map[string][]string) bool {
 	for _, k := range ks {
-		if ambiguous(k, keys) {
+		if ambiguous(k, keys) || hasUnknown(keys[k]) {
 			return true
 		}
 	}

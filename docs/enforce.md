@@ -284,7 +284,11 @@ Huawei's pages do not settle the following, so these are WeiStack's choices:
   disks differ, an Allow must hold for both values, and a Deny fires on
   either.
 - A disk encrypted without naming a key has the ID of the project's
-  `evs/default` key, or `*` if that key does not exist yet.
+  `evs/default` key. If that key does not exist yet, its ID is unknown: an
+  Allow holds only if it would for any ID, and a Deny fires if it could for
+  some ID. So a pattern such as `a*` refuses the request in both; `*`
+  matches any ID; and a condition naming a key by its full ID treats the
+  new key as a different one.
 - A volume made from a snapshot has the encryption and key it inherits.
 - A key that is missing, disabled or in another project is compared as the
   request names it. If the policy allows the request, the service then

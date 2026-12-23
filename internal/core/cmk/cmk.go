@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"strings"
+
+	"github.com/victor-akande/weistack/internal/core/policy"
 )
 
 // Errors a service maps to its own documented codes.
@@ -73,7 +75,7 @@ func BareID(id string) string {
 // (ecs:KmsKeyId, evs:KmsKeyId) compare for a request naming keyID, or
 // naming none for the service's default key. It is a pure lookup, so that
 // a refused request changes nothing: a default key that does not exist
-// yet is "*", as for Resolver, which no condition on a real key matches.
+// yet is policy.UnknownValue, which the evaluator refuses to guess.
 // A named key is given as named, usable or not: the operation refuses one
 // that is not.
 func ConditionID(ctx context.Context, keys Keys, region, projectID, keyID, service string) (string, error) {
@@ -89,5 +91,5 @@ func ConditionID(ctx context.Context, keys Keys, region, projectID, keyID, servi
 			return id, nil
 		}
 	}
-	return "*", nil
+	return policy.UnknownValue, nil
 }

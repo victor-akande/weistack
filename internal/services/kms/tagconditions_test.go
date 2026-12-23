@@ -11,6 +11,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/cmk"
+	"github.com/victor-akande/weistack/internal/core/policy"
 )
 
 // tagCond is a 5.0 policy allowing actions when cond/key equals value.
@@ -317,8 +318,8 @@ func TestConditionIDIsPure(t *testing.T) {
 		}
 		return got
 	}
-	if got := id(testProject, ""); got != "*" {
-		t.Errorf("missing default = %s, want *", got)
+	if got := id(testProject, ""); got != policy.UnknownValue {
+		t.Errorf("missing default = %q, want the unknown value", got)
 	}
 	if _, err := e.svc.ResolveAlias(ctx, testRegion, "evs/default"); !errors.Is(err, cmk.ErrNotFound) {
 		t.Fatalf("ConditionID created the default key: %v", err)
@@ -330,8 +331,8 @@ func TestConditionIDIsPure(t *testing.T) {
 	if got := id(testProject, ""); got != made {
 		t.Errorf("default = %s, want %s", got, made)
 	}
-	if got := id("another-project", ""); got != "*" {
-		t.Errorf("another project's default = %s, want *", got)
+	if got := id("another-project", ""); got != policy.UnknownValue {
+		t.Errorf("another project's default = %q, want the unknown value", got)
 	}
 	for _, name := range []string{made, testRegion + ":" + testAccount.ID + ":key/" + made} {
 		if got := id(testProject, name); got != made {

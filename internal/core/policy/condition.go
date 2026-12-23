@@ -29,45 +29,47 @@ type operator struct {
 	kind    opKind
 	negated bool
 	cmp     func(req, pol string) bool
+	// unknown decides UnknownValue; nil: it matches no policy value.
+	unknown unknownMatch
 }
 
 var operators = map[string]operator{
-	"StringEquals":              {opString, false, func(r, p string) bool { return r == p }},
-	"StringNotEquals":           {opString, true, func(r, p string) bool { return r == p }},
-	"StringEqualsIgnoreCase":    {opString, false, strings.EqualFold},
-	"StringNotEqualsIgnoreCase": {opString, true, strings.EqualFold},
-	"StringMatch":               {opString, false, func(r, p string) bool { return glob(p, r) }},
-	"StringNotMatch":            {opString, true, func(r, p string) bool { return glob(p, r) }},
+	"StringEquals":              {opString, false, func(r, p string) bool { return r == p }, nil},
+	"StringNotEquals":           {opString, true, func(r, p string) bool { return r == p }, nil},
+	"StringEqualsIgnoreCase":    {opString, false, strings.EqualFold, nil},
+	"StringNotEqualsIgnoreCase": {opString, true, strings.EqualFold, nil},
+	"StringMatch":               {opString, false, func(r, p string) bool { return glob(p, r) }, unknownPattern},
+	"StringNotMatch":            {opString, true, func(r, p string) bool { return glob(p, r) }, unknownPattern},
 	// StringLike and StringNotLike, "not recommended", are documented as
 	// case-insensitive tests of whether a condition value appears as a
 	// consecutive substring of the request value, without wildcards: a *
 	// or ? in the value is a literal character (usermanual-iam5
 	// iam_01_1289, Table 1 String operators).
-	"StringLike":         {opString, false, containsFold},
-	"StringNotLike":      {opString, true, containsFold},
-	"StringStartWith":    {opString, false, hasPrefixFold},
-	"StringNotStartWith": {opString, true, hasPrefixFold},
-	"StringEndWith":      {opString, false, hasSuffixFold},
-	"StringNotEndWith":   {opString, true, hasSuffixFold},
+	"StringLike":         {opString, false, containsFold, unknownPart},
+	"StringNotLike":      {opString, true, containsFold, unknownPart},
+	"StringStartWith":    {opString, false, hasPrefixFold, unknownPart},
+	"StringNotStartWith": {opString, true, hasPrefixFold, unknownPart},
+	"StringEndWith":      {opString, false, hasSuffixFold, unknownPart},
+	"StringNotEndWith":   {opString, true, hasSuffixFold, unknownPart},
 
-	"NumberEquals":            {opNumber, false, numberCmp(func(c int) bool { return c == 0 })},
-	"NumberNotEquals":         {opNumber, true, numberCmp(func(c int) bool { return c == 0 })},
-	"NumberLessThan":          {opNumber, false, numberCmp(func(c int) bool { return c < 0 })},
-	"NumberLessThanEquals":    {opNumber, false, numberCmp(func(c int) bool { return c <= 0 })},
-	"NumberGreaterThan":       {opNumber, false, numberCmp(func(c int) bool { return c > 0 })},
-	"NumberGreaterThanEquals": {opNumber, false, numberCmp(func(c int) bool { return c >= 0 })},
+	"NumberEquals":            {opNumber, false, numberCmp(func(c int) bool { return c == 0 }), nil},
+	"NumberNotEquals":         {opNumber, true, numberCmp(func(c int) bool { return c == 0 }), nil},
+	"NumberLessThan":          {opNumber, false, numberCmp(func(c int) bool { return c < 0 }), nil},
+	"NumberLessThanEquals":    {opNumber, false, numberCmp(func(c int) bool { return c <= 0 }), nil},
+	"NumberGreaterThan":       {opNumber, false, numberCmp(func(c int) bool { return c > 0 }), nil},
+	"NumberGreaterThanEquals": {opNumber, false, numberCmp(func(c int) bool { return c >= 0 }), nil},
 
-	"DateEquals":            {opDate, false, dateCmp(func(c int) bool { return c == 0 })},
-	"DateNotEquals":         {opDate, true, dateCmp(func(c int) bool { return c == 0 })},
-	"DateLessThan":          {opDate, false, dateCmp(func(c int) bool { return c < 0 })},
-	"DateLessThanEquals":    {opDate, false, dateCmp(func(c int) bool { return c <= 0 })},
-	"DateGreaterThan":       {opDate, false, dateCmp(func(c int) bool { return c > 0 })},
-	"DateGreaterThanEquals": {opDate, false, dateCmp(func(c int) bool { return c >= 0 })},
+	"DateEquals":            {opDate, false, dateCmp(func(c int) bool { return c == 0 }), nil},
+	"DateNotEquals":         {opDate, true, dateCmp(func(c int) bool { return c == 0 }), nil},
+	"DateLessThan":          {opDate, false, dateCmp(func(c int) bool { return c < 0 }), nil},
+	"DateLessThanEquals":    {opDate, false, dateCmp(func(c int) bool { return c <= 0 }), nil},
+	"DateGreaterThan":       {opDate, false, dateCmp(func(c int) bool { return c > 0 }), nil},
+	"DateGreaterThanEquals": {opDate, false, dateCmp(func(c int) bool { return c >= 0 }), nil},
 
-	"Bool":         {opBool, false, strings.EqualFold},
-	"Null":         {opNull, false, nil},
-	"IpAddress":    {opIP, false, ipIn},
-	"NotIpAddress": {opIP, true, ipIn},
+	"Bool":         {opBool, false, strings.EqualFold, nil},
+	"Null":         {opNull, false, nil, nil},
+	"IpAddress":    {opIP, false, ipIn, nil},
+	"NotIpAddress": {opIP, true, ipIn, nil},
 }
 
 // lookupOperator resolves an operator name. Huawei's own examples also
@@ -240,11 +242,19 @@ func (c condition) holds(keys map[string][]string, deny, outOfPlay bool) bool {
 		return deny
 	}
 	reqVals, present := keys[c.key]
+	if hasUnknown(reqVals) {
+		// Decided both ways where the match is uncertain (UnknownValue).
+		no, yes := c.evalValues(reqVals, true, false, keys), c.evalValues(reqVals, true, true, keys)
+		if deny {
+			return no || yes
+		}
+		return no && yes
+	}
 	if !ambiguous(c.key, keys) {
-		return c.evalValues(reqVals, present, keys)
+		return c.evalValues(reqVals, present, false, keys)
 	}
 	for _, v := range reqVals {
-		ok := c.evalValues([]string{v}, true, keys)
+		ok := c.evalValues([]string{v}, true, false, keys)
 		if deny && ok {
 			return true
 		}
@@ -256,9 +266,10 @@ func (c condition) holds(keys map[string][]string, deny, outOfPlay bool) bool {
 }
 
 // evalValues reports whether the condition holds for the request values
-// of its key (present says whether the key is supplied at all); keys
-// gives the values of variables.
-func (c condition) evalValues(reqVals []string, present bool, keys map[string][]string) bool {
+// of its key (present says whether the key is supplied at all); maybe is
+// how an uncertain match of UnknownValue counts, and keys gives the values
+// of variables.
+func (c condition) evalValues(reqVals []string, present, maybe bool, keys map[string][]string) bool {
 	pol := c.values
 	if c.vars {
 		pol = make([]string, 0, len(c.values))
@@ -301,6 +312,9 @@ func (c condition) evalValues(reqVals []string, present bool, keys map[string][]
 	// one it matches none (several values of a negated operator are
 	// NOR, as documented).
 	valueOK := func(rv string) bool {
+		if rv == UnknownValue {
+			return c.op.matchesUnknown(pol, maybe) != c.op.negated
+		}
 		for _, pv := range pol {
 			if c.op.cmp(rv, pv) {
 				return !c.op.negated

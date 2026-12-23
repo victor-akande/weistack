@@ -60,6 +60,8 @@ func TestCreateServersDiskConditionKeys(t *testing.T) {
 		{"only good: no key", onlyGood, plainDisk, plainDisk, http.StatusForbidden},
 		{"not good: long form", notGood, plainDisk, keyedDisk("ap-southeast-1:acct:key/good"), http.StatusForbidden},
 		{"not good: the default key", notGood, defaultDisk, plainDisk, http.StatusOK},
+		{"literal star: the default key", allowIf(action, "ForAllValues:StringEquals", "ecs:KmsKeyId", "*"), defaultDisk, defaultDisk, http.StatusForbidden},
+		{"deny by pattern: the default key", allowAllDenyIf(action, "StringMatch", "ecs:KmsKeyId", "*-*"), defaultDisk, plainDisk, http.StatusForbidden},
 		{"encrypted: all", encrypted, defaultDisk, keyedDisk("good"), http.StatusOK},
 		{"encrypted: plain system disk", encrypted, plainDisk, keyedDisk("good"), http.StatusForbidden},
 		{"encrypted: plain data disk", encrypted, keyedDisk("good"), plainDisk, http.StatusForbidden},
