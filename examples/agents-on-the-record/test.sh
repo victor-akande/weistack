@@ -224,7 +224,8 @@ history() { ./cloud.py GET rms "$config/resources/$group/history?chronological_o
 # Config records changes made within about a second of each other as one.
 # A person leaves more time than that between the two tasks; a script must
 # wait until the group is recorded without the mistake.
-until_ok 30 "Config did not record the new group" history
+recorded() { history | jq -e '.items | length > 0'; }
+until_ok 30 "Config did not record the new group" recorded
 [ ! -s state/alerts.jsonl ] || fail "an alert before the mistake: $(cat state/alerts.jsonl)"
 agent builder open-ssh
 until_ok 30 "the alert did not arrive" test -s state/alerts.jsonl
@@ -273,7 +274,7 @@ change_file() {
 }
 until_ok 120 "no change file in the bucket holds the open rule" change_file
 echo "in the bucket: a snapshot, and the change in $(sed 's/.*NotificationChunk_/..._/' state/change-key)"
-if [ "$variant" = service ]; then ws audit verify; else ws admin GET 'audit?limit=1' | jq -e '.events[0].hash' >/dev/null; fi
+if [ "$variant" = service ]; then ws audit verify; else "$WEISTACK_BIN" audit verify -data-dir state/data; fi
 
 # ---- 9 -----------------------------------------------------------------------
 step "9. Clean up"

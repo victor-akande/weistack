@@ -608,5 +608,6 @@ start where WeiStack is already installed.
 | `403 SMN.0069` when subscribing | the webhook is on a public address | allow it with `-smn-allow`: see [SMN](../../docs/services/smn.md#allowed-endpoints) |
 | An agent gets `403` on everything | the breaker suspended it after 20 denials in 5 minutes | `ws agent list`, then `ws agent resume NAME` |
 | `new_agent` says the agent exists | it was made before | `ws agent revoke NAME -now`, then again |
+| `investigate.py` shows only `CREATE` | the two tasks of step 6 ran within a second, and Config records such changes as one | remove the rule (step 8) and run `open-ssh` again |
 | No change file in the bucket | the interval has not passed, or nothing has been captured since | wait a minute, then `ws admin POST config/capture` |
 | `uninstall -purge` stops and lists paths | it could not look there, for example on a network disk | check that nothing there belongs to `weistack`, then add `-purge-unread-ok` |
