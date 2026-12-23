@@ -151,7 +151,9 @@ environment variables and classifies every server flag into three groups:
   `-tls-dir=<state>/tls`, `-proxy-passthrough=none`.
 - **Allowed:** `-lan`, `-lan-port`, `-lan-names`, `-lan-clients`, `-port`,
   `-region`, `-project-id`, `-services`, `-agent-rate`, `-agent-trip`,
-  `-audit-retention`, `-audit-sync`, `-quotas`, `-ecs-max-servers`,
+  `-audit-retention`, `-audit-sync`, `-config-interval`,
+  `-config-retention-max`, `-config-snapshot-interval`,
+  `-config-notification-interval`, `-quotas`, `-ecs-max-servers`,
   `-ecs-max-vcpus`, `-eip-max-per-project`, `-rds-max-instances`,
   `-smn-allow`, `-allowed-hosts`, `-proxy-domains`, `-proxy-bypass`,
   `-metrics`, `-log-level`, `-lifecycle-delay`, `-shutdown-timeout`,
