@@ -69,5 +69,8 @@ var dewFlows = []authzFlow{
 		{req: "kms DELETE /v3/$p/failed-tasks"},
 		{req: "kms POST /v3/$p/keypairs/disassociate", body: `{"server":{"id":"missing"}}`},
 		{req: "kms DELETE /v3/$p/keypairs/k"},
+		{req: "kms POST /v1.0/$p/kms/create-key", body: `{"key_alias":"kps"}`, save: "key=key_info.key_id"},
+		{req: "kms POST /v3/$p/keypairs", body: `{"keypair":{"name":"sealed","scope":"domain","key_protection":{"encryption":{"type":"kms","kms_key_name":"kps"}}}}`},
+		{req: "kms POST /v3/$p/keypairs/private-key/export", body: `{"keypair":{"name":"sealed"}}`, pure: true},
 	}},
 }

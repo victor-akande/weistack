@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -62,7 +63,9 @@ type authzStep struct {
 	// "vpc=vpc.id first=servers.0.id".
 	save string
 	// deny is the action to withhold. "" withholds the one action of the
-	// route's contract; a route whose body chooses must say which.
+	// route's contract; a route whose body chooses must say which. The
+	// other actions the request turns out to need, such as KMS's for an
+	// encrypted object, are each withheld too.
 	deny string
 	// header are extra headers, "name: value".
 	header []string
@@ -513,6 +516,7 @@ func contractOf(req string, e audit.Event) (name string, actions []string, write
 func TestAuthorizationBeforeMutation(t *testing.T) {
 	var mu sync.Mutex
 	covered := map[string]bool{} // route and action
+	var dependencies atomic.Int64
 	t.Run("flows", func(t *testing.T) {
 		for _, flow := range authzFlows {
 			t.Run(flow.name, func(t *testing.T) {
@@ -539,6 +543,13 @@ func TestAuthorizationBeforeMutation(t *testing.T) {
 						mu.Lock()
 						covered[name+" "+deny] = true
 						mu.Unlock()
+					}
+					// What the request also needed, such as a data key of KMS.
+					for _, a := range e.Op.Actions {
+						if write && a != deny && !slices.Contains(actions, a) {
+							subject.refused(t, s, a)
+							dependencies.Add(1)
+						}
 					}
 					subject.asAdmin(t, s)
 				}
@@ -588,5 +599,8 @@ func TestAuthorizationBeforeMutation(t *testing.T) {
 	if actionless != len(actionlessWrites) {
 		t.Errorf("actionlessWrites has %d entries, %d of them writes without an action", len(actionlessWrites), actionless)
 	}
-	t.Logf("%d writes, by route and action: %d refused before any change, %d exempt; %d more writes name no action", writes, refused, missing, actionless)
+	if !t.Failed() {
+		t.Logf("%d writes, by route and action: %d refused before any change, %d exempt; %d more writes name no action; %d refusals of an action the request also needed",
+			writes, refused, missing, actionless, dependencies.Load())
+	}
 }
