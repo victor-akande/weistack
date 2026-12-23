@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -126,6 +127,7 @@ func computeExamples(b *bodyBench) {
 	b.keep("job_id", b.example("ims.CreateImage", `{"name":"bodies","instance_id":"$server_id"}`), "job_id")
 	b.keep("image_id", b.must("ims.ShowJob", ""), "entities.image_id")
 	b.example("ims.UpdateImage", `[{"op":"replace","path":"/name","value":"bodies-2"}]`)
+	b.example("ims.UpdateImage", `[{"op":"remove","path":"/max_ram"}]`)
 	tagExamples(b, "ims.AddImageTag", "ims.BatchAddOrDeleteTags", "ims.ListImageByTags")
 
 	b.keep("instance_id", b.example("rds.CreateInstance", `{"name":"bodies","datastore":{"type":"MySQL","version":"8.0"},"flavor_ref":"rds.mysql.n1.large.2",`+
@@ -157,6 +159,10 @@ func natExamples(b *bodyBench) {
 	b.example("nat.UpdateNatGatewaySnatRule", `{"snat_rule":{"nat_gateway_id":"$nat_gateway_id"}}`)
 	b.keep("eip2", b.must("vpc.CreatePublicip", eip), "publicip.id")
 	b.keep("dnat_rule_id", b.example("nat.CreateNatGatewayDnatRule", `{"dnat_rule":{"nat_gateway_id":"$nat_gateway_id","private_ip":"192.168.1.20","internal_service_port":80,"floating_ip_id":"$eip2","external_service_port":80,"protocol":"tcp"}}`), "dnat_rule.id")
+	b.keep("port", b.must("vpc.ListPorts", ""), "ports.0.id")
+	b.keep("eip4", b.must("vpc.CreatePublicip", eip), "publicip.id")
+	b.example("nat.CreateNatGatewayDnatRule", `{"dnat_rule":{"nat_gateway_id":"$nat_gateway_id","port_id":"$port","internal_service_port":80,"floating_ip_id":"$eip4","external_service_port":80,"protocol":"tcp"}}`)
+	b.example("nat.BatchCreateNatGatewayDnatRules", `{"dnat_rules":[{"nat_gateway_id":"$nat_gateway_id","port_id":"$port","internal_service_port":81,"floating_ip_id":"$eip4","external_service_port":81,"protocol":"tcp"}]}`)
 	b.example("nat.UpdateNatGatewayDnatRule", `{"dnat_rule":{"nat_gateway_id":"$nat_gateway_id"}}`)
 	b.example("nat.BatchCreateNatGatewayDnatRules", `{"dnat_rules":[{"nat_gateway_id":"$nat_gateway_id","private_ip":"192.168.1.21","internal_service_port":81,"floating_ip_id":"$eip2","external_service_port":81,"protocol":"tcp"}]}`)
 
@@ -173,6 +179,8 @@ func natExamples(b *bodyBench) {
 	b.example("nat.CreatePrivateSnat", `{"snat_rule":{"gateway_id":"$gateway_id","cidr":"192.168.1.128/28","transit_ip_ids":["$transit_ip3"]}}`)
 	b.keep("transit_ip2", b.must("nat.CreateTransitIp", `{"transit_ip":{"virsubnet_id":"$transit_net"}}`), "transit_ip.id")
 	b.keep("dnat_rule_id", b.example("nat.CreatePrivateDnat", `{"dnat_rule":{"gateway_id":"$gateway_id","transit_ip_id":"$transit_ip2","private_ip_address":"192.168.1.30"}}`), "dnat_rule.id")
+	b.keep("transit_ip4", b.must("nat.CreateTransitIp", `{"transit_ip":{"virsubnet_id":"$transit_net"}}`), "transit_ip.id")
+	b.example("nat.CreatePrivateDnat", `{"dnat_rule":{"gateway_id":"$gateway_id","transit_ip_id":"$transit_ip4","network_interface_id":"$port"}}`)
 	b.example("nat.UpdatePrivateDnat", `{"dnat_rule":{}}`)
 
 	tagExamples(b, "nat.CreateNatGatewayTag", "nat.BatchCreateDeleteNatGatewayTag", "nat.ListNatGatewayByTag")
@@ -198,11 +206,17 @@ func elbExamples(b *bodyBench) {
 	b.example("elb.BatchAddAvailableZones", `{"availability_zone_list":["ap-southeast-1b"]}`)
 	b.example("elb.BatchRemoveAvailableZones", `{"availability_zone_list":["ap-southeast-1b"]}`)
 	b.keep("listener_id", b.example("elb.CreateListener", `{"listener":{"loadbalancer_id":"$loadbalancer_id","protocol":"HTTP","protocol_port":80}}`), "listener.id")
+	b.keep("lb_l4", b.must("elb.CreateLoadBalancer", `{"loadbalancer":{"l4_flavor_id":"$flavor_l4","ip_target_enable":true,"vip_subnet_cidr_id":"$subnet_cidr_id","availability_zone_list":["ap-southeast-1a"]}}`), "loadbalancer.id")
+	b.example("elb.CreateListener", `{"listener":{"loadbalancer_id":"$lb_l4","protocol":"TCP","port_ranges":[{"start_port":1000,"end_port":1010}]}}`)
 	b.example("elb.UpdateListener", `{"listener":{}}`)
 	b.keep("pool_id", b.example("elb.CreatePool", `{"pool":{"protocol":"HTTP","lb_algorithm":"ROUND_ROBIN","loadbalancer_id":"$loadbalancer_id"}}`), "pool.id")
 	b.example("elb.CreatePool", `{"pool":{"protocol":"TCP","lb_algorithm":"ROUND_ROBIN","type":"instance","vpc_id":"$vpc_id"}}`)
 	b.example("elb.UpdatePool", `{"pool":{}}`)
 	b.keep("member_id", b.example("elb.CreateMember", `{"member":{"address":"192.168.1.40","protocol_port":80,"subnet_cidr_id":"$subnet_cidr_id"}}`), "member.id")
+	b.vars["http_pool"] = b.vars["pool_id"]
+	b.keep("pool_id", b.must("elb.CreatePool", `{"pool":{"protocol":"TCP","lb_algorithm":"ROUND_ROBIN","loadbalancer_id":"$lb_l4"}}`), "pool.id")
+	b.example("elb.CreateMember", `{"member":{"address":"192.168.2.50","protocol_port":80}}`)
+	b.vars["pool_id"] = b.vars["http_pool"]
 	b.example("elb.UpdateMember", `{"member":{}}`)
 	b.keep("healthmonitor_id", b.example("elb.CreateHealthMonitor", `{"healthmonitor":{"pool_id":"$pool_id","type":"HTTP","delay":5,"timeout":3,"max_retries":3}}`), "healthmonitor.id")
 	b.example("elb.UpdateHealthMonitor", `{"healthmonitor":{}}`)
@@ -225,6 +239,7 @@ func elbExamples(b *bodyBench) {
 	b.example("elb.CreateL7Policy", `{"l7policy":{"action":"REDIRECT_TO_URL","listener_id":"$listener_id","redirect_url_config":{"status_code":"301"}}}`)
 	b.example("elb.UpdateL7Policy", `{"l7policy":{}}`)
 	b.keep("l7rule_id", b.example("elb.CreateL7Rule", `{"rule":{"type":"PATH","compare_type":"EQUAL_TO","value":"/a"}}`), "rule.id")
+	b.example("elb.CreateL7Rule", `{"rule":{"type":"HEADER","compare_type":"EQUAL_TO","conditions":[{"key":"X-Env","value":"canary"}]}}`)
 	b.example("elb.UpdateL7Rule", `{"rule":{}}`)
 	b.keep("ipgroup_id", b.example("elb.CreateIpGroup", `{"ipgroup":{"ip_list":[{"ip":"192.168.0.1"}]}}`), "ipgroup.id")
 	b.example("elb.UpdateIpGroup", `{"ipgroup":{}}`)
@@ -260,12 +275,13 @@ func kmsExamples(b *bodyBench) {
 	b.example("kms.CreateDatakeyWithoutPlaintext", `{"key_id":"$key_id"}`)
 	key := bytes.Repeat([]byte{0xab}, sha256.Size)
 	digest := sha256.Sum256(key)
+	b.vars["hash"] = base64.StdEncoding.EncodeToString(digest[:])
 	b.vars["datakey"] = hex.EncodeToString(append(key, digest[:]...))
 	b.keep("cipher", b.example("kms.EncryptDatakey", `{"key_id":"$key_id","plain_text":"$datakey","datakey_plain_length":"32"}`), "cipher_text")
 	b.example("kms.DecryptDatakey", `{"key_id":"$key_id","cipher_text":"$cipher","datakey_cipher_length":"32"}`)
 	b.example("kms.CreateRandom", `{"random_data_length":"512"}`)
-	b.keep("signature", b.example("kms.CreateSign", `{"key_id":"$rsa","message":"aGVsbG8=","signing_algorithm":"RSASSA_PSS_SHA_256","message_type":"RAW"}`), "signature")
-	b.example("kms.ValidateSignature", `{"key_id":"$rsa","message":"aGVsbG8=","signature":"$signature","signing_algorithm":"RSASSA_PSS_SHA_256","message_type":"RAW"}`)
+	b.keep("signature", b.example("kms.CreateSign", `{"key_id":"$rsa","message":"$hash","signing_algorithm":"RSASSA_PSS_SHA_256"}`), "signature")
+	b.example("kms.ValidateSignature", `{"key_id":"$rsa","message":"$hash","signature":"$signature","signing_algorithm":"RSASSA_PSS_SHA_256"}`)
 	b.example("kms.ShowPublicKey", `{"key_id":"$rsa"}`)
 	b.keep("macvalue", b.example("kms.GenerateMac", `{"key_id":"$mac","mac_algorithm":"HMAC_SHA_256","message":"aGVsbG8="}`), "mac")
 	b.example("kms.VerifyMac", `{"key_id":"$mac","mac_algorithm":"HMAC_SHA_256","message":"aGVsbG8=","mac":"$macvalue"}`)
@@ -432,6 +448,7 @@ func smnExamples(b *bodyBench) {
 	b.example("smn.PublishMessage", `{"message_structure":"{\"default\":\"m\"}"}`)
 	b.example("smn.PublishMessage", `{"message_template_name":"bodies","tags":{"who":"you"}}`)
 	b.example("smn.PublishMessage", `{"message":"m","message_attributes":[{"name":"smn_protocol","type":"PROTOCOL","values":["email"]}]}`, "message_attributes")
+	b.example("smn.PublishMessage", `{"message":"m","message_attributes":[{"name":"tag","type":"STRING","value":"v"}]}`, "message_attributes")
 	b.vars["resource_type"] = "smn_topic"
 	b.keep("resource_id", b.must("smn.ListTopicDetails", ""), "topic_id")
 	tagExamples(b, "smn.CreateResourceTag", "smn.BatchCreateOrDeleteResourceTags", "")

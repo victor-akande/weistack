@@ -350,12 +350,14 @@
   "rule": "yes",
   "rule.admin_state_up": "no",
   "rule.compare_type": "yes",
-  "rule.conditions": "no",
+  "rule.conditions": "depends",
+  "rule.conditions[].key": "yes",
+  "rule.conditions[].value": "yes",
   "rule.invert": "no",
   "rule.key": "no",
   "rule.project_id": "no",
   "rule.type": "yes",
-  "rule.value": "yes"
+  "rule.value": "depends"
  },
  "elb.CreateListener": {
   "listener": "yes",
@@ -378,11 +380,13 @@
   "listener.member_timeout": "no",
   "listener.name": "no",
   "listener.nat64_enable": "no",
-  "listener.port_ranges": "no",
+  "listener.port_ranges": "depends",
+  "listener.port_ranges[].end_port": "yes",
+  "listener.port_ranges[].start_port": "yes",
   "listener.protection_reason": "no",
   "listener.protection_status": "no",
   "listener.protocol": "yes",
-  "listener.protocol_port": "yes",
+  "listener.protocol_port": "depends",
   "listener.proxy_protocol_enable": "no",
   "listener.quic_config": "no",
   "listener.security_policy_id": "no",
@@ -445,7 +449,7 @@
   "member.name": "no",
   "member.project_id": "no",
   "member.protocol_port": "yes",
-  "member.subnet_cidr_id": "yes",
+  "member.subnet_cidr_id": "depends",
   "member.weight": "no"
  },
  "elb.CreatePool": {
@@ -981,7 +985,7 @@
  "ims.UpdateImage": {
   "[].op": "yes",
   "[].path": "yes",
-  "[].value": "yes"
+  "[].value": "depends"
  },
  "kms.AssociateKeypair": {
   "keypair_name": "yes",
@@ -1111,7 +1115,7 @@
  "kms.CreateSign": {
   "key_id": "yes",
   "message": "yes",
-  "message_type": "yes",
+  "message_type": "no",
   "signature": "no",
   "signing_algorithm": "yes"
  },
@@ -1293,7 +1297,7 @@
  "kms.ValidateSignature": {
   "key_id": "yes",
   "message": "yes",
-  "message_type": "yes",
+  "message_type": "no",
   "signature": "yes",
   "signing_algorithm": "yes"
  },
@@ -1337,8 +1341,8 @@
   "dnat_rules[].internal_service_port": "yes",
   "dnat_rules[].internal_service_port_range": "no",
   "dnat_rules[].nat_gateway_id": "yes",
-  "dnat_rules[].port_id": "no",
-  "dnat_rules[].private_ip": "yes",
+  "dnat_rules[].port_id": "depends",
+  "dnat_rules[].private_ip": "depends",
   "dnat_rules[].protocol": "yes"
  },
  "nat.CreateNatGateway": {
@@ -1364,8 +1368,8 @@
   "dnat_rule.internal_service_port": "yes",
   "dnat_rule.internal_service_port_range": "no",
   "dnat_rule.nat_gateway_id": "yes",
-  "dnat_rule.port_id": "no",
-  "dnat_rule.private_ip": "yes",
+  "dnat_rule.port_id": "depends",
+  "dnat_rule.private_ip": "depends",
   "dnat_rule.protocol": "yes"
  },
  "nat.CreateNatGatewaySnatRule": {
@@ -1388,8 +1392,8 @@
   "dnat_rule.description": "no",
   "dnat_rule.gateway_id": "yes",
   "dnat_rule.internal_service_port": "no",
-  "dnat_rule.network_interface_id": "no",
-  "dnat_rule.private_ip_address": "yes",
+  "dnat_rule.network_interface_id": "depends",
+  "dnat_rule.private_ip_address": "depends",
   "dnat_rule.protocol": "no",
   "dnat_rule.transit_ip_id": "yes",
   "dnat_rule.transit_service_port": "no"
@@ -1649,8 +1653,8 @@
   "message_attributes": "no",
   "message_attributes[].name": "yes",
   "message_attributes[].type": "yes",
-  "message_attributes[].value": "no",
-  "message_attributes[].values": "yes",
+  "message_attributes[].value": "depends",
+  "message_attributes[].values": "depends",
   "message_structure": "depends",
   "message_template_name": "depends",
   "subject": "no",
