@@ -230,6 +230,16 @@ func (s *Service) DisksOf(ctx context.Context, t Tenant, serverID string) ([]Dis
 	return out, nil
 }
 
+// KeyOf returns the KMS key a volume is encrypted with, "" when it is not
+// encrypted, and whether the volume exists.
+func (s *Service) KeyOf(ctx context.Context, t Tenant, volumeID string) (keyID string, found bool, err error) {
+	v, err := s.volumes(t).Get(ctx, volumeID)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", false, nil
+	}
+	return v.KMSKeyID, err == nil, err
+}
+
 // DisksByServer returns the disks attached to every server in t,
 // keyed by server ID.
 func (s *Service) DisksByServer(ctx context.Context, t Tenant) (map[string][]Disk, error) {

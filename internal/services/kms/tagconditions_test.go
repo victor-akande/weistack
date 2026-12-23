@@ -303,6 +303,43 @@ func TestResolveIsPure(t *testing.T) {
 	}
 }
 
+// ConditionID gives policy conditions the bare ID of the key a request
+// uses, and never creates a default key (#195).
+func TestConditionIDIsPure(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := t.Context()
+	id := func(project, name string) string {
+		t.Helper()
+		got, err := cmk.ConditionID(ctx, e.svc, testRegion, project, name, "evs")
+		if err != nil {
+			t.Fatalf("ConditionID(%q): %v", name, err)
+		}
+		return got
+	}
+	if got := id(testProject, ""); got != "*" {
+		t.Errorf("missing default = %s, want *", got)
+	}
+	if _, err := e.svc.ResolveAlias(ctx, testRegion, "evs/default"); !errors.Is(err, cmk.ErrNotFound) {
+		t.Fatalf("ConditionID created the default key: %v", err)
+	}
+	made, err := e.svc.Check(ctx, testRegion, testProject, "", "evs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := id(testProject, ""); got != made {
+		t.Errorf("default = %s, want %s", got, made)
+	}
+	if got := id("another-project", ""); got != "*" {
+		t.Errorf("another project's default = %s, want *", got)
+	}
+	for _, name := range []string{made, testRegion + ":" + testAccount.ID + ":key/" + made} {
+		if got := id(testProject, name); got != made {
+			t.Errorf("ConditionID(%s) = %s, want %s", name, got, made)
+		}
+	}
+}
+
 // keyTags reads a key's tags as the administrator.
 func (e *env) keyTags(t *testing.T, id string) map[string]string {
 	t.Helper()

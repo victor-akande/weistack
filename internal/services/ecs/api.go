@@ -21,7 +21,8 @@ import (
 // Routes implements server.Service. Paths are those of the real API.
 // Each route names the IAM action it needs (usermanual-permissions
 // iam_11_0007, checked against each operation's API page); start, stop,
-// reboot, delete and tag changes name theirs once the body is read.
+// reboot, delete, disk attachment and tag changes check theirs once the
+// body is read.
 func (s *Service) Routes(r chi.Router) {
 	act, server, keypair := authz.Action, authz.Param("instance", "server_id"), authz.Param("keypair", "keypair_name")
 	r.Use(authz.Service(authz.ServiceOptions{Name: "ecs", Style: apierr.StyleNested}))
@@ -41,7 +42,7 @@ func (s *Service) Routes(r chi.Router) {
 	r.With(reqctx.Op("ResizePostPaidServer"), act("ecs:cloudServers:resize", server)).Post("/v1/{project_id}/cloudservers/{server_id}/resize", s.handle(s.handleResize))
 	r.With(reqctx.Op("ListServerBlockDevices"), act("ecs:cloudServers:listServerVolumeAttachments", server)).Get("/v1/{project_id}/cloudservers/{server_id}/block_device", s.handle(s.handleListBlockDevices))
 	r.With(reqctx.Op("ShowServerBlockDevice"), act("ecs:cloudServers:showServerBlockDevice", server)).Get("/v1/{project_id}/cloudservers/{server_id}/block_device/{volume_id}", s.handle(s.handleShowBlockDevice))
-	r.With(reqctx.Op("AttachServerVolume"), act("ecs:cloudServers:attach", server)).Post("/v1/{project_id}/cloudservers/{server_id}/attachvolume", s.handle(s.handleAttachVolume))
+	r.With(reqctx.Op("AttachServerVolume"), authz.DeferAction("ecs:cloudServers:attach")).Post("/v1/{project_id}/cloudservers/{server_id}/attachvolume", s.handle(s.handleAttachVolume))
 	r.With(reqctx.Op("DetachServerVolume"), act("ecs:cloudServers:detachVolume", server)).Delete("/v1/{project_id}/cloudservers/{server_id}/detachvolume/{volume_id}", s.handle(s.handleDetachVolume))
 	r.With(reqctx.Op("UpdateServerBlockDevice"), act("ecs:cloudServers:updateServerBlockDevice", server)).Put("/v1/{project_id}/cloudservers/{server_id}/block_device/{volume_id}", s.handle(s.handleUpdateBlockDevice))
 	r.With(reqctx.Op("ShowServerTags"), act("ecs:cloudServers:showServerTags", server)).Get("/v1/{project_id}/cloudservers/{server_id}/tags", s.handle(s.handleShowTags))
@@ -159,12 +160,12 @@ func decode(r *http.Request, dst any) error {
 func (s *Service) handleCreateServers(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req createServersRequest
 	if err := decode(r, &req); err != nil {
-		if denied := checkServerCreate(r, nil); denied != nil {
+		if denied := s.checkServerCreate(r, t, nil); denied != nil {
 			return denied
 		}
 		return err
 	}
-	if err := checkServerCreate(r, req.Server); err != nil {
+	if err := s.checkServerCreate(r, t, req.Server); err != nil {
 		return err
 	}
 	if req.Server == nil {

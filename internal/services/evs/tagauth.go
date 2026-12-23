@@ -188,7 +188,11 @@ func parentResource[T any](ctx context.Context, col store.Collection[T], typ, id
 	return authz.Resource{Type: typ, Path: id, Tags: toAuthzTags(tags(v)), HasTags: true}, nil
 }
 
-func checkVolumeCreate(r *http.Request, opt *createVolumeOption) error {
+func (s *Service) checkVolumeCreate(r *http.Request, t Tenant, opt *createVolumeOption) error {
+	keys, err := s.createDiskKeys(r, t, opt)
+	if err != nil {
+		return err
+	}
 	var rt []authz.RequestTag
 	if opt != nil && len(opt.Tags) <= maxTagsPerVolume {
 		rt = createRequestTags(opt.Tags)
@@ -196,6 +200,7 @@ func checkVolumeCreate(r *http.Request, opt *createVolumeOption) error {
 	return authz.CheckRequest(r, "evs:volumes:create", authz.Request{
 		Resources: []authz.Resource{{Type: "volume", Path: "*"}},
 		Tags:      rt,
+		Keys:      keys,
 	})
 }
 

@@ -19,6 +19,21 @@ func isTagKey(k string) bool {
 	return strings.HasPrefix(k, ResourceTagPrefix) || strings.HasPrefix(k, RequestTagPrefix) || k == TagKeysKey
 }
 
+// Service condition keys on the encryption of disks (#195), as ECS's and
+// EVS's pages define them (api-ecs ecs_06_0032, usermanual-permissions
+// iam_11_0013). ecs:KmsKeyId is multivalued: conditions on it compare
+// each value, as on g:TagKeys, with ForAllValues or ForAnyValue.
+const (
+	ECSKmsKeyIDKey  = "ecs:kmskeyid"
+	EVSKmsKeyIDKey  = "evs:kmskeyid"
+	EVSEncryptedKey = "evs:encrypted"
+)
+
+// isDiskKey reports whether a lower-case condition key is one of those.
+func isDiskKey(k string) bool {
+	return k == ECSKmsKeyIDKey || k == EVSKmsKeyIDKey || k == EVSEncryptedKey
+}
+
 // singleValuedTagKey reports whether k is g:ResourceTag/<key> or
 // g:RequestTag/<key>: single-valued keys, which hold more than one value
 // only when a resource or request carries the same key in two cases
@@ -29,9 +44,10 @@ func singleValuedTagKey(k string) bool {
 }
 
 // ambiguous reports whether k has more than one value in keys although
-// it is single-valued.
+// it is single-valued. evs:Encrypted is too when a server is created with
+// both encrypted and unencrypted disks.
 func ambiguous(k string, keys map[string][]string) bool {
-	return singleValuedTagKey(k) && len(keys[k]) > 1
+	return (singleValuedTagKey(k) || k == EVSEncryptedKey) && len(keys[k]) > 1
 }
 
 // variableKeys returns the lower-case condition keys of the ${...}
@@ -58,11 +74,12 @@ func variableKeys(s string) []string {
 	}
 }
 
-// tagUse is which tag keys a statement or condition refers to, in a
+// tagUse is which tag and disk keys a statement or condition refers to, in a
 // condition key, a condition value's variable, or a resource variable.
 type tagUse struct {
 	resource bool // g:ResourceTag
 	request  bool // g:RequestTag or g:TagKeys
+	disk     bool // ecs:KmsKeyId, evs:KmsKeyId or evs:Encrypted
 }
 
 func (u *tagUse) add(k string) {
@@ -71,10 +88,12 @@ func (u *tagUse) add(k string) {
 		u.resource = true
 	case strings.HasPrefix(k, RequestTagPrefix), k == TagKeysKey:
 		u.request = true
+	case isDiskKey(k):
+		u.disk = true
 	}
 }
 
-func (u tagUse) any() bool { return u.resource || u.request }
+func (u tagUse) any() bool { return u.resource || u.request || u.disk }
 
 // NeedsTagKeys reports whether the policy refers to g:ResourceTag
 // (resource) or to g:RequestTag or g:TagKeys (request), so that the gate
@@ -97,12 +116,13 @@ func refersToAmbiguous(ks []string, keys map[string][]string) bool {
 	return false
 }
 
-// withoutTagKeys returns keys without the tag keys, for classic
+// withoutTagKeys returns keys without the tag and disk keys, which only
+// the pages on 5.0 identity policies define, for classic
 // policies, or keys itself when it holds none.
 func withoutTagKeys(keys map[string][]string) map[string][]string {
 	has := false
 	for k := range keys {
-		if isTagKey(k) {
+		if isTagKey(k) || isDiskKey(k) {
 			has = true
 			break
 		}
@@ -112,7 +132,7 @@ func withoutTagKeys(keys map[string][]string) map[string][]string {
 	}
 	out := make(map[string][]string, len(keys))
 	for k, v := range keys {
-		if !isTagKey(k) {
+		if !isTagKey(k) && !isDiskKey(k) {
 			out[k] = v
 		}
 	}

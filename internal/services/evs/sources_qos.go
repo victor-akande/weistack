@@ -134,13 +134,9 @@ func (s *Service) validateCreateSource(ctx context.Context, t Tenant, p createSo
 		if p.SizeGB < 1 || p.SizeGB < snap.SizeGB || p.SizeGB > maxEmptyVolumeGB {
 			return createSourceResult{}, errInvalidVolumeSize
 		}
-		kmsKeyID := snap.Metadata[metaCMKIDKey]
-		if snap.VolumeID != "" {
-			if srcVol, err := s.volumes(t).Get(ctx, snap.VolumeID); err == nil && srcVol.KMSKeyID != "" {
-				kmsKeyID = srcVol.KMSKeyID
-			} else if err != nil && !errors.Is(err, store.ErrNotFound) {
-				return createSourceResult{}, err
-			}
+		kmsKeyID, err := s.snapshotKey(ctx, t, snap)
+		if err != nil {
+			return createSourceResult{}, err
 		}
 		return createSourceResult{
 			SnapshotID: snap.ID,
@@ -152,6 +148,21 @@ func (s *Service) validateCreateSource(ctx context.Context, t Tenant, p createSo
 		return createSourceResult{}, errInvalidVolumeSize
 	}
 	return createSourceResult{}, nil
+}
+
+// snapshotKey is the KMS key that a volume created from snap inherits, or
+// "" when the snapshot's volume is not encrypted.
+func (s *Service) snapshotKey(ctx context.Context, t Tenant, snap snapshot) (string, error) {
+	if snap.VolumeID != "" {
+		srcVol, err := s.volumes(t).Get(ctx, snap.VolumeID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return "", err
+		}
+		if err == nil && srcVol.KMSKeyID != "" {
+			return srcVol.KMSKeyID, nil
+		}
+	}
+	return snap.Metadata[metaCMKIDKey], nil
 }
 
 // validateCreateQoS validates iops and throughput against the volume type for CreateVolume.
