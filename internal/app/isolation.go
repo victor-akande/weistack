@@ -1,6 +1,9 @@
 package app
 
 import (
+	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -16,6 +19,8 @@ type isolationSource interface {
 	readMarker(path string) (service.Marker, error)
 	euid() int
 	evalSymlinks(path string) (string, error)
+	// evalDataDir is evalSymlinks for a directory that may not exist yet.
+	evalDataDir(path string) (string, error)
 }
 
 type realIsolationSource struct {
@@ -40,6 +45,34 @@ func (r realIsolationSource) evalSymlinks(path string) (string, error) {
 		return "", err
 	}
 	return filepath.EvalSymlinks(abs)
+}
+
+func (r realIsolationSource) evalDataDir(path string) (string, error) {
+	return resolveDataDir(path)
+}
+
+// resolveDataDir resolves the symlinks in path. On a service's first start
+// the data directory does not exist yet: its parent is resolved instead
+// (#350). It is not created here, because the start still has to look for
+// an interrupted restore, for which a missing directory means something. A
+// symlink that leads nowhere is an error, not a missing directory.
+func resolveDataDir(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if !errors.Is(err, fs.ErrNotExist) {
+		return resolved, err
+	}
+	if _, lerr := os.Lstat(abs); !errors.Is(lerr, fs.ErrNotExist) {
+		return "", err
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(abs))
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(parent, filepath.Base(abs)), nil
 }
 
 // computeIsolationView computes the server's self-reported isolation view once
@@ -80,7 +113,7 @@ func verifyIsolation(cfg config.Config, src isolationSource) (server.IsolationVi
 	if err != nil {
 		return view, ""
 	}
-	dataDir, err := src.evalSymlinks(cfg.DataDir)
+	dataDir, err := src.evalDataDir(cfg.DataDir)
 	if err != nil {
 		return view, ""
 	}

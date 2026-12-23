@@ -61,6 +61,65 @@ func (f fakeIsolationSource) evalSymlinks(path string) (string, error) {
 	return filepath.Clean(path), nil
 }
 
+func (f fakeIsolationSource) evalDataDir(path string) (string, error) {
+	return f.evalSymlinks(path)
+}
+
+// diskIsolationSource resolves paths on the real filesystem.
+type diskIsolationSource struct{ fakeIsolationSource }
+
+func (diskIsolationSource) evalSymlinks(path string) (string, error) {
+	return filepath.EvalSymlinks(path)
+}
+
+func (diskIsolationSource) evalDataDir(path string) (string, error) {
+	return resolveDataDir(path)
+}
+
+// #350: a fresh service's data directory does not exist at its first start.
+func TestVerifyIsolationOnFirstStart(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, outside := filepath.Join(root, "state"), filepath.Join(root, "outside")
+	for _, d := range []string{state, outside} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	src := diskIsolationSource{fakeIsolationSource{marker: service.Marker{UID: 999, StateDir: state}, uid: 999}}
+
+	data := filepath.Join(state, "data")
+	view, verified := verifyIsolation(config.Config{DataDir: data}, src)
+	if !view.SeparatedUser || verified != data {
+		t.Errorf("first start: separated %v on %q, want true on %q", view.SeparatedUser, verified, data)
+	}
+	if _, err := os.Lstat(data); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("verifying created the data directory (Lstat: %v)", err)
+	}
+
+	links := map[string]string{
+		"dangling": filepath.Join(state, "nowhere"),
+		"escaping": outside,
+	}
+	for name, target := range links {
+		if err := os.Symlink(target, filepath.Join(state, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, dir := range []string{
+		filepath.Join(state, "dangling"),         // a symlink that leads nowhere
+		filepath.Join(state, "escaping", "data"), // missing, under a symlink that leaves the state directory
+		filepath.Join(outside, "data"),           // missing, outside
+		filepath.Join(state, "no", "such", "data"),
+	} {
+		if view, got := verifyIsolation(config.Config{DataDir: dir}, src); view.SeparatedUser || got != "" {
+			t.Errorf("%s: separated %v on %q, want false", dir, view.SeparatedUser, got)
+		}
+	}
+}
+
 func TestComputeIsolationView(t *testing.T) {
 	t.Parallel()
 
