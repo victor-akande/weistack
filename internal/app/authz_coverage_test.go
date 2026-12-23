@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -16,14 +17,18 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/actions"
 	"github.com/victor-akande/weistack/internal/core/audit"
+	"github.com/victor-akande/weistack/internal/core/auth"
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/core/identity"
 	"github.com/victor-akande/weistack/internal/core/ids"
+	"github.com/victor-akande/weistack/internal/core/inventory"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
+	"github.com/victor-akande/weistack/internal/core/recorder"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/core/vault"
+	"github.com/victor-akande/weistack/internal/server"
 )
 
 // noGrants is a provider for a principal that holds nothing.
@@ -109,6 +114,45 @@ func probeRoutes(t *testing.T, body string, visit func(probe)) {
 // answers.
 func probeRoutesAs(t *testing.T, body string, grants authz.Provider, visit func(probe)) {
 	t.Helper()
+	b := newRouteBench(t, grants)
+	for _, mr := range b.routes {
+		if mr.service == "obs" && mr.method != http.MethodGet {
+			continue // one catch-all route
+		}
+		path := paramRE.ReplaceAllString(strings.ReplaceAll(mr.route, "/*", "/bucket/key"), "p1")
+		visit(b.call(mr, path, strings.NewReader(body)))
+	}
+}
+
+// benchRoute is one route of a service.
+type benchRoute struct {
+	service, version string
+	method, route    string
+	router           http.Handler
+	middlewares      chi.Middlewares
+}
+
+// routeBench holds every service, in memory and without the server
+// around them, so that a test sees what a route records.
+type routeBench struct {
+	account identity.Account
+	// principal is who calls: someone with no identity of their own, by
+	// default.
+	principal identity.Principal
+	// known says that services see the principal as the signer of the
+	// request, not only the authorization gate.
+	known  bool
+	grants authz.Provider
+	vault  *vault.Vault
+	log    *slog.Logger
+	region string
+	engine *lifecycle.Engine
+	// routes are in order of service and path.
+	routes []benchRoute
+}
+
+func newRouteBench(t *testing.T, grants authz.Provider) *routeBench {
+	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	acct, err := identity.NewAccount()
 	if err != nil {
@@ -129,43 +173,77 @@ func probeRoutesAs(t *testing.T, body string, grants authz.Provider, visit func(
 	cfg := config.Config{Region: "ap-southeast-1", SeedDir: t.TempDir(), IAM: config.IAMEnforce}
 	st := store.NewMemory()
 	t.Cleanup(func() { _ = st.Close() })
+	engine := lifecycle.New(lifecycle.Options{Logger: log})
 	services, _, err := buildServices(t.Context(), cfg, "0123456789abcdef0123456789abcdef", t.TempDir(), st, nil,
-		lifecycle.New(lifecycle.Options{Logger: log}), ids.New(), log, identity.NewDirectory(acct, adm), vlt, audit.DirReader(t.TempDir()), audit.Discard)
+		engine, ids.New(), log, identity.NewDirectory(acct, adm), vlt, audit.DirReader(t.TempDir()), audit.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
 	sort.Slice(services, func(i, j int) bool { return services[i].Name() < services[j].Name() })
 
+	b := &routeBench{account: acct, principal: identity.Principal{AccountID: acct.ID, UserID: "u1", UserName: "nobody"}, grants: grants, vault: vlt, log: log, region: cfg.Region, engine: engine}
+	inv := inventory.New(inventory.Options{})
+	rec, err := recorder.New(recorder.Options{Store: st, Source: recorder.InventorySource(inv, log), Logger: log})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, svc := range services {
+		if c, ok := svc.(server.ConfigReader); ok {
+			c.BindConfig(inv, rec)
+		}
 		r := chi.NewRouter()
 		svc.Routes(r)
-		var routes [][2]string
-		if err := chi.Walk(r, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
-			routes = append(routes, [2]string{method, route})
+		var routes []benchRoute
+		if err := chi.Walk(r, func(method, route string, _ http.Handler, mws ...func(http.Handler) http.Handler) error {
+			routes = append(routes, benchRoute{svc.Name(), svc.Version(), method, route, r, mws})
 			return nil
 		}); err != nil {
 			t.Fatal(err)
 		}
-		sort.Slice(routes, func(i, j int) bool { return routes[i][1]+routes[i][0] < routes[j][1]+routes[j][0] })
-		for _, mr := range routes {
-			method, route := mr[0], mr[1]
-			if svc.Name() == "obs" && method != http.MethodGet {
-				continue // one catch-all route
-			}
-			path := paramRE.ReplaceAllString(strings.ReplaceAll(route, "/*", "/bucket/key"), "p1")
-			gate := authz.NewGate(authz.GateOptions{
-				Principal: identity.Principal{AccountID: acct.ID, UserID: "u1", UserName: "nobody"},
-				Account:   acct.ID, Provider: grants, Sealer: vlt, Log: log,
-			})
-			req := httptest.NewRequest(method, path, strings.NewReader(body))
-			req.Header.Set("Content-Type", "application/json")
-			info := &reqctx.Info{RequestID: "r", Service: svc.Name(), Region: cfg.Region}
-			ctx := reqctx.With(req.Context(), info)
-			w := httptest.NewRecorder()
-			r.ServeHTTP(w, req.WithContext(authz.WithGate(ctx, gate)))
-			visit(probe{service: svc.Name(), version: svc.Version(), method: method, route: route, gate: gate, info: info, res: w})
-		}
+		sort.Slice(routes, func(i, j int) bool { return routes[i].route+routes[i].method < routes[j].route+routes[j].method })
+		b.routes = append(b.routes, routes...)
 	}
+	return b
+}
+
+// operation returns the operation mr's route names, before its handler
+// runs.
+func (b *routeBench) operation(mr benchRoute) string {
+	op, _ := b.declares(mr)
+	return op
+}
+
+// declared returns the type mr's body is declared to have, or nil.
+func (b *routeBench) declared(mr benchRoute) reflect.Type {
+	_, typ := b.declares(mr)
+	return typ
+}
+
+// declares runs mr's middleware without its handler, as the operation
+// catalogue does.
+func (b *routeBench) declares(mr benchRoute) (operation string, body reflect.Type) {
+	info := &reqctx.Info{}
+	stop := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+	h := chi.Chain(mr.middlewares...).Handler(stop)
+	r := httptest.NewRequest(mr.method, "/", http.NoBody)
+	h.ServeHTTP(httptest.NewRecorder(), r.WithContext(reqctx.With(r.Context(), info)))
+	return info.Operation(), info.DeclaredBody(info.Operation())
+}
+
+// call sends one request to a route, at path, as a principal holding
+// what the bench's grants answer.
+func (b *routeBench) call(mr benchRoute, path string, body io.Reader) probe {
+	gate := authz.NewGate(authz.GateOptions{
+		Principal: b.principal,
+		Account:   b.account.ID, Provider: b.grants, Sealer: b.vault, Log: b.log,
+	})
+	req := httptest.NewRequest(mr.method, path, body)
+	req.Header.Set("Content-Type", "application/json")
+	info := &reqctx.Info{RequestID: "r", Service: mr.service, Region: b.region}
+	ctx := auth.WithIdentity(reqctx.With(req.Context(), info), auth.Identity{Scheme: auth.SchemeNone, Known: b.known, Principal: b.principal})
+	w := httptest.NewRecorder()
+	mr.router.ServeHTTP(w, req.WithContext(authz.WithGate(ctx, gate)))
+	return probe{service: mr.service, version: mr.version, method: mr.method, route: mr.route, gate: gate, info: info, res: w}
 }
 
 func TestEveryRouteIsAuthorized(t *testing.T) {

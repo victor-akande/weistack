@@ -1,1 +1,1977 @@
-{}
+{
+ "cts.AddResourceTag": {
+  "tag": "yes",
+  "tag.key": "yes",
+  "tag.value": "no"
+ },
+ "cts.BatchCreateResourceTags": {
+  "tags": "yes",
+  "tags[].key": "yes",
+  "tags[].value": "no"
+ },
+ "cts.BatchDeleteResourceTags": {
+  "tags": "yes",
+  "tags[].key": "yes",
+  "tags[].value": "no"
+ },
+ "cts.CheckObsBuckets": {
+  "buckets": "yes",
+  "buckets[].bucket_location": "yes",
+  "buckets[].bucket_name": "yes",
+  "buckets[].check_bucket_response": "no",
+  "buckets[].is_support_trace_files_encryption": "no",
+  "buckets[].kms_id": "no"
+ },
+ "cts.CreateNotification": {
+  "agency_name": "no",
+  "filter": "no",
+  "filter.condition": "yes",
+  "filter.is_support_filter": "no",
+  "filter.rule": "yes",
+  "notification_id": "no",
+  "notification_name": "yes",
+  "notify_user_list": "no",
+  "notify_user_list[].user_group": "yes",
+  "notify_user_list[].user_list": "no",
+  "operation_type": "yes",
+  "operations": "depends",
+  "operations[].resource_type": "yes",
+  "operations[].service_type": "yes",
+  "operations[].trace_names": "yes",
+  "status": "no",
+  "topic_id": "no"
+ },
+ "cts.CreateTracker": {
+  "agency_name": "no",
+  "data_bucket": "depends",
+  "data_bucket.data_bucket_name": "yes",
+  "data_bucket.data_event": "yes",
+  "is_lts_enabled": "no",
+  "is_organization_tracker": "no",
+  "is_support_trace_files_encryption": "no",
+  "is_support_validate": "no",
+  "kms_id": "no",
+  "management_event_selector": "no",
+  "management_event_selector.exclude_service": "no",
+  "obs_info": "no",
+  "obs_info.bucket_lifecycle": "no",
+  "obs_info.bucket_name": "no",
+  "obs_info.compress_type": "no",
+  "obs_info.file_prefix_name": "no",
+  "obs_info.is_obs_created": "no",
+  "obs_info.is_sort_by_service": "no",
+  "status": "no",
+  "tracker_name": "depends",
+  "tracker_type": "yes"
+ },
+ "cts.ListCountResources": {
+  "limit": "no",
+  "matches": "no",
+  "matches[].key": "yes",
+  "matches[].value": "no",
+  "offset": "no",
+  "tags": "no",
+  "tags[].key": "yes",
+  "tags[].values": "no",
+  "without_any_tag": "no"
+ },
+ "cts.ListFilterResources": {
+  "limit": "no",
+  "matches": "no",
+  "matches[].key": "yes",
+  "matches[].value": "no",
+  "offset": "no",
+  "tags": "no",
+  "tags[].key": "yes",
+  "tags[].values": "no",
+  "without_any_tag": "no"
+ },
+ "cts.UpdateConfiguration": {
+  "is_support_read_only": "yes",
+  "is_sync_global_trace": "yes",
+  "support_read_only_services": "no"
+ },
+ "cts.UpdateNotification": {
+  "agency_name": "no",
+  "filter": "no",
+  "notification_id": "yes",
+  "notification_name": "yes",
+  "notify_user_list": "no",
+  "operation_type": "yes",
+  "operations": "depends",
+  "operations[].resource_type": "yes",
+  "operations[].service_type": "yes",
+  "operations[].trace_names": "yes",
+  "status": "yes",
+  "topic_id": "no"
+ },
+ "cts.UpdateTracker": {
+  "agency_name": "no",
+  "data_bucket": "no",
+  "data_bucket.data_bucket_name": "no",
+  "data_bucket.data_event": "no",
+  "is_lts_enabled": "no",
+  "is_organization_tracker": "no",
+  "is_support_trace_files_encryption": "no",
+  "is_support_validate": "no",
+  "kms_id": "no",
+  "management_event_selector": "no",
+  "management_event_selector.exclude_service": "no",
+  "obs_info": "no",
+  "obs_info.bucket_lifecycle": "no",
+  "obs_info.bucket_name": "no",
+  "obs_info.compress_type": "no",
+  "obs_info.file_prefix_name": "no",
+  "obs_info.is_obs_created": "no",
+  "obs_info.is_sort_by_service": "no",
+  "status": "no",
+  "tracker_name": "depends",
+  "tracker_type": "yes"
+ },
+ "ecs.AttachServerVolume": {
+  "dry_run": "no",
+  "volumeAttachment": "yes",
+  "volumeAttachment.device": "no",
+  "volumeAttachment.volumeId": "yes"
+ },
+ "ecs.BatchAction": {
+  "os-start": "depends",
+  "os-start.servers": "yes",
+  "os-start.type": "no",
+  "os-stop": "depends",
+  "os-stop.servers": "yes",
+  "os-stop.type": "no",
+  "reboot": "depends",
+  "reboot.servers": "yes",
+  "reboot.type": "yes"
+ },
+ "ecs.BatchServerTags": {
+  "action": "yes",
+  "tags": "yes",
+  "tags[].key": "yes",
+  "tags[].value": "no"
+ },
+ "ecs.CreatePostPaidServers": {
+  "dry_run": "no",
+  "server": "yes",
+  "server.adminPass": "no",
+  "server.availability_zone": "no",
+  "server.count": "no",
+  "server.data_volumes": "no",
+  "server.data_volumes[].delete_on_termination": "no",
+  "server.data_volumes[].metadata": "no",
+  "server.data_volumes[].size": "yes",
+  "server.data_volumes[].volumetype": "yes",
+  "server.description": "no",
+  "server.extendparam": "no",
+  "server.extendparam.enterprise_project_id": "no",
+  "server.flavorRef": "yes",
+  "server.imageRef": "yes",
+  "server.key_name": "no",
+  "server.metadata": "no",
+  "server.name": "yes",
+  "server.nics": "yes",
+  "server.nics[].ip_address": "no",
+  "server.nics[].subnet_id": "yes",
+  "server.publicip": "no",
+  "server.root_volume": "yes",
+  "server.root_volume.delete_on_termination": "no",
+  "server.root_volume.metadata": "no",
+  "server.root_volume.size": "no",
+  "server.root_volume.volumetype": "yes",
+  "server.security_groups": "no",
+  "server.security_groups[].id": "yes",
+  "server.server_tags": "no",
+  "server.server_tags[].key": "yes",
+  "server.server_tags[].value": "no",
+  "server.tags": "no",
+  "server.user_data": "no",
+  "server.vpcid": "yes"
+ },
+ "ecs.CreateServers": {
+  "dry_run": "no",
+  "server": "yes",
+  "server.adminPass": "no",
+  "server.availability_zone": "no",
+  "server.count": "no",
+  "server.data_volumes": "no",
+  "server.data_volumes[].delete_on_termination": "no",
+  "server.data_volumes[].metadata": "no",
+  "server.data_volumes[].size": "yes",
+  "server.data_volumes[].volumetype": "yes",
+  "server.description": "no",
+  "server.extendparam": "no",
+  "server.extendparam.enterprise_project_id": "no",
+  "server.flavorRef": "yes",
+  "server.imageRef": "yes",
+  "server.key_name": "no",
+  "server.metadata": "no",
+  "server.name": "yes",
+  "server.nics": "yes",
+  "server.nics[].ip_address": "no",
+  "server.nics[].subnet_id": "yes",
+  "server.publicip": "no",
+  "server.root_volume": "yes",
+  "server.root_volume.delete_on_termination": "no",
+  "server.root_volume.metadata": "no",
+  "server.root_volume.size": "no",
+  "server.root_volume.volumetype": "yes",
+  "server.security_groups": "no",
+  "server.security_groups[].id": "yes",
+  "server.server_tags": "no",
+  "server.server_tags[].key": "yes",
+  "server.server_tags[].value": "no",
+  "server.tags": "no",
+  "server.user_data": "no",
+  "server.vpcid": "yes"
+ },
+ "ecs.DeleteServers": {
+  "delete_publicip": "no",
+  "delete_volume": "no",
+  "servers": "yes",
+  "servers[].id": "yes"
+ },
+ "ecs.NovaCreateKeypair": {
+  "keypair": "yes",
+  "keypair.key_protection": "no",
+  "keypair.name": "yes",
+  "keypair.public_key": "no",
+  "keypair.type": "no",
+  "keypair.user_id": "no"
+ },
+ "ecs.ResizePostPaidServer": {
+  "dry_run": "no",
+  "resize": "yes",
+  "resize.flavorRef": "yes",
+  "resize.mode": "no"
+ },
+ "ecs.UpdateServer": {
+  "server": "yes",
+  "server.description": "no",
+  "server.hostname": "no",
+  "server.name": "no",
+  "server.user_data": "no"
+ },
+ "ecs.UpdateServerBlockDevice": {
+  "block_device": "yes",
+  "block_device.delete_on_termination": "yes"
+ },
+ "elb.BatchAddAvailableZones": {
+  "availability_zone_list": "yes"
+ },
+ "elb.BatchRemoveAvailableZones": {
+  "availability_zone_list": "yes"
+ },
+ "elb.ChangeListenerTags": {
+  "action": "yes",
+  "tags": "yes",
+  "tags[].key": "yes",
+  "tags[].value": "no"
+ },
+ "elb.ChangeLoadbalancerTags": {
+  "action": "yes",
+  "tags": "yes",
+  "tags[].key": "yes",
+  "tags[].value": "no"
+ },
+ "elb.CreateCertificate": {
+  "certificate": "yes",
+  "certificate.admin_state_up": "no",
+  "certificate.certificate": "yes",
+  "certificate.description": "no",
+  "certificate.domain": "no",
+  "certificate.enc_certificate": "no",
+  "certificate.enc_private_key": "no",
+  "certificate.enterprise_project_id": "no",
+  "certificate.name": "no",
+  "certificate.private_key": "depends",
+  "certificate.project_id": "no",
+  "certificate.protection_reason": "no",
+  "certificate.protection_status": "no",
+  "certificate.scm_certificate_id": "no",
+  "certificate.source": "no",
+  "certificate.type": "depends"
+ },
+ "elb.CreateHealthMonitor": {
+  "healthmonitor": "yes",
+  "healthmonitor.admin_state_up": "no",
+  "healthmonitor.delay": "yes",
+  "healthmonitor.domain_name": "no",
+  "healthmonitor.expected_codes": "no",
+  "healthmonitor.http_method": "no",
+  "healthmonitor.max_retries": "yes",
+  "healthmonitor.max_retries_down": "no",
+  "healthmonitor.monitor_port": "no",
+  "healthmonitor.name": "no",
+  "healthmonitor.pool_id": "yes",
+  "healthmonitor.project_id": "no",
+  "healthmonitor.timeout": "yes",
+  "healthmonitor.type": "yes",
+  "healthmonitor.url_path": "no"
+ },
+ "elb.CreateIpGroup": {
+  "ipgroup": "yes",
+  "ipgroup.description": "no",
+  "ipgroup.enterprise_project_id": "no",
+  "ipgroup.ip_list": "yes",
+  "ipgroup.ip_list[].description": "no",
+  "ipgroup.ip_list[].ip": "yes",
+  "ipgroup.name": "no",
+  "ipgroup.project_id": "no"
+ },
+ "elb.CreateL7Policy": {
+  "l7policy": "yes",
+  "l7policy.action": "yes",
+  "l7policy.admin_state_up": "no",
+  "l7policy.description": "no",
+  "l7policy.fixed_response_config": "depends",
+  "l7policy.fixed_response_config.content_type": "no",
+  "l7policy.fixed_response_config.message_body": "no",
+  "l7policy.fixed_response_config.status_code": "yes",
+  "l7policy.listener_id": "yes",
+  "l7policy.name": "no",
+  "l7policy.position": "no",
+  "l7policy.priority": "no",
+  "l7policy.project_id": "no",
+  "l7policy.redirect_listener_id": "no",
+  "l7policy.redirect_pool_id": "depends",
+  "l7policy.redirect_pools_config": "no",
+  "l7policy.redirect_url": "no",
+  "l7policy.redirect_url_config": "depends",
+  "l7policy.redirect_url_config.host": "no",
+  "l7policy.redirect_url_config.path": "no",
+  "l7policy.redirect_url_config.port": "no",
+  "l7policy.redirect_url_config.protocol": "no",
+  "l7policy.redirect_url_config.query": "no",
+  "l7policy.redirect_url_config.status_code": "yes",
+  "l7policy.rules": "no"
+ },
+ "elb.CreateL7Rule": {
+  "rule": "yes",
+  "rule.admin_state_up": "no",
+  "rule.compare_type": "yes",
+  "rule.conditions": "no",
+  "rule.invert": "no",
+  "rule.key": "no",
+  "rule.project_id": "no",
+  "rule.type": "yes",
+  "rule.value": "yes"
+ },
+ "elb.CreateListener": {
+  "listener": "yes",
+  "listener.admin_state_up": "no",
+  "listener.client_ca_tls_container_ref": "no",
+  "listener.client_timeout": "no",
+  "listener.connection": "no",
+  "listener.cps": "no",
+  "listener.default_pool_id": "no",
+  "listener.default_tls_container_ref": "no",
+  "listener.description": "no",
+  "listener.enable_member_retry": "no",
+  "listener.enhance_l7policy_enable": "no",
+  "listener.gzip_enable": "no",
+  "listener.http2_enable": "no",
+  "listener.insert_headers": "no",
+  "listener.ipgroup": "no",
+  "listener.keepalive_timeout": "no",
+  "listener.loadbalancer_id": "yes",
+  "listener.member_timeout": "no",
+  "listener.name": "no",
+  "listener.nat64_enable": "no",
+  "listener.port_ranges": "no",
+  "listener.protection_reason": "no",
+  "listener.protection_status": "no",
+  "listener.protocol": "yes",
+  "listener.protocol_port": "yes",
+  "listener.proxy_protocol_enable": "no",
+  "listener.quic_config": "no",
+  "listener.security_policy_id": "no",
+  "listener.sni_container_refs": "no",
+  "listener.sni_match_algo": "no",
+  "listener.ssl_early_data_enable": "no",
+  "listener.tags": "no",
+  "listener.tls_ciphers_policy": "no",
+  "listener.transparent_client_ip_enable": "no"
+ },
+ "elb.CreateListenerTag": {
+  "tag": "yes",
+  "tag.key": "yes",
+  "tag.value": "no"
+ },
+ "elb.CreateLoadBalancer": {
+  "loadbalancer": "yes",
+  "loadbalancer.admin_state_up": "no",
+  "loadbalancer.autoscaling": "no",
+  "loadbalancer.availability_zone_list": "yes",
+  "loadbalancer.billing_info": "no",
+  "loadbalancer.charge_mode": "no",
+  "loadbalancer.deletion_protection_enable": "no",
+  "loadbalancer.description": "no",
+  "loadbalancer.elb_virsubnet_ids": "no",
+  "loadbalancer.enterprise_project_id": "no",
+  "loadbalancer.guaranteed": "no",
+  "loadbalancer.ip_target_enable": "no",
+  "loadbalancer.ipv6_bandwidth": "no",
+  "loadbalancer.ipv6_vip_address": "no",
+  "loadbalancer.ipv6_vip_virsubnet_id": "no",
+  "loadbalancer.l4_flavor_id": "depends",
+  "loadbalancer.l7_flavor_id": "depends",
+  "loadbalancer.log_group_id": "no",
+  "loadbalancer.log_topic_id": "no",
+  "loadbalancer.name": "no",
+  "loadbalancer.prepaid_options": "no",
+  "loadbalancer.project_id": "no",
+  "loadbalancer.protection_reason": "no",
+  "loadbalancer.protection_status": "no",
+  "loadbalancer.provider": "no",
+  "loadbalancer.publicip": "no",
+  "loadbalancer.publicip_ids": "no",
+  "loadbalancer.tags": "no",
+  "loadbalancer.vip_address": "no",
+  "loadbalancer.vip_subnet_cidr_id": "yes",
+  "loadbalancer.vpc_id": "no",
+  "loadbalancer.waf_failure_action": "no"
+ },
+ "elb.CreateLoadbalancerTag": {
+  "tag": "yes",
+  "tag.key": "yes",
+  "tag.value": "no"
+ },
+ "elb.CreateMember": {
+  "member": "yes",
+  "member.address": "yes",
+  "member.admin_state_up": "no",
+  "member.availability_zone": "no",
+  "member.name": "no",
+  "member.project_id": "no",
+  "member.protocol_port": "yes",
+  "member.subnet_cidr_id": "yes",
+  "member.weight": "no"
+ },
+ "elb.CreatePool": {
+  "pool": "yes",
+  "pool.admin_state_up": "no",
+  "pool.any_port_enable": "no",
+  "pool.az_affinity": "no",
+  "pool.connection_drain": "no",
+  "pool.description": "no",
+  "pool.enterprise_project_id": "no",
+  "pool.ip_version": "no",
+  "pool.lb_algorithm": "yes",
+  "pool.listener_id": "no",
+  "pool.loadbalancer_id": "depends",
+  "pool.member_deletion_protection_enable": "no",
+  "pool.name": "no",
+  "pool.pool_health": "no",
+  "pool.project_id": "no",
+  "pool.protection_reason": "no",
+  "pool.protection_status": "no",
+  "pool.protocol": "yes",
+  "pool.public_border_group": "no",
+  "pool.quic_cid_hash_strategy": "no",
+  "pool.session_persistence": "no",
+  "pool.slow_start": "no",
+  "pool.type": "depends",
+  "pool.vpc_id": "depends"
+ },
+ "elb.CreateSecurityPolicy": {
+  "security_policy": "yes",
+  "security_policy.ciphers": "yes",
+  "security_policy.description": "no",
+  "security_policy.enterprise_project_id": "no",
+  "security_policy.name": "no",
+  "security_policy.protocols": "yes"
+ },
+ "elb.ListListenersByTags": {
+  "action": "yes",
+  "limit": "no",
+  "matches": "no",
+  "matches[].key": "yes",
+  "matches[].value": "no",
+  "not_tags": "no",
+  "not_tags_any": "no",
+  "offset": "no",
+  "tags": "no",
+  "tags[].key": "yes",
+  "tags[].values": "no",
+  "tags_any": "no"
+ },
+ "elb.ListLoadbalancersByTags": {
+  "action": "yes",
+  "limit": "no",
+  "matches": "no",
+  "matches[].key": "yes",
+  "matches[].value": "no",
+  "not_tags": "no",
+  "not_tags_any": "no",
+  "offset": "no",
+  "tags": "no",
+  "tags[].key": "yes",
+  "tags[].values": "no",
+  "tags_any": "no"
+ },
+ "elb.UpdateCertificate": {
+  "certificate": "yes",
+  "certificate.admin_state_up": "no",
+  "certificate.certificate": "no",
+  "certificate.description": "no",
+  "certificate.domain": "no",
+  "certificate.enc_certificate": "no",
+  "certificate.enc_private_key": "no",
+  "certificate.name": "no",
+  "certificate.private_key": "no",
+  "certificate.protection_reason": "no",
+  "certificate.protection_status": "no",
+  "certificate.scm_certificate_id": "no",
+  "certificate.source": "no"
+ },
+ "elb.UpdateHealthMonitor": {
+  "healthmonitor": "yes",
+  "healthmonitor.admin_state_up": "no",
+  "healthmonitor.delay": "no",
+  "healthmonitor.domain_name": "no",
+  "healthmonitor.expected_codes": "no",
+  "healthmonitor.http_method": "no",
+  "healthmonitor.max_retries": "no",
+  "healthmonitor.max_retries_down": "no",
+  "healthmonitor.monitor_port": "no",
+  "healthmonitor.name": "no",
+  "healthmonitor.timeout": "no",
+  "healthmonitor.type": "no",
+  "healthmonitor.url_path": "no"
+ },
+ "elb.UpdateIpGroup": {
+  "ipgroup": "yes",
+  "ipgroup.description": "no",
+  "ipgroup.ip_list": "no",
+  "ipgroup.name": "no"
+ },
+ "elb.UpdateL7Policy": {
+  "l7policy": "yes",
+  "l7policy.admin_state_up": "no",
+  "l7policy.description": "no",
+  "l7policy.fixed_response_config": "no",
+  "l7policy.name": "no",
+  "l7policy.priority": "no",
+  "l7policy.redirect_listener_id": "no",
+  "l7policy.redirect_pool_id": "no",
+  "l7policy.redirect_pools_config": "no",
+  "l7policy.redirect_url_config": "no",
+  "l7policy.rules": "no"
+ },
+ "elb.UpdateL7Rule": {
+  "rule": "yes",
+  "rule.admin_state_up": "no",
+  "rule.compare_type": "no",
+  "rule.conditions": "no",
+  "rule.invert": "no",
+  "rule.key": "no",
+  "rule.value": "no"
+ },
+ "elb.UpdateListener": {
+  "listener": "yes",
+  "listener.admin_state_up": "no",
+  "listener.client_ca_tls_container_ref": "no",
+  "listener.client_timeout": "no",
+  "listener.connection": "no",
+  "listener.cps": "no",
+  "listener.default_pool_id": "no",
+  "listener.default_tls_container_ref": "no",
+  "listener.description": "no",
+  "listener.enable_member_retry": "no",
+  "listener.enhance_l7policy_enable": "no",
+  "listener.gzip_enable": "no",
+  "listener.http2_enable": "no",
+  "listener.insert_headers": "no",
+  "listener.ipgroup": "no",
+  "listener.keepalive_timeout": "no",
+  "listener.member_timeout": "no",
+  "listener.name": "no",
+  "listener.nat64_enable": "no",
+  "listener.protection_reason": "no",
+  "listener.protection_status": "no",
+  "listener.proxy_protocol_enable": "no",
+  "listener.quic_config": "no",
+  "listener.security_policy_id": "no",
+  "listener.sni_container_refs": "no",
+  "listener.sni_match_algo": "no",
+  "listener.ssl_early_data_enable": "no",
+  "listener.tls_ciphers_policy": "no",
+  "listener.transparent_client_ip_enable": "no"
+ },
+ "elb.UpdateLoadBalancer": {
+  "loadbalancer": "yes",
+  "loadbalancer.admin_state_up": "no",
+  "loadbalancer.autoscaling": "no",
+  "loadbalancer.charge_mode": "no",
+  "loadbalancer.deletion_protection_enable": "no",
+  "loadbalancer.description": "no",
+  "loadbalancer.elb_virsubnet_ids": "no",
+  "loadbalancer.ip_target_enable": "no",
+  "loadbalancer.ipv6_bandwidth": "no",
+  "loadbalancer.ipv6_vip_address": "no",
+  "loadbalancer.ipv6_vip_virsubnet_id": "no",
+  "loadbalancer.l4_flavor_id": "no",
+  "loadbalancer.l7_flavor_id": "no",
+  "loadbalancer.log_group_id": "no",
+  "loadbalancer.log_topic_id": "no",
+  "loadbalancer.name": "no",
+  "loadbalancer.prepaid_options": "no",
+  "loadbalancer.protection_reason": "no",
+  "loadbalancer.protection_status": "no",
+  "loadbalancer.vip_address": "no",
+  "loadbalancer.vip_subnet_cidr_id": "no",
+  "loadbalancer.waf_failure_action": "no"
+ },
+ "elb.UpdateMember": {
+  "member": "yes",
+  "member.admin_state_up": "no",
+  "member.availability_zone": "no",
+  "member.name": "no",
+  "member.protocol_port": "no",
+  "member.weight": "no"
+ },
+ "elb.UpdatePool": {
+  "pool": "yes",
+  "pool.admin_state_up": "no",
+  "pool.any_port_enable": "no",
+  "pool.az_affinity": "no",
+  "pool.connection_drain": "no",
+  "pool.description": "no",
+  "pool.lb_algorithm": "no",
+  "pool.member_deletion_protection_enable": "no",
+  "pool.name": "no",
+  "pool.pool_health": "no",
+  "pool.protection_reason": "no",
+  "pool.protection_status": "no",
+  "pool.quic_cid_hash_strategy": "no",
+  "pool.session_persistence": "no",
+  "pool.slow_start": "no",
+  "pool.type": "no",
+  "pool.vpc_id": "no"
+ },
+ "elb.UpdateSecurityPolicy": {
+  "security_policy": "yes",
+  "security_policy.ciphers": "no",
+  "security_policy.description": "no",
+  "security_policy.name": "no",
+  "security_policy.protocols": "no"
+ },
+ "evs.BatchVolumeTags": {
+  "action": "yes",
+  "tags": "yes",
+  "tags[].key": "yes",
+  "tags[].value": "no"
+ },
+ "evs.CreateSnapshot": {
+  "snapshot": "yes",
+  "snapshot.description": "no",
+  "snapshot.force": "no",
+  "snapshot.metadata": "no",
+  "snapshot.name": "no",
+  "snapshot.volume_id": "yes"
+ },
+ "evs.CreateVolume": {
+  "bssParam": "no",
+  "server_id": "no",
+  "volume": "yes",
+  "volume.availability_zone": "yes",
+  "volume.backup_id": "no",
+  "volume.count": "no",
+  "volume.description": "no",
+  "volume.enterprise_project_id": "no",
+  "volume.imageRef": "no",
+  "volume.iops": "no",
+  "volume.metadata": "no",
+  "volume.multiattach": "no",
+  "volume.name": "no",
+  "volume.size": "yes",
+  "volume.snapshot_id": "no",
+  "volume.tags": "no",
+  "volume.throughput": "no",
+  "volume.volume_type": "yes"
+ },
+ "evs.ResizeVolume": {
+  "os-extend": "yes",
+  "os-extend.new_size": "yes"
+ },
+ "evs.RollbackSnapshot": {
+  "rollback": "yes",
+  "rollback.name": "no",
+  "rollback.volume_id": "yes"
+ },
+ "evs.UpdateSnapshot": {
+  "snapshot": "yes",
+  "snapshot.description": "depends",
+  "snapshot.name": "depends"
+ },
+ "evs.UpdateVolume": {
+  "volume": "yes",
+  "volume.description": "depends",
+  "volume.name": "depends"
+ },
+ "iam.AddUserToGroupV5": {
+  "user_id": "yes"
+ },
+ "iam.AssociateRoleToAgencyOnEnterpriseProject": {
+  "role_assignments": "yes",
+  "role_assignments[].agency_id": "yes",
+  "role_assignments[].enterprise_project_id": "yes",
+  "role_assignments[].role_id": "yes"
+ },
+ "iam.AttachAgencyPolicyV5": {
+  "agency_id": "yes"
+ },
+ "iam.AttachGroupPolicyV5": {
+  "group_id": "yes"
+ },
+ "iam.AttachUserPolicyV5": {
+  "user_id": "yes"
+ },
+ "iam.CreateAgency": {
+  "agency": "yes",
+  "agency.description": "no",
+  "agency.domain_id": "yes",
+  "agency.duration": "no",
+  "agency.name": "yes",
+  "agency.trust_domain_id": "depends",
+  "agency.trust_domain_name": "depends"
+ },
+ "iam.CreateAgencyV5": {
+  "agency_name": "yes",
+  "description": "no",
+  "max_session_duration": "no",
+  "path": "no",
+  "trust_policy": "yes"
+ },
+ "iam.CreateCloudServiceCustomPolicy": {
+  "role": "yes",
+  "role.description": "no",
+  "role.description_cn": "no",
+  "role.display_name": "yes",
+  "role.policy": "yes",
+  "role.type": "yes"
+ },
+ "iam.CreateGroupV5": {
+  "description": "no",
+  "group_name": "yes"
+ },
+ "iam.CreatePermanentAccessKey": {
+  "credential": "yes",
+  "credential.description": "no",
+  "credential.user_id": "yes"
+ },
+ "iam.CreatePolicyV5": {
+  "description": "no",
+  "path": "no",
+  "policy_document": "yes",
+  "policy_name": "yes"
+ },
+ "iam.CreatePolicyVersionV5": {
+  "policy_document": "yes",
+  "set_as_default": "no"
+ },
+ "iam.CreateServiceLinkedAgencyV5": {
+  "description": "no",
+  "service_principal": "yes"
+ },
+ "iam.CreateTemporaryAccessKey": {
+  "auth": "yes",
+  "auth.identity": "yes",
+  "auth.identity.assume_role": "depends",
+  "auth.identity.methods": "yes",
+  "auth.identity.policy": "no",
+  "auth.identity.token": "no"
+ },
+ "iam.CreateUser": {
+  "user": "yes",
+  "user.access_mode": "no",
+  "user.areacode": "no",
+  "user.description": "no",
+  "user.domain_id": "yes",
+  "user.email": "no",
+  "user.enabled": "no",
+  "user.name": "yes",
+  "user.password": "no",
+  "user.phone": "no",
+  "user.pwd_status": "no"
+ },
+ "iam.CreateUserV5": {
+  "description": "no",
+  "enabled": "no",
+  "name": "yes"
+ },
+ "iam.DetachAgencyPolicyV5": {
+  "agency_id": "yes"
+ },
+ "iam.DetachGroupPolicyV5": {
+  "group_id": "yes"
+ },
+ "iam.DetachUserPolicyV5": {
+  "user_id": "yes"
+ },
+ "iam.KeystoneCreateGroup": {
+  "group": "yes",
+  "group.description": "no",
+  "group.domain_id": "no",
+  "group.name": "yes"
+ },
+ "iam.KeystoneCreateUser": {
+  "user": "yes",
+  "user.access_mode": "no",
+  "user.areacode": "no",
+  "user.description": "no",
+  "user.domain_id": "no",
+  "user.email": "no",
+  "user.enabled": "no",
+  "user.name": "yes",
+  "user.password": "no",
+  "user.phone": "no",
+  "user.pwd_status": "no"
+ },
+ "iam.KeystoneCreateUserToken": {
+  "auth": "yes",
+  "auth.identity": "yes",
+  "auth.identity.methods": "yes",
+  "auth.identity.password": "depends",
+  "auth.identity.token": "depends",
+  "auth.scope": "no",
+  "auth.scope.domain": "no",
+  "auth.scope.project": "no"
+ },
+ "iam.KeystoneUpdateGroup": {
+  "group": "yes",
+  "group.description": "no",
+  "group.domain_id": "no",
+  "group.name": "no"
+ },
+ "iam.KeystoneUpdateUserByAdmin": {
+  "user": "yes",
+  "user.access_mode": "no",
+  "user.areacode": "no",
+  "user.description": "no",
+  "user.domain_id": "no",
+  "user.email": "no",
+  "user.enabled": "no",
+  "user.name": "no",
+  "user.password": "no",
+  "user.phone": "no",
+  "user.pwd_status": "no"
+ },
+ "iam.KeystoneUpdateUserPassword": {
+  "user": "yes",
+  "user.original_password": "yes",
+  "user.password": "yes"
+ },
+ "iam.RemoveUserFromGroupV5": {
+  "user_id": "yes"
+ },
+ "iam.RevokeRoleFromAgencyOnEnterpriseProject": {
+  "role_assignments": "yes",
+  "role_assignments[].agency_id": "yes",
+  "role_assignments[].enterprise_project_id": "yes",
+  "role_assignments[].role_id": "yes"
+ },
+ "iam.UpdateAccessKeyV5": {
+  "status": "yes"
+ },
+ "iam.UpdateAgency": {
+  "agency": "yes",
+  "agency.description": "no",
+  "agency.domain_id": "no",
+  "agency.duration": "no",
+  "agency.name": "no",
+  "agency.trust_domain_id": "no",
+  "agency.trust_domain_name": "no"
+ },
+ "iam.UpdateAgencyV5": {
+  "description": "no",
+  "max_session_duration": "no"
+ },
+ "iam.UpdateCloudServiceCustomPolicy": {
+  "role": "yes",
+  "role.description": "no",
+  "role.description_cn": "no",
+  "role.display_name": "no",
+  "role.policy": "no",
+  "role.type": "no"
+ },
+ "iam.UpdateGroupV5": {
+  "new_group_description": "no",
+  "new_group_name": "no"
+ },
+ "iam.UpdateLoginProtect": {
+  "login_protect": "yes",
+  "login_protect.enabled": "yes",
+  "login_protect.verification_method": "yes"
+ },
+ "iam.UpdatePermanentAccessKey": {
+  "credential": "yes",
+  "credential.description": "no",
+  "credential.status": "no"
+ },
+ "iam.UpdatePolicyV5": {
+  "description": "yes"
+ },
+ "iam.UpdateTrustPolicyV5": {
+  "trust_policy": "yes"
+ },
+ "iam.UpdateUser": {
+  "user": "yes",
+  "user.access_mode": "no",
+  "user.areacode": "no",
+  "user.description": "no",
+  "user.domain_id": "no",
+  "user.email": "no",
+  "user.enabled": "no",
+  "user.name": "no",
+  "user.password": "no",
+  "user.phone": "no",
+  "user.pwd_status": "no"
+ },
+ "iam.UpdateUserInformation": {
+  "user": "yes",
+  "user.email": "no",
+  "user.mobile": "no"
+ },
+ "iam.UpdateUserV5": {
+  "enabled": "no",
+  "new_description": "no",
+  "new_user_name": "no"
+ },
+ "ims.AddImageTag": {
+  "tag": "yes",
+  "tag.key": "yes",
+  "tag.value": "no"
+ },
+ "ims.BatchAddOrDeleteTags": {
+  "action": "yes",
+  "tags": "yes",
+  "tags[].key": "yes",
+  "tags[].value": "no"
+ },
+ "ims.CreateImage": {
+  "data_images": "no",
+  "description": "no",
+  "enterprise_project_id": "no",
+  "image_tags": "no",
+  "image_url": "no",
+  "instance_id": "yes",
+  "max_ram": "no",
+  "min_ram": "no",
+  "name": "yes",
+  "tags": "no",
+  "volume_id": "no"
+ },
+ "ims.ListImageByTags": {
+  "action": "yes",
+  "limit": "no",
+  "matches": "no",
+  "matches[].key": "yes",
+  "matches[].value": "no",
+  "not_tags": "no",
+  "not_tags_any": "no",
+  "offset": "no",
+  "tags": "no",
+  "tags[].key": "yes",
+  "tags[].values": "no",
+  "tags_any": "no",
+  "without_any_tag": "no"
+ },
+ "ims.UpdateImage": {
+  "[].op": "yes",
+  "[].path": "yes",
+  "[].value": "yes"
+ },
+ "kms.AssociateKeypair": {
+  "keypair_name": "yes",
+  "server": "yes",
+  "server.auth": "no",
+  "server.disable_password": "no",
+  "server.id": "yes",
+  "server.port": "no"
+ },
+ "kms.BatchAssociateKeypair": {
+  "batch_keypairs": "yes",
+  "batch_keypairs[].keypair_name": "yes",
+  "batch_keypairs[].server": "yes"
+ },
+ "kms.BatchCreateKmsTags": {
+  "action": "yes",
+  "tags": "yes",
+  "tags[].key": "yes",
+  "tags[].value": "no"
+ },
+ "kms.BatchCreateOrDeleteTags": {
+  "action": "yes",
+  "sequence": "no",
+  "tags": "yes",
+  "tags[].key": "yes",
+  "tags[].value": "no"
+ },
+ "kms.BatchExportPrivateKey": {
+  "[].keypair": "yes",
+  "[].keypair.name": "yes"
+ },
+ "kms.BatchImportKeypair": {
+  "[].keypair": "yes",
+  "[].keypair.key_protection": "no",
+  "[].keypair.name": "yes",
+  "[].keypair.public_key": "no",
+  "[].keypair.scope": "no",
+  "[].keypair.type": "no",
+  "[].keypair.user_id": "no"
+ },
+ "kms.CancelGrant": {
+  "grant_id": "yes",
+  "key_id": "yes"
+ },
+ "kms.CancelKeyDeletion": {
+  "key_id": "yes",
+  "sequence": "no"
+ },
+ "kms.CancelSelfGrant": {
+  "grant_id": "yes",
+  "key_id": "yes"
+ },
+ "kms.CreateDatakey": {
+  "additional_authenticated_data": "no",
+  "datakey_length": "no",
+  "key_id": "yes",
+  "key_spec": "no",
+  "sequence": "no"
+ },
+ "kms.CreateDatakeyWithoutPlaintext": {
+  "additional_authenticated_data": "no",
+  "datakey_length": "no",
+  "key_id": "yes",
+  "key_spec": "no",
+  "sequence": "no"
+ },
+ "kms.CreateGrant": {
+  "grantee_principal": "yes",
+  "grantee_principal_type": "no",
+  "key_id": "yes",
+  "name": "no",
+  "operations": "yes",
+  "retiring_principal": "no"
+ },
+ "kms.CreateKey": {
+  "enterprise_project_id": "no",
+  "key_alias": "yes",
+  "key_description": "no",
+  "key_spec": "no",
+  "key_usage": "no",
+  "keystore_id": "no",
+  "origin": "no",
+  "sequence": "no"
+ },
+ "kms.CreateKeypair": {
+  "keypair": "yes",
+  "keypair.key_protection": "no",
+  "keypair.name": "yes",
+  "keypair.public_key": "no",
+  "keypair.scope": "no",
+  "keypair.type": "no",
+  "keypair.user_id": "no"
+ },
+ "kms.CreateKmsTag": {
+  "tag": "yes",
+  "tag.key": "yes",
+  "tag.value": "no"
+ },
+ "kms.CreateRandom": {
+  "random_data_length": "yes"
+ },
+ "kms.CreateSecret": {
+  "auto_rotation": "no",
+  "description": "no",
+  "enterprise_project_id": "no",
+  "event_subscriptions": "no",
+  "kms_key_id": "no",
+  "name": "yes",
+  "rotation_config": "no",
+  "rotation_func_urn": "no",
+  "rotation_period": "no",
+  "secret_binary": "depends",
+  "secret_string": "depends",
+  "secret_type": "no"
+ },
+ "kms.CreateSecretTag": {
+  "tag": "yes",
+  "tag.key": "yes",
+  "tag.value": "no"
+ },
+ "kms.CreateSecretVersion": {
+  "expire_time": "no",
+  "secret_binary": "depends",
+  "secret_string": "depends",
+  "version_stages": "no"
+ },
+ "kms.CreateSign": {
+  "key_id": "yes",
+  "message": "yes",
+  "message_type": "yes",
+  "signature": "no",
+  "signing_algorithm": "yes"
+ },
+ "kms.DecryptData": {
+  "additional_authenticated_data": "no",
+  "cipher_text": "yes",
+  "encryption_algorithm": "no",
+  "key_id": "no",
+  "sequence": "no"
+ },
+ "kms.DecryptDatakey": {
+  "additional_authenticated_data": "no",
+  "cipher_text": "yes",
+  "datakey_cipher_length": "yes",
+  "key_id": "yes",
+  "sequence": "no"
+ },
+ "kms.DeleteKey": {
+  "key_id": "yes",
+  "pending_days": "yes",
+  "sequence": "no"
+ },
+ "kms.DeleteSecretForSchedule": {
+  "recovery_window_in_days": "no"
+ },
+ "kms.DisableKey": {
+  "key_id": "yes",
+  "sequence": "no"
+ },
+ "kms.DisableKeyRotation": {
+  "key_id": "yes",
+  "sequence": "no"
+ },
+ "kms.DisassociateKeypair": {
+  "server": "yes",
+  "server.auth": "no",
+  "server.id": "yes"
+ },
+ "kms.EnableKey": {
+  "key_id": "yes",
+  "sequence": "no"
+ },
+ "kms.EnableKeyRotation": {
+  "key_id": "yes",
+  "sequence": "no"
+ },
+ "kms.EncryptData": {
+  "additional_authenticated_data": "no",
+  "encryption_algorithm": "no",
+  "key_id": "yes",
+  "plain_text": "yes",
+  "sequence": "no"
+ },
+ "kms.EncryptDatakey": {
+  "additional_authenticated_data": "no",
+  "datakey_plain_length": "yes",
+  "key_id": "yes",
+  "plain_text": "yes",
+  "sequence": "no"
+ },
+ "kms.ExportPrivateKey": {
+  "keypair": "yes",
+  "keypair.name": "yes"
+ },
+ "kms.GenerateMac": {
+  "key_id": "yes",
+  "mac": "no",
+  "mac_algorithm": "yes",
+  "message": "yes"
+ },
+ "kms.GenerateRandomPassword": {
+  "exclude_characters": "no",
+  "exclude_lowercase": "no",
+  "exclude_numbers": "no",
+  "exclude_punctuation": "no",
+  "exclude_uppercase": "no",
+  "include_space": "no",
+  "length": "no",
+  "password_policy_name": "no",
+  "require_each_included_type": "no"
+ },
+ "kms.ImportPrivateKey": {
+  "keypair": "yes",
+  "keypair.key_protection": "yes",
+  "keypair.key_protection.encryption": "yes",
+  "keypair.key_protection.private_key": "yes",
+  "keypair.name": "yes",
+  "keypair.user_id": "no"
+ },
+ "kms.ListGrants": {
+  "key_id": "yes",
+  "limit": "no",
+  "marker": "no"
+ },
+ "kms.ListKeyDetail": {
+  "key_id": "yes",
+  "sequence": "no"
+ },
+ "kms.ListKeys": {
+  "enterprise_project_id": "no",
+  "key_spec": "no",
+  "key_state": "no",
+  "limit": "no",
+  "marker": "no",
+  "sequence": "no"
+ },
+ "kms.ListKmsByTags": {
+  "action": "yes",
+  "limit": "no",
+  "matches": "no",
+  "matches[].key": "yes",
+  "matches[].value": "yes",
+  "offset": "no",
+  "sequence": "no",
+  "tags": "no",
+  "tags[].key": "yes",
+  "tags[].values": "no"
+ },
+ "kms.ListResourceInstances": {
+  "action": "yes",
+  "limit": "no",
+  "matches": "no",
+  "matches[].key": "yes",
+  "matches[].value": "yes",
+  "offset": "no",
+  "sequence": "no",
+  "tags": "no",
+  "tags[].key": "yes",
+  "tags[].values": "no"
+ },
+ "kms.ListRetirableGrants": {
+  "limit": "no",
+  "marker": "no"
+ },
+ "kms.ShowKeyRotationStatus": {
+  "key_id": "yes",
+  "sequence": "no"
+ },
+ "kms.ShowPublicKey": {
+  "key_id": "yes",
+  "sequence": "no"
+ },
+ "kms.UpdateKeyAlias": {
+  "key_alias": "yes",
+  "key_id": "yes",
+  "sequence": "no"
+ },
+ "kms.UpdateKeyDescription": {
+  "key_description": "yes",
+  "key_id": "yes",
+  "sequence": "no"
+ },
+ "kms.UpdateKeyRotationInterval": {
+  "key_id": "yes",
+  "rotation_interval": "yes",
+  "sequence": "no"
+ },
+ "kms.UpdateKeypairDescription": {
+  "keypair": "yes",
+  "keypair.description": "yes"
+ },
+ "kms.UpdateSecret": {
+  "auto_rotation": "no",
+  "description": "no",
+  "event_subscriptions": "no",
+  "kms_key_id": "no",
+  "rotation_func_urn": "no",
+  "rotation_period": "no"
+ },
+ "kms.UpdateSecretStage": {
+  "version_id": "yes"
+ },
+ "kms.UpdateVersion": {
+  "expire_time": "yes"
+ },
+ "kms.UploadSecretBlob": {
+  "secret_blob": "yes"
+ },
+ "kms.ValidateSignature": {
+  "key_id": "yes",
+  "message": "yes",
+  "message_type": "yes",
+  "signature": "yes",
+  "signing_algorithm": "yes"
+ },
+ "kms.VerifyMac": {
+  "key_id": "yes",
+  "mac": "yes",
+  "mac_algorithm": "yes",
+  "message": "yes"
+ },
+ "nat.BatchCreateDeleteNatGatewayTag": {
+  "action": "yes",
+  "tags": "yes",
+  "tags[].key": "yes",
+  "tags[].value": "no"
+ },
+ "nat.BatchCreateDeletePrivateNatTags": {
+  "action": "yes",
+  "tags": "yes",
+  "tags[].key": "yes",
+  "tags[].value": "no"
+ },
+ "nat.BatchCreateDeleteTransitIpTags": {
+  "action": "yes",
+  "tags": "yes",
+  "tags[].key": "yes",
+  "tags[].value": "no"
+ },
+ "nat.BatchCreateDeleteTransitSubnetTags": {
+  "action": "yes",
+  "tags": "yes",
+  "tags[].key": "yes",
+  "tags[].value": "no"
+ },
+ "nat.BatchCreateNatGatewayDnatRules": {
+  "dnat_rules": "yes",
+  "dnat_rules[].description": "no",
+  "dnat_rules[].external_service_port": "yes",
+  "dnat_rules[].external_service_port_range": "no",
+  "dnat_rules[].floating_ip_id": "yes",
+  "dnat_rules[].global_eip_id": "no",
+  "dnat_rules[].internal_service_port": "yes",
+  "dnat_rules[].internal_service_port_range": "no",
+  "dnat_rules[].nat_gateway_id": "yes",
+  "dnat_rules[].port_id": "no",
+  "dnat_rules[].private_ip": "yes",
+  "dnat_rules[].protocol": "yes"
+ },
+ "nat.CreateNatGateway": {
+  "nat_gateway": "yes",
+  "nat_gateway.description": "no",
+  "nat_gateway.enterprise_project_id": "no",
+  "nat_gateway.internal_network_id": "yes",
+  "nat_gateway.name": "yes",
+  "nat_gateway.ngport_ip_address": "no",
+  "nat_gateway.prepaid_options": "no",
+  "nat_gateway.router_id": "yes",
+  "nat_gateway.session_conf": "no",
+  "nat_gateway.spec": "yes",
+  "nat_gateway.tags": "no"
+ },
+ "nat.CreateNatGatewayDnatRule": {
+  "dnat_rule": "yes",
+  "dnat_rule.description": "no",
+  "dnat_rule.external_service_port": "yes",
+  "dnat_rule.external_service_port_range": "no",
+  "dnat_rule.floating_ip_id": "yes",
+  "dnat_rule.global_eip_id": "no",
+  "dnat_rule.internal_service_port": "yes",
+  "dnat_rule.internal_service_port_range": "no",
+  "dnat_rule.nat_gateway_id": "yes",
+  "dnat_rule.port_id": "no",
+  "dnat_rule.private_ip": "yes",
+  "dnat_rule.protocol": "yes"
+ },
+ "nat.CreateNatGatewaySnatRule": {
+  "snat_rule": "yes",
+  "snat_rule.cidr": "depends",
+  "snat_rule.description": "no",
+  "snat_rule.floating_ip_id": "yes",
+  "snat_rule.global_eip_id": "no",
+  "snat_rule.nat_gateway_id": "yes",
+  "snat_rule.network_id": "depends",
+  "snat_rule.source_type": "depends"
+ },
+ "nat.CreateNatGatewayTag": {
+  "tag": "yes",
+  "tag.key": "yes",
+  "tag.value": "no"
+ },
+ "nat.CreatePrivateDnat": {
+  "dnat_rule": "yes",
+  "dnat_rule.description": "no",
+  "dnat_rule.gateway_id": "yes",
+  "dnat_rule.internal_service_port": "no",
+  "dnat_rule.network_interface_id": "no",
+  "dnat_rule.private_ip_address": "yes",
+  "dnat_rule.protocol": "no",
+  "dnat_rule.transit_ip_id": "yes",
+  "dnat_rule.transit_service_port": "no"
+ },
+ "nat.CreatePrivateNat": {
+  "gateway": "yes",
+  "gateway.description": "no",
+  "gateway.downlink_vpcs": "yes",
+  "gateway.downlink_vpcs[].ngport_ip_address": "no",
+  "gateway.downlink_vpcs[].virsubnet_id": "yes",
+  "gateway.enterprise_project_id": "no",
+  "gateway.name": "yes",
+  "gateway.spec": "no",
+  "gateway.tags": "no"
+ },
+ "nat.CreatePrivateNatTag": {
+  "tag": "yes",
+  "tag.key": "yes",
+  "tag.value": "no"
+ },
+ "nat.CreatePrivateSnat": {
+  "snat_rule": "yes",
+  "snat_rule.cidr": "depends",
+  "snat_rule.description": "no",
+  "snat_rule.gateway_id": "yes",
+  "snat_rule.transit_ip_ids": "yes",
+  "snat_rule.virsubnet_id": "depends"
+ },
+ "nat.CreateTransitIp": {
+  "transit_ip": "yes",
+  "transit_ip.enterprise_project_id": "no",
+  "transit_ip.ip_address": "no",
+  "transit_ip.tags": "no",
+  "transit_ip.virsubnet_id": "yes"
+ },
+ "nat.CreateTransitIpTag": {
+  "tag": "yes",
+  "tag.key": "yes",
+  "tag.value": "no"
+ },
+ "nat.CreateTransitSubnet": {
+  "transit_subnet": "yes",
+  "transit_subnet.description": "no",
+  "transit_subnet.name": "yes",
+  "transit_subnet.tags": "no",
+  "transit_subnet.virsubnet_id": "yes",
+  "transit_subnet.virsubnet_project_id": "yes"
+ },
+ "nat.CreateTransitSubnetTag": {
+  "tag": "yes",
+  "tag.key": "yes",
+  "tag.value": "no"
+ },
+ "nat.ListNatGatewayByTag": {
+  "action": "yes",
+  "limit": "no",
+  "matches": "no",
+  "matches[].key": "yes",
+  "matches[].value": "no",
+  "not_tags": "no",
+  "not_tags_any": "no",
+  "offset": "no",
+  "tags": "no",
+  "tags[].key": "yes",
+  "tags[].values": "no",
+  "tags_any": "no"
+ },
+ "nat.ListPrivateNatsByTags": {
+  "action": "yes",
+  "limit": "no",
+  "matches": "no",
+  "matches[].key": "yes",
+  "matches[].value": "no",
+  "not_tags": "no",
+  "not_tags_any": "no",
+  "offset": "no",
+  "tags": "no",
+  "tags[].key": "yes",
+  "tags[].values": "no",
+  "tags_any": "no"
+ },
+ "nat.ListTransitIpsByTags": {
+  "action": "yes",
+  "limit": "no",
+  "matches": "no",
+  "matches[].key": "yes",
+  "matches[].value": "no",
+  "not_tags": "no",
+  "not_tags_any": "no",
+  "offset": "no",
+  "tags": "no",
+  "tags[].key": "yes",
+  "tags[].values": "no",
+  "tags_any": "no"
+ },
+ "nat.ListTransitSubnetsByTags": {
+  "action": "yes",
+  "limit": "no",
+  "matches": "no",
+  "matches[].key": "yes",
+  "matches[].value": "no",
+  "not_tags": "no",
+  "not_tags_any": "no",
+  "offset": "no",
+  "tags": "no",
+  "tags[].key": "yes",
+  "tags[].values": "no",
+  "tags_any": "no"
+ },
+ "nat.UpdateNatGateway": {
+  "nat_gateway": "yes",
+  "nat_gateway.description": "no",
+  "nat_gateway.name": "no",
+  "nat_gateway.prepaid_options": "no",
+  "nat_gateway.session_conf": "no",
+  "nat_gateway.spec": "no"
+ },
+ "nat.UpdateNatGatewayDnatRule": {
+  "dnat_rule": "yes",
+  "dnat_rule.description": "no",
+  "dnat_rule.external_service_port": "no",
+  "dnat_rule.external_service_port_range": "no",
+  "dnat_rule.floating_ip_id": "no",
+  "dnat_rule.global_eip_id": "no",
+  "dnat_rule.internal_service_port": "no",
+  "dnat_rule.internal_service_port_range": "no",
+  "dnat_rule.nat_gateway_id": "yes",
+  "dnat_rule.port_id": "no",
+  "dnat_rule.private_ip": "no",
+  "dnat_rule.protocol": "no"
+ },
+ "nat.UpdateNatGatewaySnatRule": {
+  "snat_rule": "yes",
+  "snat_rule.description": "no",
+  "snat_rule.global_eip_id": "no",
+  "snat_rule.nat_gateway_id": "yes",
+  "snat_rule.public_ip_address": "no"
+ },
+ "nat.UpdatePrivateDnat": {
+  "dnat_rule": "yes",
+  "dnat_rule.description": "no",
+  "dnat_rule.internal_service_port": "no",
+  "dnat_rule.network_interface_id": "no",
+  "dnat_rule.private_ip_address": "no",
+  "dnat_rule.protocol": "no",
+  "dnat_rule.transit_ip_id": "no",
+  "dnat_rule.transit_service_port": "no"
+ },
+ "nat.UpdatePrivateNat": {
+  "gateway": "yes",
+  "gateway.description": "no",
+  "gateway.name": "no",
+  "gateway.spec": "no"
+ },
+ "nat.UpdatePrivateSnat": {
+  "snat_rule": "yes",
+  "snat_rule.description": "no",
+  "snat_rule.transit_ip_ids": "no"
+ },
+ "nat.UpdateTransitSubnet": {
+  "transit_subnet": "yes",
+  "transit_subnet.description": "no",
+  "transit_subnet.name": "no"
+ },
+ "rds.BatchTagAddAction": {
+  "action": "yes",
+  "tags": "yes",
+  "tags[].key": "yes",
+  "tags[].value": "no"
+ },
+ "rds.CreateInstance": {
+  "availability_zone": "yes",
+  "backup_strategy": "no",
+  "backup_strategy.keep_days": "no",
+  "backup_strategy.start_time": "yes",
+  "charge_info": "no",
+  "charge_info.charge_mode": "no",
+  "configuration_id": "no",
+  "count": "no",
+  "datastore": "yes",
+  "datastore.type": "yes",
+  "datastore.version": "yes",
+  "disk_encryption_id": "no",
+  "dry_run": "no",
+  "enterprise_project_id": "no",
+  "flavor_ref": "yes",
+  "ha": "no",
+  "name": "yes",
+  "password": "no",
+  "port": "no",
+  "region": "yes",
+  "replica_of_id": "no",
+  "restore_point": "no",
+  "security_group_id": "yes",
+  "subnet_id": "yes",
+  "tags": "no",
+  "time_zone": "no",
+  "volume": "yes",
+  "volume.size": "yes",
+  "volume.type": "yes",
+  "vpc_id": "yes"
+ },
+ "rds.CreateManualBackup": {
+  "databases": "no",
+  "description": "no",
+  "instance_id": "yes",
+  "name": "yes"
+ },
+ "rds.InstanceAction": {
+  "enlarge_volume": "depends",
+  "enlarge_volume.size": "yes",
+  "resize_flavor": "depends",
+  "resize_flavor.spec_code": "yes",
+  "restart": "depends"
+ },
+ "rms.CreateTrackerConfig": {
+  "agency_name": "yes",
+  "channel": "yes",
+  "channel.obs": "depends",
+  "channel.smn": "depends",
+  "retention_period_in_days": "no",
+  "selector": "yes",
+  "selector.all_supported": "yes",
+  "selector.resource_types": "yes"
+ },
+ "smn.AddSubscription": {
+  "endpoint": "yes",
+  "extension": "no",
+  "protocol": "yes",
+  "remark": "no",
+  "subscriptions": "no"
+ },
+ "smn.BatchCreateOrDeleteResourceTags": {
+  "action": "yes",
+  "tags": "yes",
+  "tags[].key": "yes",
+  "tags[].value": "no"
+ },
+ "smn.CreateMessageTemplate": {
+  "content": "yes",
+  "message_template_name": "yes",
+  "protocol": "no"
+ },
+ "smn.CreateResourceTag": {
+  "tag": "yes",
+  "tag.key": "yes",
+  "tag.value": "no"
+ },
+ "smn.CreateTopic": {
+  "display_name": "no",
+  "enterprise_project_id": "no",
+  "name": "yes"
+ },
+ "smn.PublishMessage": {
+  "locale": "no",
+  "message": "depends",
+  "message_attributes": "no",
+  "message_attributes[].name": "yes",
+  "message_attributes[].type": "yes",
+  "message_attributes[].value": "no",
+  "message_attributes[].values": "yes",
+  "message_structure": "depends",
+  "message_template_name": "depends",
+  "subject": "no",
+  "tags": "depends",
+  "time_to_live": "no"
+ },
+ "smn.UpdateMessageTemplate": {
+  "content": "yes"
+ },
+ "smn.UpdateSubscription": {
+  "remark": "no",
+  "verification_code": "no"
+ },
+ "smn.UpdateTopic": {
+  "display_name": "no"
+ },
+ "smn.UpdateTopicAttribute": {
+  "value": "no"
+ },
+ "sts.AssumeAgency": {
+  "agency_session_name": "yes",
+  "agency_urn": "yes",
+  "duration_seconds": "no",
+  "external_id": "no",
+  "policy": "no",
+  "policy_ids": "no",
+  "provided_contexts": "no",
+  "serial_number": "no",
+  "source_identity": "no",
+  "tags": "no",
+  "tags[].key": "no",
+  "tags[].value": "no",
+  "token_code": "no",
+  "transitive_tag_keys": "no"
+ },
+ "sts.DecodeAuthorizationMessage": {
+  "encoded_message": "yes"
+ },
+ "vpc.AddPublicipsIntoSharedBandwidth": {
+  "bandwidth": "yes",
+  "bandwidth.publicip_info": "yes",
+  "bandwidth.publicip_info[].publicip_id": "yes",
+  "bandwidth.publicip_info[].publicip_type": "no"
+ },
+ "vpc.AssociatePublicips": {
+  "publicip": "yes",
+  "publicip.associate_instance_id": "yes",
+  "publicip.associate_instance_type": "yes"
+ },
+ "vpc.BatchCreateDeleteNatGatewayTag": {
+  "action": "yes",
+  "tags": "yes",
+  "tags[].key": "yes",
+  "tags[].value": "no"
+ },
+ "vpc.BatchCreatePublicipTags": {
+  "action": "yes",
+  "tags": "yes",
+  "tags[].key": "yes",
+  "tags[].value": "no"
+ },
+ "vpc.BatchCreateSecurityGroupTags": {
+  "action": "yes",
+  "tags": "yes",
+  "tags[].key": "yes",
+  "tags[].value": "no"
+ },
+ "vpc.BatchCreateSubnetTags": {
+  "action": "yes",
+  "tags": "yes",
+  "tags[].key": "yes",
+  "tags[].value": "no"
+ },
+ "vpc.BatchCreateVpcTags": {
+  "action": "yes",
+  "tags": "yes",
+  "tags[].key": "yes",
+  "tags[].value": "no"
+ },
+ "vpc.CreateNatGatewayTag": {
+  "tag": "yes",
+  "tag.key": "yes",
+  "tag.value": "no"
+ },
+ "vpc.CreatePublicip": {
+  "bandwidth": "yes",
+  "bandwidth.charge_mode": "no",
+  "bandwidth.id": "depends",
+  "bandwidth.name": "depends",
+  "bandwidth.share_type": "yes",
+  "bandwidth.size": "depends",
+  "enterprise_project_id": "no",
+  "publicip": "yes",
+  "publicip.alias": "no",
+  "publicip.ip_address": "no",
+  "publicip.ip_version": "no",
+  "publicip.port_id": "no",
+  "publicip.type": "yes"
+ },
+ "vpc.CreatePublicipTag": {
+  "tag": "yes",
+  "tag.key": "yes",
+  "tag.value": "no"
+ },
+ "vpc.CreateSecurityGroup": {
+  "dry_run": "no",
+  "security_group": "yes",
+  "security_group.description": "no",
+  "security_group.enterprise_project_id": "no",
+  "security_group.name": "yes",
+  "security_group.tags": "no",
+  "security_group.tags[].key": "yes",
+  "security_group.tags[].value": "no"
+ },
+ "vpc.CreateSecurityGroupRule": {
+  "dry_run": "no",
+  "security_group_rule": "yes",
+  "security_group_rule.action": "no",
+  "security_group_rule.description": "no",
+  "security_group_rule.direction": "yes",
+  "security_group_rule.enabled": "no",
+  "security_group_rule.ethertype": "no",
+  "security_group_rule.multiport": "no",
+  "security_group_rule.priority": "no",
+  "security_group_rule.protocol": "no",
+  "security_group_rule.remote_address_group_id": "no",
+  "security_group_rule.remote_group_id": "no",
+  "security_group_rule.remote_ip_prefix": "no",
+  "security_group_rule.security_group_id": "yes"
+ },
+ "vpc.CreateSecurityGroupRuleV1": {
+  "security_group_rule": "yes",
+  "security_group_rule.description": "no",
+  "security_group_rule.direction": "yes",
+  "security_group_rule.ethertype": "no",
+  "security_group_rule.port_range_max": "no",
+  "security_group_rule.port_range_min": "no",
+  "security_group_rule.protocol": "no",
+  "security_group_rule.remote_address_group_id": "no",
+  "security_group_rule.remote_group_id": "no",
+  "security_group_rule.remote_ip_prefix": "no",
+  "security_group_rule.security_group_id": "yes"
+ },
+ "vpc.CreateSecurityGroupTag": {
+  "tag": "yes",
+  "tag.key": "yes",
+  "tag.value": "no"
+ },
+ "vpc.CreateSecurityGroupV1": {
+  "security_group": "yes",
+  "security_group.enterprise_project_id": "no",
+  "security_group.name": "yes",
+  "security_group.vpc_id": "no"
+ },
+ "vpc.CreateSharedBandwidth": {
+  "bandwidth": "yes",
+  "bandwidth.bandwidth_type": "no",
+  "bandwidth.charge_mode": "no",
+  "bandwidth.enterprise_project_id": "no",
+  "bandwidth.name": "yes",
+  "bandwidth.public_border_group": "no",
+  "bandwidth.size": "yes"
+ },
+ "vpc.CreateSubnet": {
+  "subnet": "yes",
+  "subnet.availability_zone": "no",
+  "subnet.cidr": "yes",
+  "subnet.description": "no",
+  "subnet.dhcp_enable": "no",
+  "subnet.dnsList": "no",
+  "subnet.enable_network_address_usage_metrics": "no",
+  "subnet.extra_dhcp_opts": "no",
+  "subnet.extra_dhcp_opts[].opt_name": "yes",
+  "subnet.extra_dhcp_opts[].opt_value": "no",
+  "subnet.gateway_ip": "yes",
+  "subnet.ipv6_enable": "no",
+  "subnet.name": "yes",
+  "subnet.primary_dns": "no",
+  "subnet.secondary_dns": "no",
+  "subnet.tags": "no",
+  "subnet.vpc_id": "yes"
+ },
+ "vpc.CreateSubnetTag": {
+  "tag": "yes",
+  "tag.key": "yes",
+  "tag.value": "no"
+ },
+ "vpc.CreateVpc": {
+  "vpc": "yes",
+  "vpc.block_service_endpoint_states": "no",
+  "vpc.cidr": "no",
+  "vpc.description": "no",
+  "vpc.enable_network_address_usage_metrics": "no",
+  "vpc.enterprise_project_id": "no",
+  "vpc.name": "no",
+  "vpc.tags": "no"
+ },
+ "vpc.CreateVpcResourceTag": {
+  "tag": "yes",
+  "tag.key": "yes",
+  "tag.value": "no"
+ },
+ "vpc.ListNatGatewayByTag": {
+  "action": "yes",
+  "limit": "no",
+  "matches": "no",
+  "matches[].key": "yes",
+  "matches[].value": "no",
+  "not_tags": "no",
+  "not_tags_any": "no",
+  "offset": "no",
+  "tags": "no",
+  "tags[].key": "yes",
+  "tags[].values": "no",
+  "tags_any": "no"
+ },
+ "vpc.ListPublicipsByTags": {
+  "action": "yes",
+  "limit": "no",
+  "matches": "no",
+  "matches[].key": "no",
+  "matches[].value": "no",
+  "offset": "no",
+  "tags": "no",
+  "tags[].key": "yes",
+  "tags[].values": "no"
+ },
+ "vpc.ListSecurityGroupsByTags": {
+  "action": "yes",
+  "limit": "no",
+  "matches": "no",
+  "matches[].key": "yes",
+  "matches[].value": "no",
+  "offset": "no",
+  "tags": "no",
+  "tags[].key": "yes",
+  "tags[].values": "no"
+ },
+ "vpc.ListSubnetsByTags": {
+  "action": "yes",
+  "limit": "no",
+  "matches": "no",
+  "matches[].key": "yes",
+  "matches[].value": "no",
+  "offset": "no",
+  "tags": "no",
+  "tags[].key": "yes",
+  "tags[].values": "no"
+ },
+ "vpc.ListVpcsByTags": {
+  "action": "yes",
+  "limit": "no",
+  "matches": "no",
+  "matches[].key": "yes",
+  "matches[].value": "no",
+  "offset": "no",
+  "tags": "no",
+  "tags[].key": "yes",
+  "tags[].values": "no"
+ },
+ "vpc.RemovePublicipsFromSharedBandwidth": {
+  "bandwidth": "yes",
+  "bandwidth.charge_mode": "yes",
+  "bandwidth.publicip_info": "yes",
+  "bandwidth.publicip_info[].publicip_id": "yes",
+  "bandwidth.publicip_info[].publicip_type": "no",
+  "bandwidth.size": "yes"
+ },
+ "vpc.UpdateBandwidth": {
+  "bandwidth": "yes",
+  "bandwidth.charge_mode": "no",
+  "bandwidth.name": "no",
+  "bandwidth.size": "no",
+  "extendParam": "no"
+ },
+ "vpc.UpdatePrePaidBandwidth": {
+  "bandwidth": "yes",
+  "bandwidth.charge_mode": "no",
+  "bandwidth.name": "no",
+  "bandwidth.size": "no",
+  "extendParam": "no"
+ },
+ "vpc.UpdatePublicip": {
+  "publicip": "yes",
+  "publicip.alias": "no",
+  "publicip.ip_version": "no",
+  "publicip.port_id": "no"
+ },
+ "vpc.UpdatePublicipV3": {
+  "publicip": "yes",
+  "publicip.alias": "no",
+  "publicip.associate_instance_id": "no",
+  "publicip.associate_instance_type": "no",
+  "publicip.description": "no"
+ },
+ "vpc.UpdateSecurityGroup": {
+  "dry_run": "no",
+  "security_group": "yes",
+  "security_group.description": "no",
+  "security_group.name": "no"
+ },
+ "vpc.UpdateSubnet": {
+  "subnet": "yes",
+  "subnet.description": "no",
+  "subnet.dhcp_enable": "no",
+  "subnet.dnsList": "no",
+  "subnet.enable_network_address_usage_metrics": "no",
+  "subnet.extra_dhcp_opts": "no",
+  "subnet.extra_dhcp_opts[].opt_name": "yes",
+  "subnet.extra_dhcp_opts[].opt_value": "no",
+  "subnet.ipv6_enable": "no",
+  "subnet.name": "yes",
+  "subnet.primary_dns": "no",
+  "subnet.secondary_dns": "no"
+ },
+ "vpc.UpdateVpc": {
+  "vpc": "yes",
+  "vpc.cidr": "no",
+  "vpc.description": "no",
+  "vpc.enable_network_address_usage_metrics": "no",
+  "vpc.name": "no",
+  "vpc.routes": "no"
+ }
+}
