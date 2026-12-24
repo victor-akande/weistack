@@ -509,7 +509,7 @@ check: the VPC is tagged review=approved
 -- revoking the builder after 3 calls: weistack agent revoke builder -now
 agent builder revoked: its user, key and agency are deleted, and its sessions ended now
 -- 15 calls to its server, 0 refused, 52s
-check: the builder's server no longer starts: ... WeiStack refused to start a session of weistack-agent-builder (401) ...
+check: the builder's server no longer starts: ...
 
 PASS: every step did what the guide says
 ```
