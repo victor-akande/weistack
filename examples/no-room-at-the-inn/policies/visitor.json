@@ -1,0 +1,17 @@
+{
+  "Version": "5.0",
+  "Statement": [
+    {
+      "Sid": "SeeTheChild",
+      "Effect": "Allow",
+      "Action": ["obs:object:getObject"],
+      "Resource": ["obs:*:*:object:bethlehem-manger/birth.json"]
+    },
+    {
+      "Sid": "LeaveAGift",
+      "Effect": "Allow",
+      "Action": ["obs:object:putObject"],
+      "Resource": ["obs:*:*:object:bethlehem-manger/gifts/*"]
+    }
+  ]
+}

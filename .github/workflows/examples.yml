@@ -236,6 +236,28 @@ jobs:
           WEISTACK: ${{ github.workspace }}/bin/weistack
         run: ./examples/agents-on-the-record/test.sh service
 
+  no-room-at-the-inn:
+    name: no-room-at-the-inn (${{ matrix.os }})
+    needs: check
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || (needs.check.result == 'success' && needs.check.outputs.run == 'true')) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Build WeiStack
+        run: go build -o bin/weistack ./cmd/weistack
+      - name: Run the guide
+        env:
+          WEISTACK: ${{ github.workspace }}/bin/weistack
+        run: ./examples/no-room-at-the-inn/test.sh
+
   windows-powershell:
     name: windows-powershell (${{ matrix.shell }})
     needs: check

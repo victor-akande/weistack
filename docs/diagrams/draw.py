@@ -294,6 +294,39 @@ def web_stack(name, title, desc, vpc, web, lb, servers, group, db, dbname, dbnot
     d.save(name)
 
 
+def no_room_at_the_inn():
+    d = Diagram(1200, 868, "What you build: No room at the inn",
+        "On your machine, you and four visitors, caspar, melchior, balthasar and herod, send signed requests to WeiStack. "
+        "Inside the Huawei Cloud it emulates, in the region ap-southeast-1, the VPC bethlehem, 10.25.12.0/24, has three subnets, "
+        "the rooms of the inn, taken by asher, naomi and reuben. In the region but outside the VPC, the SMN topic good-news sends its messages "
+        "to shepherds.py on your machine. Outside the region, the global service OBS has the bucket bethlehem-manger with the object birth.json, "
+        "about Jesus, and three gifts: gold, frankincense and myrrh. Herod is refused.")
+    d.box(14, 46, 1172, 808, WHITE, r=22)
+    d.label(40, 16, 262, 60, "Your machine")
+    d.card(36, 130, 236, 82, BLUE, "operator", ["You"], 20)
+    d.card(36, 236, 236, 118, BLUE, "person", ["caspar", "melchior", "balthasar"], 19)
+    d.card(36, 378, 236, 82, BLUE, "person", ["herod"], 20)
+    d.line([(272, 171), (300, 171), (300, 295), (330, 295)])
+    d.line([(272, 419), (300, 419), (300, 295), (330, 295)])
+    d.line([(272, 295), (366, 295)], arrow=True)
+    d.box(366, 96, 800, 610, DEEP, r=18)
+    d.icon("servers", 422, 152, 0.86)
+    d.text(472, 163, "WeiStack", 32, True)
+    d.lines(664, 143, ["checks who sends each request,", "and records it in the audit log"], 19)
+    d.cloud(386, 238, 760, 448, "Huawei Cloud, emulated")
+    d.text(406, 292, "global services", 17)
+    d.card(406, 308, 720, 100, YELLOW, "bucket", ["OBS bucket bethlehem-manger", "birth.json: Jesus is born. Gold, frankincense, myrrh", "herod: refused"], 18, True)
+    d.region(406, 454, 720, 214, "ap-southeast-1")
+    d.panel(424, 512, 420, 138, "VPC bethlehem 10.25.12.0/24", GREEN, 17)
+    for i, name in enumerate(("asher", "naomi", "reuben")):
+        d.box(440 + i * 131, 548, 122, 84, WHITE)
+        d.lines(501 + i * 131, 582, ["subnet", name], 18, "middle")
+    d.card(862, 512, 248, 138, LILAC, "topic", ["SMN topic", "good-news"], 19)
+    d.line([(986, 650), (986, 744)], arrow=True)
+    d.card(806, 744, 360, 84, YELLOW, "bell", ["shepherds.py:", "“good news of great joy”"], 18)
+    d.save("no-room-at-the-inn.svg")
+
+
 def web_app():
     web_stack("web-app.svg", "What you build: a web application",
         "Visitors reach the load balancer's public IP (EIP) from the internet. In Huawei Cloud, in the region ap-southeast-1, the VPC 10.0.0.0/16 has two subnets. "
@@ -329,5 +362,5 @@ def windows():
 
 
 if __name__ == "__main__":
-    for f in (agents_on_the_record, architecture, agent_audit, antigravity, codex, keys_and_secrets, web_app, windows):
+    for f in (agents_on_the_record, architecture, agent_audit, antigravity, codex, keys_and_secrets, no_room_at_the_inn, web_app, windows):
         f()
