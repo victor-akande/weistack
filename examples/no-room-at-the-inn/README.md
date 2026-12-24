@@ -93,7 +93,7 @@ Download WeiStack, and check that the file is the one that was released. On
 Linux:
 
 ```bash
-V=0.7.1
+V=0.7.25
 F="weistack_${V}_linux_$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/').tar.gz"
 curl -fsSLO "https://github.com/victor-akande/weistack/releases/download/v$V/$F"
 curl -fsSL "https://github.com/victor-akande/weistack/releases/download/v$V/checksums.txt" | grep " $F\$" | sha256sum -c -
@@ -104,7 +104,7 @@ rm "$F"
 On macOS:
 
 ```bash
-V=0.7.1
+V=0.7.25
 F="weistack_${V}_darwin_$(uname -m | sed 's/x86_64/amd64/').tar.gz"
 curl -fsSLO "https://github.com/victor-akande/weistack/releases/download/v$V/$F"
 curl -fsSL "https://github.com/victor-akande/weistack/releases/download/v$V/checksums.txt" | grep " $F\$" | shasum -a 256 -c -
