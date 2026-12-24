@@ -560,13 +560,11 @@ Read the last one:
 ```
 
 ```json
-["2026-12-23T19:53:57.133Z","CREATE","staging-web"]
-["2026-12-23T19:53:57.133Z","CREATE","default"]
-["2026-12-23T19:54:56.529Z","UPDATE","staging-web"]
-["2026-12-23T19:58:12.301Z","UPDATE","staging-web"]
+["2026-12-24T02:41:49.998Z","UPDATE","staging-web"]
 ```
 
-(`default` is the security group every project has.)
+That is your fix. The earlier changes are in the earlier files; when Config
+wrote them all at once, you see more lines here.
 
 Last, check that nobody has edited the audit log itself:
 
