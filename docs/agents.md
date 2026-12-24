@@ -166,7 +166,7 @@ MCP servers cannot mistake it for another server's.
 
 | Tool | Reads only | |
 | --- | --- | --- |
-| `weistack_whoami` | yes | The agent, its agency, policy, project, region and when its session expires |
+| `weistack_whoami` | yes | The agent, its agency, policy, account (`account_id`), project, region and when its session expires |
 | `weistack_search_operations` | yes | Finds operations by words (`list vpcs`), optionally in one service or only reads or writes. Returns a page of matches, best first (the operation the words name, such as `ListVpcs`, comes first), with `total`, `has_more` and `next_offset`: `limit` is 1 to 50 (20 by default), and `offset` asks for a later page. When no operation matches every word, it returns those that match some, with a `hint` that says so. Words match an operation's name, path and IAM actions, so `reboot server` finds ECS's `BatchAction`, whose body picks start, stop or reboot |
 | `weistack_describe_operation` | yes | One operation: method, path and its parameters, the IAM actions that authorize it, its trace name, whether it only reads, its service's documentation page, and the fields of its request body (see [below](#request-bodies)) |
 | `weistack_call_operation` | no | Calls one operation: `service`, `operation`, `path_params`, `query`, `body`, and `reason`. A `query` value is a string, number or `true`/`false`, or a list of them for a parameter given several times |
@@ -175,8 +175,9 @@ MCP servers cannot mistake it for another server's.
 | `weistack_explain_denial` | yes | Decodes the `encoded_authorization_message` of a `403` with STS DecodeAuthorizationMessage: the action, resources, principal and the reason, and, when the policy reads request tags, the keys of the tags the decision saw (or that it saw none, as when the body did not decode). Needs `sts::decodeAuthorizationMessage`, which both presets give |
 | `weistack_quota_status` | yes | Each service's quota operation, called as the agent: quotas and usage, or the status and error of one the agent may not read |
 
-- `{project_id}` defaults to the agent's project. Each path parameter is
-  escaped, so a value cannot reach another path.
+- `{project_id}` defaults to the agent's project and, for Config's
+  operations (service `rms`), `{domain_id}` to its account. Each path
+  parameter is escaped, so a value cannot reach another path.
 - An operation that writes needs a `reason`, 1 to 500 characters. It is
   recorded with the call in the audit log's `agent` field, with the tool
   call's ID and the client's name, and with anything that looks like a

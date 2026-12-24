@@ -1,6 +1,9 @@
 package policy
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Request is an operation to authorize.
 type Request struct {
@@ -180,24 +183,10 @@ func mergeKeys(base, extra map[string][]string) map[string][]string {
 }
 
 func (st *statement) matchesAction(action string, aliases []string, classic bool) bool {
-	m := false
-	for _, p := range st.actions {
-		if glob(p, action) {
-			m = true
-			break
-		}
-		if classic {
-			for _, a := range aliases {
-				if glob(p, a) {
-					m = true
-					break
-				}
-			}
-			if m {
-				break
-			}
-		}
+	if !classic {
+		aliases = nil
 	}
+	m := slices.ContainsFunc(st.actions, func(p string) bool { return actionMatches(p, action, aliases) })
 	return m != st.notAct
 }
 

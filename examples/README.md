@@ -12,8 +12,9 @@ first; it takes ten minutes.
 | 3 | [SSH keys and secrets, operated and audited](keys-and-secrets/README.md) | keep key pairs in KPS and an app's token in CSMS, rotate it, and check who can read it | what 2 needs | v0.7.0 | yes |
 | 4 | [An AI agent's session, audited end to end](agent-audit/README.md) | give an agent credentials that expire, and reconstruct what it did from CTS | Linux; Terraform, KooCLI, Python | v0.7.0 | yes |
 | 5 | [AI agents run staging safely, and on the record](agents-on-the-record/README.md) | keep agents away from the administrator's keys, record what changes, and be alerted to a dangerous one | Linux or macOS; Python, `jq` | v0.7.1 | yes |
-| 6 | [Codex as an agent, from read-only to tag-confined to throttled](codex-agent/README.md) | confine a real AI agent to its team's resources, and stop it when it keeps trying | the Codex CLI and a model | v0.7.0 | no: it needs a model |
-| 7 | [Three Antigravity agents, one change, one revoked](antigravity-agent/README.md) | have three real agents build, review and fix a change, and revoke one mid-task | the Antigravity CLI and a model | v0.7.0 | no: it needs a model |
+| 6 | [The night Johannesburg went dark](region-failover/README.md) | run a shop in two regions, lose one, fail over by hand, and measure the downtime and the lost orders | Linux or macOS; Terraform, Python, `jq` | v0.8.0 | yes |
+| 7 | [Codex as an agent, from read-only to tag-confined to throttled](codex-agent/README.md) | confine a real AI agent to its team's resources, and stop it when it keeps trying | the Codex CLI and a model | v0.7.0 | no: it needs a model |
+| 8 | [Three Antigravity agents, one change, one revoked](antigravity-agent/README.md) | have three real agents build, review and fix a change, and revoke one mid-task | the Antigravity CLI and a model | v0.7.0 | no: it needs a model |
 
 **WeiStack** is the earliest release whose commands the guide uses.
 
