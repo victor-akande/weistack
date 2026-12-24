@@ -324,7 +324,7 @@ one needs.
 - **[The road to Egypt](examples/the-road-to-egypt/README.md):**
   Joseph's Christmas, in 10 minutes. A record of the child is encrypted with
   a KMS key, carried by night to another region with a key of its own, and
-  the old key is disabled, so that nobody can open the copy left behind. CI
+  the old key is disabled, so that the copy left behind stays closed. CI
   runs the whole guide on Linux and macOS.
 - **[Three Antigravity agents, one change, one revoked](examples/antigravity-agent/README.md):**
   a builder, a reviewer and a fixer, each a WeiStack agent in the

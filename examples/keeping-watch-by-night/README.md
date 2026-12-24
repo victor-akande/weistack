@@ -110,11 +110,12 @@ rm "$F"
 A fold is the walled place where sheep are safe at night.
 
 **Terminal 2.** Open it now. Start the cloud, and leave it running.
-Everything lives in memory, and is gone when you stop it:
+Everything you make lives in memory, and is gone when you stop it.
+`-tls-dir state/tls` keeps WeiStack's own keys in this directory:
 
 ```bash
 cd ~/weistack/examples/keeping-watch-by-night
-./weistack
+./weistack -tls-dir state/tls
 ```
 
 **Terminal 1.** Load [`flock.sh`](flock.sh). The dot runs it inside your
@@ -353,16 +354,17 @@ to give, so they gave the worship itself.
 ## Clean up
 
 Stop WeiStack (terminal 2) with Ctrl+C. Everything you made was in memory,
-so it is gone. Then, in terminal 1, remove the program:
+so it is gone. Then, in terminal 1, remove the program and its keys:
 
 ```bash
-rm weistack
+rm -r state weistack
 ```
 
 ## Run it all at once
 
 [`test.sh`](test.sh) plays the whole story and checks every scene. CI runs
-it on Linux and macOS. It needs the program, so run it before you clean up:
+it on Linux and macOS. It also needs Python 3. Run it before step 1, or
+after you have stopped WeiStack and run `rm -r state`:
 
 ```bash
 ./test.sh
@@ -375,7 +377,7 @@ It ends with `PASS`.
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | `curl: (7) Failed to connect` | WeiStack is not running | start it in terminal 2 (step 1), then `. ./flock.sh` again |
-| `address already in use` in terminal 2 | another program uses port 8780, perhaps another WeiStack | stop it; or start with `./weistack -port 8790`, and run `export PORT=8790` before `. ./flock.sh` |
+| `address already in use` in terminal 2 | another program uses port 8780, perhaps another WeiStack | stop it; or start with `./weistack -tls-dir state/tls -port 8790`, and run `export PORT=8790` before `. ./flock.sh` |
 | `command not found: flock`, or `flock` prints its own help | this terminal has not loaded `flock.sh`; Linux has another command of that name | `. ./flock.sh` |
 | `flock` counts more or fewer than three | a step ran twice, or not at all | stop WeiStack, start it again, and play from `. ./flock.sh` in step 1 |
 | `Ecs.0100` | the server is not in the right state: a sheep strays only when it is here, and is found only when it is lost | run `flock`, wait three seconds, and go on from what it shows |

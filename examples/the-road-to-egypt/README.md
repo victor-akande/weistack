@@ -47,7 +47,8 @@ which is in the public domain.
 inside the one program on your machine. As on the real cloud, each region
 has a project and keys of its own, and a key from one is unknown in the
 other. But nothing travels any distance, and if your machine stops, every
-region stops. Use it to practise the steps and test your programs, not to
+region stops. And where the real OBS sends you on to a bucket's own region,
+WeiStack answers for the bucket in any region. Use it to practise the steps and test your programs, not to
 keep data safe from a disaster.
 
 ## Before you start
