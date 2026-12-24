@@ -62,18 +62,5 @@ remove_agents() {
 }
 
 agent() {
-	_user="ws-$1"
-	shift
-	# From /, because the agent cannot read this directory.
-	(cd / && sudo -H -u "$_user" env WEISTACK_BIN="$WEISTACK_BIN" "$@")
-}
-
-# The key goes from WeiStack to the agent's user through a pipe: no other
-# user can read it on the way.
-new_agent() {
-	ws agent create "$@" | as_agent "$1" sh -c 'umask 077; cat >"$HOME/agent.json"'
-}
-
-agent() {
 	as_agent "$1" sh -c 'exec "$0" - "$@" -use-lan -agent-file "$HOME/agent.json"' "$PYTHON" "$@" <agent.py
 }

@@ -139,7 +139,10 @@ def main():
     a = p.parse_args()
     server = Server(("127.0.0.1", a.port), make_handler(a.log))
     print(f"waiting for SMN on http://127.0.0.1:{server.server_port}/", flush=True)
-    server.serve_forever()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("stopped")
 
 
 if __name__ == "__main__":

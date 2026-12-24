@@ -22,7 +22,8 @@ new="$(cd "$(dirname "$new")" && pwd)/$(basename "$new")"
 [ ! -e state ] || { echo "test.sh: ./state exists; clean up first (README, step 9)" >&2; exit 2; }
 
 step() { printf '\n== %s\n' "$*"; }
-fail() { echo "FAIL: $*" >&2; exit 1; }
+failure=""
+fail() { failure="FAIL: $*"; exit 1; }
 # until_ok SECONDS WHAT COMMAND...: retries the command until it works.
 until_ok() {
 	local end=$((SECONDS + $1)) what="$2"
@@ -58,11 +59,11 @@ at_exit() {
 	if [ $code -ne 0 ]; then
 		[ ! -f state/alert.log ] || { echo "--- alert.py"; cat state/alert.log; }
 		if [ "$variant" = dev ]; then
-			tail -n 20 state/weistack.log 2>/dev/null | cut -c1-400 || true
+			tail -n 20 state/weistack.log 2>/dev/null | cut -c1-200 || true
 		elif [ "$(uname -s)" = Darwin ]; then
-			sudo tail -n 40 /Library/Logs/WeiStack/weistack.log || true
+			sudo tail -n 20 /Library/Logs/WeiStack/weistack.log | cut -c1-200 || true
 		else
-			sudo journalctl -u weistack.service --no-pager -n 40 || true
+			sudo journalctl -u weistack.service --no-pager -n 20 | cut -c1-200 || true
 		fi
 	fi
 	if [ -n "$installed" ]; then
@@ -71,6 +72,7 @@ at_exit() {
 		sudo rm -f "$WEISTACK_BIN" || true
 	fi
 	rm -rf state __pycache__
+	[ $code -eq 0 ] || echo "${failure:-FAIL: a command failed; its message is above}" >&2
 	exit $code
 }
 
@@ -234,7 +236,7 @@ done
 if [ "$variant" = service ]; then
 	for a in builder reviewer; do
 		as_agent "$a" "$WEISTACK_BIN" doctor -output json -require separated >state/doctor.json ||
-			{ jq . state/doctor.json; fail "doctor: $a is not separated"; }
+			{ jq '.checks |= map(select(.status != "pass"))' state/doctor.json; fail "doctor: $a is not separated"; }
 		jq -e --arg user "ws-$a" '.separated == true and .level == "Checked"' state/doctor.json >/dev/null || fail "doctor's report for $a"
 		echo "doctor: ws-$a is Checked, separated"
 	done
