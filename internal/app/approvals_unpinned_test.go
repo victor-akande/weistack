@@ -15,6 +15,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/core/identity"
 	"github.com/victor-akande/weistack/internal/core/ids"
+	"github.com/victor-akande/weistack/internal/core/inventory"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
 	"github.com/victor-akande/weistack/internal/core/sigcheck"
 	"github.com/victor-akande/weistack/internal/core/store"
@@ -34,6 +35,9 @@ func (f fixedRules) Current() (*approval.Rules, string, error) { return f.rules,
 type approvalEnv struct {
 	srv         *server.Server
 	admin, user identity.Credentials
+	account     identity.Account
+	services    []server.Service
+	hosted      map[string][]inventory.Reporter
 }
 
 func newApprovalEnv(t *testing.T, rules string) approvalEnv {
@@ -76,12 +80,13 @@ func newApprovalEnv(t *testing.T, rules string) approvalEnv {
 		Config: cfg, ProjectID: approvalProject, Logger: log, Store: st, Engine: engine, IDs: gen,
 		Services: services, HostedReporters: hosted, Directory: dir, Tokens: tokenChecker(services),
 		Permissions: permissions(services), Accounts: accounts(services), Sealer: vlt, Audit: audit.Discard,
+		Temporary: temporary(services), Agents: agentsOf(services),
 		Approvals: fixedRules{parsed},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := approvalEnv{srv: srv, admin: admin}
+	e := approvalEnv{srv: srv, admin: admin, account: acct, services: services, hosted: hosted}
 	id := jsonField(t, e.must(t, http.StatusCreated, http.MethodPost, "/iam/v3/users", `{"user":{"name":"ann"}}`), "user", "id")
 	k := e.must(t, http.StatusCreated, http.MethodPost, "/iam/v3.0/OS-CREDENTIAL/credentials", `{"credential":{"user_id":"`+id+`"}}`)
 	e.user = identity.Credentials{AccessKey: jsonField(t, k, "credential", "access"), SecretKey: jsonField(t, k, "credential", "secret")}
@@ -144,6 +149,32 @@ func (e approvalEnv) await(t *testing.T, path, want string) {
 	t.Fatalf("%s: %s, want %s", path, out, want)
 }
 
+// network makes a VPC with a subnet, and server a server in it.
+func (e approvalEnv) network(t *testing.T) (vpc, subnet string) {
+	t.Helper()
+	const base = "/vpc/v1/" + approvalProject
+	vpc = jsonField(t, e.must(t, http.StatusOK, http.MethodPost, base+"/vpcs", `{"vpc":{"name":"n","cidr":"10.0.0.0/16"}}`), "vpc", "id")
+	e.await(t, base+"/vpcs/"+vpc, `"status":"OK"`)
+	subnet = jsonField(t, e.must(t, http.StatusOK, http.MethodPost, base+"/subnets",
+		`{"subnet":{"name":"s","cidr":"10.0.0.0/24","gateway_ip":"10.0.0.1","vpc_id":"`+vpc+`"}}`), "subnet", "id")
+	e.await(t, base+"/subnets/"+subnet, `"status":"ACTIVE"`)
+	return vpc, subnet
+}
+
+func serverBody(vpc, subnet, more string) string {
+	return `{"server":{"name":"web","imageRef":"455b5860-f96d-5d89-baaa-ec6adb758c5b","flavorRef":"s6.large.2","vpcid":"` + vpc +
+		`","nics":[{"subnet_id":"` + subnet + `"}],"root_volume":{"volumetype":"SSD"},"availability_zone":"ap-southeast-1a"` + more + `}}`
+}
+
+func (e approvalEnv) server(t *testing.T, vpc, subnet string) string {
+	t.Helper()
+	const base = "/ecs/v1/" + approvalProject + "/cloudservers"
+	_, id, _ := strings.Cut(e.must(t, http.StatusOK, http.MethodPost, base, serverBody(vpc, subnet, "")), `"serverIds":["`)
+	id, _, _ = strings.Cut(id, `"`)
+	e.await(t, base+"/"+id, `"status":"ACTIVE"`)
+	return id
+}
+
 // A server's delete destroys disks, and a disk attached after a person has
 // approved it would go unseen. So a rule on either refuses it.
 func TestServerDeleteIsRefusedWhileItsDisksAreNotListed(t *testing.T) {
@@ -160,18 +191,9 @@ func TestServerDeleteIsRefusedWhileItsDisksAreNotListed(t *testing.T) {
 			t.Parallel()
 			e := newApprovalEnv(t, `{"id":"r",`+rule+`}`)
 			const p = approvalProject
-			vpc := jsonField(t, e.must(t, http.StatusOK, http.MethodPost, "/vpc/v1/"+p+"/vpcs", `{"vpc":{"name":"n","cidr":"10.0.0.0/16"}}`), "vpc", "id")
-			e.await(t, "/vpc/v1/"+p+"/vpcs/"+vpc, `"status":"OK"`)
-			subnet := jsonField(t, e.must(t, http.StatusOK, http.MethodPost, "/vpc/v1/"+p+"/subnets",
-				`{"subnet":{"name":"s","cidr":"10.0.0.0/24","gateway_ip":"10.0.0.1","vpc_id":"`+vpc+`"}}`), "subnet", "id")
-			e.await(t, "/vpc/v1/"+p+"/subnets/"+subnet, `"status":"ACTIVE"`)
-			out := e.must(t, http.StatusOK, http.MethodPost, "/ecs/v1/"+p+"/cloudservers",
-				`{"server":{"name":"web","imageRef":"455b5860-f96d-5d89-baaa-ec6adb758c5b","flavorRef":"s6.large.2","vpcid":"`+vpc+
-					`","nics":[{"subnet_id":"`+subnet+`"}],"root_volume":{"volumetype":"SSD"},"availability_zone":"ap-southeast-1a"}}`)
-			_, id, _ := strings.Cut(out, `"serverIds":["`)
-			id, _, _ = strings.Cut(id, `"`)
+			vpc, subnet := e.network(t)
+			id := e.server(t, vpc, subnet)
 			server := "/ecs/v1/" + p + "/cloudservers/" + id
-			e.await(t, server, `"status":"ACTIVE"`)
 			body := `{"servers":[{"id":"` + id + `"}],"delete_volume":true}`
 			if name == "on something else" {
 				if code, out := e.do(e.user, http.MethodPost, "/ecs/v1/"+p+"/cloudservers/delete", body); code != http.StatusOK {

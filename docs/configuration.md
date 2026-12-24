@@ -74,6 +74,7 @@ weistack
 | `-config-interval` | `WEISTACK_CONFIG_INTERVAL` | `5m0s` | How often the [Config](services/rms.md) resource recorder sweeps for changes no request made, besides the capture that follows each change |
 | `-config-retention-max` | `WEISTACK_CONFIG_RETENTION_MAX` | `0` | Most days the [Config](services/rms.md) recorder keeps history, whatever a recorder's `retention_period_in_days` asks; `0` is no cap |
 | `-agent-rate` | `WEISTACK_AGENT_RATE` | `10` | Requests per second each [AI agent](agents.md) may make, all its sessions together, with a burst of twice that; over it, `429 APIGW.0308` with `Retry-After`. `0` is no limit |
+| `-approvals` | `WEISTACK_APPROVALS` | `auto` | What happens to a call that an approval rule names. `auto`: it is refused until a person approves it, and then let through once. `deny`: it is refused at once and nothing waits, for CI. Without approval rules it changes nothing |
 | `-agent-trip` | `WEISTACK_AGENT_TRIP` | `20/5m0s` | Suspend an [AI agent](agents.md) after this many denials of its sessions within this time, as `COUNT/DURATION`; `0` never does |
 
 ### Proxy and TLS
@@ -234,7 +235,7 @@ Every header can be read by pages in a browser (CORS).
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /_weistack/health` | Liveness and version. `503` with `status: unavailable` when the [audit log](audit.md) cannot be written, since WeiStack then refuses changes |
+| `GET /_weistack/health` | Liveness and version. `503` with `status: unavailable` when the [audit log](audit.md) cannot be written, since WeiStack then refuses changes |. While approval rules are in force, a caller on the same machine also gets `approvals`: the `mode`, whether calls can be approved now (`ready`) and the number of `rules`
 | `GET /_weistack/services` | Enabled services, default region, project ID and account |
 | `GET /_weistack/inventory` | Every resource, with its tags and relationships, in the shape of Huawei Cloud's Config (see [Inventory](inventory.md)) |
 | `GET /_weistack/state` | Dump of every stored resource as JSON |
@@ -251,12 +252,20 @@ Every header can be read by pages in a browser (CORS).
 | `POST /_weistack/config/capture` | Run one Config capture now, for every account with a resource recorder, and return when it is written, so a test reads history without waiting (see [Config](services/rms.md)) |
 | `GET /_weistack/config/history` | An account's recorded Config history as WeiStack stores it, oldest first, with what Huawei's history API does not show: `commit_seq`, `generation_id`, `source` and the `request_id` of the change that triggered the capture. Filtered by `account_id` (default: the primary account) and `resource_id`, paged with `after` (a `commit_seq`) and `limit` (1 to 1000) |
 | `GET /_weistack/metrics` | Prometheus metrics (only with `-metrics`) |
+| `GET /_weistack/approvals` | The calls that wait for a person's approval, and those decided lately, with the number of rules in force and whether calls can be approved now |
+| `GET /_weistack/approvals/{id}` | The state of one approval, for whoever made the call: `pending`, `approved`, `denied`, `expired`, `invalidated` or `used` |
+| `GET /_weistack/approvals/{id}/details` | One approval in full: the request as it was received, who sent it, the resources it acts on, and its `set` |
+| `POST /_weistack/approvals/{id}/approve`, `.../deny` | Decide, `{"set": "..."}` with the `set` from the details, so that what you read is what you decide on. An approval lets the same request through once |
 | `GET`, `POST`, `DELETE /_weistack/faults` | List, add and clear injected faults; `DELETE /_weistack/faults/{id}` removes one (see [Injecting faults](faults.md)) |
 
 Under `-iam=enforce`, and always over `-lan`, every endpoint but `health`,
-`ca`, `operations` and `permissions` needs the administrator's
-credentials. `permissions` needs any valid signature, and answers about
-the signer only. `weistack admin` signs the
+`ca`, `operations`, `permissions` and `approvals/{id}` needs the
+administrator's credentials. `permissions` needs any valid signature, and answers about
+the signer only. `approvals/{id}` answers only
+the identity that made the call. The other approvals endpoints take only
+the administrator's own access key, not a token or temporary
+credentials, and only from the same machine; with `-iam=accept` they
+answer nobody. `weistack admin` signs the
 call with them, for example `weistack admin POST reset` (see
 [Checking credentials](enforce.md)). With `-iam=accept` the admin API is
 open to anyone who can reach the port: keep it to yourself.
