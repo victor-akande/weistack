@@ -349,6 +349,7 @@ fi
 set_up_shell
 [ "$PROJECT" = "$project_before" ] && [ "$HW_ACCESS_KEY" = "$key_before" ] || fail "the project or the administrator's key changed"
 WEISTACK="$local_url" ./cloud.py GET vpc '/v1/{project}/vpcs' | jq -e '[.vpcs[].name] == ["from-v06"]' >/dev/null || fail "the VPC made on v0.6.2 is gone"
+ws admin GET inventory | jq -e '.count > 0' >/dev/null || fail "the inventory is empty after the upgrade"
 if [ "$variant" = service ]; then
 	systemctl is-active weistack.service weistack.socket weistack-lan.socket >/dev/null || fail "the upgraded service is not active"
 	ws audit verify

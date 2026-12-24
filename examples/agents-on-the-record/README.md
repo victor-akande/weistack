@@ -597,8 +597,10 @@ WEISTACK=./weistack ./test.sh dev          # without root
 WEISTACK=./weistack ./test.sh service      # with sudo, on a machine without WeiStack
 ```
 
-The second one installs the service and removes it again, so it refuses to
-start where WeiStack is already installed.
+It needs the program in this directory (the download of step 1) and no
+`state/` left from the guide. The second one installs the service and
+removes it again, so it refuses to start where WeiStack is already
+installed. To test the upgrade, they also download v0.6.2 (on macOS, only `dev` does).
 
 ## What to try next
 
