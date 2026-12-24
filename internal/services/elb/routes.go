@@ -1,7 +1,9 @@
 package elb
 
 import (
+	"cmp"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -16,11 +18,11 @@ func (s *Service) Routes(r chi.Router) {
 	lb := authz.Param("loadbalancer", "loadbalancer_id")
 	lsn := authz.Param("listener", "listener_id")
 	pl := authz.Param("pool", "pool_id")
-	mem := authz.Param("member", "member_id")
+	mem := child("member", "pool_id", "member_id")
 	hm := authz.Param("healthmonitor", "healthmonitor_id")
 	cert := authz.Param("certificate", "certificate_id")
 	pol := authz.Param("l7policy", "l7policy_id")
-	rule := authz.Param("l7rule", "l7rule_id")
+	rule := child("l7rule", "l7policy_id", "l7rule_id")
 	ipg := authz.Param("ipgroup", "ipgroup_id")
 	sp := authz.Param("securityPolicy", "security_policy_id")
 	flv := authz.Param("flavor", "flavor_id")
@@ -60,15 +62,15 @@ func (s *Service) Routes(r chi.Router) {
 			r.With(reqctx.Op("DeletePoolCascade"), act("elb:pools:delete", pl)).Delete("/pools/{pool_id}/delete-cascade", s.handle(s.handleDeletePoolCascade))
 
 			// §3.4 Members.
-			r.With(reqctx.Op("CreateMember"), act("elb:members:create")).Post("/pools/{pool_id}/members", s.handle(s.handleCreateMember))
-			r.With(reqctx.Op("ListMembers"), inPath("pool_id"), act("elb:members:list")).Get("/pools/{pool_id}/members", s.handle(s.handleListMembers))
+			r.With(reqctx.Op("CreateMember"), authz.Action("elb:members:create", pl, mem)).Post("/pools/{pool_id}/members", s.handle(s.handleCreateMember))
+			r.With(reqctx.Op("ListMembers"), inPath("pool_id"), act("elb:members:list", mem)).Get("/pools/{pool_id}/members", s.handle(s.handleListMembers))
 			r.With(reqctx.Op("ShowMember"), act("elb:members:show", mem)).Get("/pools/{pool_id}/members/{member_id}", s.handle(s.handleShowMember))
 			r.With(reqctx.Op("UpdateMember"), act("elb:members:update", mem)).Put("/pools/{pool_id}/members/{member_id}", s.handle(s.handleUpdateMember))
 			r.With(reqctx.Op("DeleteMember"), act("elb:members:delete", mem)).Delete("/pools/{pool_id}/members/{member_id}", s.handle(s.handleDeleteMember))
 			r.With(reqctx.Op("ListAllMembers"), act("elb:members:list")).Get("/members", s.handle(s.handleListAllMembers))
 
 			// §3.6 Health monitors.
-			r.With(reqctx.Op("CreateHealthMonitor"), act("elb:healthmonitors:create")).Post("/healthmonitors", s.handle(s.handleCreateHealthMonitor))
+			r.With(reqctx.Op("CreateHealthMonitor"), authz.DeferAction("elb:healthmonitors:create")).Post("/healthmonitors", s.handle(s.handleCreateHealthMonitor))
 			r.With(reqctx.Op("ListHealthMonitors"), act("elb:healthmonitors:list")).Get("/healthmonitors", s.handle(s.handleListHealthMonitors))
 			r.With(reqctx.Op("ShowHealthMonitor"), act("elb:healthmonitors:show", hm)).Get("/healthmonitors/{healthmonitor_id}", s.handle(s.handleShowHealthMonitor))
 			r.With(reqctx.Op("UpdateHealthMonitor"), act("elb:healthmonitors:update", hm)).Put("/healthmonitors/{healthmonitor_id}", s.handle(s.handleUpdateHealthMonitor))
@@ -84,12 +86,12 @@ func (s *Service) Routes(r chi.Router) {
 			// §3.8 L7 policies and rules (/l7policies/rules before /l7policies/{l7policy_id}).
 			r.With(reqctx.Op("CreateL7Policy"), authz.DeferAction("elb:l7policies:create")).Post("/l7policies", s.handle(s.handleCreateL7Policy))
 			r.With(reqctx.Op("ListL7Policies"), act("elb:l7policies:list")).Get("/l7policies", s.handle(s.handleListL7Policies))
-			r.With(reqctx.Op("ListAllL7Rules"), act("elb:l7rules:list")).Get("/l7policies/rules", s.handle(s.handleListAllL7Rules))
+			r.With(reqctx.Op("ListAllL7Rules"), act("elb:l7rules:list", authz.Fixed("l7policy", "*"), authz.Fixed("l7rule", "*"))).Get("/l7policies/rules", s.handle(s.handleListAllL7Rules))
 			r.With(reqctx.Op("ShowL7Policy"), act("elb:l7policies:show", pol)).Get("/l7policies/{l7policy_id}", s.handle(s.handleShowL7Policy))
 			r.With(reqctx.Op("UpdateL7Policy"), inPath("l7policy_id"), authz.DeferAction("elb:l7policies:update")).Put("/l7policies/{l7policy_id}", s.handle(s.handleUpdateL7Policy))
 			r.With(reqctx.Op("DeleteL7Policy"), act("elb:l7policies:delete", pol)).Delete("/l7policies/{l7policy_id}", s.handle(s.handleDeleteL7Policy))
-			r.With(reqctx.Op("CreateL7Rule"), act("elb:l7rules:create")).Post("/l7policies/{l7policy_id}/rules", s.handle(s.handleCreateL7Rule))
-			r.With(reqctx.Op("ListL7Rules"), inPath("l7policy_id"), act("elb:l7rules:list")).Get("/l7policies/{l7policy_id}/rules", s.handle(s.handleListL7Rules))
+			r.With(reqctx.Op("CreateL7Rule"), authz.Action("elb:l7rules:create", pol, rule)).Post("/l7policies/{l7policy_id}/rules", s.handle(s.handleCreateL7Rule))
+			r.With(reqctx.Op("ListL7Rules"), act("elb:l7rules:list", pol, rule)).Get("/l7policies/{l7policy_id}/rules", s.handle(s.handleListL7Rules))
 			r.With(reqctx.Op("ShowL7Rule"), act("elb:l7rules:show", rule)).Get("/l7policies/{l7policy_id}/rules/{l7rule_id}", s.handle(s.handleShowL7Rule))
 			r.With(reqctx.Op("UpdateL7Rule"), act("elb:l7rules:update", rule)).Put("/l7policies/{l7policy_id}/rules/{l7rule_id}", s.handle(s.handleUpdateL7Rule))
 			r.With(reqctx.Op("DeleteL7Rule"), act("elb:l7rules:delete", rule)).Delete("/l7policies/{l7policy_id}/rules/{l7rule_id}", s.handle(s.handleDeleteL7Rule))
@@ -147,6 +149,16 @@ func (s *Service) Routes(r chi.Router) {
 	})
 }
 
+// child is a resource whose URN names its parent too, as Huawei documents
+// for a pool's member (member:<pool-id>/<member-id>) and a forwarding
+// policy's rule (l7rule:<l7policy-id>/<l7rule-id>). Without an ID in the
+// path, it is every one of the parent's.
+func child(typ, parent, id string) authz.ResourceFunc {
+	return func(r *http.Request) (authz.Resource, bool) {
+		return authz.Resource{Type: typ, Path: chi.URLParam(r, parent) + "/" + cmp.Or(chi.URLParam(r, id), "*")}, true
+	}
+}
+
 // actOn is authz.Action that first records, on the request's audit event,
 // the resource its first resource function names (the ID in the path),
 // so a denied request names the resource it was refused on too.
@@ -156,8 +168,8 @@ func actOn(name string, resources ...authz.ResourceFunc) func(http.Handler) http
 		checked := check(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if len(resources) > 0 {
-				if res, ok := resources[0](r); ok {
-					reqctx.From(r.Context()).SetResource(res.Path, "")
+				if res, ok := resources[0](r); ok && !strings.HasSuffix(res.Path, "*") {
+					reqctx.From(r.Context()).SetResource(res.Path[strings.LastIndex(res.Path, "/")+1:], "")
 				}
 			}
 			checked.ServeHTTP(w, r)

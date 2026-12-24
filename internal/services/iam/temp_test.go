@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -162,17 +163,17 @@ func TestAssumingAgencies(t *testing.T) {
 	}
 
 	// Trust: the agency trusts the partner, not its own account.
-	if !e.svc.Trusts(t.Context(), testAccount.ID, id, identity.Principal{AccountID: partner.ID, UserID: partner.RootUserID()}) {
+	if !e.svc.Trusts(t.Context(), testAccount.ID, id, identity.Principal{AccountID: partner.ID, UserID: partner.RootUserID()}, nil) {
 		t.Error("the agency does not trust the partner")
 	}
-	if e.svc.Trusts(t.Context(), testAccount.ID, id, identity.Principal{AccountID: testAccount.ID, UserID: testAccount.RootUserID()}) {
+	if e.svc.Trusts(t.Context(), testAccount.ID, id, identity.Principal{AccountID: testAccount.ID, UserID: testAccount.RootUserID()}, nil) {
 		t.Error("the agency trusts its own account")
 	}
 	trust := strings.ReplaceAll(`{"Version":"5.0","Statement":[{"Effect":"Allow","Action":["sts:agencies:assume"],"Principal":{"IAM":["iam::PARTNER:user:dev"]}}]}`, "PARTNER", partner.ID)
 	v5 := obj(e.want(t, http.StatusCreated, http.MethodPost, "/v5/agencies", `{"agency_name":"ci","trust_policy":`+docJSON(trust)+`}`)["agency"])
 	v5ID := v5["agency_id"].(string)
-	if !e.svc.Trusts(t.Context(), testAccount.ID, v5ID, identity.Principal{AccountID: partner.ID, UserID: "u", UserName: "dev"}) ||
-		e.svc.Trusts(t.Context(), testAccount.ID, v5ID, identity.Principal{AccountID: partner.ID, UserID: "u", UserName: "ops"}) {
+	if !e.svc.Trusts(t.Context(), testAccount.ID, v5ID, identity.Principal{AccountID: partner.ID, UserID: "u", UserName: "dev"}, nil) ||
+		e.svc.Trusts(t.Context(), testAccount.ID, v5ID, identity.Principal{AccountID: partner.ID, UserID: "u", UserName: "ops"}, nil) {
 		t.Error("a trust policy naming a user")
 	}
 	if got, longest, ok := e.svc.FindAgency(t.Context(), testAccount.ID, "ci"); !ok || got != v5ID || longest != time.Hour {
@@ -196,6 +197,40 @@ func TestAssumingAgencies(t *testing.T) {
 	e.want(t, http.StatusNoContent, http.MethodDelete, "/v3.0/OS-AGENCY/agencies/"+id, "")
 	if _, _, ok := e.svc.Temporary(t.Context(), ak, token); ok {
 		t.Error("a deleted agency's credentials resolved")
+	}
+}
+
+// TestClassicSessionLimit: a trust agency's max_session_duration limits
+// the sessions the classic operation gives; a classic agency has none.
+func TestClassicSessionLimit(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	const limit = 2 * minSessionDuration
+	trust := `{"Version":"5.0","Statement":[{"Effect":"Allow","Action":["sts:agencies:assume"],"Principal":{"IAM":["` + testAccount.ID + `"]}}]}`
+	e.want(t, http.StatusCreated, http.MethodPost, "/v5/agencies",
+		`{"agency_name":"short","trust_policy":`+docJSON(trust)+`,"max_session_duration":`+strconv.Itoa(limit)+`}`)
+	e.newClassicAgency(t, `{"name":"ops","domain_id":"`+testAccount.ID+`","trust_domain_name":"`+testAccount.Name+`"}`)
+	for _, tc := range []struct {
+		agency string
+		secs   int // 0: not sent
+		want   int
+	}{
+		{"short", 0, http.StatusCreated},
+		{"short", limit, http.StatusCreated},
+		{"short", limit + 1, http.StatusBadRequest},
+		{"short", maxClassicDuration, http.StatusBadRequest},
+		{"ops", maxClassicDuration, http.StatusCreated},
+		{"ops", maxClassicDuration + 1, http.StatusBadRequest},
+	} {
+		secs := ""
+		if tc.secs > 0 {
+			secs = `,"duration_seconds":` + strconv.Itoa(tc.secs)
+		}
+		w, out := e.do(t, http.MethodPost, securityTokens,
+			`{"auth":{"identity":{"methods":["assume_role"],"assume_role":{"agency_name":"`+tc.agency+`","domain_id":"`+testAccount.ID+`"`+secs+`}}}}`)
+		if w.Code != tc.want || (tc.want == http.StatusBadRequest && out["error_code"] != "IAM.0073") {
+			t.Errorf("%s for %d s = %d %v, want %d", tc.agency, tc.secs, w.Code, out, tc.want)
+		}
 	}
 }
 

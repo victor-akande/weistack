@@ -89,7 +89,9 @@ Served on `ecs.{region}.myhuaweicloud.com` against the same key pair records:
   with a `task_id` and run after `-lifecycle-delay`. On success,
   [ECS](ecs.md) sets or clears the server's `key_name`. If the target
   server does not exist or a lifecycle fault fails the task, a failed task
-  record is written and returned by `ListFailedTask`. Lifecycle fault kinds
+  record is written and returned by `ListFailedTask`. Under `-iam=enforce`,
+  an unbind also fails (`KPS.9003`) if the server is by then bound to
+  another key pair than the one permission was checked on. Lifecycle fault kinds
   are `kps.keypair.associate` and `kps.keypair.disassociate` (see
   [Injecting faults](../faults.md)). Running tasks resume after a restart
   with `-persist`.

@@ -1,7 +1,7 @@
 # Step 4: the web app's stack, applied by the deployer.
 #
-#   internet ── EIP ── ELB (HTTP :80) ──┬── web-1 (zone 1) ── data disk
-#                                       └── web-2 (zone 2) ── data disk
+#   load balancer (ELB, HTTP :80) with an EIP, in front of
+#   web-1 (zone 1) and web-2 (zone 2), each with a data disk
 #   web subnet  10.0.1.0/24  servers and the load balancer
 #   db subnet   10.0.2.0/24  RDS MySQL, reachable from the web tier only
 #   NAT gateway with its own EIP: outbound traffic for both subnets

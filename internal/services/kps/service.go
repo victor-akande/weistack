@@ -9,6 +9,7 @@
 package kps
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -44,7 +45,13 @@ type Tenant struct {
 // tasks. ecs.Service implements it.
 type Servers interface {
 	ServerExists(ctx context.Context, region, projectID, serverID string) (name string, ok bool, err error)
+	// ServerKeyName is the key pair a server is bound to, "" when it has
+	// none or does not exist.
+	ServerKeyName(ctx context.Context, region, projectID, serverID string) (string, error)
 	SetKeyName(ctx context.Context, region, projectID, serverID, keyName string) error
+	// ClearKeyName unbinds a server from its key pair if that is still
+	// bound, and reports whether it was.
+	ClearKeyName(ctx context.Context, region, projectID, serverID, bound string) (bool, error)
 }
 
 // Deps are the dependencies of the KPS service.
@@ -112,6 +119,9 @@ func (e kmsExtension) Routes(r chi.Router) {
 	e.s.routes(r)
 }
 
+// routes names each route's action (api-dew Permission_2). The operations
+// whose body names the key pairs check the action themselves, on every
+// key pair named, before they look any of them up (checkKeypairs).
 func (s *Service) routes(r chi.Router) {
 	act := authz.Action
 	kp := authz.Param("SSHKeyPair", "keypair_name")
@@ -119,15 +129,15 @@ func (s *Service) routes(r chi.Router) {
 	r.Route("/v3/{project_id}", func(r chi.Router) {
 		r.Use(authz.Service(authz.ServiceOptions{Name: "kps", Style: apierr.StyleFlat, Deny: denied}))
 
-		r.With(reqctx.Op("CreateKeypair"), act("kps:SSHKeyPair:create")).Post("/keypairs", s.handle(s.handleCreateKeypair))
+		r.With(reqctx.Op("CreateKeypair"), authz.DeferAction("kps:SSHKeyPair:create")).Post("/keypairs", s.handle(s.handleCreateKeypair))
 		r.With(reqctx.Op("ListKeypairs"), act("kps:SSHKeyPair:list")).Get("/keypairs", s.handle(s.handleListKeypairs))
-		r.With(reqctx.Op("ImportPrivateKey"), act("kps:SSHKeyPair:importPrivateKey")).Post("/keypairs/private-key/import", s.handle(s.handleImportPrivateKey))
-		r.With(reqctx.Op("ExportPrivateKey"), act("kps:SSHKeyPair:exportPrivateKey")).Post("/keypairs/private-key/export", s.handle(s.handleExportPrivateKey))
-		r.With(reqctx.Op("BatchExportPrivateKey"), act("kps:SSHKeyPair:exportPrivateKey")).Post("/keypairs/private-key/batch-export", s.handle(s.handleBatchExportPrivateKey))
-		r.With(reqctx.Op("AssociateKeypair"), act("kps:SSHKeyPair:bind")).Post("/keypairs/associate", s.handle(s.handleAssociateKeypair))
-		r.With(reqctx.Op("DisassociateKeypair"), act("kps:SSHKeyPair:unbind")).Post("/keypairs/disassociate", s.handle(s.handleDisassociateKeypair))
-		r.With(reqctx.Op("BatchAssociateKeypair"), act("kps:SSHKeyPair:bind")).Post("/keypairs/batch-associate", s.handle(s.handleBatchAssociateKeypair))
-		r.With(reqctx.Op("BatchImportKeypair"), act("kps:SSHKeyPair:create")).Post("/keypairs/batch-import", s.handle(s.handleBatchImportKeypair))
+		r.With(reqctx.Op("ImportPrivateKey"), authz.DeferAction("kps:SSHKeyPair:importPrivateKey")).Post("/keypairs/private-key/import", s.handle(s.handleImportPrivateKey))
+		r.With(reqctx.Op("ExportPrivateKey"), authz.DeferAction("kps:SSHKeyPair:exportPrivateKey")).Post("/keypairs/private-key/export", s.handle(s.handleExportPrivateKey))
+		r.With(reqctx.Op("BatchExportPrivateKey"), authz.DeferAction("kps:SSHKeyPair:exportPrivateKey")).Post("/keypairs/private-key/batch-export", s.handle(s.handleBatchExportPrivateKey))
+		r.With(reqctx.Op("AssociateKeypair"), authz.DeferAction("kps:SSHKeyPair:bind")).Post("/keypairs/associate", s.handle(s.handleAssociateKeypair))
+		r.With(reqctx.Op("DisassociateKeypair"), authz.DeferAction("kps:SSHKeyPair:unbind")).Post("/keypairs/disassociate", s.handle(s.handleDisassociateKeypair))
+		r.With(reqctx.Op("BatchAssociateKeypair"), authz.DeferAction("kps:SSHKeyPair:bind")).Post("/keypairs/batch-associate", s.handle(s.handleBatchAssociateKeypair))
+		r.With(reqctx.Op("BatchImportKeypair"), authz.DeferAction("kps:SSHKeyPair:create")).Post("/keypairs/batch-import", s.handle(s.handleBatchImportKeypair))
 
 		r.With(reqctx.Op("ListKeypairDetail"), reportResource, act("kps:SSHKeyPair:get", kp)).Get("/keypairs/{keypair_name}", s.handle(s.handleListKeypairDetail))
 		r.With(reqctx.Op("UpdateKeypairDescription"), reportResource, act("kps:SSHKeyPair:update", kp)).Put("/keypairs/{keypair_name}", s.handle(s.handleUpdateKeypairDescription))
@@ -161,6 +171,20 @@ func reportResource(next http.Handler) http.Handler {
 // event.
 func reportKeypair(r *http.Request, name string) {
 	reqctx.From(r.Context()).SetResource(name, name)
+}
+
+// checkKeypairs reports whether the caller may perform the action on every
+// key pair a request names. A request that names none, or whose body does
+// not decode, is checked on all of them.
+func checkKeypairs(r *http.Request, action string, names ...string) error {
+	res := make([]authz.Resource, 0, len(names)+1)
+	for _, name := range names {
+		res = append(res, authz.Resource{Type: "SSHKeyPair", Path: cmp.Or(name, "*")})
+	}
+	if len(res) == 0 {
+		res = append(res, authz.Resource{Type: "SSHKeyPair", Path: "*"})
+	}
+	return authz.Check(r, action, res...)
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, t Tenant) error

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
@@ -142,20 +143,26 @@ func (e *Error) WithAuthorizationMessage(m string) *Error {
 	return &c
 }
 
-// WithHint returns a copy of e that carries a hint.
+// WithHint returns a copy of e that carries a hint. Every hint is made
+// here, and part of one can come from the request, so control characters
+// are taken out here, before the hint reaches a header or the log.
 func (e *Error) WithHint(hint string) *Error {
 	c := *e
-	c.Hint = hint
+	c.Hint = headerSafe(hint)
 	return &c
 }
 
 // headerSafe makes s a single-line header value of printable ASCII, at
 // most maxHint bytes.
 func headerSafe(s string) string {
+	// Line breaks go first, in the form CodeQL's go/log-injection query
+	// recognises as making a value safe to log.
+	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.ReplaceAll(s, "\r", " ")
 	b := make([]byte, 0, min(len(s), maxHint))
 	for i := 0; i < len(s) && len(b) < maxHint; i++ {
 		switch c := s[i]; {
-		case c == '\t' || c == '\n' || c == '\r':
+		case c == '\t':
 			b = append(b, ' ')
 		case c >= 0x20 && c < 0x7f:
 			b = append(b, c)

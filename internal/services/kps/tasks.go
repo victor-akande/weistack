@@ -1,6 +1,7 @@
 package kps
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
@@ -109,11 +111,19 @@ func (s *Service) runTask(ctx context.Context, t Tenant, taskID string, fault er
 		return
 	}
 
-	targetKeyName := task.KeypairName
-	if task.Operation == taskOpUnbind {
-		targetKeyName = ""
+	switch {
+	case task.Operation != taskOpUnbind:
+		err = s.servers.SetKeyName(ctx, t.Region, t.ProjectID, task.ServerID, task.KeypairName)
+	case task.Bound == nil:
+		err = s.servers.SetKeyName(ctx, t.Region, t.ProjectID, task.ServerID, "")
+	default:
+		var same bool
+		same, err = s.servers.ClearKeyName(ctx, t.Region, t.ProjectID, task.ServerID, *task.Bound)
+		if err == nil && !same {
+			err = errOtherKeyBound
+		}
 	}
-	if err := s.servers.SetKeyName(ctx, t.Region, t.ProjectID, task.ServerID, targetKeyName); err != nil {
+	if err != nil {
 		code, msg := taskFailureReason(err)
 		s.failTask(ctx, t, taskID, code, msg)
 		return
@@ -165,12 +175,15 @@ func taskFailureReason(err error) (code, msg string) {
 func (s *Service) handleAssociateKeypair(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req associateKeypairRequest
 	if err := decodeTaskBody(r, &req); err != nil {
+		return cmp.Or(checkKeypairs(r, "kps:SSHKeyPair:bind"), err)
+	}
+	reportKeypair(r, req.KeypairName)
+	if err := checkKeypairs(r, "kps:SSHKeyPair:bind", req.KeypairName); err != nil {
 		return err
 	}
 	if err := validateAssociateRequest(req); err != nil {
 		return err
 	}
-	reportKeypair(r, req.KeypairName)
 
 	ctx := r.Context()
 	if ok, err := s.taskKeypairVisible(ctx, t, req.KeypairName); err != nil {
@@ -206,14 +219,22 @@ func (s *Service) handleAssociateKeypair(w http.ResponseWriter, r *http.Request,
 
 func (s *Service) handleDisassociateKeypair(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req disassociateKeypairRequest
-	if err := decodeTaskBody(r, &req); err != nil {
+	if err := decodeTaskBody(r, &req); err != nil || req.Server == nil || req.Server.ID == "" {
+		return cmp.Or(checkKeypairs(r, "kps:SSHKeyPair:unbind"), error(errParam))
+	}
+	// Unbinding names no key pair, only the server: the action is checked
+	// on the key pair the server is bound to.
+	reqctx.From(r.Context()).SetResource(req.Server.ID, "")
+	bound := ""
+	if s.servers != nil {
+		var err error
+		if bound, err = s.servers.ServerKeyName(r.Context(), t.Region, t.ProjectID, req.Server.ID); err != nil {
+			return err
+		}
+	}
+	if err := checkKeypairs(r, "kps:SSHKeyPair:unbind", bound); err != nil {
 		return err
 	}
-	if req.Server == nil || req.Server.ID == "" {
-		return errParam
-	}
-	// Unbinding names no key pair, only the server.
-	reqctx.From(r.Context()).SetResource(req.Server.ID, "")
 	if err := validateTaskAuth(req.Server.Auth); err != nil {
 		return err
 	}
@@ -225,6 +246,9 @@ func (s *Service) handleDisassociateKeypair(w http.ResponseWriter, r *http.Reque
 		ServerID:  req.Server.ID,
 		Status:    taskStatusRunning,
 		CreatedAt: s.clock().UTC().UnixMilli(),
+	}
+	if authz.Enforced(r) {
+		task.Bound = &bound
 	}
 	if err := s.tasks(t).Create(ctx, task.ID, task); err != nil {
 		return err
@@ -240,11 +264,15 @@ func (s *Service) handleDisassociateKeypair(w http.ResponseWriter, r *http.Reque
 
 func (s *Service) handleBatchAssociateKeypair(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req batchAssociateRequest
-	if err := decodeTaskBody(r, &req); err != nil {
-		return err
+	if err := decodeTaskBody(r, &req); err != nil || len(req.BatchKeypairs) < 1 || len(req.BatchKeypairs) > maxBatchAssociate {
+		return cmp.Or(checkKeypairs(r, "kps:SSHKeyPair:bind"), error(errParam))
 	}
-	if len(req.BatchKeypairs) < 1 || len(req.BatchKeypairs) > maxBatchAssociate {
-		return errParam
+	names := make([]string, len(req.BatchKeypairs))
+	for i, item := range req.BatchKeypairs {
+		names[i] = item.KeypairName
+	}
+	if err := checkKeypairs(r, "kps:SSHKeyPair:bind", names...); err != nil {
+		return err
 	}
 
 	ctx := r.Context()

@@ -275,6 +275,9 @@ and the admin API.
 
 ## Examples
 
+[examples/](examples/README.md) lists them in learning order, with what each
+one needs.
+
 - **[A production-style web app](examples/web-app/README.md):** a
   three-tier stack with load balancer, servers, database, bucket, NAT and
   encryption keys, deployed step by step on a WeiStack shared by a team,
@@ -300,6 +303,13 @@ and the admin API.
   network and hits a denial. A reviewer reconstructs the session from
   CTS, and the administrator follows a request through WeiStack's audit
   log, verifies it, and catches an edit. CI runs the whole guide.
+- **[AI agents run staging safely, and on the record](examples/agents-on-the-record/README.md):**
+  WeiStack runs as a service, each agent has an OS user of its own, and
+  `weistack doctor` proves that it cannot reach the administrator's keys.
+  An agent opens SSH to the internet: Config's notification raises an
+  alert, and the operator finds who did it, why and which server it
+  exposed. It needs only Python and `jq`, and has a variant without root.
+  CI runs the whole guide on Linux and macOS.
 - **[Three Antigravity agents, one change, one revoked](examples/antigravity-agent/README.md):**
   a builder, a reviewer and a fixer, each a WeiStack agent in the
   Antigravity CLI, take a change from build to approval. Tags carry the

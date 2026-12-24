@@ -3,6 +3,7 @@ package kps
 import (
 	"archive/zip"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -228,16 +229,19 @@ func decryptAESGCM(key, payload, aad []byte) ([]byte, error) {
 
 func (s *Service) handleImportPrivateKey(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req importPrivateKeyRequest
-	if err := httpx.DecodeJSON(r, &req); err != nil {
-		return errParam
+	if err := httpx.DecodeJSON(r, &req); err != nil || req.Keypair == nil {
+		return cmp.Or(checkKeypairs(r, "kps:SSHKeyPair:importPrivateKey"), error(errParam))
 	}
-	if req.Keypair == nil || req.Keypair.Name == "" ||
+	reportKeypair(r, req.Keypair.Name)
+	if err := checkKeypairs(r, "kps:SSHKeyPair:importPrivateKey", req.Keypair.Name); err != nil {
+		return err
+	}
+	if req.Keypair.Name == "" ||
 		req.Keypair.KeyProtection == nil ||
 		req.Keypair.KeyProtection.PrivateKey == "" ||
 		req.Keypair.KeyProtection.Encryption == nil {
 		return errParam
 	}
-	reportKeypair(r, req.Keypair.Name)
 
 	ctx := r.Context()
 	kp, err := s.getKeypair(ctx, t, req.Keypair.Name)
@@ -278,13 +282,13 @@ func (s *Service) handleImportPrivateKey(w http.ResponseWriter, r *http.Request,
 
 func (s *Service) handleExportPrivateKey(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req exportPrivateKeyRequest
-	if err := httpx.DecodeJSON(r, &req); err != nil {
-		return errParam
-	}
-	if req.Keypair == nil || req.Keypair.Name == "" {
-		return errParam
+	if err := httpx.DecodeJSON(r, &req); err != nil || req.Keypair == nil || req.Keypair.Name == "" {
+		return cmp.Or(checkKeypairs(r, "kps:SSHKeyPair:exportPrivateKey"), error(errParam))
 	}
 	reportKeypair(r, req.Keypair.Name)
+	if err := checkKeypairs(r, "kps:SSHKeyPair:exportPrivateKey", req.Keypair.Name); err != nil {
+		return err
+	}
 
 	ctx := r.Context()
 	kp, err := s.getKeypair(ctx, t, req.Keypair.Name)
@@ -395,11 +399,17 @@ func (s *Service) checkBatchImportKMS(ctx context.Context, r *http.Request, t Te
 
 func (s *Service) handleBatchImportKeypair(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var items []createKeypairRequest
-	if err := httpx.DecodeJSON(r, &items); err != nil {
-		return errParam
+	if err := httpx.DecodeJSON(r, &items); err != nil || len(items) == 0 || len(items) > maxBatchKeypairs {
+		return cmp.Or(checkKeypairs(r, "kps:SSHKeyPair:create"), error(errParam))
 	}
-	if len(items) == 0 || len(items) > maxBatchKeypairs {
-		return errParam
+	names := make([]string, len(items))
+	for i, item := range items {
+		if item.Keypair != nil {
+			names[i] = item.Keypair.Name
+		}
+	}
+	if err := checkKeypairs(r, "kps:SSHKeyPair:create", names...); err != nil {
+		return err
 	}
 
 	ctx := r.Context()
@@ -448,11 +458,17 @@ func (s *Service) handleBatchImportKeypair(w http.ResponseWriter, r *http.Reques
 
 func (s *Service) handleBatchExportPrivateKey(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var items []batchExportItem
-	if err := httpx.DecodeJSON(r, &items); err != nil {
-		return errParam
+	if err := httpx.DecodeJSON(r, &items); err != nil || len(items) == 0 || len(items) > maxBatchKeypairs {
+		return cmp.Or(checkKeypairs(r, "kps:SSHKeyPair:exportPrivateKey"), error(errParam))
 	}
-	if len(items) == 0 || len(items) > maxBatchKeypairs {
-		return errParam
+	names := make([]string, len(items))
+	for i, item := range items {
+		if item.Keypair != nil {
+			names[i] = item.Keypair.Name
+		}
+	}
+	if err := checkKeypairs(r, "kps:SSHKeyPair:exportPrivateKey", names...); err != nil {
+		return err
 	}
 
 	type exportedEntry struct {
