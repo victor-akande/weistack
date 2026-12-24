@@ -48,10 +48,11 @@ type claims struct {
 	ExpiresAt  time.Time `json:"expires_at"`
 	// Via is the lineage of a chained session (identity.Principal.Via).
 	Via []identity.Link `json:"via,omitempty"`
-	// RootKey and RootUser are identity.Principal's. Tokens issued
-	// before v0.8 have neither.
-	RootKey  string `json:"root_key,omitempty"`
-	RootUser string `json:"root_user,omitempty"`
+	// RootKey, RootUser and RootUserID are identity.Principal's. Tokens
+	// issued before v0.8 have none of them.
+	RootKey    string `json:"root_key,omitempty"`
+	RootUser   string `json:"root_user,omitempty"`
+	RootUserID string `json:"root_user_id,omitempty"`
 }
 
 // IssueTemporary returns temporary credentials that act as p for d.
@@ -65,7 +66,7 @@ func (s *Service) IssueTemporary(_ context.Context, p identity.Principal, d time
 		UserID: p.UserID, UserName: p.UserName, Admin: p.Admin,
 		AgencyID: p.AgencyID, AgencyName: p.AgencyName, Session: p.SessionName,
 		ExpiresAt: s.now().UTC().Add(d).Truncate(time.Millisecond),
-		RootKey:   p.RootKey, RootUser: p.RootUser,
+		RootKey:   p.RootKey, RootUser: p.RootUser, RootUserID: p.RootUserID,
 	}
 	// Credentials issued from a temporary session end with it. Without
 	// this, a session could ask for a fresh day-long one, again and again,
@@ -141,7 +142,7 @@ func (s *Service) Temporary(ctx context.Context, accessKey, securityToken string
 		AccountID: c.AccountID, UserID: c.UserID, UserName: c.UserName, Admin: c.Admin,
 		Temporary: true, ExpiresAt: c.ExpiresAt,
 		AgencyID: c.AgencyID, AgencyName: c.AgencyName, SessionName: c.Session,
-		RootKey: c.RootKey, RootUser: c.RootUser,
+		RootKey: c.RootKey, RootUser: c.RootUser, RootUserID: c.RootUserID,
 	}
 	if c.Policy != "" || len(c.PolicyIDs) > 0 || c.OBSPolicy != "" {
 		p.Session = &identity.Session{Policy: c.Policy, PolicyIDs: c.PolicyIDs, OBSPolicy: c.OBSPolicy}

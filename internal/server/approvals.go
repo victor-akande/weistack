@@ -204,7 +204,7 @@ func (s *Server) recordApproval(ctx context.Context, event string, a approval.Ap
 		ID: a.ID, State: string(a.State), Digest: a.Digest.String(), Rules: a.Rules,
 		Service: a.Request.Service, Method: a.Request.Method, Path: a.Request.Path,
 		Asker: a.Asked.Name, AskerSession: a.Asked.SessionName, AskerKeyID: a.Asked.AccessKeyID,
-		RootKeyID: a.Request.Identity.RootKey, How: a.How, Reason: a.Reason,
+		RootKeyID: a.Request.Identity.RootKey, RootUserID: a.Request.Identity.RootUserID, How: a.How, Reason: a.Reason,
 	}
 	for _, t := range a.Targets {
 		v.Targets = append(v.Targets, audit.ApprovalTarget{Action: t.Action, URN: t.URN, ID: t.ID, Name: t.Name, For: t.For, Of: t.Of, Effect: t.Effect, Rules: t.Rules})
@@ -375,6 +375,7 @@ type shownAsker struct {
 	UserID        string   `json:"user_id,omitempty"`
 	Lineage       []string `json:"lineage,omitempty"` // account/agency/user, oldest first
 	RootKeyID     string   `json:"root_key_id"`
+	RootUserID    string   `json:"root_user_id,omitempty"`
 	SessionPolicy string   `json:"session_policy_sha256"`
 }
 
@@ -396,7 +397,7 @@ func detailsOf(a approval.Approval) approvalDetails {
 		Asker: shownAsker{
 			Name: a.Asked.Name, Session: a.Asked.SessionName, AccessKeyID: a.Asked.AccessKeyID,
 			AccountID: id.AccountID, AgencyID: id.AgencyID, UserID: id.UserID, Lineage: id.Lineage,
-			RootKeyID: id.RootKey, SessionPolicy: hex.EncodeToString(id.Session[:]),
+			RootKeyID: id.RootKey, RootUserID: id.RootUserID, SessionPolicy: hex.EncodeToString(id.Session[:]),
 		},
 		How: a.How, Reason: a.Reason, Targets: a.Targets,
 	}

@@ -185,7 +185,7 @@ func (s *Server) verifyToken(r *http.Request, id auth.Identity) (auth.Identity, 
 	case err != nil:
 		return id, err
 	}
-	p.RootKey, p.RootUser = identity.RootPassword, p.UserName
+	p.RootKey, p.RootUser, p.RootUserID = identity.RootPassword, p.UserName, p.UserID
 	id.Known, id.Principal, id.Verified = true, p, true
 	return id, nil
 }
@@ -238,7 +238,7 @@ type credential struct {
 func (s *Server) credentials(r *http.Request, ak string) (credential, bool) {
 	if p, known := s.dir.Lookup(ak); known {
 		secret, has := s.dir.Secret(ak)
-		p.RootKey, p.RootUser = ak, p.UserName
+		p.RootKey, p.RootUser, p.RootUserID = ak, p.UserName, p.UserID
 		return credential{s: s, ak: ak, principal: p, secret: secret}, has && !p.Disabled
 	}
 	token := auth.SecurityToken(r)

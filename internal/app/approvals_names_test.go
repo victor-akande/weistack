@@ -335,3 +335,104 @@ func (c tempCreds) must(t *testing.T, e approvalEnv, want int, method, path, bod
 	}
 	return out
 }
+
+// Two people who sign in with a password and act as one agency are two
+// callers: what a person approves for Alice, Bob cannot use. Whatever way
+// a session is made from her token, it is hers, so new ones give her no
+// new share of what may wait.
+func TestTwoUsersOfOneAgencyShareNoApproval(t *testing.T) {
+	t.Parallel()
+	const tokens = "/iam/v3.0/OS-CREDENTIAL/securitytokens"
+	e := newApprovalEnv(t, `{"id":"r","actions":["vpc:vpcs:delete"]}`)
+	newVPC := func() string {
+		return "/vpc/v1/" + approvalProject + "/vpcs/" + jsonField(t, e.must(t, http.StatusOK, http.MethodPost,
+			"/vpc/v1/"+approvalProject+"/vpcs", `{"vpc":{"name":"n","cidr":"10.0.0.0/16"}}`), "vpc", "id")
+	}
+	target := newVPC()
+	all := jsonField(t, e.must(t, http.StatusCreated, http.MethodPost, "/iam/v5/policies",
+		`{"policy_name":"all2","policy_document":"{\"Version\":\"5.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"*:*:*\"]}]}"}`), "policy", "policy_id")
+	trust := `{\"Version\":\"5.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"sts:agencies:assume\"],\"Principal\":{\"IAM\":[\"` + e.account.ID + `\"]}}]}`
+	agency := e.must(t, http.StatusCreated, http.MethodPost, "/iam/v5/agencies", `{"agency_name":"ops","trust_policy":"`+trust+`"}`)
+	e.must(t, http.StatusOK, http.MethodPost, "/iam/v5/policies/"+all+"/attach-agency", `{"agency_id":"`+jsonField(t, agency, "agency", "agency_id")+`"}`)
+
+	send := func(token, path, body string, want int) string {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		r.Host = "localhost"
+		r.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			r.Header.Set("X-Auth-Token", token)
+		}
+		w := httptest.NewRecorder()
+		e.srv.Handler().ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s = %d %s, want %d", path, w.Code, w.Body, want)
+		}
+		if token == "" {
+			return w.Header().Get("X-Subject-Token")
+		}
+		return w.Body.String()
+	}
+	signIn := func(name string) string {
+		id := jsonField(t, e.must(t, http.StatusCreated, http.MethodPost, "/iam/v3/users", `{"user":{"name":"`+name+`","password":"Weistack@2026"}}`), "user", "id")
+		e.must(t, http.StatusOK, http.MethodPost, "/iam/v5/policies/"+all+"/attach-user", `{"user_id":"`+id+`"}`)
+		return send("", "/iam/v3/auth/tokens", `{"auth":{"identity":{"methods":["password"],"password":{"user":{"name":"`+name+
+			`","password":"Weistack@2026","domain":{"name":"`+e.account.Name+`"}}}},"scope":{"domain":{"name":"`+e.account.Name+`"}}}}`, http.StatusCreated)
+	}
+	classic := func(out string) tempCreds {
+		return tempCreds{identity.Credentials{AccessKey: jsonField(t, out, "credential", "access"), SecretKey: jsonField(t, out, "credential", "secret")}, jsonField(t, out, "credential", "securitytoken")}
+	}
+	assumed := func(out string) tempCreds {
+		return tempCreds{identity.Credentials{AccessKey: jsonField(t, out, "credentials", "access_key_id"), SecretKey: jsonField(t, out, "credentials", "secret_access_key")}, jsonField(t, out, "credentials", "security_token")}
+	}
+	assume := `{"agency_urn":"iam::` + e.account.ID + `:agency:ops","agency_session_name":"same"}`
+	ways := map[string]func(token string) tempCreds{
+		"STS, with the token": func(token string) tempCreds {
+			return assumed(send(token, "/sts/v5/agencies/assume", assume, http.StatusOK))
+		},
+		"classic, with the token": func(token string) tempCreds {
+			return classic(send(token, tokens, `{"auth":{"identity":{"methods":["assume_role"],"assume_role":{"agency_name":"ops","domain_name":"`+e.account.Name+`","session_user":{"name":"together"}}}}}`, http.StatusCreated))
+		},
+		"STS, with keys from the token": func(token string) tempCreds {
+			own := classic(send(token, tokens, `{"auth":{"identity":{"methods":["token"]}}}`, http.StatusCreated))
+			return assumed(own.must(t, e, http.StatusOK, http.MethodPost, "/sts/v5/agencies/assume", assume))
+		},
+		"STS, with keys from a token in the body": func(token string) tempCreds {
+			own := classic(tempCreds{Credentials: e.user}.must(t, e, http.StatusCreated, http.MethodPost, tokens, `{"auth":{"identity":{"methods":["token"],"token":{"id":"`+token+`"}}}}`))
+			return assumed(own.must(t, e, http.StatusOK, http.MethodPost, "/sts/v5/agencies/assume", assume))
+		},
+	}
+	alice, bob := signIn("alice"), signIn("bob")
+	idRE := regexp.MustCompile(`ap-[a-z0-9]+`)
+	held := func(who string, c tempCreds) string {
+		t.Helper()
+		code, out := c.do(e, http.MethodDelete, target, "")
+		id := idRE.FindString(out)
+		if code != http.StatusForbidden || id == "" {
+			t.Fatalf("%s: %d %s, want 403 with an approval's ID", who, code, out)
+		}
+		return id
+	}
+	for name, way := range ways {
+		hers := held(name+": Alice", way(alice))
+		if again := held(name+": Alice, a new session", way(alice)); again != hers {
+			t.Errorf("%s: Alice's new session waits as %s, and the first as %s", name, again, hers)
+		}
+		details := e.must(t, http.StatusOK, http.MethodGet, "/_weistack/approvals/"+hers+"/details", "")
+		if got := jsonField(t, details, "asker", "root_key_id"); got != identity.RootPassword {
+			t.Errorf("%s: the root key is %q", name, got)
+		}
+		if jsonField(t, details, "state") == "pending" {
+			e.must(t, http.StatusOK, http.MethodPost, "/_weistack/approvals/"+hers+"/approve", `{"set":"`+jsonField(t, details, "set")+`"}`)
+		}
+		his := way(bob)
+		if code, out := his.do(e, http.MethodDelete, target, ""); code != http.StatusForbidden || strings.Contains(out, hers) {
+			t.Fatalf("%s: Bob used Alice's approval: %d %s", name, code, out)
+		}
+		if code, out := his.do(e, http.MethodGet, "/_weistack/approvals/"+hers, ""); code != http.StatusNotFound {
+			t.Errorf("%s: Bob sees Alice's: %d %s", name, code, out)
+		}
+		e.must(t, http.StatusNoContent, http.MethodDelete, target, "") // for the next way
+		target = newVPC()
+	}
+}

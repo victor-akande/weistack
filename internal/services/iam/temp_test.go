@@ -322,10 +322,10 @@ func TestTemporaryCredentialsCarryTheirRoot(t *testing.T) {
 		}
 		return got, c
 	}
-	user := identity.Principal{AccountID: testAccount.ID, Admin: true, RootKey: "HPUAROOT", RootUser: "u-1"}
+	user := identity.Principal{AccountID: testAccount.ID, Admin: true, RootKey: "HPUAROOT", RootUser: "ann", RootUserID: "u-1"}
 	p, _ := issue(user)
 	for hop := range 3 {
-		if p.RootKey != "HPUAROOT" || p.RootUser != "u-1" || !p.Temporary {
+		if p.RootKey != "HPUAROOT" || p.RootUser != "ann" || p.RootUserID != "u-1" || !p.Temporary {
 			t.Fatalf("after %d sessions: root %q of %q", hop+1, p.RootKey, p.RootUser)
 		}
 		next, ok := identity.Principal{AccountID: testAccount.ID, Admin: true, RootKey: "HPUAOTHER"}.DerivedFrom(p)
@@ -338,7 +338,7 @@ func TestTemporaryCredentialsCarryTheirRoot(t *testing.T) {
 		t.Fatalf("lineage = %+v, want 3 sessions", p.Via)
 	}
 
-	user.RootKey, user.RootUser = "", ""
+	user.RootKey, user.RootUser, user.RootUserID = "", "", ""
 	old, c := issue(user)
 	raw, err := base64.RawURLEncoding.DecodeString(c.SecurityToken)
 	if err != nil {
@@ -348,7 +348,7 @@ func TestTemporaryCredentialsCarryTheirRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(plain, "root_key") || strings.Contains(plain, "root_user") || old.RootKey != "" || old.RootUser != "" {
+	if strings.Contains(plain, "root_key") || strings.Contains(plain, "root_user") || old.RootKey != "" || old.RootUser != "" || old.RootUserID != "" {
 		t.Errorf("a token without a root names one: %+v", old)
 	}
 }

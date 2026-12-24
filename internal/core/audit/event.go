@@ -196,11 +196,13 @@ type ApprovalInfo struct {
 	// Targets are every resource shown to the person, dependents too.
 	Targets []ApprovalTarget `json:"targets,omitempty"`
 	// Asker sent the request that waits. RootKeyID is the permanent
-	// access key its credentials came from.
+	// access key its credentials came from, or "password"; RootUserID is
+	// the user it belongs to.
 	Asker        string `json:"asker,omitempty"`
 	AskerSession string `json:"asker_session,omitempty"`
 	AskerKeyID   string `json:"asker_key_id,omitempty"`
 	RootKeyID    string `json:"root_key_id,omitempty"`
+	RootUserID   string `json:"root_user_id,omitempty"`
 	How          string `json:"how,omitempty"`    // approved: "administrator"
 	Reason       string `json:"reason,omitempty"` // invalidated: why
 }

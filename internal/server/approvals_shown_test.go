@@ -31,7 +31,7 @@ func TestEverythingBoundIsShown(t *testing.T) {
 	t.Parallel()
 	base := func() approval.Request {
 		return approval.Request{
-			Identity: approval.Identity{AccountID: "a", AgencyID: "g", UserID: "u", Lineage: []string{"x/y/z"}, RootKey: "K"},
+			Identity: approval.Identity{AccountID: "a", AgencyID: "g", UserID: "u", Lineage: []string{"x/y/z"}, RootKey: "K", RootUserID: "u"},
 			Service:  "obs", Region: "r", Method: "PUT", Path: "/p", Bucket: "b", RawQuery: "a=1&a=2",
 			Header: http.Header{"X-Obs-Copy-Source": {"/s/1", "/s/2"}, "X-Subject-Token": {"t"}, "X-Auth-Token": {"t"}}, Body: []byte(`{"password":"a","n":1}`),
 		}
@@ -52,13 +52,14 @@ func TestEverythingBoundIsShown(t *testing.T) {
 			func(r *approval.Request) { r.Body = []byte("<Delete><Key>1</Key></Delete>") },
 			func(r *approval.Request) { r.Body = []byte("\x00") }, func(r *approval.Request) { r.Body = nil },
 		},
-		"ByToken":            {func(r *approval.Request) { r.ByToken = true }},
-		"Identity.AccountID": {func(r *approval.Request) { r.Identity.AccountID = "x" }},
-		"Identity.AgencyID":  {func(r *approval.Request) { r.Identity.AgencyID = "x" }},
-		"Identity.UserID":    {func(r *approval.Request) { r.Identity.UserID = "x" }},
-		"Identity.Lineage":   {func(r *approval.Request) { r.Identity.Lineage = nil }},
-		"Identity.RootKey":   {func(r *approval.Request) { r.Identity.RootKey = "x" }},
-		"Identity.Session":   {func(r *approval.Request) { r.Identity.Session[0]++ }},
+		"ByToken":             {func(r *approval.Request) { r.ByToken = true }},
+		"Identity.AccountID":  {func(r *approval.Request) { r.Identity.AccountID = "x" }},
+		"Identity.AgencyID":   {func(r *approval.Request) { r.Identity.AgencyID = "x" }},
+		"Identity.UserID":     {func(r *approval.Request) { r.Identity.UserID = "x" }},
+		"Identity.Lineage":    {func(r *approval.Request) { r.Identity.Lineage = nil }},
+		"Identity.RootKey":    {func(r *approval.Request) { r.Identity.RootKey = "x" }},
+		"Identity.RootUserID": {func(r *approval.Request) { r.Identity.RootUserID = "x" }},
+		"Identity.Session":    {func(r *approval.Request) { r.Identity.Session[0]++ }},
 	}
 	names := func(typ reflect.Type, prefix string) (out []string) {
 		for i := range typ.NumField() {

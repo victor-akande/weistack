@@ -896,9 +896,10 @@ func TestRefusalsDoNotTripTheBreaker(t *testing.T) {
 func TestApprovalEvents(t *testing.T) {
 	t.Parallel()
 	e := newHookEnv(t, deleteRule)
-	e.temp.set("ASKER000000000000000", identity.Principal{AccountID: enforceAccount.ID, UserID: "u1", UserName: "alice", SessionName: "one", RootKey: "K", RootUser: "alice"})
-	e.temp.set("USER0000000000000000", identity.Principal{AccountID: enforceAccount.ID, UserID: "u1", UserName: "alice", SessionName: "two", RootKey: "K", RootUser: "alice"})
+	e.temp.set("ASKER000000000000000", identity.Principal{AccountID: enforceAccount.ID, UserID: "u1", UserName: "alice", SessionName: "one", RootKey: "K", RootUser: "alice", RootUserID: "u1"})
+	e.temp.set("USER0000000000000000", identity.Principal{AccountID: enforceAccount.ID, UserID: "u1", UserName: "alice", SessionName: "two", RootKey: "K", RootUser: "alice", RootUserID: "u1"})
 	asker, user := session("ASKER000000000000000"), session("USER0000000000000000")
+	targets := map[string]approval.Target{} // an ended approval keeps none
 	check := func(op string, by audit.Actor, origin bool, state approval.State, how, reason, id string) {
 		t.Helper()
 		all := e.sink.named(op)
@@ -907,6 +908,10 @@ func TestApprovalEvents(t *testing.T) {
 		}
 		ev := all[0]
 		a, _ := e.srv.approvals.Get(id)
+		if len(a.Targets) > 0 {
+			targets[id] = a.Targets[0]
+		}
+		target := targets[id]
 		request := e.sink.last(t).Links // recorded just before the request's own event
 		if !origin {
 			request = audit.Links{}
@@ -916,11 +921,11 @@ func TestApprovalEvents(t *testing.T) {
 		want.Links = audit.Links{Origin: request.RequestID, TraceID: request.TraceID}
 		want.Approval = &audit.ApprovalInfo{
 			ID: id, State: string(state), Digest: a.Digest.String(), Rules: []string{"databases"},
-			Service: "rds", Method: http.MethodDelete, Path: "/v3/" + testProject + "/instances/" + a.Targets[0].ID,
-			Asker: "alice", AskerSession: "one", AskerKeyID: "ASKER000000000000000", RootKeyID: "K", How: how, Reason: reason,
+			Service: "rds", Method: http.MethodDelete, Path: "/v3/" + testProject + "/instances/" + target.ID,
+			Asker: "alice", AskerSession: "one", AskerKeyID: "ASKER000000000000000", RootKeyID: "K", RootUserID: "u1", How: how, Reason: reason,
 			Targets: []audit.ApprovalTarget{{
-				Action: "rds:instance:deleteInstance", URN: a.Targets[0].URN,
-				ID: a.Targets[0].ID, Name: "name-" + a.Targets[0].ID, Rules: []string{"databases"},
+				Action: "rds:instance:deleteInstance", URN: target.URN,
+				ID: target.ID, Name: "name-" + target.ID, Rules: []string{"databases"},
 			}},
 		}
 		if !reflect.DeepEqual(ev, want) {
