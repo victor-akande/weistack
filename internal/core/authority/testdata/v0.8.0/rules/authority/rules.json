@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "rules": [
+    {"id": "databases", "actions": ["rds:instance:deleteInstance", "rds:backup:delete"]},
+    {
+      "id": "agent-disks",
+      "tier": "standard",
+      "actions": ["evs:volumes:delete"],
+      "resources": ["evs:*:*:volume:*"],
+      "principals": ["agent:*", "user:alice"]
+    }
+  ]
+}

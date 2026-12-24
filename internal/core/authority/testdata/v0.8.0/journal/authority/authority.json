@@ -1,0 +1,1 @@
+{"format":1,"mode":"administrator","epoch":2,"rules_present":true,"rules_sha256":"0f886ec57d714d3a65e0a0f9846628ee63682b57edda2ea0b6fd39512a51b3fb","journal":[{"id":"a724a3e2c37c826e","time":"2027-01-02T10:00:00Z","op":"approval.rules_changed","detail":"rules=2 sha256=0f886ec57d714d3a65e0a0f9846628ee63682b57edda2ea0b6fd39512a51b3fb"}]}
