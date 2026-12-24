@@ -120,6 +120,133 @@ func TestVerifyIsolationOnFirstStart(t *testing.T) {
 	}
 }
 
+// swapIsolationSource runs swap just before the data directory is resolved
+// again, after the start has created it.
+type swapIsolationSource struct {
+	diskIsolationSource
+	dir  string
+	swap func()
+}
+
+func (s swapIsolationSource) evalSymlinks(path string) (string, error) {
+	if path == s.dir {
+		s.swap()
+	}
+	return s.diskIsolationSource.evalSymlinks(path)
+}
+
+// The data directory of a first start is checked before it exists, so it is
+// checked again once it does: the server does not say it is separated when
+// something else has taken the directory's place in between.
+func TestPrepareDataDirVerifiesAgain(t *testing.T) {
+	const beforeCreate, afterCreate = "before it is created", "after it is created"
+	for _, tc := range []struct {
+		name, when string
+		// swap puts something else at data; elsewhere is a directory
+		// outside the state directory, inside one within it.
+		swap    func(t *testing.T, data, elsewhere, inside string)
+		want    bool
+		wantErr bool
+	}{
+		{name: "nothing changes", want: true},
+		{name: "symlink out, " + beforeCreate, when: beforeCreate, swap: func(t *testing.T, data, elsewhere, _ string) {
+			mustSymlink(t, elsewhere, data)
+		}},
+		{name: "symlink out, " + afterCreate, when: afterCreate, swap: func(t *testing.T, data, elsewhere, _ string) {
+			mustRemove(t, data)
+			mustSymlink(t, elsewhere, data)
+		}},
+		{name: "symlink within the state directory", when: beforeCreate, swap: func(t *testing.T, data, _, inside string) {
+			mustSymlink(t, inside, data)
+		}},
+		{name: "gone", when: afterCreate, swap: func(t *testing.T, data, _, _ string) {
+			mustRemove(t, data)
+		}},
+		{name: "a file", when: afterCreate, swap: func(t *testing.T, data, _, _ string) {
+			mustRemove(t, data)
+			if err := os.WriteFile(data, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "a file, " + beforeCreate, when: beforeCreate, wantErr: true, swap: func(t *testing.T, data, _, _ string) {
+			if err := os.WriteFile(data, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			state, elsewhere := filepath.Join(root, "state"), filepath.Join(root, "elsewhere")
+			data, inside := filepath.Join(state, "data"), filepath.Join(state, "other")
+			for _, d := range []string{state, elsewhere, inside} {
+				if err := os.Mkdir(d, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			disk := diskIsolationSource{fakeIsolationSource{marker: service.Marker{UID: 999, StateDir: state}, uid: 999}}
+			cfg, view := startupIsolation(config.Config{DataDir: data, Persist: true}, disk)
+			if !view.SeparatedUser {
+				t.Fatal("not separated on the first start")
+			}
+
+			src := swapIsolationSource{diskIsolationSource: disk, dir: data, swap: func() {
+				if tc.when == afterCreate {
+					tc.swap(t, data, elsewhere, inside)
+				}
+			}}
+			if tc.when == beforeCreate {
+				tc.swap(t, data, elsewhere, inside)
+			}
+			view, err = prepareDataDir(cfg, view, src, slog.New(slog.DiscardHandler))
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("prepareDataDir: %v, want an error: %v", err, tc.wantErr)
+			}
+			if view.SeparatedUser != tc.want {
+				t.Errorf("separated = %v, want %v", view.SeparatedUser, tc.want)
+			}
+			if _, err := os.Lstat(filepath.Join(data, databaseFile)); err == nil {
+				t.Error("the store was opened before the second check")
+			}
+		})
+	}
+}
+
+// Without -persist the data is not in the data directory: nothing is
+// created there, and a missing directory is not separated.
+func TestPrepareDataDirWithoutPersist(t *testing.T) {
+	state, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := filepath.Join(state, "data")
+	src := diskIsolationSource{fakeIsolationSource{marker: service.Marker{UID: 999, StateDir: state}, uid: 999}}
+	cfg, view := startupIsolation(config.Config{DataDir: data}, src)
+	view, err = prepareDataDir(cfg, view, src, slog.New(slog.DiscardHandler))
+	if err != nil || view.SeparatedUser {
+		t.Errorf("prepareDataDir = separated %v, %v; want false, no error", view.SeparatedUser, err)
+	}
+	if _, err := os.Lstat(data); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the data directory was created (Lstat: %v)", err)
+	}
+}
+
+func mustSymlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func mustRemove(t *testing.T, path string) {
+	t.Helper()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestComputeIsolationView(t *testing.T) {
 	t.Parallel()
 

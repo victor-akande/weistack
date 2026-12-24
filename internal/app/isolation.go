@@ -2,7 +2,9 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -155,4 +157,41 @@ func startupIsolation(cfg config.Config, src isolationSource) (config.Config, se
 		cfg.DataDir = verified
 	}
 	return cfg, view
+}
+
+// prepareDataDir is serve's step between verifying isolation and opening
+// the store. It finishes an interrupted restore, creates a missing data
+// directory, and refuses one that other users may write to. Then it checks
+// the directory again: a missing one was verified before it existed, and
+// the server must not report a separation that no longer holds.
+func prepareDataDir(cfg config.Config, view server.IsolationView, src isolationSource, log *slog.Logger) (server.IsolationView, error) {
+	if cfg.Persist {
+		if err := reconcileDaemonRestore(cfg.DataDir, log); err != nil {
+			return server.IsolationView{}, err
+		}
+		if view.SeparatedUser {
+			if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
+				return server.IsolationView{}, fmt.Errorf("creating the data directory: %w", err)
+			}
+		}
+		if err := checkDataDir(cfg, log); err != nil {
+			return server.IsolationView{}, err
+		}
+	}
+	if view.SeparatedUser && !sameDataDir(cfg.DataDir, src) {
+		log.Warn("the data directory changed while WeiStack was starting: not reporting a separated service", "data_dir", cfg.DataDir)
+		view.SeparatedUser = false
+	}
+	return view, nil
+}
+
+// sameDataDir reports whether dir, which verifyIsolation resolved, is a
+// directory that exists and still resolves to itself.
+func sameDataDir(dir string, src isolationSource) bool {
+	resolved, err := src.evalSymlinks(dir)
+	if err != nil || resolved != dir {
+		return false
+	}
+	info, err := os.Lstat(dir)
+	return err == nil && info.IsDir()
 }
