@@ -18,6 +18,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -55,6 +56,21 @@ type SDKHMACAuth struct {
 	Signature     string
 }
 
+// authParams reads the "name=value" parameters of an Authorization
+// header, separated by commas. ok is false if a name comes twice, which no
+// client sends and two readers could take differently.
+func authParams(list string) (params map[string]string, ok bool) {
+	params = make(map[string]string, 3)
+	for part := range strings.SplitSeq(list, ",") {
+		k, v, _ := strings.Cut(strings.TrimSpace(part), "=")
+		if _, twice := params[k]; twice {
+			return nil, false
+		}
+		params[k] = v
+	}
+	return params, true
+}
+
 // ParseSDKHMAC reads "SDK-HMAC-SHA256 Access=AK, SignedHeaders=a;b,
 // Signature=hex".
 func ParseSDKHMAC(authorization string) (SDKHMACAuth, error) {
@@ -62,19 +78,13 @@ func ParseSDKHMAC(authorization string) (SDKHMACAuth, error) {
 	if !ok || scheme != SDKHMAC {
 		return SDKHMACAuth{}, ErrMalformed
 	}
-	var a SDKHMACAuth
-	for part := range strings.SplitSeq(rest, ",") {
-		k, v, _ := strings.Cut(strings.TrimSpace(part), "=")
-		switch k {
-		case "Access":
-			a.AccessKey = v
-		case "SignedHeaders":
-			if v != "" {
-				a.SignedHeaders = strings.Split(v, ";")
-			}
-		case "Signature":
-			a.Signature = v
-		}
+	params, ok := authParams(rest)
+	if !ok {
+		return SDKHMACAuth{}, ErrMalformed
+	}
+	a := SDKHMACAuth{AccessKey: params["Access"], Signature: params["Signature"]}
+	if v := params["SignedHeaders"]; v != "" {
+		a.SignedHeaders = strings.Split(v, ";")
 	}
 	if a.AccessKey == "" || a.Signature == "" {
 		return SDKHMACAuth{}, ErrMalformed
@@ -82,9 +92,26 @@ func ParseSDKHMAC(authorization string) (SDKHMACAuth, error) {
 	return a, nil
 }
 
+// unsignedPayload is the X-Sdk-Content-Sha256 of a body its signer left
+// out of the signature: the SDKs send it for bodies that are not JSON.
+const unsignedPayload = "UNSIGNED-PAYLOAD"
+
+// contentHash returns r's X-Sdk-Content-Sha256 if the signature covers
+// it. Otherwise anyone may have added it, and it says nothing.
+func (a SDKHMACAuth) contentHash(r *http.Request) string {
+	if !slices.ContainsFunc(a.SignedHeaders, func(h string) bool { return strings.EqualFold(h, headerContentSHA256) }) {
+		return ""
+	}
+	return r.Header.Get(headerContentSHA256)
+}
+
+// CoversBody reports whether VerifySDKHMAC needs r's body: always, unless
+// the signer declared it unsigned.
+func (a SDKHMACAuth) CoversBody(r *http.Request) bool { return a.contentHash(r) != unsignedPayload }
+
 // VerifySDKHMAC checks r's SDK-HMAC-SHA256 signature with secret. body
-// is the request body, needed unless X-Sdk-Content-Sha256 gives its
-// hash. paths are the paths the client may have signed; the first that
+// is the request body, needed if a.CoversBody(r): a SHA-256 the signer
+// sent in X-Sdk-Content-Sha256 must be the body's. paths are the paths the client may have signed; the first that
 // matches wins. The date must be within MaxSkew of now.
 func VerifySDKHMAC(r *http.Request, a SDKHMACAuth, secret string, body []byte, paths []string, now time.Time) error {
 	if _, err := url.ParseQuery(r.URL.RawQuery); err != nil {
@@ -98,10 +125,15 @@ func VerifySDKHMAC(r *http.Request, a SDKHMACAuth, secret string, body []byte, p
 	if d := now.Sub(t); d > MaxSkew || d < -MaxSkew {
 		return ErrSkewed
 	}
-	bodyHash := r.Header.Get(headerContentSHA256)
-	if bodyHash == "" {
+	bodyHash := a.contentHash(r)
+	if bodyHash != unsignedPayload {
 		sum := sha256.Sum256(body)
-		bodyHash = hex.EncodeToString(sum[:])
+		actual := hex.EncodeToString(sum[:])
+		if bodyHash == "" {
+			bodyHash = actual
+		} else if !strings.EqualFold(bodyHash, actual) {
+			return ErrMismatch
+		}
 	}
 	query := canonicalQuery(r.URL.RawQuery)
 	headers := canonicalHeaders(r, a.SignedHeaders)

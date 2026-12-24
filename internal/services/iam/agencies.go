@@ -543,7 +543,12 @@ func (s *Service) handleCreateAgencyV5(w http.ResponseWriter, r *http.Request) e
 		MaxSession  *int    `json:"max_session_duration"`
 		Description *string `json:"description"`
 	}
-	if err := decodeV5(r, &b); err != nil {
+	decodeErr := decodeV5(r, &b)
+	name := b.Name
+	if name != "" {
+		name = b.Path + name
+	}
+	if err := checkCreate(r, "iam:agencies:createV5", "agency", name, decodeErr); err != nil {
 		return err
 	}
 	switch {
@@ -736,7 +741,13 @@ func (s *Service) handleCreateServiceLinkedAgencyV5(w http.ResponseWriter, r *ht
 		ServicePrincipal string  `json:"service_principal"`
 		Description      *string `json:"description"`
 	}
-	if err := decodeV5(r, &b); err != nil {
+	decodeErr := decodeV5(r, &b)
+	name, path := linkedAgencyName(b.ServicePrincipal)
+	full := ""
+	if b.ServicePrincipal != "" {
+		full = path + name
+	}
+	if err := checkCreate(r, "iam:agencies:createServiceLinkedAgencyV5", "agency", full, decodeErr); err != nil {
 		return err
 	}
 	if b.ServicePrincipal == "" {
@@ -748,7 +759,6 @@ func (s *Service) handleCreateServiceLinkedAgencyV5(w http.ResponseWriter, r *ht
 	if b.Description != nil && utf8.RuneCountInString(*b.Description) > maxAgencyDesc {
 		return errV5Input
 	}
-	name, path := linkedAgencyName(b.ServicePrincipal)
 	trust, _ := json.Marshal(map[string]any{
 		"Version": policydoc.Version5,
 		"Statement": []map[string]any{{

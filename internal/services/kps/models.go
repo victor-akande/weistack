@@ -37,6 +37,10 @@ type Task struct {
 	ID, Operation, KeypairName, ServerID, Status string // Status: RUNNING | SUCCESS | FAILED
 	ErrorCode, ErrorMsg                          string
 	CreatedAt                                    int64
+	// Bound, in an unbind, is the key pair the server was bound to when
+	// permission to unbind it was checked: the task unbinds no other. Nil
+	// when nothing was checked.
+	Bound *string `json:",omitempty"`
 }
 
 // Wire types mirroring huaweicloud-sdk-go-v3 services/kps/v3/model.

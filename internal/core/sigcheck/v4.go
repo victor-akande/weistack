@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -55,19 +56,12 @@ func (a V4Auth) scope() string { return a.Date + "/" + a.Region + "/" + a.Servic
 // query of a pre-signed URL. ok is false if r carries neither.
 func ParseV4(r *http.Request) (a V4Auth, ok bool, err error) {
 	if authz := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(authz, V4+" ") {
-		var credential, signed string
-		for part := range strings.SplitSeq(strings.TrimPrefix(authz, V4+" "), ",") {
-			k, v, _ := strings.Cut(strings.TrimSpace(part), "=")
-			switch k {
-			case "Credential":
-				credential = v
-			case "SignedHeaders":
-				signed = v
-			case "Signature":
-				a.Signature = v
-			}
+		params, ok := authParams(strings.TrimPrefix(authz, V4+" "))
+		if !ok {
+			return V4Auth{}, true, ErrMalformed
 		}
-		return finishV4(a, credential, signed)
+		a.Signature = params["Signature"]
+		return finishV4(a, params["Credential"], params["SignedHeaders"])
 	}
 	q := r.URL.Query()
 	if q.Get("X-Amz-Algorithm") == "" {
@@ -172,12 +166,13 @@ func ChunkVerifierFrom(ctx context.Context) *ChunkVerifier {
 // VerifyV4 checks a SigV4 signature with secret. paths are the escaped
 // paths the client may have signed. Header-signed requests must be dated
 // within MaxSkew of now; pre-signed ones must not have expired. For a
-// body of signed chunks it returns the verifier of their signatures.
+// body of signed chunks it returns the verifier of their signatures. A
+// request with an x-amz- or x-obs- header that is not signed is refused.
 func VerifyV4(r *http.Request, a V4Auth, secret string, paths []string, now time.Time) (*ChunkVerifier, error) {
 	if _, err := url.ParseQuery(r.URL.RawQuery); err != nil {
 		return nil, ErrMismatch
 	}
-	if hasUnsignedAmzHeader(r, a.SignedHeaders) {
+	if len(uncoveredHeaders(r, a.signs)) > 0 {
 		return nil, ErrMismatch
 	}
 	amzDate, t, err := signingTime(r, a)
@@ -226,20 +221,10 @@ func VerifyV4(r *http.Request, a V4Auth, secret string, paths []string, now time
 	return nil, ErrMismatch
 }
 
-func hasUnsignedAmzHeader(r *http.Request, signed []string) bool {
-	signedSet := make(map[string]struct{}, len(signed))
-	for _, name := range signed {
-		signedSet[strings.ToLower(name)] = struct{}{}
-	}
-	for name := range r.Header {
-		name = strings.ToLower(name)
-		if strings.HasPrefix(name, "x-amz-") {
-			if _, ok := signedSet[name]; !ok {
-				return true
-			}
-		}
-	}
-	return false
+// signs reports whether the signature covers the header name, in lower
+// case.
+func (a V4Auth) signs(name string) bool {
+	return slices.ContainsFunc(a.SignedHeaders, func(h string) bool { return strings.EqualFold(h, name) })
 }
 
 func hmacSHA256(key []byte, data string) []byte {

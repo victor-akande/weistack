@@ -6,6 +6,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/pagination"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
@@ -197,7 +198,13 @@ func (s *Service) handleCreatePrivateNat(w http.ResponseWriter, r *http.Request,
 		}
 		return errTooManyTags()
 	}
-	if denied := checkNatCreate(r, "nat:privateNatGateways:create", "privateGateway", createRequestTags(tags)); denied != nil {
+	var parents []authz.Resource
+	if req.Gateway != nil {
+		for _, dl := range req.Gateway.DownlinkVPCs {
+			parents = append(parents, vpcResource(r, t.Region, "subnet", dl.VirsubnetID))
+		}
+	}
+	if denied := checkNatCreate(r, "nat:privateNatGateways:create", "privateGateway", createRequestTags(tags), parents...); denied != nil {
 		return denied
 	}
 	if req.Gateway == nil {
@@ -331,7 +338,11 @@ func (s *Service) handleCreateTransitSubnet(w http.ResponseWriter, r *http.Reque
 		}
 		return errTooManyTags()
 	}
-	if denied := checkNatCreate(r, "nat:transitSubnets:create", "transitSubnet", createRequestTags(tags)); denied != nil {
+	var parents []authz.Resource
+	if req.TransitSubnet != nil {
+		parents = append(parents, vpcResource(r, t.Region, "subnet", req.TransitSubnet.VirsubnetID))
+	}
+	if denied := checkNatCreate(r, "nat:transitSubnets:create", "transitSubnet", createRequestTags(tags), parents...); denied != nil {
 		return denied
 	}
 	if req.TransitSubnet == nil {

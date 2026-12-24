@@ -93,6 +93,7 @@ type condition struct {
 	op       operator
 	ifExists bool
 	qual     qualifier
+	pattern  bool   // the operator takes wildcards
 	key      string // lower case
 	values   []string
 	vars     bool
@@ -101,6 +102,9 @@ type condition struct {
 	// tags is which tag keys the condition refers to, by its key or its
 	// variables.
 	tags tagUse
+	// unknown marks a condition of a trust policy on a key WeiStack does
+	// not supply (see trustKey).
+	unknown bool
 }
 
 // parseConditions reads a Condition element:
@@ -130,7 +134,7 @@ func parseConditions(raw json.RawMessage, v5 bool) ([]condition, *Error) {
 			e.Item = name
 			return nil, e
 		}
-		c.op = op
+		c.op, c.pattern = op, base == "StringMatch" || base == "StringNotMatch"
 		if len(keys) == 0 {
 			return nil, errorf(ErrCondition, "operator %q has no condition keys", name)
 		}
@@ -232,7 +236,14 @@ func checkValues(kind opKind, vals []string) *Error {
 //
 // Out of play is decided first; the ambiguity rule applies to the
 // conditions that remain.
+//
+// A trust policy's condition on a key WeiStack does not supply cannot be
+// decided, and must not let a caller in: it holds in a Deny and not in an
+// Allow.
 func (c condition) holds(keys map[string][]string, deny, outOfPlay bool) bool {
+	if c.unknown {
+		return deny
+	}
 	if outOfPlay && c.tags.resource {
 		return !deny
 	}
@@ -263,7 +274,7 @@ func (c condition) evalValues(reqVals []string, present bool, keys map[string][]
 	if c.vars {
 		pol = make([]string, 0, len(c.values))
 		for _, v := range c.values {
-			s, ok := substitute(v, keys)
+			s, ok := substitute(v, keys, c.pattern)
 			if !ok {
 				return false
 			}

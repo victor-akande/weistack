@@ -549,6 +549,9 @@ func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope, tags 
 		return nil
 	}
 
+	if len(res) == 0 {
+		res = everyResource(a, scope, g.account)
+	}
 	urns := make([]string, 0, len(res))
 	var uris []string
 	for _, x := range res {
@@ -612,6 +615,29 @@ func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope, tags 
 	}
 	decide(r, allowed)
 	return nil
+}
+
+// everyResource is what an action is checked on when its request names no
+// resource, such as listing or creating: every resource of the type the
+// action table gives it (service:region:account:type:*), so that a
+// statement limited to that type applies to it. An action without a type
+// has none.
+func everyResource(a actions.Action, s Scope, account string) []Resource {
+	if a.Resource == "" {
+		return nil
+	}
+	service, _, _ := strings.Cut(a.Name, ":")
+	switch service {
+	case "eip":
+		service = "vpc" // Huawei names elastic IPs and bandwidths as VPC's
+	case "obs":
+		account = "" // bucket names are global
+	}
+	region := s.Region
+	if s.Global {
+		region = ""
+	}
+	return []Resource{{URN: strings.Join([]string{service, region, account, a.Resource, "*"}, ":")}}
 }
 
 // Refuse returns the service's denial of the named action on the
@@ -770,6 +796,20 @@ func (g *Gate) keys(principal map[string][]string) map[string][]string {
 		k["g:sourceip"] = []string{g.sourceIP}
 	}
 	return k
+}
+
+// RequestKeys returns the condition keys r itself supplies for the named
+// action, with the tags it passes, for a policy that IAM evaluates apart
+// from the caller's own, such as an agency's trust policy. It is nil when
+// nothing is enforced.
+func RequestKeys(r *http.Request, name string, tags []RequestTag) map[string][]string {
+	g := GateFrom(r.Context())
+	if g == nil {
+		return nil
+	}
+	keys := g.keys(nil)
+	requestTagKeys(actions.TagKeysOf(name), tags, keys)
+	return keys
 }
 
 // explanation is a decoded authorization message. Its outer fields are

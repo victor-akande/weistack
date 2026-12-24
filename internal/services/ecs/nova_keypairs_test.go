@@ -252,6 +252,25 @@ func TestServerKeyNameValidationAndMethods(t *testing.T) {
 		t.Fatalf("server key_name after clear = %q, want nil", *got)
 	}
 
+	// ClearKeyName clears only the key pair it is given.
+	if err := e.svc.SetKeyName(ctx, testRegion, testProject, serverID, "k"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		bound string
+		same  bool
+		left  string
+	}{{"other", false, "k"}, {"k", true, ""}} {
+		same, err := e.svc.ClearKeyName(ctx, testRegion, testProject, serverID, c.bound)
+		left, _ := e.svc.ServerKeyName(ctx, testRegion, testProject, serverID)
+		if err != nil || same != c.same || left != c.left {
+			t.Fatalf("ClearKeyName(%q) = %v, %v, leaving %q", c.bound, same, err, left)
+		}
+	}
+	if _, err := e.svc.ClearKeyName(ctx, testRegion, testProject, unknownID, "k"); codeOf(err) != "Ecs.0114" {
+		t.Fatalf("ClearKeyName(missing) err = %v, want Ecs.0114", err)
+	}
+
 	// SetKeyName on a missing server returns Ecs.0114.
 	if err := e.svc.SetKeyName(ctx, testRegion, testProject, unknownID, "any"); codeOf(err) != "Ecs.0114" {
 		t.Fatalf("SetKeyName(missing) err = %v, want Ecs.0114", err)

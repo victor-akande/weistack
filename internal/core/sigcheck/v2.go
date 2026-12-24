@@ -83,7 +83,9 @@ func ParseV2(r *http.Request) (a V2Auth, ok bool, err error) {
 // the client may have signed, as sent (escaped): for a path-style
 // request the path itself, for a virtual-hosted one "/bucket" and the
 // path. Header-signed requests must be dated within MaxSkew of now;
-// pre-signed ones must not have expired.
+// pre-signed ones must not have expired. A request with a vendor header
+// of the family the scheme does not sign is refused, but for the few in
+// uncoveredBySDK, which are removed from r.
 func VerifyV2(r *http.Request, a V2Auth, secret string, resources []string, now time.Time) error {
 	if _, err := url.ParseQuery(r.URL.RawQuery); err != nil {
 		return ErrMismatch
@@ -92,9 +94,12 @@ func VerifyV2(r *http.Request, a V2Auth, secret string, resources []string, now 
 	if err != nil {
 		return ErrMalformed
 	}
-	prefix := "x-amz-"
-	if a.Scheme == SchemeOBS {
-		prefix = "x-obs-"
+	prefix := v2Prefix(a.Scheme)
+	uncovered := uncoveredHeaders(r, func(name string) bool { return strings.HasPrefix(name, prefix) })
+	for _, name := range uncovered {
+		if a.Presigned || !uncoveredBySDK[a.Scheme][strings.ToLower(name)] {
+			return ErrMismatch
+		}
 	}
 	// The Date line: Expires for a pre-signed URL. Otherwise Date, which
 	// Huawei's docs say x-obs-date overrides; the OBS SDK still signs the
@@ -141,6 +146,9 @@ func VerifyV2(r *http.Request, a V2Auth, secret string, resources []string, now 
 			mac := hmac.New(sha1.New, []byte(secret))
 			mac.Write([]byte(toSign))
 			if subtle.ConstantTimeCompare(mac.Sum(nil), want) == 1 {
+				for _, name := range uncovered {
+					delete(r.Header, name)
+				}
 				return nil
 			}
 		}

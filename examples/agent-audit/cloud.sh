@@ -23,33 +23,35 @@ ws="${WEISTACK_BIN:-weistack}"
 step() { printf '\n== %s\n' "$*"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
 step "the session's events in WeiStack's audit log"
 # tail reads the data directory's log directly; the session made fewer
 # than a thousand requests.
 "$ws" audit tail -n 1000 -output json -data-dir "$DATA_DIR" |
-	jq -c --arg ak "$ak" 'select(.actor.access_key_id == $ak)' >/tmp/agent-session.jsonl
+	jq -c --arg ak "$ak" 'select(.actor.access_key_id == $ak)' >"$work/session.jsonl"
 jq -r '"\(.seq)\t\(.decision.outcome)\t\(.result.status)\t\(.op.operation)\t\(.actor.user_name // .actor.principal_urn)"' \
-	/tmp/agent-session.jsonl
-[ -s /tmp/agent-session.jsonl ] || fail "no event of session $ak"
-jq -e 'select(.decision.outcome == "denied")' /tmp/agent-session.jsonl >/dev/null || fail "the denial is not in the log"
+	"$work/session.jsonl"
+[ -s "$work/session.jsonl" ] || fail "no event of session $ak"
+jq -e 'select(.decision.outcome == "denied")' "$work/session.jsonl" >/dev/null || fail "the denial is not in the log"
 jq -r 'select(.decision.outcome == "denied") | "denied: \(.op.operation), \(.op.actions | join(", ")): \(.decision.detail // .decision.by)"' \
-	/tmp/agent-session.jsonl
+	"$work/session.jsonl"
 
 step "one request, followed through its trace"
-trace="$(jq -r 'select(.op.operation == "CreateVpc") | .links.trace_id' /tmp/agent-session.jsonl)"
+trace="$(jq -r 'select(.op.operation == "CreateVpc") | .links.trace_id' "$work/session.jsonl")"
 [ -n "$trace" ] || fail "no CreateVpc in the session"
-"$ws" admin GET "audit?trace_id=$trace" -tls-dir "$TLS_DIR" -port "$PORT" -output json >/tmp/agent-trace.json
-jq -r '.events | sort_by(.seq)[] | "\(.seq)\t\(.kind)\t\(.op.operation)\t\(.op.resource_id // "-")\t\(.links.origin // "")"' /tmp/agent-trace.json
-jq -e '.events | map(select(.kind == "system" and .op.operation == "vpc.vpc.create")) | length == 1' /tmp/agent-trace.json >/dev/null ||
+"$ws" admin GET "audit?trace_id=$trace" -tls-dir "$TLS_DIR" -port "$PORT" -output json >"$work/trace.json"
+jq -r '.events | sort_by(.seq)[] | "\(.seq)\t\(.kind)\t\(.op.operation)\t\(.op.resource_id // "-")\t\(.links.origin // "")"' "$work/trace.json"
+jq -e '.events | map(select(.kind == "system" and .op.operation == "vpc.vpc.create")) | length == 1' "$work/trace.json" >/dev/null ||
 	fail "trace $trace has no system event for the VPC"
-rm -f /tmp/agent-session.jsonl /tmp/agent-trace.json
 
 step "the whole log verifies"
 "$ws" audit verify -data-dir "$DATA_DIR"
 
 step "tamper drill, on a copy"
-drill="$(mktemp -d)"
-trap 'rm -rf "$drill"' EXIT
+drill="$work/drill"
+mkdir "$drill"
 cp -r "$DATA_DIR/audit" "$DATA_DIR/vault-key.json" "$drill/"
 segment="$(grep -l "\"access_key_id\":\"$ak\"" "$drill"/audit/*.seg | head -n 1)"
 # Make the agent's denied request someone else's.

@@ -42,7 +42,7 @@ func (f *fakeAgencies) AgencyResource(_ context.Context, _, _ string) (string, s
 	return "ops", "ops", true
 }
 
-func (f *fakeAgencies) Trusts(_ context.Context, _, _ string, caller identity.Principal) bool {
+func (f *fakeAgencies) Trusts(_ context.Context, _, _ string, caller identity.Principal, _ map[string][]string) bool {
 	return caller.AccountID == f.trusted
 }
 

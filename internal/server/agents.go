@@ -47,12 +47,12 @@ const (
 const agentRetireEvery = time.Minute
 
 // adminAgents adds /_weistack/agents to the admin router.
-func (s *Server) adminAgents(admin func(op string, mw ...func(http.Handler) http.Handler) chi.Router) {
+func (s *Server) adminAgents(admin, permanent func(op string, mw ...func(http.Handler) http.Handler) chi.Router) {
 	admin("ListAgents").Get("/agents", s.adminOp(s.handleListAgents))
 	admin("RegisterAgent").Post("/agents", s.adminOp(s.handleRegisterAgent))
 	admin("ShowAgent").Get("/agents/{name}", s.adminOp(s.handleShowAgent))
 	admin("SuspendAgent").Post("/agents/{name}/suspend", s.adminOp(s.handleSuspendAgent))
-	admin("ResumeAgent").Post("/agents/{name}/resume", s.adminOp(s.handleResumeAgent))
+	permanent("ResumeAgent").Post("/agents/{name}/resume", s.adminOp(s.handleResumeAgent))
 	admin("RevokeAgent").Post("/agents/{name}/revoke", s.adminOp(s.handleRevokeAgent))
 }
 
