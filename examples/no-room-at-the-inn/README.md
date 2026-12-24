@@ -2,7 +2,7 @@
 
 *A Christmas story, told with a cloud.*
 
-![A clear night over Bethlehem. A bright star shines down on an open stable, where the baby Jesus lies in a manger, in a warm light, with Mary and Joseph beside him. Shepherds come with their sheep from the left, and three wise men with gifts from the right. The windows of the town behind are lit: there is no room at the inn.](christmas.svg)
+![A clear night over Bethlehem. A great star shines down on an open stable. In a manger, in the warm light at the centre of the picture, lies the newborn Jesus, with Mary kneeling and Joseph standing beside him. Three wise men ride towards him on camels from the left, carrying gifts. On the right an angel shines above the shepherds and their sheep. Behind them are the lit windows of the town, where there was no room at the inn.](christmas.svg)
 
 > She gave birth to her firstborn son. She wrapped him in bands of cloth,
 > and laid him in a feeding trough, because there was no room for them in
