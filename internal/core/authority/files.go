@@ -375,7 +375,11 @@ func create(o Options, r *record) (won bool, err error) {
 	if err != nil {
 		_ = os.RemoveAll(tmp)
 		// The winner also clears away what others were making.
-		if _, ok, _ := lstatIf(o.path(DirName)); ok {
+		there := entry{path: o.path(DirName), isDir: true}
+		if lerr := there.look(); lerr == nil && there.exists {
+			if there.fault == faultType || there.fault == faultOwner {
+				return false, there.refusal()
+			}
 			return false, nil
 		}
 		removeDirs(made)

@@ -67,6 +67,8 @@ func openFile(path string, flag int) (*os.File, error) {
 
 func renameFile(from, to string) error { return os.Rename(from, to) }
 
+func removeFile(path string) error { return os.Remove(path) }
+
 // syncDir makes created, renamed and removed entries of dir durable.
 func syncDir(dir string) error {
 	d, err := os.Open(dir) //nolint:gosec // the authority's own directories

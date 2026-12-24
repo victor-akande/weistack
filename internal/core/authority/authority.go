@@ -18,7 +18,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"math"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -292,6 +291,12 @@ func Reset(o Options) (epoch string, err error) {
 		if !f.created.exists && !f.rootWitness {
 			count = "0"
 		}
+		// Before there is a record: if this fails, the server still refuses.
+		if f.created.fault == faultMode {
+			if err := keepMode(f.created.path, fileMode); err != nil {
+				return "", err
+			}
+		}
 		r := resetRecord(o, nil, count)
 		won, err := create(o, r)
 		if err != nil {
@@ -379,6 +384,14 @@ func (f found) notForReset() error {
 // repairModes makes the directory and its files the owner's alone. The
 // directory comes first: then nobody else can replace what is in it.
 func repairModes(o Options) error {
+	// chmod follows links.
+	dir := entry{path: o.path(DirName), isDir: true}
+	if err := dir.look(); err != nil {
+		return err
+	}
+	if dir.exists && (dir.fault == faultType || dir.fault == faultOwner) {
+		return dir.refusal()
+	}
 	if err := keepMode(o.path(DirName), dirMode); err != nil {
 		return err
 	}
@@ -428,7 +441,7 @@ func removeRules(o Options) error {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if err := os.Remove(o.inside(nextName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := removeFile(o.inside(nextName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return syncDir(o.path(DirName))

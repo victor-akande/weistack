@@ -718,6 +718,22 @@ func TestReset(t *testing.T) {
 		}
 		wantRules(t, o, "none")
 	})
+	// A failed Reset must not leave an empty record: the next start would
+	// take it for "no rules".
+	t.Run("missing, and a widened witness", func(t *testing.T) {
+		needModes(t)
+		o := options(t)
+		mustApply(t, o, testRules)
+		remove(t, o.path(DirName))
+		mustChmod(t, o.path(WitnessName), 0o644)
+		if _, err := Reset(o); err != nil {
+			t.Fatal(err)
+		}
+		if d := last(t, o); !strings.HasSuffix(d, "rules_removed=unknown") {
+			t.Fatal(d)
+		}
+		wantRules(t, o, "none")
+	})
 	t.Run("widened modes", func(t *testing.T) {
 		needModes(t)
 		o := options(t)
