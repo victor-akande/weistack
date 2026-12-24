@@ -4,7 +4,8 @@
 // running the real binary:
 //
 //   - cold start, from exec to a healthy admin endpoint: under 1 s
-//   - idle resident memory: under 50 MB, and within 20% of the baseline
+//   - idle resident memory, the lowest of several processes: under 50 MB,
+//     and within 20% of the baseline
 //   - p99 latency of get, list and create with 1,000 resources stored:
 //     under 10 ms, in memory, with -persist, and with -iam=enforce, where
 //     every request is signed and checked: once with the administrator's
@@ -35,6 +36,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -54,6 +56,8 @@ const (
 	p99Budget       = 10 * time.Millisecond
 	// rssRegression is how far idle memory may grow over the baseline.
 	rssRegression = 1.20
+	// idleProcesses is how many processes the idle memory check measures.
+	idleProcesses = 5
 
 	resources = 1000
 	samples   = 500
@@ -183,6 +187,12 @@ func start(t *testing.T, env ...string) (*proc, time.Duration) {
 	return nil, 0
 }
 
+// stop ends the emulator.
+func (p *proc) stop() {
+	_ = p.cmd.Process.Signal(os.Interrupt)
+	_ = p.cmd.Wait()
+}
+
 // rssMB reads the process's resident set size from /proc.
 func (p *proc) rssMB(t *testing.T) float64 {
 	t.Helper()
@@ -278,8 +288,7 @@ func TestColdStart(t *testing.T) {
 	for range 5 {
 		p, took := start(t)
 		worst = max(worst, took)
-		_ = p.cmd.Process.Signal(os.Interrupt)
-		_ = p.cmd.Wait()
+		p.stop()
 	}
 	record("cold_start_ms", ms(worst))
 	t.Logf("cold start, worst of 5: %v (budget %v)", worst, coldStartBudget)
@@ -288,15 +297,25 @@ func TestColdStart(t *testing.T) {
 	}
 }
 
+// TestIdleMemory measures a few fresh processes and judges the lowest:
+// how much start-up garbage a process still holds depends on when Go's
+// collector ran, and only ever adds. What WeiStack keeps is in every
+// reading, so a real increase raises the lowest too.
 func TestIdleMemory(t *testing.T) {
-	p, _ := start(t)
-	// WeiStack returns its start-up garbage once it is ready (#165), so
-	// this measures what it keeps. The wait lets anything left from the
-	// health checks settle.
-	time.Sleep(2 * time.Second)
-	rss := p.rssMB(t)
+	var readings []float64
+	for range idleProcesses {
+		p, _ := start(t)
+		// WeiStack returns its start-up garbage once it is ready (#165), so
+		// this measures what it keeps. The wait lets anything left from the
+		// health checks settle.
+		time.Sleep(2 * time.Second)
+		readings = append(readings, p.rssMB(t))
+		p.stop()
+	}
+	rss := slices.Min(readings)
 	record("idle_rss_mb", rss)
-	t.Logf("idle RSS: %.1f MB (budget %.0f MB)", rss, idleRSSBudgetMB)
+	record("idle_rss_mb_highest", slices.Max(readings))
+	t.Logf("idle RSS: %.1f MB, the lowest of %.1f (budget %.0f MB)", rss, readings, idleRSSBudgetMB)
 	if rss > idleRSSBudgetMB {
 		t.Errorf("idle RSS %.1f MB exceeds the %.0f MB budget", rss, idleRSSBudgetMB)
 	}

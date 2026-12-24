@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -924,5 +925,23 @@ func TestReadsSeeEarlierEvents(t *testing.T) {
 	}
 	if evs, _, err := l.Query(ctx, Filter{Kinds: []string{KindAPI}}); err != nil || len(evs) != 1 {
 		t.Fatalf("Query on a closed log = %d events, %v", len(evs), err)
+	}
+}
+
+// TestIdleQueueIsSmall: the queue's room for a burst must not cost memory
+// before events are queued. It held 3.3 MB, which an idle emulator kept,
+// resident on some starts and not on others. It is not parallel, so
+// nothing else allocates meanwhile.
+func TestIdleQueueIsSmall(t *testing.T) {
+	const most = 128 << 10
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	l := newLog(Options{})
+	runtime.ReadMemStats(&after)
+	if cap(l.ch) != queueLen {
+		t.Fatalf("the queue holds %d requests, want %d", cap(l.ch), queueLen)
+	}
+	if got := after.TotalAlloc - before.TotalAlloc; got > most {
+		t.Errorf("a new log allocates %d bytes, want at most %d", got, most)
 	}
 }
