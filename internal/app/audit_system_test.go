@@ -39,12 +39,18 @@ func checkUpgradeAudit(t *testing.T, data, fixture string) {
 	}
 }
 
-// waitVPCStatus waits until the named VPC reports status.
+// waitVPCStatus waits until the named VPC of backupProject reports status.
 func waitVPCStatus(t *testing.T, inst *instance, name, status string) {
+	t.Helper()
+	waitProjectVPCStatus(t, inst, backupProject, name, status)
+}
+
+// waitProjectVPCStatus waits until the project's named VPC reports status.
+func waitProjectVPCStatus(t *testing.T, inst *instance, project, name, status string) {
 	t.Helper()
 	var body string
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		_, body = inst.get(t, "/vpc/v1/"+backupProject+"/vpcs")
+		_, body = inst.get(t, "/vpc/v1/"+project+"/vpcs")
 		var list struct {
 			VPCs []struct{ Name, Status string } `json:"vpcs"`
 		}
@@ -60,7 +66,39 @@ func waitVPCStatus(t *testing.T, inst *instance, name, status string) {
 	t.Fatalf("VPC %s never reached %s: %s", name, status, body)
 }
 
-// TestLifecycleTasksAreAudited:a VPC's activation after CreateVpc is a
+// TestPendingTransitionIsAuditedAfterARestart: a transition still pending
+// when WeiStack stops has not happened, so it has no event yet. The next
+// start runs it and records it then, once, without an origin.
+func TestPendingTransitionIsAuditedAfterARestart(t *testing.T) {
+	t.Parallel()
+	data := t.TempDir()
+	vars := persistVars(data)
+	vars["WEISTACK_LIFECYCLE_DELAY"] = "1h"
+	inst := startInstance(t, vars)
+	createVPC(t, inst, "pending")
+	waitVPCStatus(t, inst, "pending", "CREATING")
+	if err := inst.stop(t); err != nil {
+		t.Fatal(err)
+	}
+	activations := func() []audit.Event {
+		return auditEvents(t, data, audit.Filter{Operation: "vpc.vpc.create", Kinds: []string{audit.KindSystem}})
+	}
+	if evs := activations(); len(evs) != 0 {
+		t.Fatalf("events of a transition that did not run: %+v", evs)
+	}
+
+	inst = startInstance(t, persistVars(data))
+	waitVPCStatus(t, inst, "pending", "OK")
+	if err := inst.stop(t); err != nil {
+		t.Fatal(err)
+	}
+	evs := activations()
+	if len(evs) != 1 || evs[0].Op.ResourceID == "" || evs[0].Links.Origin != "" || evs[0].Result.Rating != audit.RatingNormal {
+		t.Errorf("events after the restart = %+v, want one, normal, with the VPC's ID and no origin", evs)
+	}
+}
+
+// TestLifecycleTasksAreAudited: a VPC's activation after CreateVpc is a
 // system event linked to the request, and one failed by a fault names
 // the rule.
 func TestLifecycleTasksAreAudited(t *testing.T) {
