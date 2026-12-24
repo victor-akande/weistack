@@ -81,7 +81,8 @@ the tools. One computer can play both roles, with a terminal for each: that
 section says how, on Linux, macOS and Windows.
 
 Steps 1 and 2 install WeiStack and the tools, and take the longest. They
-are the web-app guide's own first two steps, so you do them only once.
+are the web-app guide's own first two steps, so you do them only once. You
+need the right to use `sudo` on both machines.
 
 ## 1. The cloud machine: WeiStack as a service
 
@@ -285,8 +286,10 @@ Apply complete! Resources: 13 added, 0 changed, 0 destroyed.
   sees it, the operator included. The bastion's is the team's, so its
   scope is `account` (the API calls it `domain`).
 - **The secret**, `huaweicloud_csms_secret`, from a random 40-character
-  token, encrypted with the KMS key. Terraform keeps only a hash of the
-  value in its state. `ignore_changes = [secret_text]` leaves later
+  token, encrypted with the KMS key. The secret's own entry in Terraform's
+  state holds only a hash, but `random_password`, which makes this first
+  token, keeps it there in plain text. So treat the state files as
+  secrets; step 12 deletes them. `ignore_changes = [secret_text]` leaves later
   versions to the rotation (step 7).
 - **The bastion**, created with `key_pair`. WeiStack, like Huawei Cloud,
   refuses a server whose key pair does not exist (`Ecs.0314`).
@@ -509,8 +512,16 @@ sudo journalctl -u weistack -o cat | grep "\"trace_id\":\"$trace\"" | jq -c '{me
 {"method":"GET","host":"kms.ap-southeast-1.myhuaweicloud.com","path":"/v1/.../secrets","status":200,"operation":"ListSecrets"}
 ```
 
-If WeiStack runs in a terminal, there is no journal: look in that terminal
-for the line with `trace_id=` and your ID.
+If WeiStack runs in a terminal, there is no journal, and its messages there
+leave the trace ID out. Ask its audit log instead:
+
+```bash
+weistack admin GET "audit?trace_id=$trace" -tls-dir ~/weistack-cloud/tls -output json | jq -c '.events[] | {method: .op.method, path: .op.path, status: .result.status, operation: .op.operation}'
+```
+
+```json
+{"method":"GET","path":"/v1/.../secrets","status":200,"operation":"ListSecrets"}
+```
 
 `weistack admin` signs calls to the admin API as the administrator, and
 `-output json` makes its output and its failures machine-readable:
@@ -561,10 +572,11 @@ HTTPS_PROXY=$WEISTACK TF_VAR_operator_password="$(cat secrets/operator-password)
 ```
 
 Only when it says `Destroy complete! Resources: 23 destroyed.`, remove the
-saved keys:
+saved keys, and Terraform's state files, which hold the operator's password
+and the first token:
 
 ```bash
-rm -rf secrets
+rm -rf secrets iam/terraform.tfstate* infra/terraform.tfstate*
 unset HW_ACCESS_KEY HW_SECRET_KEY HUAWEICLOUD_SDK_AK HUAWEICLOUD_SDK_SK
 hcloud configure delete --cli-profile=keys-operator
 hcloud configure delete --cli-profile=keys-deployer

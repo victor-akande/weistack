@@ -782,10 +782,10 @@ HTTPS_PROXY="$WEISTACK" TF_VAR_operator_password="$(cat secrets/operator-passwor
 ```
 
 Only when it says `Destroy complete! Resources: 18 destroyed.`, remove the
-saved keys and files:
+saved keys and files, and Terraform's state, which holds the passwords:
 
 ```bash
-rm -rf secrets site backups
+rm -rf secrets site backups iam/terraform.tfstate* infra/terraform.tfstate*
 unset HW_ACCESS_KEY HW_SECRET_KEY HUAWEICLOUD_SDK_AK HUAWEICLOUD_SDK_SK
 ```
 

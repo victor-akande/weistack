@@ -478,6 +478,9 @@ what is behind it (Config's relationships)
   isAssociatedWith ecs.cloudservers staging-web-1
 ```
 
+You may also see the `builder`'s own rule for port 443, from when it built
+the staging network. That one is as it should be.
+
 - **What changed** is Config's history of the group
   (`ShowResourceHistory`).
 - **Who** is certain: it comes from the signature on the request. **Why**
@@ -647,7 +650,8 @@ start the new version with the same `-data-dir` and `-tls-dir`.
 
 You can follow the whole story from a terminal, with nothing installed and
 no `sudo`. What you lose is the first promise: everything runs as you, so
-nothing keeps an agent from reading WeiStack's files. Do not run real
+1. Do [Before you start](#before-you-start). If a tool is missing and you may
+   not use `sudo`, ask whoever looks after the machine to install it.
 agents this way.
 
 1. Do [Before you start](#before-you-start).
