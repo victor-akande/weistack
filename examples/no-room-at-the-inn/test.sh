@@ -6,6 +6,8 @@
 # Needs python3 and jq. Uses free ports, and leaves nothing behind.
 set -euo pipefail
 cd "$(dirname "$0")"
+# In a terminal that played a story, WEISTACK is the cloud's address instead.
+case "${WEISTACK:-}" in http*) unset WEISTACK ;; esac
 WEISTACK_BIN="${WEISTACK:-$PWD/weistack}"
 unset WEISTACK
 [ -x "$WEISTACK_BIN" ] || { echo "test.sh: set WEISTACK to the weistack to test" >&2; exit 2; }

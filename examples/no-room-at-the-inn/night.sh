@@ -4,8 +4,9 @@
 #   ws ...                                        weistack's own command
 #   cloud [-as NAME] METHOD SERVICE PATH [BODY]   one signed request (night.py)
 #   room NAME NUMBER                              takes a room at the inn
-: "${WEISTACK_BIN:=$PWD/weistack}" "${PYTHON:=python3}" "${PORT:=8780}"
-ws() { "$WEISTACK_BIN" "$@" -tls-dir state/tls -port "$PORT"; }
+# The program is the one in this directory, unless WEISTACK_BIN names another.
+: "${PYTHON:=python3}" "${PORT:=8780}"
+ws() { "${WEISTACK_BIN:-$PWD/weistack}" "$@" -tls-dir state/tls -port "$PORT"; }
 cloud() { "$PYTHON" night.py "$@"; }
 
 # A room is a subnet: 32 of the 256 addresses of the network "bethlehem".
