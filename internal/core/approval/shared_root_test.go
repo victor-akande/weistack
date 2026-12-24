@@ -140,10 +140,11 @@ func TestUnknownRootCannotBeApproved(t *testing.T) {
 func TestReplacedResourceIsNotApproved(t *testing.T) {
 	t.Parallel()
 	made := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	disk := Target{Action: "evs:volumes:delete", URN: "evs:r:acct:volume:d", Of: "rds:r:acct:instance:2", Effect: EffectDeleted}
 	for name, second := range map[string]func(context.Context, *Call) error{
 		"the same check": func(ctx context.Context, c *Call) error { _, err := c.Allow(ctx, del("1", "2")); return err },
 		"a part of it":   func(ctx context.Context, c *Call) error { _, err := c.Allow(ctx, del("2")); return err },
-		"Confirm":        func(ctx context.Context, c *Call) error { return Confirm(With(ctx, c), delAction, nil) },
+		"Confirm":        func(ctx context.Context, c *Call) error { return Confirm(With(ctx, c), delAction, []Target{disk}) },
 	} {
 		for change, at := range map[string]func(*Target){
 			"nothing": nil, "created": func(x *Target) { x.Created = made.Add(1) }, "id": func(x *Target) { x.ID = "new" },
@@ -152,6 +153,12 @@ func TestReplacedResourceIsNotApproved(t *testing.T) {
 			var now func(*Target)
 			call := func() *Call {
 				c := testCall(t, s, "/1")
+				c.o.Dependents = func(_ context.Context, _ Request, x Target) ([]Target, error) {
+					if x.URN != disk.Of {
+						return nil, nil
+					}
+					return []Target{disk}, nil
+				}
 				c.o.Describe = func(_ context.Context, ts []Target) ([]Target, error) {
 					for i := range ts {
 						ts[i].Found, ts[i].Created, ts[i].ID = true, made, "id"
@@ -182,5 +189,62 @@ func TestReplacedResourceIsNotApproved(t *testing.T) {
 	c.o.Describe = func(context.Context, []Target) ([]Target, error) { return nil, ErrMissing }
 	if _, err := c.Allow(t.Context(), del("1")); code(err) != CodeUnavailable {
 		t.Errorf("gone: %v", err)
+	}
+}
+
+// A handler that checks and deletes one after the other goes on: what it
+// has deleted itself is not looked for again.
+func TestCheckAndDeleteInTurn(t *testing.T) {
+	t.Parallel()
+	s, _ := testStore(DefaultLimits, nil)
+	gone := map[string]bool{}
+	call := func() *Call {
+		c := testCall(t, s, "/1")
+		c.o.Describe = func(_ context.Context, ts []Target) ([]Target, error) {
+			for _, x := range ts {
+				if gone[x.URN] {
+					return nil, ErrMissing
+				}
+			}
+			return ts, nil
+		}
+		return c
+	}
+	id, _ := call().Allow(t.Context(), del("a", "b", "c"))
+	approveAll(t, s, id)
+	c := call()
+	for _, x := range []string{"a", "b", "c"} {
+		if used, err := c.Allow(t.Context(), del(x)); err != nil || used != id {
+			t.Fatalf("%s: %q, %v", x, used, err)
+		}
+		gone[del(x).URNs[0]] = true
+	}
+	// Going back to one that has gone is refused.
+	if _, err := c.Allow(t.Context(), del("a")); code(err) != CodeUnavailable {
+		t.Errorf("one that has gone: %v", err)
+	}
+}
+
+// What is clear only beside the targets before it is described with them.
+func TestLaterTargetInContext(t *testing.T) {
+	t.Parallel()
+	s, _ := testStore(DefaultLimits, nil)
+	call := func() *Call {
+		c := testCall(t, s, "/1")
+		c.o.Describe = func(_ context.Context, ts []Target) ([]Target, error) {
+			if len(ts) == 1 && strings.HasSuffix(ts[0].URN, ":*") {
+				return nil, ErrUnclear
+			}
+			return ts, nil
+		}
+		return c
+	}
+	id, _ := call().Allow(t.Context(), del("1", "*"))
+	approveAll(t, s, id)
+	c := call()
+	for _, x := range []string{"1", "*"} {
+		if _, err := c.Allow(t.Context(), del(x)); err != nil {
+			t.Fatalf("%s: %v", x, err)
+		}
 	}
 }

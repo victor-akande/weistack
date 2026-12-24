@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -676,5 +677,91 @@ func TestComparingTargetsIsCheap(t *testing.T) {
 	}
 	if n := testing.AllocsPerRun(10, func() { have.covers(again) }); n != 0 {
 		t.Errorf("%v allocations: the keys are made again", n)
+	}
+}
+
+// An answer and the end of writing it are one step. Between two, another
+// answer could begin, and an approval could be used while it is written.
+func TestAnswerIsOneStep(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for range 5 {
+		s, _, j := journalStore(DefaultLimits)
+		w, _ := s.Ask(ctx, want("/1", "1"))
+		a := s.byID[w.ID]
+		var watchers sync.WaitGroup
+		var between atomic.Bool
+		j.seen = func(string, Approval) {
+			// The watchers wait for the lock before Decide does, and hold
+			// it for so long that it goes to who waits, in turn. So one of
+			// them has it next whenever Decide lets go of it.
+			held := make(chan bool, 3)
+			for range cap(held) {
+				watchers.Go(func() {
+					for deciding, first := true, true; deciding; first = false {
+						s.mu.Lock()
+						if first {
+							held <- true
+						}
+						deciding = a.deciding
+						if !deciding && a.State == Pending {
+							between.Store(true)
+						}
+						time.Sleep(2 * time.Millisecond)
+						s.mu.Unlock()
+					}
+				})
+			}
+			for range cap(held) {
+				<-held
+			}
+		}
+		if _, err := s.Decide(ctx, a.ID, w.Set, true, HowAdministrator, Asker{}); err != nil {
+			t.Fatal(err)
+		}
+		watchers.Wait()
+		if between.Load() {
+			t.Fatal("the answer was written, and did not count yet")
+		}
+	}
+}
+
+// Whatever else is wrong, other targets never use an approval.
+func TestOtherTargetsNeverUseAnApproval(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, _, _ := journalStore(DefaultLimits)
+	a, _ := s.Ask(ctx, want("/1", "1"))
+	approveAll(t, s, a.ID)
+	s.byID[a.ID].deciding = true
+	if _, out := s.Ask(ctx, want("/1", "2")); out != OutcomeNew || s.mustGet(t, a.ID).State != Invalidated {
+		t.Errorf("outcome %d, %s", out, s.mustGet(t, a.ID).State)
+	}
+}
+
+func TestManyAnswersAndOtherTargets(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for range 500 {
+		s, _, _ := journalStore(DefaultLimits)
+		a, _ := s.Ask(ctx, want("/1", "1"))
+		var wg sync.WaitGroup
+		var answers atomic.Int32
+		for range 4 {
+			wg.Go(func() {
+				if _, err := s.Decide(ctx, a.ID, a.Set, true, HowAdministrator, Asker{}); err == nil {
+					answers.Add(1)
+				}
+			})
+			wg.Go(func() {
+				if _, out := s.Ask(ctx, want("/1", "OTHER")); out == OutcomeUsed {
+					t.Error("an approval let other targets through")
+				}
+			})
+		}
+		wg.Wait()
+		if answers.Load() > 1 {
+			t.Fatalf("%d answers counted", answers.Load())
+		}
 	}
 }

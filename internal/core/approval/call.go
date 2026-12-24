@@ -37,7 +37,7 @@ type CallOptions struct {
 	Blocked string
 	// Describe adds the inventory's ID, name and creation time. It must
 	// not take a service's lock: Confirm runs under one. It is asked again
-	// for every check that follows an approval, with all targets so far.
+	// for every check that follows an approval, for that check's targets.
 	Describe func(context.Context, []Target) ([]Target, error)
 	// Dependents lists what else a target's action destroys, releases,
 	// attaches or reaches: Action, URN, Of, Effect and Hash of each. It
@@ -128,6 +128,14 @@ func (c *Call) decide(ctx context.Context, targets []Target) (string, error) {
 	case c.o.Blocked != "":
 		return "", c.refuse(errUnavailable(c.o.Blocked))
 	}
+	if c.used != nil {
+		// Only what is checked now: the handler may have deleted what it
+		// checked before. What is not clear alone is described with it.
+		described, err := c.o.Describe(ctx, slices.Clone(targets))
+		if err == nil && c.used.index.holds(described) {
+			return c.used.ID, nil
+		}
+	}
 	described, err := c.o.Describe(ctx, slices.Clone(c.seen))
 	switch {
 	case errors.Is(err, ErrUnclear):
@@ -204,6 +212,13 @@ func Confirm(ctx context.Context, action string, dependents []Target) error {
 	if c.used == nil && !slices.ContainsFunc(now, func(t Target) bool { return !c.known[t.named()] }) {
 		return nil // nothing more that a rule could name
 	}
+	// With the targets they go with, which can have been replaced too.
+	var with []Target
+	for _, t := range c.seen {
+		if !t.dependent() && t.Action == action && slices.ContainsFunc(now, func(d Target) bool { return d.Of == t.URN }) {
+			with = append(with, t)
+		}
+	}
 	before := c.seen
 	c.seen, c.known = nil, nil
 	for _, t := range before {
@@ -211,7 +226,7 @@ func Confirm(ctx context.Context, action string, dependents []Target) error {
 			c.see(t)
 		}
 	}
-	_, err = c.decide(ctx, now)
+	_, err = c.decide(ctx, append(with, now...))
 	return err
 }
 

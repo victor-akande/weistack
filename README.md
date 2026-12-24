@@ -310,6 +310,12 @@ one needs.
   alert, and the operator finds who did it, why and which server it
   exposed. It needs only Python and `jq`, and has a variant without root.
   CI runs the whole guide on Linux and macOS.
+- **[The night Johannesburg went dark](examples/region-failover/README.md):**
+  a ticket shop in two regions, from one Terraform module, with encrypted
+  backups in the second. A fault takes the first region down, and the
+  operator fails over by hand, measures the downtime and the lost orders,
+  reads in the audit log who did what, and fails back. It needs v0.8.0.
+  CI runs the whole guide on Linux and macOS.
 - **[Three Antigravity agents, one change, one revoked](examples/antigravity-agent/README.md):**
   a builder, a reviewer and a fixer, each a WeiStack agent in the
   Antigravity CLI, take a change from build to approval. Tags carry the

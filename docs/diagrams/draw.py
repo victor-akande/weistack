@@ -248,6 +248,45 @@ def keys_and_secrets():
     d.save("keys-and-secrets.svg")
 
 
+def region_failover():
+    d = Diagram(1200, 1074, "What you build: a ticket shop in two regions",
+        "Inside Huawei Cloud there are two regions, built from the same Terraform module. Each has a public IP (EIP), a VPC, a KMS key and a CSMS secret with the "
+        "database password. In the VPC, the web subnet has a load balancer (ELB, port 80) in front of the web servers, and the db subnet has an encrypted RDS MySQL database. "
+        "Johannesburg, af-south-1, has the VPC 10.10.0.0/16 and 3 servers: customers go there every day. Singapore, ap-southeast-3, has the VPC 10.20.0.0/16 and 1 server, then 3: "
+        "customers go there after the failover. Outside the regions, the global services: an OBS bucket in af-south-1 with the orders, copied every 20 seconds to an OBS bucket "
+        "in ap-southeast-3 with the backups and, after the failover, the orders; and IAM, with the operator and the shop as users in both regions.")
+    d.card(440, 18, 320, 76, BLUE, "person", ["customers", "go to the live region"], 17, True)
+    d.text(504, 117, "every day", 17, anchor="end")
+    d.text(696, 117, "after the failover", 17)
+    d.cloud(18, 150, 1164, 906)
+    d.region(38, 214, 550, 586, "af-south-1 (Johannesburg)")
+    d.region(612, 214, 550, 586, "ap-southeast-3 (Singapore)", right=True)
+    d.line([(516, 94), (516, 256)], arrow=True)
+    d.line([(684, 94), (684, 256)], arrow=True, dash=True)
+    for net, right, eip, vpc, lb, web, servers, x0 in (
+            ("10.10", False, 318, 58, 346, 90, ["3 servers"], 516), ("10.20", True, 632, 632, 664, 888, ["1 server,", "then 3"], 684)):
+        d.card(eip, 256, 250, 56, YELLOW, "globe", ["public IP (EIP)"], 17, tx=70)
+        d.panel(vpc, 362, 510, 318, f"VPC {net}.0.0/16", WHITE, 20, right=right)
+        d.panel(vpc + 16, 416, 478, 122, f"web subnet {net}.1.0/24", BLUE, 18, right=right)
+        d.line([(x0, 312), (x0, 446)], arrow=True)
+        d.card(lb, 446, 190, 78, DEEP, "balancer", ["ELB", "port 80"], 17, True, tx=76)
+        d.card(web, 446, 222, 78, WHITE, "server", servers, 17, tx=76)
+        d.line([(lb, 485), (web + 222, 485)] if not right else [(lb + 190, 485), (web, 485)], arrow=True)
+        d.panel(vpc + 16, 580, 478, 84, f"db subnet {net}.2.0/24", GREEN, 18, right=not right)
+        d.line([(web + (60 if not right else 162), 524), (web + (60 if not right else 162), 580)], arrow=True)
+        d.icon("database", vpc + 52, 632, 0.72)
+        d.text(vpc + 88, 640, "RDS MySQL, encrypted", 17)
+        d.card(vpc, 698, 248, 82, CREAM, "key", ["KMS key", "this region's"], 17, True, tx=80)
+        d.card(vpc + 262, 698, 248, 82, YELLOW, "secret", ["CSMS secret", "DB password"], 17, True, tx=80)
+    d.text(38, 838, "global services", 19)
+    d.card(38, 854, 440, 88, LILAC, "bucket", ["OBS bucket, af-south-1", "orders"], 17, True)
+    d.card(722, 854, 440, 88, LILAC, "bucket", ["OBS bucket, ap-southeast-3", "backups, then orders"], 17, True)
+    d.text(600, 884, "backup every 20 s", 17, anchor="middle")
+    d.line([(478, 898), (722, 898)], arrow=True)
+    d.card(38, 958, 1124, 78, LILAC, "person", ["IAM", "the operator and the shop: the same two users in both regions"], 17, True)
+    d.save("region-failover.svg")
+
+
 def web_stack(name, title, desc, vpc, web, lb, servers, group, db, dbname, dbnote, natnote, regional, global_):
     """A web stack in one region: the cloud, the region, the VPC and its subnets."""
     more = 40 if group else 0
@@ -329,5 +368,5 @@ def windows():
 
 
 if __name__ == "__main__":
-    for f in (agents_on_the_record, architecture, agent_audit, antigravity, codex, keys_and_secrets, web_app, windows):
+    for f in (agents_on_the_record, architecture, agent_audit, antigravity, codex, keys_and_secrets, region_failover, web_app, windows):
         f()
