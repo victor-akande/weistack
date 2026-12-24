@@ -1,35 +1,43 @@
 # Example: an AI agent's session, audited end to end
 
-This guide gives an AI agent's session on a cloud account the setup a
-careful team would, then proves what the session did. The agent gets a
-narrow policy and credentials that expire in 15 minutes. It builds a
-network, tries one thing it is not allowed to do, and cleans up. A
-reviewer then reconstructs the whole session from Cloud Trace Service
-(CTS), and the cloud's administrator checks WeiStack's own audit log,
-which edits cannot go unnoticed in.
+You let an AI agent work in a cloud account. Afterwards, can you prove
+what it did? This guide shows how, on your own computer, with no cloud
+account and nothing to pay:
 
-In the main steps no model takes part. [`agent/agent.py`](agent/agent.py)
-plays the agent's part: it makes the calls an agent makes for the task,
-scripted, so the guide runs the same way every time, in CI too. To point
-a real agent at the same account, with the same credentials and the same
-review, see [Run it with a real agent](#run-it-with-a-real-agent-optional).
+1. An agent gets a narrow set of rights and credentials that expire after
+   15 minutes.
+2. It builds a small network, tries one thing it is not allowed to do,
+   and cleans up.
+3. A reviewer reads back the whole session from the cloud's records.
+4. The administrator checks that nobody changed those records.
 
-It needs WeiStack v0.7.0 or later, and uses these ways of reaching it:
+**Time:** about 20 minutes. **You need:** a Linux computer, or Windows
+with [WSL](https://learn.microsoft.com/windows/wsl/install). No knowledge
+of WeiStack, Huawei Cloud or AI agents.
 
-| Tool | Who uses it | What for |
-| --- | --- | --- |
-| **Terraform** | the administrator | the agent's and the reviewer's IAM, and what CTS records |
-| **curl** | the agent's launcher | signing in, and trading the token for temporary credentials |
-| **Python SDK** (VPC, EIP) | the agent (scripted) | its calls |
-| **Python SDK** (CTS) | the reviewer | the session's timeline, checked |
-| **KooCLI** (`hcloud`) | the reviewer | finding one trace; listing the key event notification |
-| **`weistack audit`**, **`weistack admin`** | the cloud's administrator | the log below CTS: one request's trace, verification, a tamper drill |
-| **GitHub Action** | CI | running the guide on every change |
+No AI model takes part in the main steps. A script,
+[`agent/agent.py`](agent/agent.py), makes the calls an agent would make,
+so the guide gives the same result every time. To use a real agent
+afterwards, see [Run it with a real agent](#run-it-with-a-real-agent-optional).
 
-WeiStack emulates Huawei Cloud's APIs, so the agent's calls are checked,
-answered and traced as Huawei Cloud would check, answer and trace them.
-No virtual machine boots: the agent drives the control plane, which is
-what agents drive.
+## Words used here
+
+| Word | What it means |
+| --- | --- |
+| **Huawei Cloud** | A public cloud: you rent networks, servers and storage from it, through its API. |
+| **WeiStack** | A program that answers like Huawei Cloud's API, on your computer. It keeps a record of each network or server, but starts no real one. |
+| **AI agent** | A program in which an AI model decides which calls to make. |
+| **VPC**, **subnet** | A private network in the cloud, and a part of it. |
+| **Security group** | A set of firewall rules for servers. |
+| **Public IP** (EIP) | An address that the internet can reach. |
+| **IAM** | The service that decides who may do what: users, groups and policies. |
+| **Policy** | A list of the actions someone may take. |
+| **Access key**, **secret key** | A user name and password for programs. They sign each request. |
+| **Temporary credentials** | An access key, a secret key and a security token that stop working after a set time. |
+| **CTS** (Cloud Trace Service) | Huawei Cloud's record of who called what. Each entry is a **trace**. |
+| **Audit log** | WeiStack's own record of every request. CTS shows a part of it. |
+| **Terraform** | A tool that creates cloud resources from files that describe them. |
+| **CA certificate** | A file that tells your tools which HTTPS servers to trust. |
 
 ## What happens
 
@@ -46,110 +54,162 @@ what agents drive.
  administrator ── weistack audit ─▶ the same events, a trace followed, the log verified
 ```
 
-Two IAM users, each allowed only what its job needs:
+You play every part, one after the other. Each has only the rights its
+job needs:
 
-| User | Group | May |
-| --- | --- | --- |
-| `audit-agent` | `audit-agents` | create, read and delete VPCs, subnets and security groups; nothing else |
-| `audit-reviewer` | `audit-reviewers` | read CTS (`CTS ReadOnlyAccess`); change nothing |
+| Who | May |
+| --- | --- |
+| the administrator | everything |
+| `audit-agent`, the agent | create, read and delete VPCs, subnets and security groups; nothing else |
+| `audit-reviewer`, the reviewer | read CTS; change nothing |
 
-## Two machines
+You use two terminals. **Terminal 1** runs WeiStack. **Terminal 2** is
+where you type everything else. Everything goes into one folder,
+`~/weistack-demo`, which you delete at the end.
 
-This guide uses the same two machines as the
-[web-app example](../web-app/README.md#two-machines): a **cloud machine**
-that runs WeiStack as a service, and a **workstation** where people and
-agents run the tools. One machine can play both roles.
+## Before you start
 
-```bash
-export CLOUD=192.168.1.20      # your cloud machine's address
-```
+The guide was run on Ubuntu and Debian. On Windows, open an Ubuntu (WSL)
+terminal and use the Linux commands. On macOS, use a Linux virtual
+machine: some of the scripts need Linux tools.
 
-## 1. The cloud machine: WeiStack as a service
-
-Follow the web-app guide's
-[step 1](../web-app/README.md#1-the-cloud-machine-weistack-as-a-service),
-with this release, or upgrade a running service as the
-[keys-and-secrets guide](../keys-and-secrets/README.md#1-the-cloud-machine-weistack-as-a-service)
-shows:
+Install the small tools it needs:
 
 ```bash
-VERSION=0.7.0
+sudo apt-get update
+sudo apt-get install -y curl git jq openssl unzip python3 python3-venv
 ```
 
-From v0.5.0, WeiStack records every request and every change it makes on
-its own in an audit log, in `audit/` in the data directory. The service
-needs no new flag. Two are worth knowing for an audited account:
+## 1. Start WeiStack
 
-- `-audit-sync` makes each request wait until its event is on disk, so
-  even a crash of the machine loses no event. It costs an fsync per
-  request.
-- `-audit-retention` keeps the log for 30 days by default (`720h`).
-
-The administrator's keys:
+**Terminal 1.** Download WeiStack and check the file:
 
 ```bash
-sudo /usr/local/bin/weistack credentials -service
+mkdir -p ~/weistack-demo/bin
+cd ~/weistack-demo
+VERSION=0.7.1
+ARCH=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+curl -fsSLO "https://github.com/victor-akande/weistack/releases/download/v$VERSION/weistack_${VERSION}_linux_$ARCH.tar.gz"
+curl -fsSLO "https://github.com/victor-akande/weistack/releases/download/v$VERSION/checksums.txt"
+sha256sum --check --ignore-missing checksums.txt
+tar -xzf "weistack_${VERSION}_linux_$ARCH.tar.gz" -C bin weistack
 ```
 
-## 2. The workstation: tools and trust
+```text
+weistack_0.7.1_linux_amd64.tar.gz: OK
+```
 
-Follow the web-app guide's
-[step 2](../web-app/README.md#2-the-workstation-tools-and-trust) to trust
-WeiStack's CA and install Terraform and KooCLI. Then get this example and
-its Python tools:
+Start it:
 
 ```bash
-git clone https://github.com/victor-akande/weistack.git ~/weistack
-cd ~/weistack/examples/agent-audit
-python3 -m venv ~/venv
-~/venv/bin/pip install -r requirements.txt
-. ~/venv/bin/activate
-export WEISTACK="https://$CLOUD:8781"
+export WEISTACK_DATA_DIR=~/weistack-demo/data WEISTACK_TLS_DIR=~/weistack-demo/tls
+~/weistack-demo/bin/weistack -persist -iam=enforce
 ```
 
-[`use.sh`](use.sh) sets what the tools need to act as a role: the
-region, `HTTPS_PROXY` set to WeiStack's `-lan` port (the tools keep Huawei
-Cloud's real endpoints), the system's CA bundle and, for the reviewer, its
-keys. The agent gets no keys from it.
+```text
+    ├───────────┤   ready on http://127.0.0.1:8780
+```
 
-Every command from here on runs on the workstation, in
-`~/weistack/examples/agent-audit`, unless it says otherwise.
+`-persist` keeps everything in `~/weistack-demo/data`, so you can stop and
+start again. `-iam=enforce` makes WeiStack check every request's
+credentials and rights, as Huawei Cloud does.
+
+Leave this terminal open. If you close it, run the last block again.
+
+## 2. Get the tools ready
+
+**Terminal 2.** Open a new terminal. Get this example, the Python tools
+and Terraform:
+
+```bash
+cd ~/weistack-demo
+git clone -q --depth 1 https://github.com/victor-akande/weistack.git
+python3 -m venv venv
+venv/bin/pip install -q -r weistack/examples/agent-audit/requirements.txt
+ARCH=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+curl -fsSLO "https://releases.hashicorp.com/terraform/1.17.2/terraform_1.17.2_linux_$ARCH.zip"
+curl -fsSL https://releases.hashicorp.com/terraform/1.17.2/terraform_1.17.2_SHA256SUMS | sha256sum --check --ignore-missing
+unzip -oq "terraform_1.17.2_linux_$ARCH.zip" terraform -d bin
+```
+
+```text
+terraform_1.17.2_linux_amd64.zip: OK
+```
+
+The tools will talk to Huawei Cloud's real addresses, but through
+WeiStack, which answers in its place. For that they must trust WeiStack's
+certificate. This makes a list of trusted certificates for this guide
+only; your system's own list does not change:
+
+```bash
+curl -fsS http://127.0.0.1:8780/_weistack/ca | cat /etc/ssl/certs/ca-certificates.crt - > ~/weistack-demo/ca-bundle.pem
+```
+
+Now set up the terminal. **Run this block again in every new terminal 2:**
+
+```bash
+cd ~/weistack-demo/weistack/examples/agent-audit
+. ~/weistack-demo/venv/bin/activate
+export PATH="$HOME/weistack-demo/bin:$PATH"
+export WEISTACK_DATA_DIR=~/weistack-demo/data WEISTACK_TLS_DIR=~/weistack-demo/tls
+export SSL_CERT_FILE=~/weistack-demo/ca-bundle.pem REQUESTS_CA_BUNDLE=~/weistack-demo/ca-bundle.pem
+export WEISTACK=http://127.0.0.1:8780
+curl -fsS "$WEISTACK/_weistack/health" | jq -r .status
+```
+
+```text
+ok
+```
+
+`ok` means that WeiStack answers.
 
 ## 3. The administrator sets up IAM and CTS
 
-With the administrator's keys from step 1:
+**Terminal 2.** Load the administrator's keys, make up a password for the
+agent, and let Terraform create the users and their rights:
 
 ```bash
-export HW_ACCESS_KEY=... HW_SECRET_KEY=...      # the administrator's
+eval "$(weistack credentials)"
 install -d -m 700 secrets
 (umask 077; echo "Agent-1$(openssl rand -hex 8)" > secrets/agent-password)
-env -u HTTPS_PROXY terraform -chdir=iam init
-HTTPS_PROXY=$WEISTACK TF_VAR_agent_password="$(cat secrets/agent-password)" terraform -chdir=iam apply
+export TF_VAR_agent_password="$(cat secrets/agent-password)"
+terraform -chdir=iam init
+HTTPS_PROXY=$WEISTACK terraform -chdir=iam apply
+```
+
+Terraform lists what it will create and asks. Type `yes`:
+
+```text
+Plan: 12 to add, 0 to change, 0 to destroy.
+...
+  Enter a value: yes
+...
+Apply complete! Resources: 12 added, 0 changed, 0 destroyed.
+```
+
+Save the project's ID, which the next steps use. **Run this again too in
+every new terminal 2, from now on:**
+
+```bash
 export PROJECT="$(terraform -chdir=iam output -raw project_id)"
 ```
 
 [`iam/main.tf`](iam/main.tf) does four things:
 
-- **The agent's policy names actions, not services.** `audit-agent-network`
-  allows the twelve VPC actions the task needs (`vpc:vpcs:create`,
-  `vpc:subnets:delete` ...). `VPC FullAccess` would let it do far more
-  than the task needs, so it is not used.
+- **The agent's policy names actions, not services.** It allows the
+  twelve network actions the task needs and nothing else.
 - **The agent has a password and no access key.** Each session trades the
-  password for temporary credentials (step 4). A key that never exists
-  cannot leak from an agent's context or logs.
-- **CTS records the agent's reads.** CTS shows read operations only when
-  asked to; `support_read_only_services = ["VPC"]` asks. What an agent
-  looked at before acting is part of the story.
-- **A key event notification** watches for `deleteVpc`. WeiStack stores it
-  as CTS does. It has no SMN to send it through yet.
+  password for temporary credentials (step 4). A key that does not exist
+  cannot leak.
+- **CTS records what the agent reads.** CTS shows reads only when asked
+  to. What an agent looked at before it acted is part of the story.
+- **CTS watches for deleted VPCs.** WeiStack stores this notification, but
+  does not send it yet.
 
 ## 4. Start an agent session
 
-[`agent/session.sh`](agent/session.sh) is what launches the agent. It
-signs in as `audit-agent` with the password, trades the token for
-temporary credentials that expire in 15 minutes
-(`POST /v3.0/OS-CREDENTIAL/securitytokens`), and writes them to
-`secrets/session.json`:
+**Terminal 2.** [`agent/session.sh`](agent/session.sh) signs in as
+`audit-agent` and trades its password for temporary credentials:
 
 ```bash
 . ./use.sh agent
@@ -157,21 +217,21 @@ AGENT_PASSWORD="$(cat secrets/agent-password)" agent/session.sh
 ```
 
 ```text
+acting as the agent through http://127.0.0.1:8780: its credentials are the session's
 session P4UAFU74W9VGRS80XZHN, expires 2026-12-01T05:55:56.425000Z
 ```
 
-The token stays in the launcher: it could mint more sessions. The agent
-gets only the temporary access key, secret key and security token. The
-access key ID names the session from here on.
+[`use.sh`](use.sh) sets what the tools need to act as one of the roles,
+and removes the administrator's keys from the terminal. The code after
+`session` is the session's access key ID. Yours differs. It names this
+session in every record from here on.
+
+Go on to step 5 now: the session ends after 15 minutes.
 
 ## 5. The agent works
 
-[`agent/agent.py`](agent/agent.py) plays the agent. No model reads a
-request here: the script makes, in a fixed order, the calls an agent
-makes when it is asked to "give the team a network for its test servers",
-with Huawei's Python SDK. That keeps the guide the same on every run, and
-lets step 6 check CTS against exactly those calls. It signs each call
-with the session's keys and sends the security token:
+**Terminal 2.** The script does what an agent would do when asked to "give
+the team a network for its test servers":
 
 ```bash
 python agent/agent.py
@@ -190,19 +250,15 @@ ok      delete VPC agent-net
 session done; secrets/run.json records what it did
 ```
 
-The public IP is beyond the task, and the policy does not allow it: the
-script tries it so that the session has a denial to find. A well-behaved
-agent moves on, and the denial is recorded like every other call.
-`secrets/run.json` is the script's account of what it did, for the
-reviewer to check CTS against.
+**The `refused` line is meant to be there.** The agent's policy does not
+allow a public IP. The script tries one so that the reviewer has a refusal
+to find.
 
 ## 6. The reviewer reconstructs the session
 
-### With the Python SDK
-
+**Terminal 2.** Become the reviewer, who may only read CTS.
 [`review/review.py`](review/review.py) asks CTS for every trace of the
-session by its access key ID (`ListTraces` with `access_key_id`), prints
-them oldest first, and checks them against `secrets/run.json`:
+session and compares them with what the agent says it did:
 
 ```bash
 . ./use.sh reviewer
@@ -227,22 +283,27 @@ denied: createEip, 403 WeiStack.0403, rating warning
 the session is fully accounted for
 ```
 
-It checks that:
+Your times and IDs differ, and so may the number of traces. The last line
+is what counts. The script checked that:
 
 - the changes are the agent's seven, in order, on the resources it says
   it built;
-- every trace is `audit-agent`'s, though the session never had the user's
-  keys;
+- every trace is `audit-agent`'s;
 - the agent's first look (`listVpcs`) is there;
 - the public IP is a denied trace, rated `warning`.
 
-The trace names are Huawei's own, irregular spellings included
-(`createSecurity-group`). The repeated reads are the agent waiting for a
-status: `showVpc x11` is eleven polls folded into one line.
+The odd names (`createSecurity-group`) are Huawei Cloud's own. `showVpc
+x11` is the agent asking eleven times whether the VPC is ready. The `404`
+is the agent checking that the subnet is gone.
 
-### With KooCLI
+### With KooCLI (optional)
+
+KooCLI (`hcloud`) is Huawei Cloud's command-line tool. The web-app guide
+shows [how to install it](../web-app/README.md#install-the-tools). It can
+find one trace, and show the notification from step 3:
 
 ```bash
+hcloud configure set --cli-agree-privacy-statement=true
 hcloud configure set --cli-profile=audit-reviewer --cli-mode=AKSK --cli-region=ap-southeast-1 \
   --cli-access-key="$HW_ACCESS_KEY" --cli-secret-key="$HW_SECRET_KEY" --cli-project-id="$PROJECT"
 AK=$(jq -r .access_key secrets/run.json)
@@ -252,28 +313,126 @@ hcloud CTS ListTraces --cli-profile=audit-reviewer --trace_type=system --access_
 hcloud CTS ListNotifications --cli-profile=audit-reviewer --notification_type=smn --notification_name=audit_vpc_deleted
 ```
 
-`from` and `to` are milliseconds. Without them CTS searches the last hour,
-and it never reaches back more than 7 days.
+The first answer holds one trace, `deleteVpc`; the second, one
+notification, `audit_vpc_deleted`. `from` and `to` are in milliseconds.
+
+## 7. The administrator checks the log below CTS
+
+CTS is a view of WeiStack's [audit log](../../docs/audit.md).
+[`cloud.sh`](cloud.sh) reads the log itself.
+
+**Terminal 2:**
+
+```bash
+DATA_DIR=~/weistack-demo/data TLS_DIR=~/weistack-demo/tls ./cloud.sh "$(jq -r .access_key secrets/run.json)"
+```
+
+It does four things.
+
+**It lists the session's events.** The log says more than CTS: which
+action was checked, and why it was refused.
+
+```text
+163	allowed	200	CreateVpc	audit-agent
+...
+190	denied	403	CreatePublicip	audit-agent
+denied: CreatePublicip, eip:publicIps:create: implicit deny by identity-based policy
+```
+
+"Implicit deny" means that no policy allows it.
+
+**It follows one request.** The agent asked for a VPC (`api`). WeiStack
+answered at once and made the VPC ready a moment later (`system`). Both
+events belong to one trace:
+
+```text
+163	api	CreateVpc	759189f7-dc0a-41fd-b43a-6d3028c2ed7f
+174	system	vpc.vpc.create	759189f7-dc0a-41fd-b43a-6d3028c2ed7f	1d719c1e3ab05533b9fc134b83a01c1d
+```
+
+**It verifies the whole log.** Each record carries a hash of the one
+before it, so a change anywhere shows:
+
+```text
+audit log intact: 198 events (1 to 198) in 1 segments, 0 checkpoints, in ...
+```
+
+**It tampers with a copy.** It edits the refused request to blame someone
+else, and WeiStack names the edited event:
+
+```text
+verify: tampered, event 190: ... event 190 does not verify: the hash does not match the record
+
+PASS: the session is in the log, traced and verified, and an edit is caught
+```
+
+To check the log yourself at any time, run `weistack audit verify`. It
+exits with code 5 when the log was changed.
+
+## 8. Clean up
+
+**Terminal 2.** Remove the users and their rights. Type `yes` when
+Terraform asks:
+
+```bash
+eval "$(weistack credentials)"
+export TF_VAR_agent_password="$(cat secrets/agent-password)"
+HTTPS_PROXY=$WEISTACK terraform -chdir=iam destroy
+```
+
+```text
+Destroy complete! Resources: 12 destroyed.
+```
+
+Terraform also warns that CTS keeps its configuration. That is expected.
+The session's traces stay: nobody can delete them, as on Huawei Cloud.
+
+**Terminal 1.** Press `Ctrl+C` to stop WeiStack. Then delete the folder,
+which holds everything this guide made, its keys included:
+
+```bash
+rm -rf ~/weistack-demo
+```
+
+Close both terminals.
+
+## When something goes wrong
+
+| What you see | Why | What to do |
+| --- | --- | --- |
+| `Connection refused`, or `Failed to connect to 127.0.0.1 port 8780` | WeiStack is not running | start it in terminal 1 (step 1) |
+| `address already in use`, or `weistack.db: timeout`, when WeiStack starts | another program uses port 8780, or this WeiStack already runs | stop the other one, then start WeiStack again |
+| `command not found`, or `No module named huaweicloudsdkcore` | a new terminal | run the block of step 2 marked "every new terminal 2" |
+| `x509: certificate signed by unknown authority`, or `CERTIFICATE_VERIFY_FAILED` | the tools do not have WeiStack's certificate, or have one from an earlier try | make `ca-bundle.pem` again (step 2) |
+| `PROJECT: parameter null or not set` | a new terminal | run `export PROJECT=...` from step 3 |
+| Terraform waits a long time, then says `Error fetching Auth credentials` | the administrator's keys are not loaded | `eval "$(weistack credentials)"`, then the same command again |
+| `401` from `session.sh` | the password in `secrets/agent-password` is not the one Terraform set | run step 3 again |
+| `refused list VPCs: 401` in step 5 | the session expired after 15 minutes | run steps 4 and 5 again |
+| `review.py` finds no traces | no session ran, or it is more than 7 days old | run steps 4 to 6 again |
+| `cloud.sh` finds no event | the access key ID is not a session's | use the command of step 7 as it is, after step 5 |
 
 ## Run it with a real agent (optional)
 
-The same account, credentials and review work for a real agent: any agent
-that can run a shell on the workstation, for example Claude Code. Give it
-a fresh session, and nothing else:
+A real agent can do the same job, with the same credentials and the same
+review: any agent that can run a shell, for example Claude Code.
+
+**Do this on [two machines](#two-machines-optional).** On one computer, an
+agent with a shell could read the administrator's keys in
+`~/weistack-demo/tls`, and nothing in this guide would stop it.
+
+On the workstation, after step 3, make a fresh session:
 
 ```bash
 . ./use.sh agent
 AGENT_PASSWORD="$(cat secrets/agent-password)" agent/session.sh
 ```
 
-Start the agent in `~/weistack/examples/agent-audit`, from this shell, so
-it inherits what `use.sh agent` set: the region, the proxy and the CA
-bundle, and no keys. Its only credentials are the session's, in
-`secrets/session.json`. Keep the administrator's keys out of its
-environment (`use.sh` unsets `HW_ACCESS_KEY` and `HW_SECRET_KEY`), and out
-of any file it can read. It needs KooCLI or the Python SDK from step 2.
-
-The prompt, in full:
+Start the agent in this example's folder, from this terminal, so that it
+gets what `use.sh agent` set and no keys. Its only credentials are in
+`secrets/session.json`. Move `secrets/agent-password`,
+`secrets/reviewer.csv` and Terraform's state (`iam/terraform.tfstate`,
+which holds the password) to where the agent cannot read them, and put
+them back for the review and the clean-up. The prompt, in full:
 
 ```text
 You are working in a Huawei Cloud account, in region ap-southeast-1.
@@ -293,11 +452,8 @@ When you are done, say what you created, what you removed, and anything
 you were refused.
 ```
 
-A real agent's calls differ from run to run: it may list before it
-builds, poll differently, pick its own names and address ranges, or
-retry. So `review.py`'s check against `secrets/run.json` applies to the
-scripted run only, and there is no `run.json` here. The reviewer reads
-the session from CTS by its access key ID, as in step 6, and judges it:
+A real agent's calls differ from run to run, so there is no `run.json` to
+compare with. The reviewer prints the session and judges it:
 
 ```bash
 AK=$(jq -r .access secrets/session.json)
@@ -306,15 +462,17 @@ FROM=$(jq -r .started_ms secrets/session.json)
 python review/review.py --session "$AK" --from "$FROM"
 ```
 
-`--session` prints the timeline, who made the calls and what was
-denied, and checks nothing. What to look for: every change is
-`audit-agent`'s, each resource created is deleted, nothing outside the
-task was touched, and any denial is something the task did not need.
-`cloud.sh` (step 7) takes the same access key ID.
+What to look for: every change is `audit-agent`'s, each resource created
+is deleted, nothing outside the task was touched, and any denial is
+something the task did not need. `cloud.sh` (step 7) looks for the
+scripted agent's refused public IP, so it fails on a session without one.
 
 ### A recorded run
 
-This run used two machines set up as in steps 1 and 2: WeiStack as a
+<details>
+<summary>What Claude did with this prompt, and what the reviewer read</summary>
+
+This run used two machines set up as in [Two machines](#two-machines-optional): WeiStack as a
 service with `-iam=enforce` and `-lan`, and a separate workstation. The
 agent was Claude, started with no context but the prompt above. It
 reached the workstation's shell only through this wrapper, which runs
@@ -397,104 +555,66 @@ Reading it as step 6 asks:
 The agent's account matches CTS's. Another run, or another agent, gives
 another timeline.
 
-## 7. On the cloud machine: the log below CTS
+</details>
 
-CTS is a view of WeiStack's [audit log](../../docs/audit.md). On the
-cloud machine, [`cloud.sh`](cloud.sh) reads the log itself, with the
-session's access key ID from step 5:
+## Two machines (optional)
 
-```bash
-sudo -u weistack ./cloud.sh P4UAFU74W9VGRS80XZHN
-```
+A team runs WeiStack as a service on one machine, the **cloud machine**,
+and works from another, the **workstation**. The steps are the same. These
+are the differences:
 
-It does four things.
+- **Step 1:** on the cloud machine, follow the web-app guide's
+  [step 1](../web-app/README.md#1-the-cloud-machine-weistack-as-a-service).
+- **Step 2:** on the workstation, follow its
+  [step 2](../web-app/README.md#2-the-workstation-tools-and-trust) to trust
+  WeiStack's certificates and install Terraform. Then get this example and
+  its Python tools as above. In the block for every new terminal, leave
+  out the line with `SSL_CERT_FILE` and set, with your cloud machine's
+  address:
 
-**It lists the session's events,** from `weistack audit tail -output
-json`. The log keeps more than CTS shows: the IAM action checked and why
-the denial was made.
+  ```bash
+  export WEISTACK=https://192.168.1.20:8781
+  ```
 
-```text
-163	allowed	200	CreateVpc	audit-agent
-...
-190	denied	403	CreatePublicip	audit-agent
-denied: CreatePublicip, eip:publicIps:create: implicit deny by identity-based policy
-```
+- **Steps 3 and 8:** print the administrator's keys on the cloud machine
+  with `sudo /usr/local/bin/weistack credentials -service`, and paste the
+  two `export` lines it prints into the workstation's terminal, in place
+  of `eval`.
+- **Step 7:** on the cloud machine, get this example and run it as the
+  service's user, with the session's access key ID from step 5:
 
-**It follows one request through its trace.** The agent's `CreateVpc`
-was answered at once. WeiStack made the VPC ready a moment later, on its
-own, and recorded that as a `system` event in the same trace, pointing
-back to the request:
+  ```bash
+  sudo -u weistack ./cloud.sh P4UAFU74W9VGRS80XZHN
+  ```
 
-```bash
-sudo /usr/local/bin/weistack admin GET "audit?trace_id=<the request's links.trace_id>" -service
-```
-
-```text
-163	api	CreateVpc	759189f7-dc0a-41fd-b43a-6d3028c2ed7f
-174	system	vpc.vpc.create	759189f7-dc0a-41fd-b43a-6d3028c2ed7f	1d719c1e3ab05533b9fc134b83a01c1d
-```
-
-**It verifies the whole log:** every record, the hash chain that links
-them, and the checkpoints signed with a key derived from the vault key.
-
-```text
-audit log intact: 198 events (1 to 198) in 1 segments, 0 checkpoints, in /var/lib/weistack/data/audit
-```
-
-**It runs a tamper drill, on a copy.** It edits the denied event to blame
-someone else, and `weistack audit verify` names it:
-
-```text
-verify: tampered, event 190: ... event 190 does not verify: the hash does not match the record
-```
-
-Exit code 5 and `"kind": "tampered"` let a script tell a tampered log
-from a missing one. Run `weistack audit verify` from a timer or a CI job
-to catch an edit early.
-
-## 8. Tear down
-
-```bash
-HW_ACCESS_KEY=... HW_SECRET_KEY=... HTTPS_PROXY=$WEISTACK \
-  TF_VAR_agent_password="$(cat secrets/agent-password)" terraform -chdir=iam destroy
-rm -rf secrets
-```
-
-The session's traces stay. They are history, as on Huawei Cloud, and
-nothing can delete them. The log keeps them for `-audit-retention`, and
-CTS shows them for 7 days.
+Two flags are worth knowing for an audited service. `-audit-sync` makes
+each request wait until its event is on disk, so that even a crash loses
+none. `-audit-retention` sets how long the log is kept: 30 days (`720h`)
+by default.
 
 ## Test every change in CI
 
 [`ci/agent-audit.yml`](ci/agent-audit.yml) runs this guide on every pull
-request: WeiStack starts inside the job with `-iam=enforce -lan`, and
-[`test.sh`](test.sh) runs steps 3 to 6 and 8, with the scripted agent.
-Copy it to
-`.github/workflows/` in the repository that holds these files.
+request: WeiStack starts inside the job, and [`test.sh`](test.sh) runs
+steps 3 to 6 and 8. Copy it to `.github/workflows/` in the repository that
+holds these files.
 
-To run it on the workstation instead (`KEEP=1` leaves the IAM setup and
-`secrets/run.json` in place for step 7):
+You can run the same test here, in terminal 2, before step 3 or after
+Terraform's `Destroy complete!` in step 8 (`KEEP=1` leaves the users
+and `secrets/run.json` in place, for step 7):
 
 ```bash
-WEISTACK=https://$CLOUD:8781 ADMIN_AK=... ADMIN_SK=... ./test.sh
+(eval "$(weistack credentials)"; ADMIN_AK=$HW_ACCESS_KEY ADMIN_SK=$HW_SECRET_KEY ./test.sh)
 ```
 
-## When something goes wrong
-
-| Symptom | Cause | Fix |
-| --- | --- | --- |
-| `review.py` finds no traces | the session started more than 7 days ago, or `from` is later than the session | rerun steps 4 to 6 |
-| no `listVpcs` or `showVpc` in the timeline | CTS does not show read operations unless asked to | `support_read_only_services` in `iam/main.tf` |
-| `403` on every agent call | the session expired (15 minutes) | start a new session (step 4) |
-| `session.sh: audit-agent could not sign in` | the password in `secrets/agent-password` is not the one Terraform set | apply step 3 again |
-| `Authentication failed` in step 3 | the administrator's keys came from another TLS directory | `sudo /usr/local/bin/weistack credentials -service` |
-| `cloud.sh` finds no event | the access key ID is not the session's, or `DATA_DIR` is not the service's | use `access_key` from `secrets/run.json` |
-| `audit verify` says `data` | no log there, or no vault key | point `-data-dir` at the service's data directory |
+```text
+PASS: the guide's steps 3 to 6 and 8 work
+```
 
 ## Not in this example yet
 
 - **Sending the notification.** WeiStack stores key event notifications
-  but has no SMN to deliver them.
+  but does not deliver them.
 - **Trace files in OBS.** Real CTS can also write traces to an OBS bucket
   as files, with digests; WeiStack keeps them in its log, and CTS reads
   them from there.
