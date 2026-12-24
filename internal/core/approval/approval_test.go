@@ -271,6 +271,10 @@ func TestDuplicateKeys(t *testing.T) {
 		`{"a":1} {"a":1}`:                {false, false},
 		`{"a":`:                          {false, false},
 		``:                               {false, false},
+		`{"a":1}}`:                       {false, false},
+		`{"a":1}]`:                       {false, false},
+		`{"a":1e999}`:                    {false, true},
+		`{"s":1,"\u017f":2}`:             {true, true},
 	} {
 		if dup, ok := DuplicateKeys([]byte(in)); dup != want[0] || ok != want[1] {
 			t.Errorf("%s: %v %v, want %v", in, dup, ok, want)
@@ -402,6 +406,9 @@ func TestConfirmWithoutAResource(t *testing.T) {
 	}
 	c, ctx := call()
 	id, _ := c.Allow(ctx, bind)
+	if a, _ := s.Get(id); len(a.Targets) != 2 || a.Targets[0].For != "" || a.Targets[1].For != bind.Action.Name || a.Targets[1].Of != "" {
+		t.Fatalf("shown: %+v", a.Targets)
+	}
 	approveAll(t, s, id)
 	c, ctx = call()
 	if _, err := c.Allow(ctx, bind); err != nil {
