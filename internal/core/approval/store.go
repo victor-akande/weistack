@@ -413,16 +413,15 @@ func (s *Store) Decide(ctx context.Context, id string, set Digest, approve bool,
 		next.State, event = Approved, EventApproved
 	}
 	s.mu.Unlock()
-	s.note(ctx, by, events)
-
 	recorded := false
 	defer func() {
-		if !recorded { // record panicked: the approval must not wait for ever
+		if !recorded { // the recorder panicked: the approval must not wait for ever
 			s.mu.Lock()
 			a.deciding = false
 			s.mu.Unlock()
 		}
 	}()
+	s.note(ctx, by, events)
 	recErr := s.record(ctx, event, next, by, true)
 	recorded = true
 
