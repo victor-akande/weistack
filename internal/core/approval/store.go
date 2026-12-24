@@ -259,7 +259,7 @@ func (s *Store) Ask(ctx context.Context, want Approval) (Approval, Outcome) {
 	now := s.instant()
 	events := s.sweep(now)
 	cur := s.live[want.Digest]
-	if cur != nil && cur.State != Denied && !cur.index.covers(want.index) && !cur.deciding {
+	if cur != nil && cur.State != Denied && !cur.index.covers(want.index) && (cur.State == Approved || !cur.deciding) {
 		events = append(events, noted{EventInvalidated, s.end(cur, Invalidated, now, "its targets changed")})
 		cur = nil
 	}
@@ -415,18 +415,21 @@ func (s *Store) Decide(ctx context.Context, id string, set Digest, approve bool,
 	s.mu.Unlock()
 	s.note(ctx, by, events)
 
-	recErr := func() error {
-		// Also when record panics, or the approval would wait for ever.
-		defer func() {
+	recorded := false
+	defer func() {
+		if !recorded { // record panicked: the approval must not wait for ever
 			s.mu.Lock()
 			a.deciding = false
 			s.mu.Unlock()
-		}()
-		return s.record(ctx, event, next, by, true)
+		}
 	}()
+	recErr := s.record(ctx, event, next, by, true)
+	recorded = true
 
+	// In one step with the state, or another answer could begin between.
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	a.deciding = false
 	switch {
 	case a.State != Pending: // invalidated meanwhile
 		return *a, ErrEnded
