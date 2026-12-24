@@ -392,6 +392,31 @@ were passed). This field is WeiStack's own; Huawei's example has no
 such field. The emulator's log also records every
 denial at the `info` level, with the action, resources, user and reason.
 
+### Approvals
+
+A call that policy allows and an [approval rule](configuration.md) names
+needs a person's approval too. Until it has one, it is refused with 403
+and one of these codes, in the service's envelope:
+
+| Code | Meaning | What to do |
+| --- | --- | --- |
+| `WeiStack.0901` | The call now waits for a person; the message has the approval's ID | Tell the person the ID, and send exactly the same request again once it is approved |
+| `WeiStack.0902` | The same call is waiting already | The same |
+| `WeiStack.0903` | A person denied it | Do not send it again; ask the person |
+| `WeiStack.0904` | It cannot be approved here, and nothing waits; the message says why | Ask the administrator |
+| `WeiStack.0905` | Too many calls are waiting, of this caller or on this server | Wait until a person has answered some |
+
+`WeiStack.0904` has one of these reasons: approvals are off
+(`-approvals=deny`) or not available now, such as when the rules cannot
+be read, or arrived after the request; the request is too large to show,
+cannot be shown, or is a pre-signed URL; it names a resource that does not
+exist, or acts on too many; or WeiStack cannot tell exactly which
+resources it acts on, as when it takes others along.
+
+The administrator's own calls need no approval, unless a session policy
+limits them. A rule that arrives while a request is still being sent
+applies to that request too.
+
 ## Not covered
 
 - **Resource policies.** OBS bucket policies and ACLs are not evaluated,
