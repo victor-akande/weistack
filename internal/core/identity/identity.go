@@ -158,7 +158,17 @@ type Principal struct {
 	// so revoking, suspending or deleting any of them ends the chain. A
 	// pointer keeps Principal comparable.
 	Via *Lineage
+
+	// RootKey is the permanent access key at the root of these
+	// credentials, or RootPassword for a password's token; RootUser is
+	// the user it belongs to, by name, and RootUserID the same by ID.
+	// Every session derived from it carries them.
+	RootKey, RootUser, RootUserID string
 }
+
+// RootPassword is the RootKey of a principal that signed in with a
+// password.
+const RootPassword = "password" //nolint:gosec // a marker, not a credential
 
 // Lineage is the chain of sessions temporary credentials came from.
 type Lineage struct {
@@ -183,6 +193,7 @@ const maxLineage = 16
 // credentials end no later than caller's and record caller in their
 // lineage. It reports false when the lineage would grow too long.
 func (p Principal) DerivedFrom(caller Principal) (Principal, bool) {
+	p.RootKey, p.RootUser, p.RootUserID = caller.RootKey, caller.RootUser, caller.RootUserID
 	if !caller.Temporary {
 		return p, true
 	}
