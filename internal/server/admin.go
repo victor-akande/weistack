@@ -64,6 +64,9 @@ func (s *Server) newAdmin() http.Handler {
 		if s.agents != nil {
 			s.adminAgents(admin, permanent)
 		}
+		if s.buckets != nil {
+			admin("AdoptBuckets").Post("/obs/adopt", s.adminOp(s.handleAdoptBuckets))
+		}
 		if s.faults != nil {
 			admin("ListFaults").Get("/faults", s.adminOp(s.handleListFaults))
 			admin("AddFault").Post("/faults", s.adminOp(s.handleAddFault))

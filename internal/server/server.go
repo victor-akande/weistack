@@ -94,6 +94,9 @@ type Options struct {
 	// Agents keeps AI agents' identities (IAM). Nil leaves the admin API
 	// without /_weistack/agents.
 	Agents Agents
+	// Buckets adopts OBS buckets made without a known key (OBS). Nil
+	// leaves the admin API without /_weistack/obs/adopt.
+	Buckets BucketAdopter
 	// AgentRate is how many requests per second each AI agent may make,
 	// with a burst of twice that; 0 is no limit (#202).
 	AgentRate int
@@ -187,6 +190,7 @@ type Server struct {
 	sealer    authz.Sealer
 	accounts  Accounts
 	agents    Agents
+	buckets   BucketAdopter
 	agentRate *agentLimiter
 	temporary auth.TemporaryResolver
 	faults    *faults.Registry
@@ -279,6 +283,7 @@ func New(opts Options) (*Server, error) {
 	s.perms, s.sealer = opts.Permissions, opts.Sealer
 	s.accounts = opts.Accounts
 	s.agents = opts.Agents
+	s.buckets = opts.Buckets
 	s.agentRate = newAgentLimiter(opts.AgentRate)
 	s.temporary = opts.Temporary
 	s.backups = opts.Backups

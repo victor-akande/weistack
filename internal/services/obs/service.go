@@ -47,6 +47,10 @@ type Deps struct {
 	// AccountOf returns the account of an access key, if it is known
 	// (IAM's directory). Nil leaves buckets without an account.
 	AccountOf func(accessKey string) (string, bool)
+	// KeyHeld reports whether an account holds an access key AccountOf
+	// does not know: an inactive one. Its buckets are never adopted. It
+	// reads through r only, which may be a transaction. Nil is none.
+	KeyHeld func(r store.Reader, accessKey string) (bool, error)
 	// Now defaults to time.Now.
 	Now func() time.Time
 }
@@ -61,6 +65,7 @@ type Service struct {
 	blobs     *blobStore
 	keys      cmk.Keys
 	accountOf func(string) (string, bool)
+	keyHeld   func(store.Reader, string) (bool, error)
 
 	// maxObjectSize bounds a single upload, object or part.
 	maxObjectSize int64
@@ -94,7 +99,7 @@ func New(d Deps) (*Service, error) {
 	}
 	s := &Service{
 		quotas: d.Quotas, store: d.Store, ids: d.IDs, log: d.Logger, now: d.Now, blobs: blobs, keys: d.Keys,
-		accountOf: d.AccountOf, maxObjectSize: DefaultMaxObjectSize,
+		accountOf: d.AccountOf, keyHeld: d.KeyHeld, maxObjectSize: DefaultMaxObjectSize,
 	}
 	s.configs = s.configReads()
 	return s, nil
@@ -117,5 +122,5 @@ func (s *Service) Reset(context.Context) error {
 }
 
 func (s *Service) buckets() store.Collection[Bucket] {
-	return store.Of[Bucket](s.store, store.Scope{Region: globalRegion, ProjectID: store.Global, Kind: kindBucket})
+	return store.Of[Bucket](s.store, bucketScope)
 }

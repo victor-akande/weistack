@@ -35,7 +35,7 @@ func (s *Service) WriteObject(ctx context.Context, account, bucket, key string, 
 		}
 		return err
 	}
-	owner := s.bucketAccount(b.Owner)
+	owner := s.bucketAccount(b.owner())
 	// A keyless bucket (owner "") is the account's only when keyless.
 	mine := owner == account || owner == "" && keyless
 	if account == "" || !mine {
@@ -73,7 +73,7 @@ func (s *Service) WriteObject(ctx context.Context, account, bucket, key string, 
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		err = ErrBucketGone
-	case err == nil && (now.Owner != b.Owner || !now.Created.Equal(b.Created)):
+	case err == nil && (now.owner() != b.owner() || s.bucketAccount(now.owner()) != owner || !now.Created.Equal(b.Created)):
 		err = ErrNotAccountBucket
 	case err == nil:
 		err = s.putObject(ctx, bucket, obj)

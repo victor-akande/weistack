@@ -129,6 +129,22 @@ func (s *Service) deleteKeysOf(ctx context.Context, userID string) error {
 // errQuota is returned by createKey when the user has all their keys.
 var errQuota = errors.New("access key quota reached")
 
+// KeyHeld reports whether a user of any account has the access key ak,
+// active or not. The directory knows only the active ones. It reads
+// through r, so inside a transaction the answer holds until the commit.
+func (s *Service) KeyHeld(r store.Reader, ak string) (bool, error) {
+	for _, acct := range s.dir.Accounts() {
+		_, err := r.Get(s.scope(withAccount(context.Background(), acct), kindAccessKey), ak)
+		if err == nil {
+			return true, nil
+		}
+		if !errors.Is(err, store.ErrNotFound) {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
 // errTemporaryCaller is returned by createKey and updateKey to a caller
 // with temporary credentials.
 var errTemporaryCaller = errors.New("temporary credentials cannot create or update a permanent access key")

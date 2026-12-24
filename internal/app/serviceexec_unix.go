@@ -219,13 +219,13 @@ func isServerFlag(name string) bool {
 
 func parseServiceArgs(stripped []string, isChild bool, m service.Marker) (parsedServiceArgs, error) {
 	if len(stripped) == 0 {
-		return parsedServiceArgs{}, usageError(errors.New("-service applies to ca, credentials, admin, backup, restore, audit and agent"))
+		return parsedServiceArgs{}, usageError(errors.New("-service applies to ca, credentials, admin, backup, restore, audit, agent and obs"))
 	}
 	cmd := stripped[0]
 	switch cmd {
-	case "ca", "credentials", "admin", "backup", "restore", "audit", "agent":
+	case "ca", "credentials", "admin", "backup", "restore", "audit", "agent", "obs":
 	default:
-		return parsedServiceArgs{}, usageError(errors.New("-service applies to ca, credentials, admin, backup, restore, audit and agent"))
+		return parsedServiceArgs{}, usageError(errors.New("-service applies to ca, credentials, admin, backup, restore, audit, agent and obs"))
 	}
 
 	res := parsedServiceArgs{
@@ -547,12 +547,12 @@ func runServiceMode(ctx context.Context, env Env, stripped []string) error {
 	// Check supported command before reading marker so obvious usage mistakes
 	// like "weistack version -service" give exit 2 immediately.
 	if len(stripped) == 0 {
-		return usageError(errors.New("-service applies to ca, credentials, admin, backup, restore, audit and agent"))
+		return usageError(errors.New("-service applies to ca, credentials, admin, backup, restore, audit, agent and obs"))
 	}
 	switch stripped[0] {
-	case "ca", "credentials", "admin", "backup", "restore", "audit", "agent":
+	case "ca", "credentials", "admin", "backup", "restore", "audit", "agent", "obs":
 	default:
-		return usageError(errors.New("-service applies to ca, credentials, admin, backup, restore, audit and agent"))
+		return usageError(errors.New("-service applies to ca, credentials, admin, backup, restore, audit, agent and obs"))
 	}
 
 	sys := newServiceSystem()
