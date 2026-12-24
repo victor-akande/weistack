@@ -314,9 +314,9 @@ AWS CLI, pinned in [`requirements.txt`](requirements.txt)):
 ```bash
 git clone https://github.com/victor-akande/weistack.git ~/weistack
 cd ~/weistack/examples/web-app
-python3 -m venv ~/venv
-~/venv/bin/pip install -r requirements.txt
-. ~/venv/bin/activate
+python3 -m venv ~/weistack-venv
+~/weistack-venv/bin/pip install -r requirements.txt
+. ~/weistack-venv/bin/activate
 ```
 
 The OBS SDK for Python cannot use an HTTPS proxy, so it calls OBS's own
@@ -363,7 +363,7 @@ the role the step uses:
 export CLOUD=127.0.0.1
 export WEISTACK="https://$CLOUD:8781"
 cd ~/weistack/examples/web-app
-. ~/venv/bin/activate
+. ~/weistack-venv/bin/activate
 out() { terraform -chdir=infra output -raw "$1"; }
 if [ -s secrets/db-password ]; then       # from step 4 on
   export TF_VAR_project_id="$(terraform -chdir=iam output -raw project_id)"
@@ -812,7 +812,7 @@ sudo rm /usr/local/share/ca-certificates/weistack-lan.crt /usr/local/share/ca-ce
 sudo update-ca-certificates --fresh
 sudo sed -i '/ obs\.ap-southeast-1\.myhuaweicloud\.com$/d' /etc/hosts
 hcloud configure delete --cli-profile=web-app-operator
-rm -rf ~/weistack ~/venv ~/weistack-lan-ca.pem ~/weistack-ca.pem
+rm -rf ~/weistack ~/weistack-venv ~/weistack-lan-ca.pem ~/weistack-ca.pem
 ```
 
 To remove WeiStack, and all its data, from the cloud machine:

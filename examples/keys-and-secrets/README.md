@@ -150,7 +150,7 @@ build the Go check used in steps 8 and 9:
 
 ```bash
 cd ~/weistack/examples/keys-and-secrets
-. ~/venv/bin/activate
+. ~/weistack-venv/bin/activate
 pip install -r requirements.txt
 (unset HTTPS_PROXY https_proxy; cd check && go build -o ../bin/check .)
 echo "$WEISTACK"
@@ -180,7 +180,7 @@ the role the step uses:
 export CLOUD=127.0.0.1
 export WEISTACK="https://$CLOUD:8781"
 cd ~/weistack/examples/keys-and-secrets
-. ~/venv/bin/activate
+. ~/weistack-venv/bin/activate
 if [ -s secrets/deployer.csv ]; then      # from step 4 on
   export TF_VAR_project_id="$(terraform -chdir=iam output -raw project_id)"
 fi
