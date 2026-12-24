@@ -4,8 +4,8 @@
 //   - lifecycle faults make the next transitions of a kind (a server's
 //     build, an RDS instance's creation...) fail, so the resource ends in
 //     its error state, as the lifecycle engine's FaultInjector;
-//   - request faults answer the next requests matching a service, method
-//     and path with an error, such as API Gateway's throttling, after an
+//   - request faults answer the next requests matching a service, region,
+//     method and path with an error, such as API Gateway's throttling, after an
 //     optional delay, or only delay them.
 //
 // A rule applies a number of times (once by default) or until removed.
@@ -38,10 +38,12 @@ type Rule struct {
 	Transition string `json:"transition,omitempty"`
 	Resource   string `json:"resource,omitempty"`
 
-	// Service, Method and Path select requests: a service's name, an
-	// HTTP method (any if empty) and a path pattern (any if empty), where
-	// * matches one path segment, as in /v1/*/vpcs.
+	// Service, Region, Method and Path select requests: a service's name
+	// (may be empty, for any, with a region), the region of the endpoint
+	// (any if empty), an HTTP method (any if empty) and a path pattern
+	// (any if empty), where * matches one path segment, as in /v1/*/vpcs.
 	Service string `json:"service,omitempty"`
+	Region  string `json:"region,omitempty"`
 	Method  string `json:"method,omitempty"`
 	Path    string `json:"path,omitempty"`
 	// Status, Code and Message are the error to answer with; Status 0
@@ -74,6 +76,9 @@ const (
 
 var transitionRE = regexp.MustCompile(`^[a-z0-9*]+(\.[a-z0-9*]+)*$`)
 
+// regionRE is the form of a region ID, such as af-south-1.
+var regionRE = regexp.MustCompile(`^[a-z]{2,}(-[a-z0-9]+)+$`)
+
 // ErrInvalid wraps the reason a rule is refused.
 var ErrInvalid = errors.New("faults: invalid rule")
 
@@ -94,12 +99,15 @@ func Check(r Rule) error {
 		if !transitionRE.MatchString(r.Transition) {
 			return invalid("transition must be a lifecycle kind such as ecs.server.build, or a pattern such as ecs.server.*")
 		}
-		if r.Service != "" || r.Method != "" || r.Path != "" || r.Status != 0 || r.Code != "" || r.DelayMS != 0 {
+		if r.Service != "" || r.Region != "" || r.Method != "" || r.Path != "" || r.Status != 0 || r.Code != "" || r.DelayMS != 0 {
 			return invalid("a lifecycle fault takes transition, resource and times only")
 		}
 	case TypeRequest:
-		if r.Service == "" {
-			return invalid("a request fault needs a service")
+		if r.Service == "" && r.Region == "" {
+			return invalid("a request fault needs a service, a region or both")
+		}
+		if r.Region != "" && !regionRE.MatchString(r.Region) {
+			return invalid("region must be a region ID such as af-south-1")
 		}
 		if r.Transition != "" || r.Resource != "" {
 			return invalid("a request fault takes no transition or resource")
@@ -250,10 +258,14 @@ func (g *Registry) Fault(kind, key string) error {
 }
 
 // Request returns the request fault to apply to a request of service,
-// with method and service-relative path, if any.
-func (g *Registry) Request(service, method, p string) (Rule, bool) {
+// in region, with method and service-relative path, if any. region is
+// empty for a global service, which no rule with a region applies to.
+func (g *Registry) Request(service, region, method, p string) (Rule, bool) {
 	return g.take(func(r Rule) bool {
-		if r.Type != TypeRequest || r.Service != service || r.Method != "" && r.Method != method {
+		if r.Type != TypeRequest || r.Method != "" && r.Method != method {
+			return false
+		}
+		if r.Service != "" && r.Service != service || r.Region != "" && r.Region != region {
 			return false
 		}
 		if r.Path == "" {
