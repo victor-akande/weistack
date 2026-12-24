@@ -2,6 +2,7 @@ WeiStack isolation for user alice, checked 2026-12-18T14:30:00Z
 level: Open
 scope: direct access and the listed privilege routes
   fail  ca-key-open        cannot run: service marker /etc/weistack/service.json: file does not exist
+  fail  admin-credentials-open  cannot run: service marker /etc/weistack/service.json: file does not exist
   fail  vault-key-open     cannot run: service marker /etc/weistack/service.json: file does not exist
   fail  db-open            cannot run: service marker /etc/weistack/service.json: file does not exist
   fail  data-list          cannot run: service marker /etc/weistack/service.json: file does not exist

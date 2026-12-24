@@ -2,6 +2,7 @@ WeiStack isolation for user alice, checked 2026-12-18T14:30:00Z
 level: Checked
 scope: direct access and the listed privilege routes
   fail  ca-key-open        opened /var/lib/weistack/tls/ca-key.pem for reading
+  pass  admin-credentials-open  cannot open /var/lib/weistack/tls/admin-credentials.json
   pass  vault-key-open     cannot open /var/lib/weistack/data/vault-key.json
   pass  db-open            cannot open /var/lib/weistack/data/weistack.db
   pass  data-list          cannot list /var/lib/weistack/data

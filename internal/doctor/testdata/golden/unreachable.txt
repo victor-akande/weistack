@@ -2,6 +2,7 @@ WeiStack isolation for user alice, checked 2026-12-18T14:30:00Z
 level: unknown
 scope: direct access and the listed privilege routes
   fail  ca-key-open        server not reachable
+  fail  admin-credentials-open  server not reachable
   fail  vault-key-open     server not reachable
   fail  db-open            server not reachable
   fail  data-list          server not reachable
