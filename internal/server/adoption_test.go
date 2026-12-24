@@ -17,7 +17,20 @@ import (
 )
 
 // fakeBuckets adopts any bucket but "gone" and "taken".
-type fakeBuckets struct{ got []adoption.Request }
+type fakeBuckets struct {
+	got      []adoption.Request
+	previews int
+	adopted  int
+}
+
+func (f *fakeBuckets) PreviewAdoption(_ context.Context, names []string) ([]adoption.Bucket, error) {
+	f.previews++
+	out := []adoption.Bucket{}
+	for _, name := range names {
+		out = append(out, adoption.Bucket{Name: name, Status: adoption.WouldAdopt})
+	}
+	return out, nil
+}
 
 func (f *fakeBuckets) AdoptBuckets(_ context.Context, req adoption.Request) ([]adoption.Bucket, error) {
 	f.got = append(f.got, req)
@@ -29,12 +42,17 @@ func (f *fakeBuckets) AdoptBuckets(_ context.Context, req adoption.Request) ([]a
 		case "taken":
 			return nil, fmt.Errorf("%w: %q", adoption.ErrRefused, name)
 		}
-		b := adoption.Bucket{Name: name, Owner: "anonymous", Region: "ap-southeast-1", Created: enforceNow}
-		if !req.DryRun {
-			b.AdoptedBy, b.AdoptedAt = req.Account, &enforceNow
-		}
-		out = append(out, b)
+		out = append(out, adoption.Bucket{
+			Name: name, Status: adoption.Adopted, Owner: "anonymous", Region: "ap-southeast-1", Created: enforceNow,
+			AdoptedBy: req.Account, AdoptedAt: &enforceNow,
+		})
 	}
+	if len(out) > 0 {
+		if err := req.Announce(out); err != nil {
+			return nil, err
+		}
+	}
+	f.adopted += len(out)
 	return out, nil
 }
 
@@ -64,7 +82,7 @@ func TestAdoptBuckets(t *testing.T) {
 	if w := admin(`{"buckets":["a"],"dry_run":true}`); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"dry_run":true`) {
 		t.Fatalf("dry run = %d %s", w.Code, w.Body)
 	}
-	if evs := e.sink.systemEvents("bucket.adopted"); len(evs) != 0 {
+	if evs := e.sink.systemEvents("bucket.adopting"); len(evs) != 0 {
 		t.Errorf("a dry run recorded %+v", evs)
 	}
 	if w := admin(`{"buckets":["a","b"]}`); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"adopted_by":"`+enforceAccount.ID+`"`) {
@@ -74,10 +92,10 @@ func TestAdoptBuckets(t *testing.T) {
 	if request.Op.Operation != "AdoptBuckets" || !request.Actor.Verified || request.Actor.AccessKeyID != enforceAdmin.AccessKey {
 		t.Errorf("the request's event = %+v", request)
 	}
-	evs := e.sink.systemEvents("bucket.adopted")
+	evs := e.sink.systemEvents("bucket.adopting")
 	if len(evs) != 2 || evs[1].Op.ResourceID != "b" || evs[1].AccountID != enforceAccount.ID ||
 		evs[1].Links.Origin == "" || evs[1].Links.Origin != request.Links.RequestID {
-		t.Errorf("bucket.adopted = %+v", evs)
+		t.Errorf("bucket.adopting = %+v", evs)
 	}
 
 	calls := len(fake.got)
@@ -138,7 +156,10 @@ func TestAdoptBucketsNeedsTheAdministrator(t *testing.T) {
 
 	accept, fakeAccept := newAdoptionEnv(t, config.IAMAccept)
 	for _, ak := range []string{"", enforceAdmin.AccessKey} {
-		w := postAdopt(accept, `{"all":true,"dry_run":true}`, ak, enforceAdmin.SecretKey)
+		if w := postAdopt(accept, `{"all":true,"dry_run":true}`, ak, enforceAdmin.SecretKey); w.Code != http.StatusOK {
+			t.Errorf("accept mode, key %q: dry run = %d %s", ak, w.Code, w.Body)
+		}
+		w := postAdopt(accept, body, ak, enforceAdmin.SecretKey)
 		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "WeiStack.0409") {
 			t.Errorf("accept mode, key %q = %d %s, want 409", ak, w.Code, w.Body)
 		}
@@ -148,17 +169,49 @@ func TestAdoptBucketsNeedsTheAdministrator(t *testing.T) {
 	}
 }
 
-// Without an audit log nothing is adopted; a dry run still answers.
+// flakySink stops recording at a system event, or only when flushed, as
+// a log whose disk fills up does.
+type flakySink struct {
+	*capture
+	failAt  int // the system event that fails, from 1; 0 is none
+	flushes error
+	n       int
+}
+
+var errDiskFull = errors.New("the disk is full")
+
+func (f *flakySink) Record(ctx context.Context, e audit.Event) error {
+	if e.Kind == audit.KindSystem {
+		if f.n++; f.n == f.failAt {
+			return errDiskFull
+		}
+	}
+	return f.capture.Record(ctx, e)
+}
+
+func (f *flakySink) Flush(context.Context) error { return f.flushes }
+
+// An adoption whose events cannot all be recorded adopts nothing and
+// never answers 200; a dry run still answers.
 func TestAdoptBucketsNeedsTheAuditLog(t *testing.T) {
 	t.Parallel()
-	e, fake := newAdoptionEnv(t, config.IAMEnforce)
-	e.sink.mu.Lock()
-	e.sink.err = errors.New("the disk is full")
-	e.sink.mu.Unlock()
-	if w := postAdopt(e, `{"all":true}`, enforceAdmin.AccessKey, enforceAdmin.SecretKey); w.Code != http.StatusServiceUnavailable || len(fake.got) != 0 {
-		t.Errorf("adopting = %d %s", w.Code, w.Body)
-	}
-	if w := postAdopt(e, `{"all":true,"dry_run":true}`, enforceAdmin.AccessKey, enforceAdmin.SecretKey); w.Code != http.StatusOK {
-		t.Errorf("dry run = %d %s", w.Code, w.Body)
+	for name, sink := range map[string]*flakySink{
+		"failed before":      {capture: &capture{err: errDiskFull}},
+		"the first event":    {capture: &capture{}, failAt: 1},
+		"the second event":   {capture: &capture{}, failAt: 2},
+		"writing the events": {capture: &capture{}, flushes: errDiskFull},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeBuckets{}
+			e := newAuditEnv(t, config.IAMEnforce, func(o *Options) { o.Buckets, o.Audit = fake, sink })
+			w := postAdopt(e, `{"buckets":["a","b"]}`, enforceAdmin.AccessKey, enforceAdmin.SecretKey)
+			if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "WeiStack.0503") || fake.adopted != 0 {
+				t.Errorf("adopting = %d %s, %d adopted", w.Code, w.Body, fake.adopted)
+			}
+			if w := postAdopt(e, `{"all":true,"dry_run":true}`, enforceAdmin.AccessKey, enforceAdmin.SecretKey); w.Code != http.StatusOK {
+				t.Errorf("dry run = %d %s", w.Code, w.Body)
+			}
+		})
 	}
 }

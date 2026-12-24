@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,7 +24,8 @@ const obsUsage = "usage: weistack obs adopt -dry-run [BUCKET...] [flags]\n" +
 	"       weistack obs adopt BUCKET... [flags]\n" +
 	"       weistack obs adopt -all [flags]\n" +
 	"  gives the primary account the buckets made without a key, or with a key WeiStack\n" +
-	"  does not know, which nobody reaches under -iam=enforce; -dry-run only lists them"
+	"  does not know, which nobody reaches under -iam=enforce; -dry-run lists every such\n" +
+	"  bucket, and why one cannot be adopted, in both modes"
 
 // obsCommand is weistack obs adopt (#300): it asks the admin API of a
 // running WeiStack, signed with the administrator's keys.
@@ -89,6 +91,9 @@ func obsCommand(ctx context.Context, env Env) error {
 	if cfg.Output == config.OutputJSON {
 		return writeJSON(env.Stdout, out)
 	}
+	if out.DryRun {
+		return printAdoptionPreview(env.Stdout, out.AccountID, out.Buckets)
+	}
 	if len(out.Buckets) == 0 {
 		fmt.Fprintln(env.Stdout, "no buckets to adopt")
 		return nil
@@ -101,11 +106,30 @@ func obsCommand(ctx context.Context, env Env) error {
 	if err := tw.Flush(); err != nil {
 		return err
 	}
-	if out.DryRun {
-		fmt.Fprintf(env.Stdout, "dry run: %d to adopt for account %s; nothing changed\n", len(out.Buckets), out.AccountID)
+	fmt.Fprintf(env.Stdout, "adopted %d for account %s\n", len(out.Buckets), out.AccountID)
+	return nil
+}
+
+// printAdoptionPreview prints a dry run: every bucket, and why it would
+// or would not be adopted.
+func printAdoptionPreview(w io.Writer, account string, buckets []adoption.Bucket) error {
+	if len(buckets) == 0 {
+		fmt.Fprintln(w, "dry run: every bucket was made by an account")
 		return nil
 	}
-	fmt.Fprintf(env.Stdout, "adopted %d for account %s\n", len(out.Buckets), out.AccountID)
+	n := 0
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "BUCKET\tSTATUS\tMADE BY\tREASON")
+	for _, b := range buckets {
+		if b.Status == adoption.WouldAdopt {
+			n++
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", printable(b.Name), b.Status, cmp.Or(printable(b.Owner), "-"), b.Reason)
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	fmt.Fprintf(w, "dry run: %d of %d can be adopted for account %s; nothing changed\n", n, len(buckets), account)
 	return nil
 }
 

@@ -22,132 +22,179 @@ import (
 // read it. An adoption is final: a key that becomes known later has no
 // claim on the bucket.
 
+var bucketScope = store.Scope{Region: globalRegion, ProjectID: store.Global, Kind: kindBucket}
+
 // AdoptBuckets implements server.BucketAdopter: it gives req.Account the
 // buckets req names, all or none, or every bucket that can be adopted.
 func (s *Service) AdoptBuckets(ctx context.Context, req adoption.Request) ([]adoption.Bucket, error) {
 	if req.Account == "" {
 		return nil, errors.New("obs: adopting buckets needs an account")
 	}
-	// No bucket is created or deleted meanwhile.
+	// No bucket is created, deleted or adopted meanwhile.
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	picked, err := s.adoptable(ctx, req)
+	seen, err := s.standing(store.Reading(ctx, s.store), req.Buckets, req.All)
 	if err != nil {
 		return nil, err
 	}
-	if !req.DryRun && len(picked) > 0 {
-		if err := s.adopt(ctx, req.Account, picked); err != nil {
-			return nil, err
-		}
-	}
-	out := make([]adoption.Bucket, 0, len(picked))
-	for _, b := range picked {
-		out = append(out, adoption.Bucket{
-			Name: b.Name, Owner: b.Owner, Region: b.Region, Created: b.Created, AdoptedBy: b.AdoptedBy, AdoptedAt: b.AdoptedAt,
-		})
-	}
-	return out, nil
-}
-
-// adoptable returns the buckets req asks for, by name. The caller holds
-// s.mu.
-func (s *Service) adoptable(ctx context.Context, req adoption.Request) ([]Bucket, error) {
-	var picked []Bucket
-	if req.All {
-		all, err := s.buckets().List(ctx, nil)
-		if err != nil {
-			return nil, err
-		}
-		for _, b := range all {
-			reason, err := s.notAdoptable(ctx, b)
-			if err != nil {
-				return nil, err
-			}
-			if reason == "" {
-				picked = append(picked, b)
-			}
-		}
-	} else {
-		names := slices.Compact(slices.Sorted(slices.Values(req.Buckets)))
-		for _, name := range names {
-			b, err := s.buckets().Get(ctx, name)
-			if errors.Is(err, store.ErrNotFound) {
-				return nil, fmt.Errorf("%w: %q", adoption.ErrNotFound, name)
-			}
-			if err != nil {
-				return nil, err
-			}
-			reason, err := s.notAdoptable(ctx, b)
-			if err != nil {
-				return nil, err
-			}
-			if reason != "" {
-				return nil, fmt.Errorf("%w: %q %s", adoption.ErrRefused, name, reason)
-			}
+	picked := make([]adoption.Bucket, 0, len(seen))
+	for _, b := range seen {
+		switch {
+		case b.Status == adoption.WouldAdopt:
 			picked = append(picked, b)
+		case req.All:
+		case b.Status == adoption.NotFound:
+			return nil, fmt.Errorf("%w: %q", adoption.ErrNotFound, b.Name)
+		default:
+			return nil, refused(b)
 		}
 	}
-	slices.SortFunc(picked, func(a, b Bucket) int { return cmp.Compare(a.Name, b.Name) })
-	return picked, nil
-}
-
-// notAdoptable says why b cannot be adopted, or "": only a bucket nobody
-// signed for, or one of a key that is still no account's, can be.
-func (s *Service) notAdoptable(ctx context.Context, b Bucket) (string, error) {
-	switch {
-	case b.AdoptedBy != "":
-		return "is adopted already", nil
-	case strings.HasPrefix(b.Owner, auth.AccountOwnerPrefix):
-		return "belongs to an account", nil
-	case b.Owner == anonymous:
-		return "", nil
-	case s.bucketAccount(b.Owner) != "":
-		return "was made with a key that is now an account's", nil
+	if len(picked) == 0 {
+		return picked, nil
 	}
-	if s.keyHeld != nil {
-		held, err := s.keyHeld(ctx, b.Owner)
-		if err != nil {
-			return "", fmt.Errorf("obs: looking up the key of bucket %s: %w", b.Name, err)
-		}
-		if held {
-			return "was made with a key that is an account's, though inactive", nil
+	if req.Announce != nil {
+		if err := req.Announce(picked); err != nil {
+			return nil, err
 		}
 	}
-	return "", nil
-}
-
-// adopt records in one transaction that account adopts picked, and
-// updates picked. A key that became known since adoptable looked still
-// refuses its bucket.
-func (s *Service) adopt(ctx context.Context, account string, picked []Bucket) error {
-	scope := store.Scope{Region: globalRegion, ProjectID: store.Global, Kind: kindBucket}
 	at := s.now().UTC()
-	return s.store.UpdateTx(ctx, func(tx store.Tx) error {
+	// The transaction decides again, on the bucket and on IAM's access
+	// keys as they are at the write: a key an account was given since the
+	// look above keeps its bucket from being adopted.
+	err = s.store.UpdateTx(ctx, func(tx store.Tx) error {
 		for i := range picked {
-			name := picked[i].Name
-			rec, err := tx.Get(scope, name)
+			b, err := readBucket(tx, picked[i].Name)
 			if err != nil {
-				return fmt.Errorf("obs: adopting bucket %s: %w", name, err)
+				return err
 			}
-			// Read again: its encryption may have changed.
-			var b Bucket
-			if err := json.Unmarshal(rec.Data, &b); err != nil {
-				return fmt.Errorf("obs: adopting bucket %s: %w", name, err)
+			now, err := s.stands(tx, b)
+			if err != nil {
+				return err
 			}
-			if b.Owner != anonymous && s.bucketAccount(b.Owner) != "" {
-				return fmt.Errorf("%w: %q was made with a key that is now an account's", adoption.ErrRefused, name)
+			if now.Status != adoption.WouldAdopt {
+				return refused(now)
 			}
-			b.AdoptedBy, b.AdoptedAt = account, &at
+			b.AdoptedBy, b.AdoptedAt = req.Account, &at
 			data, err := json.Marshal(b)
 			if err != nil {
-				return fmt.Errorf("obs: adopting bucket %s: %w", name, err)
+				return fmt.Errorf("obs: adopting bucket %s: %w", b.Name, err)
 			}
-			if _, err := tx.Put(scope, name, data); err != nil {
-				return fmt.Errorf("obs: adopting bucket %s: %w", name, err)
+			if _, err := tx.Put(bucketScope, b.Name, data); err != nil {
+				return fmt.Errorf("obs: adopting bucket %s: %w", b.Name, err)
 			}
-			picked[i] = b
+			if picked[i], err = s.stands(tx, b); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return picked, nil
+}
+
+// PreviewAdoption implements server.BucketAdopter: it says where the
+// named buckets stand, or, with no names, every bucket made without a
+// key or with one WeiStack did not know. It only reads.
+func (s *Service) PreviewAdoption(ctx context.Context, names []string) ([]adoption.Bucket, error) {
+	return s.standing(store.Reading(ctx, s.store), names, len(names) == 0)
+}
+
+func refused(b adoption.Bucket) error {
+	return fmt.Errorf("%w: %q: %s", adoption.ErrRefused, b.Name, b.Reason)
+}
+
+// standing says where the named buckets stand, or all those no account
+// made, by name.
+func (s *Service) standing(r store.Reader, names []string, all bool) ([]adoption.Bucket, error) {
+	out := []adoption.Bucket{}
+	if !all {
+		for _, name := range slices.Compact(slices.Sorted(slices.Values(names))) {
+			b, err := readBucket(r, name)
+			if errors.Is(err, store.ErrNotFound) {
+				out = append(out, adoption.Bucket{Name: name, Status: adoption.NotFound, Reason: "there is no such bucket"})
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			st, err := s.stands(r, b)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, st)
+		}
+		return out, nil
+	}
+	recs, err := r.List(bucketScope)
+	if err != nil {
+		return nil, err
+	}
+	for _, rec := range recs {
+		b, err := decodeBucket(rec)
+		if err != nil {
+			return nil, err
+		}
+		st, err := s.stands(r, b)
+		if err != nil {
+			return nil, err
+		}
+		if st.Status != adoption.AccountOwned {
+			out = append(out, st)
+		}
+	}
+	slices.SortFunc(out, func(a, b adoption.Bucket) int { return cmp.Compare(a.Name, b.Name) })
+	return out, nil
+}
+
+// stands says where b stands: only a bucket nobody signed for, or one of
+// a key that is still no account's, can be adopted.
+func (s *Service) stands(r store.Reader, b Bucket) (adoption.Bucket, error) {
+	out := adoption.Bucket{
+		Name: b.Name, Owner: b.Owner, Region: b.Region, Created: b.Created, AdoptedBy: b.AdoptedBy, AdoptedAt: b.AdoptedAt,
+	}
+	switch {
+	case b.AdoptedBy != "":
+		out.Status, out.Reason = adoption.Adopted, "an account has adopted it"
+		return out, nil
+	case strings.HasPrefix(b.Owner, auth.AccountOwnerPrefix):
+		out.Status, out.Reason = adoption.AccountOwned, "an account made it"
+		return out, nil
+	case b.Owner == anonymous:
+		out.Status, out.Reason = adoption.WouldAdopt, "it was made without a key"
+		return out, nil
+	case s.bucketAccount(b.Owner) != "":
+		out.Status, out.Reason = adoption.KeyActive, "the key that made it is now an account's"
+		return out, nil
+	}
+	if s.keyHeld != nil {
+		held, err := s.keyHeld(r, b.Owner)
+		if err != nil {
+			return out, fmt.Errorf("obs: looking up the key of bucket %s: %w", b.Name, err)
+		}
+		if held {
+			out.Status, out.Reason = adoption.KeyInactive, "the key that made it is an account's inactive key"
+			return out, nil
+		}
+	}
+	out.Status, out.Reason = adoption.WouldAdopt, "it was made with a key no account has"
+	return out, nil
+}
+
+func readBucket(r store.Reader, name string) (Bucket, error) {
+	rec, err := r.Get(bucketScope, name)
+	if err != nil {
+		return Bucket{}, fmt.Errorf("obs: reading bucket %q: %w", name, err)
+	}
+	return decodeBucket(rec)
+}
+
+func decodeBucket(rec store.Record) (Bucket, error) {
+	var b Bucket
+	if err := json.Unmarshal(rec.Data, &b); err != nil {
+		return Bucket{}, fmt.Errorf("obs: decoding bucket %q: %w", rec.ID, err)
+	}
+	return b, nil
 }

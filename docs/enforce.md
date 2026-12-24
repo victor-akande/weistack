@@ -92,10 +92,22 @@ after a restart with `-iam=enforce` every request for it gets 403
 these buckets for the primary account:
 
 ```bash
-weistack obs adopt -dry-run    # list them; nothing changes
+weistack obs adopt -dry-run    # list them all; nothing changes
 weistack obs adopt my-bucket   # adopt one, or several by name
-weistack obs adopt -all        # adopt every one listed
+weistack obs adopt -all        # adopt every one that can be
 ```
+
+The dry run works in both modes, so you can look before you restart with
+`-iam=enforce`. It says where each bucket stands:
+
+| Status | Meaning |
+| --- | --- |
+| `would_adopt` | Made without a key, or with a key no account has: adopting takes it |
+| `adopted` | Adopted already |
+| `key_active` | The key that made it is now an account's. It cannot be adopted, and nobody reaches it |
+| `key_inactive` | The key that made it is an account's inactive key. It cannot be adopted |
+| `account_owned` | An account made it (shown only when you name it) |
+| `not_found` | There is no such bucket (shown only when you name it) |
 
 Give the command the flags the server was started with. From then on the
 bucket is the primary account's, in both modes: it is listed with the
@@ -104,14 +116,17 @@ bucket quota (adopting is never refused by the quota, but the next bucket
 you create may be). Whoever made it without a known key no longer reaches
 it, and there is no command to undo this.
 
-- It works only under `-iam=enforce`, and only with the administrator's
+- Adopting works only under `-iam=enforce`, and only with the administrator's
   own key: not with temporary credentials, nor as an IAM user or an agent.
 - A bucket that belongs to an account is refused, and so is one whose key
   has since become an account's, active or not. If a name you give is
   refused, none is adopted.
 - Anyone who could reach WeiStack in the default mode could have made
   these buckets. Look at what a bucket holds before you rely on it.
-- The audit log gets a `bucket.adopted` event for each.
+- The audit log gets a `bucket.adopting` event for each, before anything
+  changes. If one cannot be written, the answer is 503 `WeiStack.0503` and
+  no bucket is adopted: free disk space, restart WeiStack, and run the
+  command again.
 - An older release ignores the adoption: it treats the bucket as before.
 
 ## What is checked

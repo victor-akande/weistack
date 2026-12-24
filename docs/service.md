@@ -203,7 +203,7 @@ On macOS, replace `/usr/local/bin/weistack` below with
 | `ca` | `sudo /usr/local/bin/weistack ca -service` | Prints the proxy CA; add `-lan` (`ca -lan -service`) for the LAN CA (refused if the service runs without `-lan`) |
 | `ca rotate` | `sudo /usr/local/bin/weistack ca rotate -service` | Rotates both CAs (or `proxy` / `lan`), restarts the service, and proves the new CA |
 | `admin` | `sudo /usr/local/bin/weistack admin GET services -service` | Calls the admin API signed as the administrator |
-| `obs adopt` | `sudo /usr/local/bin/weistack obs adopt -dry-run -service` | Lists, or without `-dry-run` adopts, buckets made without a known key |
+| `obs adopt` | `sudo /usr/local/bin/weistack obs adopt -dry-run -service` | Says where buckets made without a known key stand, or without `-dry-run` adopts those named |
 | `backup` | `sudo /usr/local/bin/weistack backup -service -out backup.tar.gz` | Archives the data directory to `-out FILE` or stdout (`backup - -service`) |
 | `restore` | `sudo /usr/local/bin/weistack restore - -service < backup.tar.gz` | Restores an archive from stdin; see [Restore, journal and rollback](#8-restore-journal-and-rollback) |
 | `audit verify` | `sudo /usr/local/bin/weistack audit verify -service` | Verifies the service's hash-chained audit log |

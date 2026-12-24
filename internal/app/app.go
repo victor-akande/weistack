@@ -834,7 +834,7 @@ func buildServices(
 	obsSvc, err := obs.New(obs.Deps{
 		Quotas: cfg.Quotas, Store: st, IDs: gen, Logger: log, DataDir: objectDir, Keys: kmsSvc, Budget: data,
 		AccountOf: func(ak string) (string, bool) { p, ok := directory.Lookup(ak); return p.AccountID, ok },
-		KeyHeld:   func(ctx context.Context, ak string) (bool, error) { return iamSvc.KeyHeld(ctx, ak) },
+		KeyHeld:   func(r store.Reader, ak string) (bool, error) { return iamSvc.KeyHeld(r, ak) },
 	})
 	if err != nil {
 		return nil, nil, err

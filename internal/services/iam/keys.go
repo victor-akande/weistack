@@ -130,10 +130,11 @@ func (s *Service) deleteKeysOf(ctx context.Context, userID string) error {
 var errQuota = errors.New("access key quota reached")
 
 // KeyHeld reports whether a user of any account has the access key ak,
-// active or not. The directory knows only the active ones.
-func (s *Service) KeyHeld(ctx context.Context, ak string) (bool, error) {
+// active or not. The directory knows only the active ones. It reads
+// through r, so inside a transaction the answer holds until the commit.
+func (s *Service) KeyHeld(r store.Reader, ak string) (bool, error) {
 	for _, acct := range s.dir.Accounts() {
-		_, err := s.accessKeys(withAccount(ctx, acct)).Get(ctx, ak)
+		_, err := r.Get(s.scope(withAccount(context.Background(), acct), kindAccessKey), ak)
 		if err == nil {
 			return true, nil
 		}

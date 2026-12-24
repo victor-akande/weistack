@@ -82,6 +82,13 @@ func TestOBSAdoptCommand(t *testing.T) {
 	if _, err := a.run(accept, "adopt", "-all"); err == nil || !strings.Contains(err.Error(), "WeiStack.0409") {
 		t.Errorf("adopting in accept mode: %v, want WeiStack.0409", err)
 	}
+	out, err := a.run(accept, "adopt", "-dry-run")
+	if err != nil || !strings.Contains(out, "dry run: 3 of 3 can be adopted") {
+		t.Errorf("a dry run in accept mode = %q, %v", out, err)
+	}
+	if code, _ := obsDo(t, accept, http.MethodGet, "/first-bucket", "", false); code != http.StatusOK {
+		t.Errorf("after the dry run, its maker gets %d", code)
+	}
 	if err := accept.stop(t); err != nil {
 		t.Fatal(err)
 	}
@@ -95,8 +102,8 @@ func TestOBSAdoptCommand(t *testing.T) {
 			t.Errorf("obs %q: %v, want a usage error", args, err)
 		}
 	}
-	out, err := a.run(inst, "adopt", "-dry-run")
-	if err != nil || !strings.Contains(out, "first-bucket") || !strings.Contains(out, "dry run: 3 to adopt") || strings.Contains(out, "\x1b") {
+	out, err = a.run(inst, "adopt", "-dry-run")
+	if err != nil || !strings.Contains(out, "first-bucket") || !strings.Contains(out, "dry run: 3 of 3 can be adopted") || strings.Contains(out, "\x1b") {
 		t.Fatalf("dry run = %q, %v", out, err)
 	}
 	if out, err = a.run(inst, "adopt", "second-bucket", "-output", "json"); err != nil {
@@ -114,7 +121,7 @@ func TestOBSAdoptCommand(t *testing.T) {
 		got.Buckets[0].Name != "second-bucket" || got.Buckets[0].Owner != "anonymous" || got.Buckets[0].AdoptedBy == "" {
 		t.Fatalf("adopting one = %q, %v", out, err)
 	}
-	if _, err := a.run(inst, "adopt", "second-bucket"); ExitCode(err) != exitAPI || !strings.Contains(err.Error(), "adopted already") {
+	if _, err := a.run(inst, "adopt", "second-bucket"); ExitCode(err) != exitAPI || !strings.Contains(err.Error(), "has adopted it") {
 		t.Errorf("adopting it again: %v", err)
 	}
 	if out, err = a.run(inst, "adopt", "-all"); err != nil || !strings.Contains(out, "adopted 2 for account") {
@@ -126,8 +133,8 @@ func TestOBSAdoptCommand(t *testing.T) {
 	if err := inst.stop(t); err != nil {
 		t.Fatal(err)
 	}
-	if evs := auditEvents(t, a.data, audit.Filter{Operation: "bucket.adopted"}); len(evs) != 3 {
-		t.Errorf("%d bucket.adopted events, want 3", len(evs))
+	if evs := auditEvents(t, a.data, audit.Filter{Operation: "bucket.adopting"}); len(evs) != 3 {
+		t.Errorf("%d bucket.adopting events, want 3", len(evs))
 	}
 }
 
@@ -171,6 +178,9 @@ func TestOBSAdoptLeavesInactiveKeysBuckets(t *testing.T) {
 	inst := startInstance(t, a.vars("enforce"))
 	if out, err := a.run(inst, "adopt", "-all"); err != nil || out != "no buckets to adopt\n" {
 		t.Errorf("adopt -all = %q, %v", out, err)
+	}
+	if out, err := a.run(inst, "adopt", "-dry-run"); err != nil || !strings.Contains(out, "key_inactive") || !strings.Contains(out, "0 of 1") {
+		t.Errorf("the dry run = %q, %v; want the bucket and why", out, err)
 	}
 	if _, err := a.run(inst, "adopt", "inactive-bucket"); err == nil || !strings.Contains(err.Error(), "inactive") {
 		t.Errorf("adopt inactive-bucket: %v", err)
