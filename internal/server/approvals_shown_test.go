@@ -235,11 +235,18 @@ func TestMadeAgainIsAnotherTarget(t *testing.T) {
 		if k.ByName {
 			r.ID = fmt.Sprint("id-", n)
 		}
+		if k.In != (inventory.Type{}) {
+			r.Relations = []inventory.Ref{{Relation: inventory.IsContainedIn, Type: k.In, ID: "holder"}}
+		}
 		return inventory.Snapshot{Resources: []inventory.Resource{r}}
 	}
 	for kind, k := range targetKinds {
 		service, typ, _ := strings.Cut(kind, ":")
-		ts := []approval.Target{{Action: "a:b:c", URN: service + ":r:a:" + typ + ":x"}}
+		path := "x"
+		if k.In != (inventory.Type{}) {
+			path = "holder/x" // as its routes have it: TestURNsThatNameTheirHolder
+		}
+		ts := []approval.Target{{Action: "a:b:c", URN: service + ":r:a:" + typ + ":" + path}}
 		one, err1 := pinTargets(context.Background(), at(k, 1), ts)
 		two, err2 := pinTargets(context.Background(), at(k, 2), ts)
 		if err1 != nil || err2 != nil || !one[0].Found {
@@ -250,6 +257,25 @@ func TestMadeAgainIsAnotherTarget(t *testing.T) {
 		}
 		if _, err := pinTargets(context.Background(), inventory.Snapshot{}, ts); !errors.Is(err, approval.ErrMissing) {
 			t.Errorf("%s: gone: %v", kind, err)
+		}
+	}
+}
+
+// A pool's member is found by its own ID, and only in that pool.
+func TestMemberIsFoundInItsPool(t *testing.T) {
+	t.Parallel()
+	snap := inventory.Snapshot{Resources: []inventory.Resource{
+		{Type: inventory.ELBPools, ID: "p1", AccountID: "a", RegionID: "r"},
+		{Type: inventory.ELBPools, ID: "p2", AccountID: "a", RegionID: "r"},
+		{Type: inventory.ELBMembers, ID: "m1", AccountID: "a", RegionID: "r", Relations: []inventory.Ref{{Relation: inventory.IsContainedIn, Type: inventory.ELBPools, ID: "p1"}}},
+	}}
+	for path, want := range map[string]error{
+		"p1/m1": nil, "p2/m1": approval.ErrMissing, "p1/m2": approval.ErrMissing, "/m1": approval.ErrMissing,
+		"m1": approval.ErrMissing, "p1/": approval.ErrMissing, "p1/m1/m1": approval.ErrMissing,
+	} {
+		got, err := pinTargets(context.Background(), snap, []approval.Target{{Action: "elb:members:delete", URN: "elb:r:a:member:" + path}})
+		if !errors.Is(err, want) || err == nil && (len(got) != 1 || got[0].ID != "m1") {
+			t.Errorf("%q: %+v, %v, want %v", path, got, err, want)
 		}
 	}
 }

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -21,6 +22,9 @@ type targetKind struct {
 	// ByName is set where the URN holds the resource's name and not its
 	// ID. An IAM name has its path before it.
 	ByName bool
+	// In is set where the URN's path is the ID of what holds the
+	// resource, "/", and the resource's ID.
+	In inventory.Type
 }
 
 // targetKinds are the URNs' service:type pairs that the inventory holds.
@@ -39,7 +43,7 @@ var targetKinds = map[string]targetKind{
 	"elb:l7policy":          {Type: inventory.ELBL7Policies},
 	"elb:listener":          {Type: inventory.ELBListeners},
 	"elb:loadbalancer":      {Type: inventory.ELBLoadBalancers},
-	"elb:member":            {Type: inventory.ELBMembers},
+	"elb:member":            {Type: inventory.ELBMembers, In: inventory.ELBPools},
 	"elb:pool":              {Type: inventory.ELBPools},
 	"elb:securityPolicy":    {Type: inventory.ELBSecurityPolicies},
 	"evs:snapshot":          {Type: inventory.EVSSnapshots},
@@ -373,16 +377,30 @@ func seen(r inventory.Resource, t *approval.Target) approval.Target {
 // chooses.
 func lookUp(ctx context.Context, snap inventory.Snapshot, k targetKind, u authz.URN) (found []inventory.Resource) {
 	f := inventory.Filter{Type: k.Type, AccountID: u.Account, RegionID: u.Region, ID: u.Path}
-	name := ""
-	if k.ByName {
+	name, holder := "", ""
+	switch {
+	case k.ByName:
 		f.ID, name = "", u.Path[strings.LastIndex(u.Path, "/")+1:]
+	case k.In != inventory.Type{}:
+		if holder, f.ID, _ = strings.Cut(u.Path, "/"); f.ID == "" {
+			return nil
+		}
+	}
+	means := func(r inventory.Resource) bool {
+		switch {
+		case k.ByName:
+			return r.Name == name
+		case k.In != inventory.Type{}:
+			return slices.Contains(r.Relations, inventory.Ref{Relation: inventory.IsContainedIn, Type: k.In, ID: holder})
+		}
+		return true
 	}
 	// The same name can exist in two projects of one account, which a URN
 	// does not tell apart. The call's own project does.
 	for _, project := range []string{"", chi.URLParamFromCtx(ctx, "project_id")} {
 		f.ProjectID, found = project, nil
 		for _, r := range snap.Select(f) {
-			if !k.ByName || r.Name == name {
+			if means(r) {
 				found = append(found, r)
 			}
 		}

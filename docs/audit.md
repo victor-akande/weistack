@@ -104,7 +104,7 @@ keys, secret values or object data.
 | `data_budget` | The data limit |
 | `fault` | An injected fault; the detail names the rule |
 | `rate` | An [AI agent](agents.md) over its rate limit (`-agent-rate`) |
-| `approval` | An approval rule: a person has to approve the call, or refused it, or nobody can approve it; the detail is the error code |
+| `approval` | An approval rule: a person has to approve the call, or refused it, or it cannot be approved now; the detail is the error code |
 
 ## Where it is kept
 

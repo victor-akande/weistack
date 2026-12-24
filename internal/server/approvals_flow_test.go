@@ -560,8 +560,16 @@ func TestUnapprovable(t *testing.T) {
 		}},
 		"no resource named": {approval.ReasonUnclear, post("/rds/v3/"+testProject+"/spec", `{}`)},
 		"no such resource":  {approval.ReasonMissing, func(e *hookEnv) (int, string) { return e.del(alice, "db9") }},
-		"too many targets":  {approval.ReasonTargets(approval.DefaultLimits.Targets), post("/rds/v3/"+testProject+"/extend", `{}`)},
+		"too many targets": {approval.ReasonTargets(approval.DefaultLimits.Targets), func(e *hookEnv) (int, string) {
+			e.db.mu.Lock()
+			for i := range approval.DefaultLimits.Targets + 1 {
+				e.db.live[fmt.Sprint("db", i)] = true
+			}
+			e.db.mu.Unlock()
+			return post("/rds/v3/"+testProject+"/extend", `{}`)(e)
+		}},
 		// Several apply: the first in the table of reasons is given.
+		"too many, and missing":  {approval.ReasonMissing, post("/rds/v3/"+testProject+"/extend", `{}`)},
 		"too large, and missing": {approval.ReasonTooLarge, post("/rds/v3/"+testProject+"/instances/db9/restart", `{"a":"`+long+`"}`)},
 		"a damaged authority, and too large": {approval.ReasonUnavailable, func(e *hookEnv) (int, string) {
 			e.src.set("1", errors.New("authority.json is damaged"))
