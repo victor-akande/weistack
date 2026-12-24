@@ -15,9 +15,11 @@ import (
 // Runtime is what SMN delivery needs from the running server, known only
 // once its listeners are bound.
 type Runtime struct {
-	BaseURL string                  // e.g. http://127.0.0.1:8780/smn
-	Own     []netip.AddrPort        // every WeiStack listener: never a destination
-	RootCAs *x509.CertPool          // for https endpoints
+	BaseURL string           // e.g. http://127.0.0.1:8780/smn
+	Own     []netip.AddrPort // every WeiStack listener: never a destination
+	// RootCAs returns the CAs trusted for https endpoints, called at each
+	// https delivery; nil means the system's.
+	RootCAs func() *x509.CertPool
 	Audit   audit.Sink              // system events
 	Faults  lifecycle.FaultInjector // optional; consulted per attempt
 }

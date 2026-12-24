@@ -112,7 +112,7 @@ func (w *writer) drain(n int) {
 	}
 }
 
-func (w *writer) handle(r request) {
+func (w *writer) handle(r *request) {
 	if hook := w.l.opts.beforeHandle; hook != nil {
 		hook()
 	}

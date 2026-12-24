@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -46,7 +47,7 @@ func parseEndpointTarget(raw string) (host string, port uint16, target string, e
 }
 
 func (s *Service) deliverHTTP(ctx context.Context, rt Runtime, endpoint string, headers http.Header, body []byte) (int, error) {
-	host, port, _, err := parseEndpointTarget(endpoint)
+	host, port, target, err := parseEndpointTarget(endpoint)
 	if err != nil {
 		return 0, fmt.Errorf("%w: %w", errHostGuardRefused, err)
 	}
@@ -112,13 +113,17 @@ func (s *Service) deliverHTTP(ctx context.Context, rt Runtime, endpoint string, 
 		dialFn = d.DialContext
 	}
 
+	var roots *x509.CertPool
+	if rt.RootCAs != nil && strings.HasPrefix(target, "https://") {
+		roots = rt.RootCAs()
+	}
 	tr := &http.Transport{
 		Proxy: nil,
 		DialContext: func(dialCtx context.Context, network, _ string) (net.Conn, error) {
 			return dialFn(dialCtx, network, dialAddr)
 		},
 		TLSClientConfig: &tls.Config{
-			RootCAs:    rt.RootCAs,
+			RootCAs:    roots,
 			ServerName: host,
 			MinVersion: tls.VersionTLS12,
 		},

@@ -67,7 +67,7 @@ type Log struct {
 	mu     sync.RWMutex
 	closed bool
 
-	ch       chan request
+	ch       chan *request // pointers: an idle queue then holds no memory for events
 	quit     chan struct{}
 	done     chan struct{}
 	closeErr error // set by the writer before done closes
@@ -130,7 +130,7 @@ func newLog(opts Options) *Log {
 		opts:   opts,
 		now:    opts.Now,
 		logger: opts.Logger,
-		ch:     make(chan request, opts.queueLen),
+		ch:     make(chan *request, opts.queueLen),
 		quit:   make(chan struct{}),
 		done:   make(chan struct{}),
 	}
@@ -334,12 +334,12 @@ func (l *Log) Record(ctx context.Context, e Event) error {
 	if l.opts.Sync {
 		done = make(chan error, 1)
 	}
-	return l.send(ctx, request{op: opEvent, e: e, done: done})
+	return l.send(ctx, &request{op: opEvent, e: e, done: done})
 }
 
 // Flush returns once every event queued before it is on disk.
 func (l *Log) Flush(ctx context.Context) error {
-	return l.send(ctx, request{op: opFlush, done: make(chan error, 1)})
+	return l.send(ctx, &request{op: opFlush, done: make(chan error, 1)})
 }
 
 // written returns once every event queued before it is written to the
@@ -347,7 +347,7 @@ func (l *Log) Flush(ctx context.Context) error {
 // Query and Select call it, so a read sees every event recorded before
 // it, such as the one of a request a client has just had answered.
 func (l *Log) written(ctx context.Context) error {
-	return l.send(ctx, request{op: opWritten, done: make(chan error, 1)})
+	return l.send(ctx, &request{op: opWritten, done: make(chan error, 1)})
 }
 
 // readable waits for written, unless ctx ends. A closed or failed log is
@@ -359,10 +359,10 @@ func (l *Log) readable(ctx context.Context) error {
 
 // pruneNow runs retention pruning now, for tests of the hourly run.
 func (l *Log) pruneNow(ctx context.Context) error {
-	return l.send(ctx, request{op: opPrune, done: make(chan error, 1)})
+	return l.send(ctx, &request{op: opPrune, done: make(chan error, 1)})
 }
 
-func (l *Log) send(ctx context.Context, r request) error {
+func (l *Log) send(ctx context.Context, r *request) error {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	if l.closed {

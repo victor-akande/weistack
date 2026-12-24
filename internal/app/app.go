@@ -22,6 +22,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
@@ -685,19 +686,24 @@ func smnRuntime(mainAddr net.Addr, lanAddr string, lan bool, bound [][]net.Liste
 			}
 		}
 	}
-	pool, err := x509.SystemCertPool()
-	if err != nil || pool == nil {
-		pool = x509.NewCertPool()
-	}
-	for _, ca := range cas {
-		if ca != nil {
-			pool.AppendCertsFromPEM(ca.CertPEM())
+	// Read at the first HTTPS delivery: few emulators make one, and the
+	// system's roots cost every start megabytes to parse.
+	roots := sync.OnceValue(func() *x509.CertPool {
+		pool, err := x509.SystemCertPool()
+		if err != nil || pool == nil {
+			pool = x509.NewCertPool()
 		}
-	}
+		for _, ca := range cas {
+			if ca != nil {
+				pool.AppendCertsFromPEM(ca.CertPEM())
+			}
+		}
+		return pool
+	})
 	return smn.Runtime{
 		BaseURL: baseURL,
 		Own:     own,
-		RootCAs: pool,
+		RootCAs: roots,
 		Audit:   auditLog,
 		Faults:  faults,
 	}
