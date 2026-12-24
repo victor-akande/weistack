@@ -226,7 +226,7 @@ only headers:
 | --- | --- | --- |
 | `X-Request-Id` | Always | The request's ID. It also appears in WeiStack's log. |
 | `traceresponse` | Always | W3C Trace Context: `00-<trace-id>-<span-id>-<flags>`. Send a `traceparent` header and the request joins your trace. Without one, WeiStack starts a new trace. WeiStack's log records both IDs as `trace_id` and `span_id`, which links your own traces, an agent's for example, to what WeiStack did. |
-| `X-WeiStack-Hint` | On some errors | What to do about the error, in one line. Examples: which setting refused a request, which fault rule injected an error, how to sign a request. A permission denial's hint says where to decode the explanation, not what it says. |
+| `X-WeiStack-Hint` | On some errors, and on a v3 security group rule sent with port fields the API does not define | What to do about it, in one line. Examples: which setting refused a request, which fault rule injected an error, how to sign a request. A permission denial's hint says where to decode the explanation, not what it says. |
 
 Every header can be read by pages in a browser (CORS).
 

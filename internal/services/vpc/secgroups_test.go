@@ -3,9 +3,12 @@ package vpc
 import (
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/victor-akande/weistack/internal/core/apierr"
 )
 
 const docsSecGroupBody = `{"security_group": {"name": "security_group_1", "description": "security group description"}}`
@@ -87,6 +90,57 @@ func TestSecurityGroupRuleLifecycleMatchesGoldenFiles(t *testing.T) {
 	e.expect3(t, "delete_security_group", http.MethodDelete, "/security-group-rules/"+rule.ID, "")
 	e.expect3(t, "error_secgroup_not_found", http.MethodGet, "/security-group-rules/"+rule.ID, "")
 	e.expect3(t, "error_secgroup_not_found", http.MethodDelete, "/security-group-rules/"+rule.ID, "")
+}
+
+// TestRuleWithOtherAPIsPortFieldsIsHinted: v3 defines only multiport.
+// A rule sent with the port fields of other APIs is created without
+// them, and the hint header says which ports it covers (#222).
+func TestRuleWithOtherAPIsPortFieldsIsHinted(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	g := e.mustCreateSecGroup(t, "web")
+
+	const everyPort, multiport = "covers every port", "covers the ports in multiport"
+	for _, tc := range []struct {
+		name, fields string
+		dryRun       bool
+		status       int
+		hint         []string // none: no hint
+	}{
+		{"v1 fields", `"protocol": "tcp", "port_range_min": 443, "port_range_max": 443`, false, http.StatusCreated, []string{"port_range_min, port_range_max", everyPort}},
+		{"ports", `"protocol": "udp", "ports": "53"`, false, http.StatusCreated, []string{"ports", everyPort}},
+		{"dry run", `"protocol": "tcp", "priority": 2, "port_range_min": 443`, true, http.StatusAccepted, []string{"port_range_min", everyPort}},
+		{"with multiport", `"protocol": "tcp", "multiport": "22", "port_range_min": 443`, false, http.StatusCreated, []string{"port_range_min", multiport}},
+		{"multiport", `"protocol": "tcp", "multiport": "443"`, false, http.StatusCreated, nil},
+		{"no ports", `"protocol": "icmp"`, false, http.StatusCreated, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "/v3/"+testProject+"/vpc/security-group-rules", strings.NewReader(fmt.Sprintf(
+				`{"dry_run": %t, "security_group_rule": {"security_group_id": %q, "direction": "ingress", %s}}`, tc.dryRun, g.ID, tc.fields)))
+			r.Host = testHost
+			w := httptest.NewRecorder()
+			e.handler.ServeHTTP(w, r)
+			if w.Code != tc.status {
+				t.Fatalf("status = %d %s, want %d", w.Code, w.Body, tc.status)
+			}
+			hint := w.Header().Get(apierr.HintHeader)
+			if tc.hint == nil && hint != "" {
+				t.Errorf("hint = %q, want none", hint)
+			}
+			for _, want := range tc.hint {
+				if !strings.Contains(hint, want) {
+					t.Errorf("hint = %q, want %q in it", hint, want)
+				}
+			}
+			if tc.dryRun {
+				return
+			}
+			rule := decodeInto[securityGroupRuleResponse](t, w.Body.Bytes()).SecurityGroupRule
+			if all := strings.Contains(hint, everyPort); all && rule.Multiport != nil {
+				t.Errorf("multiport = %q, but the hint says every port", *rule.Multiport)
+			}
+		})
+	}
 }
 
 func TestDryRunValidatesWithoutCreating(t *testing.T) {

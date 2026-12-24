@@ -4,9 +4,11 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/pagination"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
@@ -151,11 +153,29 @@ func (s *Service) handleCreateSecurityGroupRule(w http.ResponseWriter, r *http.R
 	if err != nil {
 		return err
 	}
+	if hint := ignoredPortsHint(req); hint != "" {
+		w.Header().Set(apierr.HintHeader, hint)
+	}
 	if req.DryRun {
 		return writeDryRun(w, r)
 	}
 	reqctx.From(r.Context()).SetResource(rule.ID, "")
 	return httpx.WriteJSON(w, http.StatusCreated, securityGroupRuleResponse{RequestID: requestID(r), SecurityGroupRule: rule})
+}
+
+// ignoredPortsHint warns that the rule was sent with port fields v3 does
+// not define, or is "". Huawei does not document what it does with them,
+// so the answer itself does not change (#222).
+func ignoredPortsHint(req createSecurityGroupRuleRequest) string {
+	if len(req.ignoredPorts) == 0 {
+		return ""
+	}
+	covers := "the rule covers every port"
+	if deref(req.SecurityGroupRule.Multiport) != "" {
+		covers = "the rule covers the ports in multiport"
+	}
+	return "ignored " + strings.Join(req.ignoredPorts, ", ") + ", which the v3 API does not define: " + covers +
+		`; set ports with multiport, such as "443" or "8000-8100"`
 }
 
 func (s *Service) handleShowSecurityGroupRule(w http.ResponseWriter, r *http.Request, t Tenant) error {
