@@ -504,3 +504,10 @@ It ends with `PASS`.
   [IAM](../../docs/services/iam.md).
 - **Let real AI agents in,** with the same kind of passes:
   [AI agents run staging safely, and on the record](../agents-on-the-record/README.md).
+
+## Three gifts, three stories, one person
+
+- Gold, for a king: *No room at the inn* (this one)
+- Frankincense, for worship:
+  [Keeping watch by night](../keeping-watch-by-night/README.md)
+- Myrrh, for suffering: [The road to Egypt](../the-road-to-egypt/README.md)
