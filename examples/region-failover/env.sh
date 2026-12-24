@@ -24,14 +24,14 @@ else
 fi
 
 case "${1:-}" in
-admin) eval "$(ws credentials)" ;;
+admin) creds="$(ws credentials)" && eval "$creds" && unset creds ;;
 operator | app)
 	if [ -r "$STATE/$1.csv" ]; then
 		IFS=, read -r user HW_ACCESS_KEY HW_SECRET_KEY <<-KEYS
 			$(tail -n 1 "$STATE/$1.csv" | tr -d '\r')
 		KEYS
 		export HW_ACCESS_KEY HW_SECRET_KEY
-unset user
+		unset user
 	else
 		echo "env.sh: no state/$1.csv: do step 3 first, and stay in examples/region-failover" >&2
 		false

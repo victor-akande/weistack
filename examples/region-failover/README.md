@@ -17,9 +17,9 @@ It costs nothing and needs no cloud account.
 WeiStack v0.8.0 or later: earlier releases cannot make a whole region
 fail. You need not know WeiStack, Huawei Cloud or Terraform.
 
-**The failover is not automatic.** On Huawei Cloud, DNS could send the
-customers to the other region. WeiStack has no DNS failover yet, so here a
-person does it, with the commands of step 6.
+**The failover is not automatic.** WeiStack has no DNS failover yet, so
+here a person moves the customers to the other region, with the commands of
+step 6.
 
 ## Words used here
 
@@ -259,8 +259,9 @@ Each region has its own folder, and its own Terraform state. That matters:
 one state for both would make every Terraform command ask Johannesburg
 first, and tonight Johannesburg will not answer.
 
-Terminal 2 shows a few lines with `404` or `501` meanwhile. Terraform asks
-for details that WeiStack does not emulate, and goes on without them.
+Terminal 2 shows lines with `404` or `501` meanwhile, about 30 in all.
+Terraform asks for details that WeiStack does not emulate, and goes on
+without them.
 
 **It worked if** Johannesburg lists three web servers and Singapore one,
 and their `kms_key_id` differ.
@@ -286,6 +287,8 @@ acting as app
 16:20:33  backup  20 orders copied to ap-southeast-3, encrypted with key ap-southeast-3:0e24...a758:key/f3c102b1-79f7-487d-8b8f-76845d67de7b
 ```
 
+All times in this example are in UTC, so they may differ from your clock.
+
 One customer buys every second. Every 20 seconds, the backup job reads
 the orders in Johannesburg and writes them to one file in Singapore.
 Singapore's bucket encrypts it with Singapore's key: compare the end of
@@ -306,7 +309,8 @@ an error, until you say otherwise. `ws` is WeiStack's own command, which
 ws admin POST faults '{"type": "request", "region": "af-south-1", "status": 503, "times": 0}'
 ```
 
-Terminal 3 now shows customers being turned away, and soon a backup that
+It answers with the rule it added, as JSON. Terminal 3 now shows customers
+being turned away, and soon a backup that
 fails:
 
 ```text
