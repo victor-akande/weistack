@@ -15,6 +15,9 @@ Two things make that possible:
    `weistack doctor`, run as that user, checks that it really cannot get
    in.
 
+[Set up an AI agent on the same machine](service.md#12-set-up-an-ai-agent-on-the-same-machine)
+does both, step by step, and connects the agent's client.
+
 ## The check
 
 Run doctor **as the agent's OS user**, on the machine that runs WeiStack:
