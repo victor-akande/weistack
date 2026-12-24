@@ -260,6 +260,27 @@ func TestWithHintCopies(t *testing.T) {
 	}
 }
 
+// TestWithHintDropsControlCharacters checks #326: no hint carries a
+// character that could split or recolour a line, whatever it was made from.
+func TestWithHintDropsControlCharacters(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct{ in, want string }{
+		"CR":    {"did you mean /vpc/a\rb?", "did you mean /vpc/a b?"},
+		"LF":    {"did you mean /vpc/a\nb?", "did you mean /vpc/a b?"},
+		"CRLF":  {"did you mean /vpc/a\r\nb?", "did you mean /vpc/a  b?"},
+		"ESC":   {"did you mean /vpc/a\x1b[31mb?", "did you mean /vpc/a[31mb?"},
+		"NUL":   {"did you mean /vpc/a\x00b?", "did you mean /vpc/ab?"},
+		"DEL":   {"did you mean /vpc/a\x7fb?", "did you mean /vpc/ab?"},
+		"C1":    {"did you mean /vpc/a\u009bb?", "did you mean /vpc/ab?"},
+		"clean": {"raise -quotas vpc.vpc", "raise -quotas vpc.vpc"},
+	} {
+		if got := New(http.StatusBadRequest, "VPC.0101", "x").WithHint(tc.in).Hint; got != tc.want {
+			t.Errorf("%s: WithHint(%q).Hint = %q, want %q", name, tc.in, got, tc.want)
+		}
+	}
+}
+
 func TestHeaderSafe(t *testing.T) {
 	t.Parallel()
 
