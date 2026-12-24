@@ -515,10 +515,52 @@ func TestCheckCoreDumps(t *testing.T) {
 	t.Run("linux fail cannot run on unknown pipe handler", func(t *testing.T) {
 		t.Parallel()
 		sys := isolatedLinuxFake(false)
-		sys.fs.addFile("/proc/sys/kernel/core_pattern", 0o644, 0, 0, []byte("|/usr/share/apport/apport %p %s\n"))
+		sys.fs.addFile("/proc/sys/kernel/core_pattern", 0o644, 0, 0, []byte("|/opt/crash/collect %p %s\n"))
 		m, _ := sys.ReadMarker()
 		c := checkCoreDumps(context.Background(), sys, m, nil)
-		if c.Status != StatusFail || !strings.Contains(c.Detail, "cannot run") || !strings.Contains(c.Detail, "apport") {
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "cannot run") || !strings.Contains(c.Detail, "/opt/crash/collect") || c.Fix == "" {
+			t.Fatalf("got %+v", c)
+		}
+	})
+
+	// Ubuntu's default (#354): Apport writes its reports to /var/crash, for
+	// the user that crashed.
+	apport := func() *fakeSystem {
+		sys := isolatedLinuxFake(false)
+		sys.fs.addFile("/proc/sys/kernel/core_pattern", 0o644, 0, 0, []byte("|/usr/share/apport/apport -p%p -s%s -c%c -d%d -P%P -u%u -g%g -F%F -- %E\n"))
+		sys.fs.addDir("/var/crash", 0o3777, 0, 0)
+		return sys
+	}
+
+	t.Run("linux pass with apport and unreadable weistack report", func(t *testing.T) {
+		t.Parallel()
+		sys := apport()
+		sys.fs.addFile("/var/crash/_usr_local_bin_weistack.999.crash", 0o640, 999, 0, []byte("core"))
+		m, _ := sys.ReadMarker()
+		c := checkCoreDumps(context.Background(), sys, m, nil)
+		if c.Status != StatusPass || !strings.Contains(c.Detail, "/var/crash") {
+			t.Fatalf("got %+v", c)
+		}
+	})
+
+	t.Run("linux fail with apport and readable weistack report", func(t *testing.T) {
+		t.Parallel()
+		sys := apport()
+		sys.fs.addFile("/var/crash/_usr_local_bin_weistack.999.crash", 0o644, 999, 0, []byte("core"))
+		m, _ := sys.ReadMarker()
+		c := checkCoreDumps(context.Background(), sys, m, nil)
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "readable WeiStack core dump") {
+			t.Fatalf("got %+v", c)
+		}
+	})
+
+	t.Run("linux fail with apport and non-zero LimitCORE", func(t *testing.T) {
+		t.Parallel()
+		sys := apport()
+		sys.runner.set("systemctl show -p LimitCORE weistack.service", "LimitCORE=infinity\n", "", nil)
+		m, _ := sys.ReadMarker()
+		c := checkCoreDumps(context.Background(), sys, m, nil)
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "LimitCORE=infinity") {
 			t.Fatalf("got %+v", c)
 		}
 	})

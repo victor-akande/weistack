@@ -28,12 +28,14 @@ const (
 
 	systemdServiceUnit     = "weistack.service"
 	systemdCoredumpDir     = "/var/lib/systemd/coredump"
+	apportReportDir        = "/var/crash"
 	procCorePatternPath    = "/proc/sys/kernel/core_pattern"
 	procYamaPtraceScope    = "/proc/sys/kernel/yama/ptrace_scope"
 	darwinCoresDir         = "/cores"
 	reinstallServiceFix    = "run sudo weistack service install"
 	restartServiceFix      = "restart the WeiStack service; if this stays, run sudo weistack service install"
 	runAsAgentUserFix      = "run weistack doctor as the non-root agent OS user"
+	fixCorePatternFix      = "set kernel.core_pattern to systemd-coredump, Apport or a file path, which doctor can check"
 	fixCoreLimitServiceFix = "ensure LimitCORE=0 in weistack.service and reinstall with sudo weistack service install"
 )
 
@@ -553,10 +555,17 @@ func checkCoreDumpsLinux(ctx context.Context, sys System, marker service.Marker,
 			return cannotRunCheck(id, fmt.Sprintf("%s has empty pipe handler", procCorePatternPath), "")
 		}
 		handler := fields[0]
-		if path.Base(handler) != "systemd-coredump" {
-			return cannotRunCheck(id, fmt.Sprintf("unsupported core_pattern pipe handler %q", handler), "")
+		switch path.Base(handler) {
+		case "systemd-coredump":
+			coreDir = systemdCoredumpDir
+		case "apport":
+			// Ubuntu's default. With LimitCORE=0 it writes no core file. A
+			// report, which holds the core too, goes to /var/crash, mode
+			// 0640, and by default only for programs from a package.
+			coreDir = apportReportDir
+		default:
+			return cannotRunCheck(id, fmt.Sprintf("unsupported core_pattern pipe handler %q", handler), fixCorePatternFix)
 		}
-		coreDir = systemdCoredumpDir
 	case strings.HasPrefix(pattern, "/"):
 		coreDir = path.Dir(pattern)
 	default:
