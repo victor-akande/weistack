@@ -151,7 +151,7 @@ func TestProblemWithoutRulesIsSilent(t *testing.T) {
 	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "approvals") {
 		t.Errorf("health: %d %s", w.Code, w.Body)
 	}
-	if _, blocked := e.srv.approvalRules(context.Background()); blocked != "" && !e.srv.audit.Failed() {
+	if _, _, blocked := e.srv.approvalRules(context.Background()); blocked != "" && !e.srv.audit.Failed() {
 		t.Errorf("blocked: %s", blocked)
 	}
 }

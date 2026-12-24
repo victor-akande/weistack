@@ -62,10 +62,10 @@ func (s *Server) newApprovals(src ApprovalSource) error {
 	return nil
 }
 
-// approvalRules returns the rules in force and why nothing can be
-// approved ("" when it can). A change of rules, or a problem, ends every
-// unused approval.
-func (s *Server) approvalRules(ctx context.Context) (*approval.Rules, string) {
+// approvalRules returns the rules in force, a string that changes with
+// them, and why nothing can be approved ("" when it can). A change of
+// rules, or a problem, ends every unused approval.
+func (s *Server) approvalRules(ctx context.Context) (rules *approval.Rules, epoch, blocked string) {
 	rules, epoch, problem := s.approvalSource.Current()
 	if rules == nil {
 		problem = nil // nothing waits for a person, so nothing is lost
@@ -93,48 +93,11 @@ func (s *Server) approvalRules(ctx context.Context) (*approval.Rules, string) {
 	}
 	switch {
 	case s.cfg.Approvals == config.ApprovalsDeny:
-		return rules, approval.ReasonOff
+		return rules, epoch, approval.ReasonOff
 	case problem != nil, s.cfg.IAM != config.IAMEnforce, s.audit.Failed():
-		return rules, approval.ReasonUnavailable
+		return rules, epoch, approval.ReasonUnavailable
 	}
-	return rules, ""
-}
-
-// beginApproval returns r's approval.Call, nil when no rule is in force,
-// and r with its body still to read.
-func (s *Server) beginApproval(r *http.Request) (*http.Request, *approval.Call) {
-	if s.approvals == nil {
-		return r, nil
-	}
-	ctx := r.Context()
-	rules, blocked := s.approvalRules(ctx)
-	if rules == nil || len(rules.Rules) == 0 {
-		return r, nil
-	}
-	id, info := auth.FromContext(ctx), reqctx.From(ctx)
-	r, body, unshown := captureBody(r, info.Service == "obs")
-	if blocked == "" {
-		blocked = unshown
-	}
-	req := approval.Request{
-		Identity: approval.IdentityOf(id.Principal), Service: info.Service, Region: info.Region,
-		Method: r.Method, Path: r.URL.EscapedPath(), RawQuery: r.URL.RawQuery, Header: r.Header.Clone(), Body: body,
-		ByToken: id.AccessKey == "",
-	}
-	if blocked == "" && req.ShownSize() > audit.MaxBodyBytes {
-		blocked = approval.ReasonTooLarge
-	}
-	if info.Service == "obs" {
-		req.Bucket = sigcheck.HostBucketAsSent(r.Host)
-		if blocked == "" && presigned(r) {
-			blocked = approval.ReasonPresigned
-		}
-	}
-	call := approval.NewCall(approval.CallOptions{
-		Store: s.approvals, Rules: rules, Principal: id.Principal, Request: req, Asked: askerOf(id, info),
-		Blocked: blocked, Describe: s.describeTargets, Dependents: dependentsOf(unshown == ""),
-	})
-	return r.WithContext(approval.With(ctx, call)), call
+	return rules, epoch, ""
 }
 
 func askerOf(id auth.Identity, info *reqctx.Info) approval.Asker {
@@ -471,7 +434,7 @@ type approvalList struct {
 }
 
 func (s *Server) handleListApprovals(w http.ResponseWriter, r *http.Request) error {
-	rules, blocked := s.approvalRules(r.Context())
+	rules, _, blocked := s.approvalRules(r.Context())
 	_, epoch, problem := s.approvalSource.Current()
 	out := approvalList{Mode: "administrator", Available: blocked == "", Reason: blocked, Epoch: epoch, Approvals: []approvalDetails{}}
 	if problem != nil {
@@ -507,7 +470,7 @@ func (s *Server) handleDecide(approve bool) func(http.ResponseWriter, *http.Requ
 			return apierr.New(http.StatusBadRequest, "WeiStack.0400", "set must be the approval's set, as its details give it")
 		}
 		ctx := r.Context()
-		if _, blocked := s.approvalRules(ctx); approve && blocked != "" {
+		if _, _, blocked := s.approvalRules(ctx); approve && blocked != "" {
 			return apierr.New(http.StatusConflict, "WeiStack.0409", "%s", blocked)
 		}
 		a, err := s.approvals.Decide(ctx, chi.URLParam(r, "id"), set, approve, approval.HowAdministrator, askerOf(auth.FromContext(ctx), reqctx.From(ctx)))
@@ -535,7 +498,7 @@ func (s *Server) approvalHealth(r *http.Request) *approvalHealth {
 	if s.approvals == nil || !isLoopbackRemote(r.RemoteAddr) {
 		return nil
 	}
-	rules, blocked := s.approvalRules(r.Context())
+	rules, _, blocked := s.approvalRules(r.Context())
 	if rules == nil {
 		return nil
 	}

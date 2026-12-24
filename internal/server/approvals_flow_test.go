@@ -1177,3 +1177,76 @@ func TestApprovalHealth(t *testing.T) {
 		t.Errorf("damaged: %d %s", code, body)
 	}
 }
+
+// use puts rules in force, as a command does while the server runs.
+func (f *fakeAuthority) use(rules *approval.Rules, epoch string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.rules, f.epoch, f.problem = rules, epoch, nil
+}
+
+// A client that keeps its request open cannot get past rules that arrive
+// in the meantime: neither when the check waits for the body, nor when
+// the check came first and the handler waits for it.
+func TestHeldRequestMeetsNewRules(t *testing.T) {
+	t.Parallel()
+	const restart = `{"id":"restarts","actions":["rds:instance:restart"]}`
+	unsigned := []string{"X-Sdk-Content-Sha256", "UNSIGNED-PAYLOAD"}
+	for name, tt := range map[string]struct {
+		before             *approval.Rules
+		method, path, rule string
+		want               string // in the answer
+	}{
+		"a change, without rules before": {nil, http.MethodPost, dbPath + "db1/restart", restart, approval.ReasonUnavailable},
+		"a change, with a list of none":  {rulesOf(t, ""), http.MethodPost, dbPath + "db1/restart", restart, approval.ReasonUnavailable},
+		"a change, under another rule":   {rulesOf(t, deleteRule), http.MethodPost, dbPath + "db1/restart", restart, approval.CodeNeeded},
+		"a delete, under another rule":   {rulesOf(t, restart), http.MethodDelete, dbPath + "db1", deleteRule, approval.CodeNeeded},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newHookEnv(t, deleteRule)
+			e.src.use(tt.before, "1")
+			parts := []string{`{"a":`, `1}`}
+			held := readerFunc(func(b []byte) (int, error) {
+				if len(parts) == 0 {
+					return 0, io.EOF
+				}
+				if len(parts) == 1 {
+					e.src.use(rulesOf(t, tt.rule), "2")
+					time.Sleep(recheckAfter + 20*time.Millisecond)
+				}
+				n := copy(b, parts[0])
+				parts = parts[1:]
+				return n, nil
+			})
+			code, body := e.serve(alice, httptest.NewRequest(tt.method, tt.path, held), "", unsigned...)
+			if n := e.db.count(); n != 0 {
+				t.Errorf("%d %s: it ran under a rule that names it", code, body)
+			}
+			if tt.want == approval.CodeNeeded && !strings.Contains(body, tt.want) {
+				t.Errorf("%d %s, want %s", code, body, tt.want)
+			}
+			// Sent again, it waits like any other.
+			waitsAs(t, func() (int, string) { return e.do(alice, tt.method, tt.path, `{"a":2}`) })
+		})
+	}
+}
+
+// A request that no rule names goes on when rules arrive while it is open.
+func TestHeldRequestThatNoRuleNames(t *testing.T) {
+	t.Parallel()
+	e := newHookEnv(t, deleteRule)
+	e.src.use(nil, "")
+	body, held := strings.NewReader(`{"a":1}`), false
+	code, out := e.serve(alice, httptest.NewRequest(http.MethodPost, dbPath+"db1/restart", readerFunc(func(b []byte) (int, error) {
+		if !held {
+			held = true
+			e.src.use(rulesOf(t, deleteRule), "2")
+			time.Sleep(recheckAfter + 20*time.Millisecond)
+		}
+		return body.Read(b)
+	})), "", "X-Sdk-Content-Sha256", "UNSIGNED-PAYLOAD")
+	if code != http.StatusAccepted || !reflect.DeepEqual(e.db.bodies, []string{`{"a":1}`}) {
+		t.Errorf("%d %s, the handler got %q", code, out, e.db.bodies)
+	}
+}

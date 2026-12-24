@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
-	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/auth"
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/config"
@@ -133,7 +132,7 @@ func (s *Server) authenticate(m *mounted, w http.ResponseWriter, r *http.Request
 }
 
 // gate is the authorization gate for r's authenticated caller.
-func (s *Server) gate(r *http.Request, call *approval.Call) *authz.Gate {
+func (s *Server) gate(r *http.Request, ask *approver) *authz.Gate {
 	principal := auth.FromContext(r.Context()).Principal
 	account := principal.AccountID
 	if account == "" && s.dir != nil {
@@ -151,8 +150,8 @@ func (s *Server) gate(r *http.Request, call *approval.Call) *authz.Gate {
 	if s.accounts != nil {
 		o.ProjectOwner = s.accounts.ProjectOwner
 	}
-	if call != nil {
-		o.Approver = call
+	if ask != nil {
+		o.Approver = ask
 	}
 	return authz.NewGate(o)
 }
