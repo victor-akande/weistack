@@ -25,7 +25,7 @@ import (
 // A handler can also check first and then wait for the body, so reading
 // the body looks at the rules again (heldBody). What remains is the time
 // between the last check, or the last read of the body, and the effect:
-// the handler's own work, which no client can prolong, and at most
+// the handler's own work, such as copying an object, and at most
 // recheckAfter. A rule that arrives in it holds the next call. An upload
 // that is streamed ends with an error at the read after the rule; what a
 // handler does as it reads is done.
@@ -78,6 +78,9 @@ func (a *approver) Allow(ctx context.Context, checks ...approval.Check) (string,
 }
 
 func (a *approver) allow(ctx context.Context, checks []approval.Check) (string, error) {
+	if a.fail == nil && a.call != nil {
+		a.fail = a.call.Refused() // by Confirm: newer rules do not lift it
+	}
 	if a.fail != nil {
 		return "", a.fail
 	}

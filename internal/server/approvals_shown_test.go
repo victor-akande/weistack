@@ -318,6 +318,8 @@ func TestUnclearTargetFailsClosed(t *testing.T) {
 		"two IDs in the route":     {routeOf("group_id", "g-1", "user_id", "u-1"), []approval.Target{{Action: "iam:groups:addUser"}}, nil, "g-1,u-1"},
 		"another account's ID":     {routeOf("user_id", "u-2"), []approval.Target{{Action: "iam:users:delete"}}, approval.ErrMissing, ""},
 		"another account's too":    {routeOf("group_id", "g-1", "user_id", "u-2"), []approval.Target{{Action: "iam:groups:addUser"}}, approval.ErrMissing, ""},
+		"no account, theirs":       {routeOf(), []approval.Target{{Action: "iam:users:delete", URN: "iam:::user:bob"}}, approval.ErrMissing, ""},
+		"no account, mine":         {routeOf(), []approval.Target{{Action: "iam:users:delete", URN: "iam:::user:ann"}}, nil, "u-1"},
 		"a foreign agency":         {routeOf(), []approval.Target{{Action: "sts:agencies:assume", URN: "iam::b:agency:ops"}}, nil, "g-2"},
 		"a foreign one of nothing": {routeOf(), []approval.Target{{Action: "sts:agencies:assume", URN: "iam::b:agency:off"}}, nil, ""},
 		"my own agency of nothing": {routeOf(), []approval.Target{{Action: "sts:agencies:assume", URN: "iam::a:agency:off"}}, approval.ErrMissing, ""},

@@ -71,8 +71,13 @@ func TestRulesArriveBetweenChecks(t *testing.T) {
 	if id, err := a.Allow(r.Context(), restart); id != "" || err != nil {
 		t.Fatalf("no rule names it: %q %v", id, err)
 	}
-	if err := approval.Confirm(r.Context(), "rds:instance:restart", []approval.Target{{Action: "evs:volumes:delete", Of: db1}}); err == nil {
-		t.Error("Confirm did not meet the rules that arrived")
+	refused := approval.Confirm(r.Context(), "rds:instance:restart", []approval.Target{{Action: "evs:volumes:delete", Of: db1}})
+	if refused == nil {
+		t.Fatal("Confirm did not meet the rules that arrived")
+	}
+	e.src.use(nil, "3")
+	if _, err := a.Allow(r.Context(), del); !errors.Is(err, refused) {
+		t.Errorf("newer rules lifted what Confirm refused: %v", err)
 	}
 }
 

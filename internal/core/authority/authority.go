@@ -59,9 +59,11 @@ type RefusedError struct{ Path, Why, Fix string }
 
 func (e *RefusedError) Error() string { return e.Path + ": " + e.Why + "; " + e.Fix }
 
-// NoRulesError is what is wrong with an authority that surely has no
-// rules: nothing is lost, and a server goes on without them. After any
-// other error of Current, rules may exist that it could not read.
+// NoRulesError is what is wrong with an authority whose record says that
+// there are no rules, or where none was ever seen and nobody can look: a
+// server goes on without rules, as at its start. Root's witness rules the
+// second case out. After any other error of Current, rules may exist that
+// it could not read.
 type NoRulesError struct{ *RefusedError }
 
 func (e *NoRulesError) Unwrap() error { return e.RefusedError }

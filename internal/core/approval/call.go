@@ -189,6 +189,13 @@ func (c *Call) refuse(err error) error {
 	return err
 }
 
+// Refused returns the error that Allow or Confirm answered, or nil.
+func (c *Call) Refused() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.fail
+}
+
 // Confirm compares what a handler is about to act on, read under its own
 // lock and before its first write, with what the gate saw for action. If
 // they differ, and the call was approved or a rule names something new,
