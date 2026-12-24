@@ -218,30 +218,33 @@ def codex():
 
 def keys_and_secrets():
     d = Diagram(1200, 978, "What you build: keys and secrets",
-        "In Huawei Cloud, in the region ap-southeast-1, the VPC 10.20.0.0/16 has the subnet 10.20.1.0/24 with a bastion server (ECS). It has the key pair keys-bastion (KPS), "
-        "an encrypted system disk (EVS), and a security group that allows SSH from 10.0.0.0/8 only. In the region but outside the VPC: the bastion's public IP (EIP); "
-        "the CSMS secret keys-api-token, the app's API token, in versions; and a KMS key, which encrypts the key pair's private key, the secret and the disk. "
-        "Outside the region, the global services: an OBS bucket with the app's configuration, which names the secret, and IAM with the example's users.")
+        "In Huawei Cloud, in the region ap-southeast-1, the VPC 10.20.0.0/16 has the subnet 10.20.1.0/24 with a bastion server (ECS) and its encrypted system disk (EVS). "
+        "A security group lets SSH reach the bastion from 10.0.0.0/8 only. In the region but outside the VPC: the bastion's public IP (EIP); its key pair, keys-bastion (KPS); "
+        "the CSMS secret keys-api-token, the app's API token, in versions; and a KMS key, which encrypts the disk, the key pair's private key, the secret and the bucket. "
+        "Outside the region, the global services: an OBS bucket with the app's configuration, which names the secret, and IAM with the deployer, the operator and the app.")
     d.cloud(18, 40, 1164, 920)
     d.region(38, 104, 1124, 692, "ap-southeast-1", right=True)
     d.card(104, 142, 290, 78, YELLOW, "globe", ["EIP", "(the public IP)"], 20)
-    d.panel(58, 262, 660, 514, "VPC 10.20.0.0/16", WHITE, right=True)
-    d.panel(84, 324, 608, 432, "subnet 10.20.1.0/24", BLUE, right=True)
+    d.panel(58, 262, 620, 514, "VPC 10.20.0.0/16", WHITE, right=True)
+    d.panel(84, 324, 568, 300, "subnet 10.20.1.0/24", BLUE, right=True)
     d.line([(249, 220), (249, 354)])
     d.card(104, 354, 290, 78, DEEP, "server", ["bastion", "(ECS)"], 20, True)
     d.line([(144, 432), (144, 702)])
-    for y, i, l in ((456, "key", ["key pair keys-bastion", "(KPS)"]), (558, "database", ["system disk (EVS),", "encrypted"]), (660, "shield", ["security group: SSH from", "10.0.0.0/8 only"])):
+    for y, i, l in ((509, "database", ["system disk (EVS),", "encrypted"]), (660, "shield", ["security group: SSH from", "10.0.0.0/8 only"])):
         d.line([(144, y + 42), (200, y + 42)], arrow=True)
         d.card(200, y, 430, 84, WHITE, i, l, 20)
-    d.card(772, 340, 370, 100, YELLOW, "secret", ["CSMS secret", "keys-api-token: the app's", "API token, in versions"], 18, True)
-    d.card(772, 554, 370, 92, CREAM, "key", ["KMS key: encrypts", "key, secret and disk"], 19)
-    d.line([(957, 554), (957, 440)], arrow=True)
-    d.text(973, 504, "encrypts", 17)
-    d.line([(772, 576), (744, 576), (744, 498), (630, 498)], arrow=True)
-    d.line([(772, 600), (630, 600)], arrow=True)
+    d.line([(394, 393), (762, 393)], arrow=True)
+    d.card(762, 351, 380, 84, WHITE, "key", ["key pair keys-bastion", "(KPS)"], 20)
+    d.card(762, 505, 380, 92, CREAM, "key", ["KMS key: encrypts disk,", "key pair, secret, bucket"], 19)
+    d.card(762, 667, 380, 100, YELLOW, "secret", ["CSMS secret", "keys-api-token: the app's", "API token, in versions"], 18, True)
+    d.line([(952, 505), (952, 435)], arrow=True)
+    d.line([(952, 597), (952, 667)], arrow=True)
+    d.text(968, 477, "encrypts", 17)
+    d.text(968, 639, "encrypts", 17)
+    d.line([(762, 551), (630, 551)], arrow=True)
     d.text(38, 832, "global services", 19)
-    d.card(38, 846, 552, 96, LILAC, "bucket", ["OBS bucket: the app's config,", "which names the secret"], 19)
-    d.card(610, 846, 552, 96, LILAC, "person", ["IAM: the deployer and", "the operator"], 19)
+    d.card(38, 846, 552, 96, LILAC, "bucket", ["OBS bucket: the app's config,", "encrypted; it names the secret"], 19)
+    d.card(610, 846, 552, 96, LILAC, "person", ["IAM: the deployer, the operator", "and the app"], 19)
     d.save("keys-and-secrets.svg")
 
 

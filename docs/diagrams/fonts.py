@@ -17,3 +17,6 @@ for name, want in FONTS.items():
             raise SystemExit(f"{name}: wrong SHA-256")
         with open(path, "wb") as f:
             f.write(data)
+    with open(path, "rb") as f:
+        if hashlib.sha256(f.read()).hexdigest() != want:
+            raise SystemExit(f"{path}: wrong SHA-256; delete it to download it again")
