@@ -55,18 +55,7 @@ and needs no cloud account.
 
 ## What you build
 
-```text
- ┌─ VPC 10.20.0.0/16 ───────────────────────────────┐
- │  subnet 10.20.1.0/24                             │
- │    bastion (ECS) ── EIP                          │
- │      key pair: keys-bastion (KPS)                │
- │      system disk (EVS), encrypted                │
- │      security group: SSH from 10.0.0.0/8 only    │
- └──────────────────────────────────────────────────┘
-   KMS key: encrypts the key pair's private key, the secret and the disk
-   CSMS secret keys-api-token: the app's API token, in versions
-   OBS bucket: the app's configuration, which names the secret
-```
+![In the VPC 10.20.0.0/16, in the subnet 10.20.1.0/24, a bastion server (ECS) with a public IP (EIP), the key pair keys-bastion (KPS), an encrypted system disk (EVS), and a security group that allows SSH from 10.0.0.0/8 only. Outside the VPC: a KMS key encrypts the key pair's private key, the secret and the disk; the CSMS secret keys-api-token holds the app's API token, in versions; an OBS bucket holds the app's configuration, which names the secret.](../../docs/diagrams/keys-and-secrets.svg)
 
 Three IAM users, each allowed only what its job needs:
 

@@ -1,8 +1,8 @@
 # Step 4: the stack, applied by the deployer.
 #
-#   bastion (ECS) ── EIP          SSH in with the KPS key pair
-#     ├── system disk (EVS), encrypted with the KMS key
-#     └── security group: SSH from the admin network only
+#   bastion (ECS) with an EIP: SSH in with the KPS key pair
+#   its system disk (EVS): encrypted with the KMS key
+#   its security group: SSH from the admin network only
 #   KMS key: encrypts the key pair's private key, the secret and the disk
 #   CSMS secret: the app's API token, read at start, rotated in step 7
 #   OBS bucket: the app's configuration, which names the secret but

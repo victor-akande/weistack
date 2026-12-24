@@ -50,22 +50,7 @@ tools. It costs nothing and needs no cloud account.
 
 ## What you build
 
-```text
-              internet
-                 │
-          EIP (load balancer)                 EIP (NAT, outbound)
-                 │                                   │
- ┌─ VPC 10.0.0.0/16 ─────────────────────────────────┼──────────┐
- │  web subnet 10.0.1.0/24                           │          │
- │    ELB (HTTP :80, health check /healthz)    NAT gateway      │
- │      ├── web-1 (zone a) + encrypted data disk     │          │
- │      └── web-2 (zone b) + encrypted data disk  SNAT for both │
- │  db subnet 10.0.2.0/24                          subnets      │
- │    RDS MySQL 8.0 (encrypted), port 3306 from the web tier only │
- └──────────────────────────────────────────────────────────────┘
-   OBS bucket: the site and backups, encrypted
-   KMS key: encrypts the disks, the database and the bucket
-```
+![Visitors reach the load balancer's public IP (EIP) from the internet. In the VPC 10.0.0.0/16, the web subnet 10.0.1.0/24 has the load balancer (ELB, HTTP port 80, health check /healthz) in front of the servers web-1 in zone a and web-2 in zone b, each with an encrypted data disk. The db subnet 10.0.2.0/24 has an encrypted RDS MySQL 8.0 database whose port 3306 is open to the web tier only. A NAT gateway with its own public IP gives both subnets outbound access (SNAT). An encrypted OBS bucket holds the site and backups. A KMS key encrypts the disks, the database and the bucket.](../../docs/diagrams/web-app.svg)
 
 Three people share the work, each with only the permissions they need:
 
