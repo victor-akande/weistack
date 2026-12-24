@@ -120,8 +120,9 @@ func (r Rule) check() error {
 			return fmt.Errorf("more than %d patterns in one list", MaxRulePatterns)
 		}
 	}
+	all := actions.All()
 	for _, p := range r.Actions {
-		if !slices.ContainsFunc(actions.All(), func(a actions.Action) bool { return actionMatches(p, a) }) {
+		if !slices.ContainsFunc(all, func(a actions.Action) bool { return actionMatches(p, a) }) {
 			return fmt.Errorf("actions: %q matches no action", p)
 		}
 	}
@@ -170,15 +171,14 @@ func (r Rule) matches(p identity.Principal, a actions.Action, urn string) bool {
 	// A rule on resources also covers a check that names none: it might
 	// reach one of them.
 	if len(r.Resources) > 0 && !policy.NamesNone(urn) &&
-		!slices.ContainsFunc(r.Resources, func(x string) bool { return policy.MatchURN(x, urn) }) {
+		!slices.ContainsFunc(r.Resources, func(x string) bool { return policy.MayMatchURN(x, urn) }) {
 		return false
 	}
 	return len(r.Principals) == 0 || slices.ContainsFunc(r.Principals, func(x string) bool { return principalMatches(x, p) })
 }
 
 func actionMatches(pattern string, a actions.Action) bool {
-	return policy.Glob(pattern, a.Name) ||
-		slices.ContainsFunc(a.Aliases, func(x string) bool { return policy.Glob(pattern, x) })
+	return policy.MatchAction(pattern, a.Name, a.Aliases)
 }
 
 // principalMatches reports whether pattern names p, or anyone p's

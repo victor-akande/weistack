@@ -1,6 +1,7 @@
 package approval
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base32"
@@ -29,6 +30,9 @@ type Approval struct {
 	How      string // how it was approved: HowAdministrator
 	deciding bool   // an answer is being written to the audit log
 	until    time.Duration
+	index    *targetIndex  // of Targets
+	seq      uint64        // the order in which approvals ended
+	endedAt  time.Duration // Ended, on the clock of time awake
 }
 
 // HowAdministrator is an approval by `weistack approve`.
@@ -83,7 +87,7 @@ const (
 	OutcomeDenied                     // a person said no
 	OutcomeTooMany                    // the caller's limit of waiting requests
 	OutcomeFull                       // everybody's limit of them
-	OutcomeFailed                     // the audit log could not be written
+	OutcomeFailed                     // the audit log could not be written, or the caller's root is unknown
 )
 
 // Store holds the approvals. It is safe for concurrent use.
@@ -93,10 +97,11 @@ type Store struct {
 	limits Limits
 	record Recorder
 
-	mu   sync.Mutex
-	last instant
-	byID map[string]*Approval
-	live map[Digest]*Approval // pending, approved, or denied and not over
+	mu           sync.Mutex
+	last         instant
+	ends, pruned uint64 // how many have ended, now and at the last prune
+	byID         map[string]*Approval
+	live         map[Digest]*Approval // pending, approved, or denied and not over
 }
 
 // NewStore returns an empty store.
@@ -161,30 +166,69 @@ func (s *Store) sweep(now instant) []noted {
 		case Pending, Approved:
 			switch {
 			case back:
-				s.end(a, Invalidated, now, "the clock was set back")
-				out = append(out, noted{EventInvalidated, *a})
+				out = append(out, noted{EventInvalidated, s.end(a, Invalidated, now, "the clock was set back")})
 			case !a.deciding && a.over(now):
-				s.end(a, Expired, now, "")
-				out = append(out, noted{EventExpired, *a})
+				out = append(out, noted{EventExpired, s.end(a, Expired, now, "")})
 			}
 		case Denied:
 			if a.over(now) && s.live[a.Digest] == a {
 				delete(s.live, a.Digest)
 			}
 		}
-		if !a.Ended.IsZero() && now.wall.Sub(a.Ended) >= s.limits.KeepFor {
+		if !a.Ended.IsZero() && (now.wall.Sub(a.Ended) >= s.limits.KeepFor || now.awake-a.endedAt >= s.limits.KeepFor) {
 			delete(s.byID, id)
 		}
 	}
+	s.prune()
 	return out
 }
 
-// end puts a in a final state. s.mu is held.
-func (s *Store) end(a *Approval, st State, now instant, reason string) {
-	a.State, a.Ended, a.Reason = st, now.wall, reason
-	a.Request.Body, a.Headers = nil, nil // nobody reads them again, and a caller could pile them up
+// end puts a in a final state, and returns it as it was then, with its
+// query and targets, for the audit log and the call that used it. The
+// caller prunes. s.mu is held.
+func (s *Store) end(a *Approval, st State, now instant, reason string) Approval {
+	a.State, a.Reason = st, reason
 	if s.live[a.Digest] == a {
 		delete(s.live, a.Digest)
+	}
+	return s.empty(a, now)
+}
+
+// empty drops what a caller could pile up in ended approvals: nobody
+// answers them any more, and the audit log has the targets. s.mu is held.
+func (s *Store) empty(a *Approval, now instant) Approval {
+	s.ends++
+	a.Ended, a.endedAt, a.seq = now.wall, now.awake, s.ends
+	a.Request.Body, a.Headers = nil, nil
+	was := *a
+	a.Request.RawQuery, a.Targets, a.index = "", nil, nil
+	return was
+}
+
+// prune drops the ended approvals beyond the limits, the oldest first.
+// One that waits, can be used, or still answers "denied" is never dropped
+// for another. s.mu is held.
+func (s *Store) prune() {
+	if s.pruned == s.ends {
+		return
+	}
+	s.pruned = s.ends
+	var ended []*Approval
+	for _, a := range s.byID {
+		if !a.Ended.IsZero() && s.live[a.Digest] != a {
+			ended = append(ended, a)
+		}
+	}
+	slices.SortFunc(ended, func(a, b *Approval) int { return cmp.Compare(b.seq, a.seq) })
+	own, total := map[string]int{}, 0
+	for _, a := range ended {
+		k := a.Request.Identity.LimitKey()
+		if own[k] >= s.limits.Ended || total >= s.limits.EndedTotal {
+			delete(s.byID, a.ID)
+			continue
+		}
+		own[k]++
+		total++
 	}
 }
 
@@ -206,18 +250,21 @@ func (s *Store) Sweep(ctx context.Context) {
 // targets, and otherwise makes want wait. want has Request, Digest,
 // Rules, Targets and Asked; Ask fills in the rest.
 func (s *Store) Ask(ctx context.Context, want Approval) (Approval, Outcome) {
-	want.Set, want.Headers = SetHash(want.Targets), want.Request.ShownHeaders()
+	if !want.Request.Identity.rooted() {
+		return Approval{}, OutcomeFailed
+	}
+	want.Set, want.Headers, want.index = SetHash(want.Targets), want.Request.ShownHeaders(), indexOf(want.Targets)
 	want.Request.Header = nil
 	s.mu.Lock()
 	now := s.instant()
 	events := s.sweep(now)
 	cur := s.live[want.Digest]
-	if cur != nil && cur.State != Denied && !covers(cur.Targets, want.Targets) && !cur.deciding {
-		s.end(cur, Invalidated, now, "its targets changed")
-		events = append(events, noted{EventInvalidated, *cur})
+	if cur != nil && cur.State != Denied && !cur.index.covers(want.index) && (cur.State == Approved || !cur.deciding) {
+		events = append(events, noted{EventInvalidated, s.end(cur, Invalidated, now, "its targets changed")})
 		cur = nil
 	}
 	out, a := s.ask(&want, cur, now)
+	s.prune()
 	s.mu.Unlock()
 	s.note(ctx, want.Asked, events)
 
@@ -240,8 +287,7 @@ func (s *Store) ask(want, cur *Approval, now instant) (Outcome, Approval) {
 		case Denied:
 			return OutcomeDenied, *cur
 		case Approved:
-			s.end(cur, Used, now, "")
-			return OutcomeUsed, *cur
+			return OutcomeUsed, s.end(cur, Used, now, "")
 		default:
 			return OutcomeWaiting, *cur
 		}
@@ -268,20 +314,44 @@ func (s *Store) ask(want, cur *Approval, now instant) (Outcome, Approval) {
 	return OutcomeNew, a
 }
 
-// covers reports whether an approval for have allows want: each target is
-// in it, with exactly the same dependents. have may hold more targets,
-// which a later check of the same request asks for.
-func covers(have, want []Target) bool {
-	in := func(ts []Target, t Target) bool {
-		return slices.ContainsFunc(ts, func(x Target) bool { return x.key() == t.key() })
+// targetIndex answers questions about a set of targets without comparing
+// each with each. It is made before the store is locked, and not changed.
+type targetIndex struct {
+	keys map[string]bool      // Target.key of each
+	main map[[2]string]bool   // action and URN of those that are no dependents
+	deps map[string][2]string // of each dependent, by key: what it goes with
+}
+
+func indexOf(ts []Target) *targetIndex {
+	x := &targetIndex{keys: make(map[string]bool, len(ts)), main: map[[2]string]bool{}, deps: map[string][2]string{}}
+	for _, t := range ts {
+		k := t.key()
+		x.keys[k] = true
+		if t.dependent() {
+			x.deps[k] = [2]string{t.For, t.Of}
+		} else {
+			x.main[[2]string{t.Action, t.URN}] = true
+		}
 	}
-	for _, t := range want {
-		if !in(have, t) {
+	return x
+}
+
+// holds reports whether every one of ts is in x, as the inventory has it.
+func (x *targetIndex) holds(ts []Target) bool {
+	return !slices.ContainsFunc(ts, func(t Target) bool { return !x.keys[t.key()] })
+}
+
+// covers reports whether an approval for x allows want: each target is in
+// it, with exactly the same dependents. x may hold more targets, which a
+// later check of the same request asks for.
+func (x *targetIndex) covers(want *targetIndex) bool {
+	for k := range want.keys {
+		if !x.keys[k] {
 			return false
 		}
 	}
-	for _, t := range have {
-		if t.dependent() && slices.ContainsFunc(want, func(x Target) bool { return !x.dependent() && x.Action == t.For && x.URN == t.Of }) && !in(want, t) {
+	for k, of := range x.deps {
+		if want.main[of] && !want.keys[k] {
 			return false
 		}
 	}
@@ -345,8 +415,18 @@ func (s *Store) Decide(ctx context.Context, id string, set Digest, approve bool,
 	s.mu.Unlock()
 	s.note(ctx, by, events)
 
+	recorded := false
+	defer func() {
+		if !recorded { // record panicked: the approval must not wait for ever
+			s.mu.Lock()
+			a.deciding = false
+			s.mu.Unlock()
+		}
+	}()
 	recErr := s.record(ctx, event, next, by, true)
+	recorded = true
 
+	// In one step with the state, or another answer could begin between.
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a.deciding = false
@@ -363,10 +443,9 @@ func (s *Store) Decide(ctx context.Context, id string, set Digest, approve bool,
 		a.expire(now, s.limits.ApprovedFor)
 		return *a, nil
 	}
-	a.State, a.Ended = Denied, now.wall
-	a.Request.Body, a.Headers = nil, nil
+	a.State = Denied
 	a.expire(now, s.limits.DeniedFor)
-	return *a, nil
+	return s.empty(a, now), nil
 }
 
 // Invalidate ends the unused approvals that match (all when match is
@@ -378,11 +457,11 @@ func (s *Store) Invalidate(ctx context.Context, reason string, match func(Approv
 	n := 0
 	for _, a := range s.byID {
 		if (a.State == Pending || a.State == Approved) && (match == nil || match(*a)) {
-			s.end(a, Invalidated, now, reason)
-			events = append(events, noted{EventInvalidated, *a})
+			events = append(events, noted{EventInvalidated, s.end(a, Invalidated, now, reason)})
 			n++
 		}
 	}
+	s.prune()
 	s.mu.Unlock()
 	s.note(ctx, Asker{}, events)
 	return n

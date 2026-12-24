@@ -161,8 +161,9 @@ type Principal struct {
 
 	// RootKey is the permanent access key at the root of these
 	// credentials, or RootPassword for a password's token; RootUser is
-	// the user it belongs to. Every session derived from it carries them.
-	RootKey, RootUser string
+	// the user it belongs to, by name, and RootUserID the same by ID.
+	// Every session derived from it carries them.
+	RootKey, RootUser, RootUserID string
 }
 
 // RootPassword is the RootKey of a principal that signed in with a
@@ -192,7 +193,7 @@ const maxLineage = 16
 // credentials end no later than caller's and record caller in their
 // lineage. It reports false when the lineage would grow too long.
 func (p Principal) DerivedFrom(caller Principal) (Principal, bool) {
-	p.RootKey, p.RootUser = caller.RootKey, caller.RootUser
+	p.RootKey, p.RootUser, p.RootUserID = caller.RootKey, caller.RootUser, caller.RootUserID
 	if !caller.Temporary {
 		return p, true
 	}
