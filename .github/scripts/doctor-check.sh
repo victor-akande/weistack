@@ -104,3 +104,14 @@ sudo chmod "$key_mode" "$key"
 sudo chmod "$tls_mode" "$state/tls"
 sudo chmod "$state_mode" "$state"
 expect_pass "with the CA key's permissions restored"
+
+# Able to read the administrator's access keys.
+creds="$state/tls/admin-credentials.json"
+creds_mode=$(perm "$creds")
+sudo chmod o+x "$state" "$state/tls"
+sudo chmod o+r "$creds"
+expect_fail "able to read the administrator's keys" admin-credentials-open
+sudo chmod "$creds_mode" "$creds"
+sudo chmod "$tls_mode" "$state/tls"
+sudo chmod "$state_mode" "$state"
+expect_pass "with the administrator's keys closed again"

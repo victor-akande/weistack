@@ -111,7 +111,8 @@ Behaviour:
   `port_range_min`, `port_range_max` or `ports` (they are v1 and Neutron
   fields): WeiStack, like JSON decoding everywhere, ignores fields the
   API does not define, so a v3 request that sends them gets an all-ports
-  rule and a `201`. Send `"multiport": "443"` for one port. Check the
+  rule and a `201`. The `X-WeiStack-Hint` response header then names the
+  ignored fields. Send `"multiport": "443"` for one port. Check the
   rule's `multiport` in the response, or use the v1 API, which takes
   `port_range_min` and `port_range_max`.
 - `remote_ip_prefix`, `remote_group_id` and `remote_address_group_id` are
@@ -274,7 +275,11 @@ traffic. Known open points:
 - The reference documents `VPC.9902` only for a bad ethertype (400) and for
   conflicts (409); the emulator uses it for every invalid v3 request.
 - Whether real Huawei Cloud rejects fields the v3 rule API does not define
-  (`port_range_min`) or ignores them, as WeiStack does, is undocumented
-  and unverified (#222).
+  (`port_range_min`) or ignores them, as WeiStack does, is unverified
+  (#222). Neither the
+  [operation's page](https://support.huaweicloud.com/intl/en-us/api-vpc/vpc_apiv3_0016.html)
+  nor the
+  [error codes](https://support.huaweicloud.com/intl/en-us/api-vpc/vpc_api_0003.html)
+  say.
 - Whether real Huawei Cloud cascades the deletion of rules that reference a
   deleted group, as OpenStack Neutron does, is unverified.

@@ -20,6 +20,16 @@ import (
 // they do not trigger a Config capture (A4).
 var readOnlyPOSTPrefixes = []string{"List", "Show", "Count", "Query", "Run", "Search", "Check", "Get", "Describe"}
 
+// credentialOperations only issue temporary credentials: they change no
+// resource Config records, so they do not trigger a capture or count as
+// one of the changes that did (#342). Permanent access keys are not here:
+// making one changes what IAM stores.
+var credentialOperations = map[string]bool{
+	"AssumeAgency":             true, // STS
+	"KeystoneCreateUserToken":  true, // IAM tokens
+	"CreateTemporaryAccessKey": true, // IAM temporary access keys
+}
+
 // ConfigReader is a service that serves Config's data (RMS): the server
 // gives it the inventory and the resource recorder once both exist.
 type ConfigReader interface {
@@ -73,7 +83,7 @@ func (s *Server) recordConfig(next http.Handler) http.Handler {
 			return
 		}
 		info := reqctx.From(r.Context())
-		if r.Method == http.MethodPost && readOnlyOperation(info.Operation()) {
+		if op := info.Operation(); r.Method == http.MethodPost && (readOnlyOperation(op) || credentialOperations[op]) {
 			return
 		}
 		s.recorder.Notify(info.RequestID)
