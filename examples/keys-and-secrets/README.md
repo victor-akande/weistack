@@ -52,6 +52,13 @@ and needs no cloud account.
 | Access key, token | a program signs requests with an access key; a person signs in with a password and gets a token |
 | Terraform | reads files that describe a stack (`.tf`), and creates, changes or destroys it to match |
 | Inventory | WeiStack's list of every resource in the account |
+| CA, CA bundle | a certificate authority (CA) signs the certificates that HTTPS servers show; a CA bundle is a file with the authorities your tools trust |
+| KooCLI | Huawei Cloud's command-line tool; its command is `hcloud` |
+| AWS CLI | Amazon's command-line tool; it works with OBS too, which understands the same storage protocol (S3) |
+| SDK | a library for calling the cloud from a program |
+| JSON | a text format for data that programs read easily |
+| DEW | the Huawei Cloud service family that KMS, KPS and CSMS belong to |
+| Trace ID | a number that marks one request, so that you can find it again in a log |
 
 ## What you build
 
@@ -72,6 +79,9 @@ This guide uses the same two machines as the
 that runs WeiStack as a service, and a **workstation** where people run
 the tools. One computer can play both roles, with a terminal for each: that
 section says how, on Linux, macOS and Windows.
+
+Steps 1 and 2 install WeiStack and the tools, and take the longest. They
+are the web-app guide's own first two steps, so you do them only once.
 
 ## 1. The cloud machine: WeiStack as a service
 
@@ -254,7 +264,7 @@ Each user's access key is written to `secrets/<role>.csv`.
 ```bash
 . ./use.sh deployer
 export TF_VAR_project_id="$(terraform -chdir=iam output -raw project_id)"
-direct terraform -chdir=infra init
+direct terraform -chdir=infra init   # "direct": without WeiStack, to download the provider
 terraform -chdir=infra apply
 ```
 
@@ -388,14 +398,18 @@ one is meant to fail, with `CSMS.0302` and an
   "error_code": "CSMS.0302",
   "error_msg": "The user role has no permission to access the interface.",
 ```
- KooCLI exits 0 even when the API returns
+
+The `encoded_authorization_message` holds the details of the refusal, for
+an administrator. KooCLI exits 0 even when the API returns
 an error, so a script must read what it prints, as [`test.sh`](test.sh)
 does.
 
 ### With curl, following one request
 
 Sign in with the operator's password, then send a request with a W3C
-`traceparent` header, as a traced client or an agent would:
+`traceparent` header, as a traced client or an agent would. It carries a
+trace ID that you choose, and WeiStack repeats that ID in the answer's
+`traceresponse` header:
 
 ```bash
 TOKEN=$(curl -sS -D - -o /dev/null https://iam.ap-southeast-1.myhuaweicloud.com/v3/auth/tokens \

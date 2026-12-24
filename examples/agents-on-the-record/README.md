@@ -41,6 +41,9 @@ not know WeiStack, Huawei Cloud or AI agents.
 | agent | a program, usually driven by an AI model, that works in the cloud by itself |
 | MCP | the protocol through which an AI model uses tools, here the cloud |
 | webhook | a small web server that waits for messages from another program |
+| CA | a certificate authority: it signs the certificate a server shows, so that your tools can trust the server |
+| SHA-256 | a fingerprint of a file or a certificate: if it matches, the content is the same |
+| JSON | a text format for data that programs read easily |
 
 ## What you build
 
