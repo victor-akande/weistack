@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/auth"
+	"github.com/victor-akande/weistack/internal/core/authority"
 	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/identity"
@@ -218,15 +220,51 @@ func (s *Server) recordApproval(ctx context.Context, event string, a approval.Ap
 	return err
 }
 
+// drainer is an ApprovalSource with changes made by commands, which this
+// server has yet to write to the audit log.
+type drainer interface {
+	Drain(record func(authority.Entry) error) error
+}
+
+// recordAuthorityChange writes a command's change of the rules to the
+// audit log, and returns once it is on disk.
+func (s *Server) recordAuthorityChange(ctx context.Context, e authority.Entry) error {
+	ctx = context.WithoutCancel(ctx)
+	detail := fmt.Sprintf("journal=%s at=%s %s", e.ID, e.Time.UTC().Format(time.RFC3339), e.Detail)
+	if err := s.audit.Record(ctx, audit.System(e.Op, detail)); err != nil {
+		return err
+	}
+	if f, ok := s.audit.(flusher); ok {
+		return f.Flush(ctx)
+	}
+	return nil
+}
+
 // approvalTick is how often RunApprovals looks for what has expired.
 var approvalTick = time.Second
 
-// RunApprovals ends expired approvals, and notices changed rules, until
-// ctx ends.
+// RunApprovals records changes of the rules, ends expired approvals, and
+// notices changed rules, until ctx ends.
 func (s *Server) RunApprovals(ctx context.Context) {
 	if s.approvals == nil {
 		return
 	}
+	src, _ := s.approvalSource.(drainer)
+	logged := ""
+	drain := func() {
+		if src == nil {
+			return
+		}
+		failed := ""
+		if err := src.Drain(func(e authority.Entry) error { return s.recordAuthorityChange(ctx, e) }); err != nil {
+			failed = err.Error()
+		}
+		if failed != "" && failed != logged { // once, and not each second
+			s.log.WarnContext(ctx, "changes of the approval rules are not in the audit log yet", "error", failed)
+		}
+		logged = failed
+	}
+	drain()
 	t := time.NewTicker(approvalTick)
 	defer t.Stop()
 	for {
@@ -234,6 +272,7 @@ func (s *Server) RunApprovals(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			drain()
 			s.approvalRules(ctx)
 			s.approvals.Sweep(ctx)
 		}

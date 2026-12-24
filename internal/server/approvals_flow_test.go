@@ -23,6 +23,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/auth"
+	"github.com/victor-akande/weistack/internal/core/authority"
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/core/identity"
@@ -1062,6 +1063,52 @@ func TestRunApprovals(t *testing.T) {
 	second := e.ask(t, alice, "db1")
 	e.src.set("2", nil)
 	become(second, approval.Invalidated)
+}
+
+// journaled are rules with changes to write to the audit log.
+type journaled struct {
+	*fakeAuthority
+	entries []authority.Entry
+}
+
+func (j *journaled) Drain(record func(authority.Entry) error) error {
+	for len(j.entries) > 0 {
+		if err := record(j.entries[0]); err != nil {
+			return err
+		}
+		j.entries = j.entries[1:]
+	}
+	return nil
+}
+
+// A command's change is written with its ID and its own time, and stays
+// with the authority until it is on disk, which starts with the server.
+func TestRuleChangesAreRecorded(t *testing.T) {
+	t.Parallel()
+	src := &journaled{entries: []authority.Entry{{ID: "0123456789abcdef", Time: enforceNow, Op: authority.OpRulesChanged, Detail: "rules=1 sha256=ab"}}}
+	e := newHookEnv(t, deleteRule, func(o *Options) {
+		src.fakeAuthority = o.Approvals.(*fakeAuthority)
+		o.Approvals = src
+	})
+	ended, stop := context.WithCancel(t.Context())
+	stop()
+	e.sink.broken.Store(true)
+	e.srv.RunApprovals(ended)
+	if len(src.entries) != 1 {
+		t.Fatal("the entry was given up before it was on disk")
+	}
+	e.sink.broken.Store(false)
+	before := len(e.sink.named(authority.OpRulesChanged))
+	e.srv.RunApprovals(ended)
+	e.srv.RunApprovals(ended)
+	got := e.sink.named(authority.OpRulesChanged)
+	if len(src.entries) != 0 || len(got) != before+1 {
+		t.Fatalf("%d entries are left, and %d events are new", len(src.entries), len(got)-before)
+	}
+	want := "journal=0123456789abcdef at=" + enforceNow.UTC().Format(time.RFC3339) + " rules=1 sha256=ab"
+	if last := got[len(got)-1]; last.Decision.Detail != want || last.Approval != nil {
+		t.Errorf("event = %+v, want %q", last, want)
+	}
 }
 
 // Health tells this machine, and once there are rules.

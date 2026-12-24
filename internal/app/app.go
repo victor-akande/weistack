@@ -27,6 +27,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/auth"
+	"github.com/victor-akande/weistack/internal/core/authority"
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/budget"
 	"github.com/victor-akande/weistack/internal/core/config"
@@ -298,6 +299,13 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		return err
 	}
 
+	// The approval rules in force, from the directory of the
+	// administrator's credentials. Without any it writes nothing.
+	approvals, err := authority.Open(authority.Options{TLSDir: tlsDir(cfg), Log: log})
+	if err != nil {
+		return dataError(err)
+	}
+
 	// Faults injected through the admin API reach the lifecycle engine
 	// and the server alike. Every task the engine runs records a system
 	// event.
@@ -391,10 +399,14 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		Audit:           auditLog,
 		LANCA:           lanCA,
 		Isolation:       &iso,
+		Approvals:       approvals,
 		Proxy: server.ProxyOptions{
 			CA: ca, Domains: cfg.ProxyDomains, Bypass: bypass, Passthrough: cfg.ProxyPassthrough,
 		},
 	})
+	if errors.Is(err, server.ErrApprovalsNeedEnforce) {
+		return dataError(err)
+	}
 	if err != nil {
 		return err
 	}
@@ -516,6 +528,13 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 	agentsDone := make(chan struct{})
 	go func() { defer close(agentsDone); srv.RetireAgents(agentsCtx) }()
 	defer func() { stopAgents(); <-agentsDone }()
+
+	// Approvals expire, and changed rules take effect; this too records
+	// to the audit log, and stops before it closes.
+	approvalsCtx, stopApprovals := context.WithCancel(ctx)
+	approvalsDone := make(chan struct{})
+	go func() { defer close(approvalsDone); srv.RunApprovals(approvalsCtx) }()
+	defer func() { stopApprovals(); <-approvalsDone }()
 
 	// The Config recorder captures changes on its triggers and sweep; it
 	// stops before the store closes.
