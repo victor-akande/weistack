@@ -108,13 +108,7 @@ if [ "$variant" = service ]; then
 	sudo install -m 0755 "$new" "$WEISTACK_BIN"
 	sudo "$WEISTACK_BIN" service install -- -lan -config-notification-interval 1m -config-snapshot-interval 1m
 	local_url=http://127.0.0.1:8780
-	# v0.7.0 needs one restart before doctor can say "separated" (#350).
-	if [ "$(uname -s)" = Darwin ]; then
-		sudo launchctl kickstart -k system/com.weistack.weistack
-	else
-		sudo systemctl restart weistack.service
-	fi
-	until_ok 30 "the service did not come back" ws admin GET services
+	until_ok 30 "the service did not start" ws admin GET services
 	WEISTACK="https://$(lan_address):8781"
 else
 	WEISTACK_BIN="$new"
@@ -201,7 +195,7 @@ if [ "$variant" = service ]; then
 	# The last command that makes the second user fails.
 	mkdir state/bin
 	for c in chmod chown; do
-		printf '#!/bin/sh\ncase "$*" in */ws-reviewer) echo "%s: forced failure" >&2; exit 1 ;; esac\nPATH="${PATH#*:}" exec %s "$@"\n' $c $c >state/bin/$c
+		printf '#!/bin/sh\ncase "$*" in */ws-reviewer) echo "%s: forced failure" >&2; exit 1 ;; esac\nPATH="${PATH#*:}"; exec %s "$@"\n' $c $c >state/bin/$c
 		chmod 755 state/bin/$c
 	done
 	if sudo env PATH="$PWD/state/bin:$PATH" ./users.sh add; then fail "users.sh add hid a failure"; fi
@@ -217,7 +211,7 @@ if [ "$variant" = service ]; then
 	# The reviewer's identity is made, but its key cannot be saved.
 	sudo ./users.sh add
 	new_agent builder -policy-file - <policies/builder.json
-	as_agent reviewer sh -c 'ln -s nowhere "$HOME/agent.json"'
+	as_agent reviewer sh -c 'ln -s /nowhere/agent.json "$HOME/agent.json"'
 	if new_agent reviewer -policy readonly; then fail "new_agent hid a failure"; fi
 	ws agent list -output json | jq -e '[.agents[] | select(.revoked_at == null) | .name] == ["builder"]' >/dev/null ||
 		fail "after a failed new_agent: not just the builder is left"

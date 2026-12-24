@@ -22,7 +22,25 @@ either: [`agent.py`](agent.py) makes the calls a model would make, through
 `weistack mcp`, the server a real AI client connects to. So the guide runs
 the same way every time, in CI too.
 
-**Time:** about 20 minutes. **Needs:** WeiStack v0.7.0 or later.
+**Time:** about 30 minutes. **Needs:** WeiStack v0.7.1 or later. You need
+not know WeiStack, Huawei Cloud or AI agents.
+
+## Words used here
+
+| Word | Meaning |
+| --- | --- |
+| VPC | a private network in the cloud |
+| subnet | a part of a VPC, with its own range of addresses |
+| security group | a firewall around servers: a list of who may connect, to which port |
+| `0.0.0.0/0` | every address on the internet |
+| OBS bucket | a place in the cloud that stores files |
+| SMN topic | a channel for messages: what is sent to it goes to everyone subscribed |
+| Config | the service that records which resources there are and how they change (also called RMS) |
+| policy | a document that says what somebody may do |
+| agency | a role that a service or an agent may take on, with its own policy |
+| agent | a program, usually driven by an AI model, that works in the cloud by itself |
+| MCP | the protocol through which an AI model uses tools, here the cloud |
+| webhook | a small web server that waits for messages from another program |
 
 ## What you build
 
@@ -64,20 +82,38 @@ the same way every time, in CI too.
 
 ## Before you start
 
-You need one machine:
+You need one machine **without WeiStack on it**:
 
 - **Linux** with systemd 247 or later (Ubuntu 22.04 and Debian 11 have
-  it), or **macOS**. On Windows, use WSL 2 with systemd turned on, or the
-  [variant without root](#without-root).
-- `sudo` rights. Steps marked **(root)** use them. If you have none, or do
-  not want to install anything, follow [Without root](#without-root).
-- [Python](https://www.python.org/downloads/) 3.9 or later, `openssl`,
-  `curl` and [`jq`](https://jqlang.org/download/). Nothing else: the
-  scripts use Python's standard library only.
-  - Ubuntu or Debian: `sudo apt-get install -y python3 openssl curl jq git`
-  - macOS: `xcode-select --install`, and `brew install jq` if you do not have it
+  it), or **macOS**. On Windows, use WSL 2 with systemd turned on. A
+  container will not do.
+- The right to use `sudo`, which runs a command as root, the machine's
+  administrator. Steps marked **(root)** use it.
 
-Get this example. Every command from here on runs in its directory:
+No `sudo`, or nothing to be installed? Read this section, then follow
+[Without root](#without-root).
+
+You use **two terminals**. Everything goes in **terminal 1**, unless a step
+says terminal 2. Paste one block at a time, and wait until it is done. IDs,
+times and addresses in your output will differ from the ones shown here.
+
+**Terminal 1.** Install the tools the guide needs, unless you have them:
+Python 3.9 or later, `openssl`, `curl`, `jq` and `git`. On Ubuntu or Debian:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y python3 openssl curl jq git
+```
+
+On macOS, with [Homebrew](https://brew.sh) (skip the first line if it says
+the tools are already installed):
+
+```bash
+xcode-select --install
+brew install jq
+```
+
+Get this example, and go to its directory:
 
 ```bash
 git clone https://github.com/victor-akande/weistack.git ~/weistack
@@ -85,49 +121,66 @@ cd ~/weistack/examples/agents-on-the-record
 mkdir state
 ```
 
-`state/` holds what the guide writes: a CA certificate and the alerts. Git
-ignores it.
+`state/` holds what the guide writes: a certificate and the alerts.
+
+**It worked if** `ls` shows `README.md`, `service.sh` and `state`, among
+others.
 
 ## 1. Install WeiStack as a service
 
-**(root)** Download the release, check it, and put it where only root can
-change it. Pick your platform's first line:
+**Terminal 1.** Download WeiStack and check that the file is the one that
+was released. On Linux:
 
 ```bash
-P=linux_amd64      # or: linux_arm64, darwin_arm64 (Apple silicon), darwin_amd64
-V=0.7.0
-curl -fsSLO "https://github.com/victor-akande/weistack/releases/download/v$V/weistack_${V}_$P.tar.gz"
-curl -fsSL "https://github.com/victor-akande/weistack/releases/download/v$V/checksums.txt" | grep "_$P.tar.gz" | shasum -a 256 -c -   # or: | sha256sum -c -
-tar -xzf "weistack_${V}_$P.tar.gz" weistack
+V=0.7.1
+F="weistack_${V}_linux_$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/').tar.gz"
+curl -fsSLO "https://github.com/victor-akande/weistack/releases/download/v$V/$F"
+curl -fsSL "https://github.com/victor-akande/weistack/releases/download/v$V/checksums.txt" | grep " $F\$" | sha256sum -c -
+tar -xzf "$F" weistack
+rm "$F"
+```
+
+On macOS:
+
+```bash
+V=0.7.1
+F="weistack_${V}_darwin_$(uname -m | sed 's/x86_64/amd64/').tar.gz"
+curl -fsSLO "https://github.com/victor-akande/weistack/releases/download/v$V/$F"
+curl -fsSL "https://github.com/victor-akande/weistack/releases/download/v$V/checksums.txt" | grep " $F\$" | shasum -a 256 -c -
+tar -xzf "$F" weistack
+rm "$F"
 ```
 
 ```text
-weistack_0.7.0_linux_amd64.tar.gz: OK
+weistack_0.7.1_linux_amd64.tar.gz: OK
 ```
 
-Linux:
+Stop here if it does not say `OK`.
+
+**(root)** Put the program where only root can change it. `sudo` asks for
+your own password. On Linux:
 
 ```bash
 sudo install -m 0755 weistack /usr/local/bin/weistack
 ```
 
-macOS (its `/usr/local/bin` often belongs to Homebrew, not to root):
+On macOS, where `/usr/local/bin` often belongs to Homebrew and not to root:
 
 ```bash
 sudo install -d -o root -g wheel -m 0755 /usr/local/libexec/weistack
 sudo install -o root -g wheel -m 0755 weistack /usr/local/libexec/weistack/weistack
 ```
 
-[`service.sh`](service.sh) defines five short shell functions that the
-rest of the guide uses. Load it now, and in every new terminal:
+Now load [`service.sh`](service.sh). The dot runs the file inside your
+shell, so that the short commands it defines stay there for you to use:
 
 ```bash
 . ./service.sh
 ```
 
-| Function | What it runs |
+| Command | What it runs |
 | --- | --- |
-| `ws ...` | an operator command: `sudo weistack ... -service` |
+| `ws ...` | `sudo weistack ... -service`: WeiStack's own command, as its operator |
 | `as_agent NAME ...` | a command as the agent's OS user: `sudo -u ws-NAME ...` |
 | `new_agent NAME ...` | `weistack agent create`, its key piped to that user's home |
 | `agent NAME TASK` | `agent.py`, as that user |
@@ -150,42 +203,35 @@ proxy CA SHA-256: A1:B4:DE:55:...
 LAN CA SHA-256: 9E:CD:77:A7:...
 ```
 
-Add `-print` after `install` to see every file and command first, without
-changing anything.
-
-Restart it once. v0.7.0 cannot confirm its own separation, which step 5
-checks, until its second start
-([#350](https://github.com/victor-akande/weistack/issues/350)):
-
-```bash
-sudo systemctl restart weistack                               # Linux
-sudo launchctl kickstart -k system/com.weistack.weistack      # macOS
-```
-
 The two `1m` flags make Config write its files each minute, so that steps
 7 and 8 have some to show. The defaults are Huawei Cloud's: changes every
 six hours, a snapshot once a day. Leave the flags out of a real
 installation.
 
+**It worked if** you see `lan: port 8781`. If not, look for the message
+[in the table](#when-something-goes-wrong).
+
 ## 2. Set up your shell
 
-Your shell acts as the operator. It takes the administrator's keys from
-the service into variables; they are never written to a file:
+**Terminal 1.** You are the operator, so your shell needs the
+administrator's keys. `ws credentials` prints lines that set them as
+variables, and `eval` runs those lines in your shell. The keys are never
+written to a file:
 
 ```bash
 eval "$(ws credentials)"
 ws ca -lan > state/ca.pem
 export PROJECT="$(ws admin GET services | jq -r .project_id)"
 export ACCOUNT="$(ws admin GET services | jq -r .account_id)"
-export WEISTACK=https://192.168.1.20:8781      # this machine's address, port 8781
+export WEISTACK=https://127.0.0.1:8781
 export WEISTACK_CA="$PWD/state/ca.pem"
 ```
 
-Your machine's address is the first one `hostname -I` prints on Linux, or
-`ipconfig getifaddr en0` on macOS. `https://127.0.0.1:8781` works too.
+`127.0.0.1` is this machine. Another machine in your network would use this
+machine's own address instead, such as `https://192.168.1.20:8781`.
 
-[`cloud.py`](cloud.py) sends one signed request, as an SDK does. Ask for
-the VPCs:
+[`cloud.py`](cloud.py) sends one signed request, as Huawei Cloud's own
+tools do. Ask for the VPCs:
 
 ```bash
 ./cloud.py GET vpc '/v1/{project}/vpcs'
@@ -207,18 +253,29 @@ curl -s --cacert state/ca.pem "$WEISTACK/vpc/v1/$PROJECT/vpcs" | jq -r .error_co
 APIGW.0305
 ```
 
+**It worked if** you see both answers: an empty list, then the refusal. If
+not, run the first block of this step again.
+
+**If you close terminal 1**, open a new one, run these two lines, and then
+the first block of this step again:
+
+```bash
+cd ~/weistack/examples/agents-on-the-record
+. ./service.sh
+```
+
 ## 3. Turn the recorder on
 
-[Config](../../docs/services/rms.md) (Huawei also calls it RMS) keeps the
-history of the [resource types it supports](../../docs/inventory.md) once
-its recorder is on. The recorder needs
-somewhere to write. Make a bucket for its files:
+**Terminal 1.** [Config](../../docs/services/rms.md) keeps the history of
+the [resource types it supports](../../docs/inventory.md) once its recorder
+is on. The recorder needs somewhere to write. Make a bucket for its files
+(this prints nothing):
 
 ```bash
 ./cloud.py PUT obs /staging-record
 ```
 
-A topic for its notifications:
+A topic for its messages:
 
 ```bash
 ./cloud.py POST smn '/v2/{project}/notifications/topics' '{"name": "staging-changes"}'
@@ -232,7 +289,8 @@ And an agency, which lets the Config service write to both:
 ```
 
 Each of the last two prints what it made. Now turn the recorder on, for
-every type Config supports ([`recorder.json`](recorder.json)):
+every type Config supports ([`recorder.json`](recorder.json)), and read it
+back:
 
 ```bash
 ./cloud.py PUT rms '/v1/resource-manager/domains/{account}/tracker-config' @recorder.json
@@ -243,6 +301,9 @@ every type Config supports ([`recorder.json`](recorder.json)):
 {"all_supported":true,"resource_types":[]}
 ```
 
+**It worked if** you see that line. If `cloud.py` says `401`, set up your
+shell again (step 2).
+
 ## 4. Start the alert
 
 [`alert.py`](alert.py) is a small webhook. SMN calls it with the changes
@@ -250,11 +311,12 @@ Config records, and it raises an alert when a security group lets everyone
 in. It holds no keys: it checks SMN's signature on each message, and
 ignores a message without a good one.
 
-Open a **second terminal**, and leave this running in it:
+**Terminal 2.** Open it now. Start the alert and leave it running; this
+terminal does nothing else until the end:
 
 ```bash
 cd ~/weistack/examples/agents-on-the-record
-export WEISTACK=https://192.168.1.20:8781      # as in step 2
+export WEISTACK=https://127.0.0.1:8781
 export WEISTACK_CA="$PWD/state/ca.pem"
 ./alert.py -log state/alerts.jsonl
 ```
@@ -263,24 +325,23 @@ export WEISTACK_CA="$PWD/state/ca.pem"
 waiting for SMN on http://127.0.0.1:9000/
 ```
 
-In the **first terminal**, subscribe it to the topic:
+**Terminal 1.** Subscribe it to the topic:
 
 ```bash
 ./cloud.py POST smn '/v2/{project}/notifications/topics/urn:smn:ap-southeast-1:{project}:staging-changes/subscriptions' \
   '{"protocol": "http", "endpoint": "http://127.0.0.1:9000/"}'
 ```
 
-SMN sends a confirmation link and `alert.py` opens it. The second terminal
-says:
+SMN sends a confirmation link, and `alert.py` opens it.
 
-```text
-subscription confirmed
-```
+**It worked if** terminal 2 now says `subscription confirmed`. If not, see
+"No alert" [in the table](#when-something-goes-wrong). If you close
+terminal 2 later, open a new one and run its block again.
 
 ## 5. Give each agent its own user and identity
 
-**(root)** Make the two OS users. They have no password, no extra groups
-and no `sudo`:
+**Terminal 1. (root)** Make the two OS users. They have no password, no
+extra groups and no `sudo`:
 
 ```bash
 sudo ./users.sh add
@@ -299,6 +360,8 @@ new_agent builder -policy-file - < policies/builder.json
 new_agent reviewer -policy readonly
 ```
 
+Each prints `agent ... created`, and a reminder to keep its key private.
+
 Now prove it. `weistack doctor` runs **as the agent's user** and tries
 the ways that user could get at WeiStack's keys, files or process:
 
@@ -313,31 +376,38 @@ level: Checked, separated
 ...
 ```
 
-It exits 0 only at that level, so a script can refuse to start an agent
+It succeeds only at that level, so a script can refuse to start an agent
 without it. [Isolation](../../docs/isolation.md) lists each check and what
-it cannot prove. You can also try it by hand:
+it cannot prove. You can also try to read the administrator's keys as the
+builder. On Linux:
 
 ```bash
-as_agent builder cat /var/lib/weistack/tls/admin-credentials.json     # Linux
-as_agent builder cat "/Library/Application Support/WeiStack/tls/admin-credentials.json"     # macOS
+as_agent builder cat /var/lib/weistack/tls/admin-credentials.json
+```
+
+On macOS:
+
+```bash
+as_agent builder cat "/Library/Application Support/WeiStack/tls/admin-credentials.json"
 ```
 
 ```text
 cat: /var/lib/weistack/tls/admin-credentials.json: Permission denied
 ```
 
+**It worked if** you see `level: Checked, separated` twice, and
+`Permission denied`.
+
 **If a command of this step fails**, it removes what it had made itself, or
 prints what is left and the command that removes it. Fix the cause and run
-that command again. To start the step over, or to give up on it, run this;
-it works from any half-finished state, as often as you like:
-
-```bash
-remove_agents
-```
+that command again. To start the step over, or to give up on it, run
+`remove_agents` first: it works from any half-finished state, as often as
+you like.
 
 ## 6. The agents work, and one makes a mistake
 
-The builder's job is a network, a firewall and a web server:
+**Terminal 1.** The builder's job is a network, a firewall and a web
+server:
 
 ```bash
 agent builder build
@@ -350,8 +420,8 @@ ok      create security group staging-web: 443 from 10.0.0.0/8
 ok      create server staging-web-1
 ```
 
-Then somebody asks it to let a contractor in over SSH. It takes the
-shortest way:
+Then somebody asks it to let a contractor in over SSH. Wait ten seconds, so
+that Config records the two tasks apart. The builder takes the shortest way:
 
 ```bash
 agent builder open-ssh
@@ -362,7 +432,7 @@ ok      allow port 22 to staging-web from 0.0.0.0/0
 ```
 
 Its policy allows firewall rules, so nothing stopped it. A second or two
-later, the second terminal says:
+later, terminal 2 says:
 
 ```text
 ALERT  security group staging-web: port 22 is open to 0.0.0.0/0
@@ -389,9 +459,13 @@ found   port 22 open to 0.0.0.0/0: rule a6269b46-eac4-467b-907b-ec0fbe62532d
 refused delete the rule: 403 WeiStack.0403
 ```
 
+**It worked if** terminal 2 shows the alert, and both attempts here say
+`refused`. If there is no alert, see "No alert"
+[in the table](#when-something-goes-wrong).
+
 ## 7. Find out what happened
 
-[`investigate.py`](investigate.py) asks Config and the audit log the three
+**Terminal 1.** [`investigate.py`](investigate.py) asks Config and the audit log the three
 questions an operator has:
 
 ```bash
@@ -447,16 +521,19 @@ ws admin POST config/capture
 The server is there (and the subnet, which has the same name as the
 security group), and the rule that lets `0.0.0.0/0` in.
 
+**It worked if** you see `0.0.0.0/0` in that last block. If not, wait a
+minute more and run it again.
+
 ## 8. Fix it
 
-Delete the rule, by the ID the alert recorded:
+**Terminal 1.** Delete the rule, by the ID the alert recorded:
 
 ```bash
 RULE=$(jq -rs 'map(select(.alert == "ALERT"))[-1].rule_id' state/alerts.jsonl)
 ./cloud.py DELETE vpc "/v3/{project}/vpc/security-group-rules/$RULE"
 ```
 
-The second terminal says:
+Terminal 2 says:
 
 ```text
 CLOSED  security group staging-web
@@ -501,11 +578,14 @@ ws audit verify
 audit log intact: 212 events (1 to 212) in 1 segments, 0 checkpoints, in /var/lib/weistack/data/audit
 ```
 
+**It worked if** terminal 2 says `CLOSED`, and this says `intact`.
+
 ## 9. Clean up
 
-Stop `alert.py` in the second terminal with Ctrl+C. Then remove the agents:
-this revokes them, which ends their sessions at once, and **(root)**
-deletes their OS users with their homes:
+**Terminal 2.** Stop `alert.py` with Ctrl+C, and close this terminal.
+
+**Terminal 1. (root)** Remove the agents. This revokes them, which ends
+their sessions at once, and deletes their OS users with their homes:
 
 ```bash
 remove_agents
@@ -516,28 +596,28 @@ deletes everything in this WeiStack:**
 
 ```bash
 sudo "$WEISTACK_BIN" service uninstall -purge -yes
+sudo rm "$WEISTACK_BIN"
 ```
 
-**(root)** Remove the program: `sudo rm /usr/local/bin/weistack` on Linux,
-`sudo rm -r /usr/local/libexec/weistack` on macOS.
-
-Remove the files here and the keys in your shell:
+Remove the files here, and the keys in your shell:
 
 ```bash
-rm -rf state weistack weistack_*.tar.gz
+rm -rf state weistack
 unset HW_ACCESS_KEY HW_SECRET_KEY HUAWEICLOUD_SDK_AK HUAWEICLOUD_SDK_SK
 ```
 
-No key is left on the disk: the administrator's keys were only in the
-service's directory and your shell, and each agent's key only in its
-user's home.
+**It worked if** `ls state` finds nothing. No key is left on the disk: the
+administrator's keys were only in the service's directory and your shell,
+and each agent's key only in its user's home. `~/weistack` is the copy of
+the example; delete it if you do not need it.
 
 ## Upgrade a v0.6 service
 
 If you already run WeiStack v0.6 as the [web-app guide](../web-app/README.md)
 set it up, it becomes a v0.7 service in two commands, and keeps its data,
 project and administrator's keys. This part is for Linux only: v0.6 had no
-service on macOS.
+service on macOS. Use one terminal, in the directory of this example, with
+v0.7.1 downloaded as in the first part of step 1.
 
 **(root)** Make a backup first, with the v0.6 program:
 
@@ -584,11 +664,11 @@ no `sudo`. What you lose is the first promise: everything runs as you, so
 nothing keeps an agent from reading WeiStack's files. Do not run real
 agents this way.
 
-Do [Before you start](#before-you-start), and download and check the
-release as in step 1, but do not install it. Then:
-
-1. Instead of installing the service, start WeiStack in a terminal of its
-   own, and leave it running:
+1. Do [Before you start](#before-you-start).
+2. **Terminal 1.** Do only the first part of [step 1](#1-install-weistack-as-a-service):
+   download WeiStack, and check that it says `OK`.
+3. **Terminal 3.** This is one more than the guide says. Start WeiStack in
+   it, and leave it running:
 
    ```bash
    cd ~/weistack/examples/agents-on-the-record
@@ -596,30 +676,43 @@ release as in step 1, but do not install it. Then:
      -config-notification-interval 1m -config-snapshot-interval 1m
    ```
 
-2. In the other terminals, load [`dev.sh`](dev.sh) instead of `service.sh`.
-   It defines the same functions:
+   It worked if it says `isolation: Checked, unverified`.
+4. **Terminal 1.** Load [`dev.sh`](dev.sh) instead of `service.sh`. It
+   defines the same commands, except `remove_agents`:
 
    ```bash
    export WEISTACK_BIN="$PWD/weistack"
    . ./dev.sh
    ```
 
-3. Follow steps 2 to 8, with these differences:
-   - in step 5, skip `users.sh`. `doctor` now says what is missing, and
-     exits 1, as it should:
+   If you close this terminal, open a new one, go to the directory of the
+   example, and run these two lines instead of `. ./service.sh`.
+5. Do steps [2](#2-set-up-your-shell), [3](#3-turn-the-recorder-on) and
+   [4](#4-start-the-alert) as they are.
+6. In [step 5](#5-give-each-agent-its-own-user-and-identity), skip
+   `users.sh`, and run the block with `new_agent`. Then ask `doctor` once.
+   It says what is missing and fails, as it should. Skip the rest of the
+   step:
 
-     ```bash
-     as_agent builder "$WEISTACK_BIN" doctor -require separated
-     ```
+   ```bash
+   as_agent builder "$WEISTACK_BIN" doctor -require separated
+   ```
 
-     ```text
-     level: Checked
-     ```
+   ```text
+   level: Checked
+   ```
 
-   - in step 8, `ws audit verify` becomes
-     `./weistack audit verify -data-dir state/data`.
-4. To clean up, stop `alert.py` and WeiStack with Ctrl+C, then run the last
-   two commands of step 9. `state/` held everything, keys included.
+7. Do steps [6](#6-the-agents-work-and-one-makes-a-mistake),
+   [7](#7-find-out-what-happened) and [8](#8-fix-it) as they are, but
+   replace the last command, `ws audit verify`, with:
+
+   ```bash
+   ./weistack audit verify -data-dir state/data
+   ```
+
+8. To clean up, stop `alert.py` (terminal 2) and WeiStack (terminal 3)
+   with Ctrl+C. Then run the last block of [step 9](#9-clean-up) in
+   terminal 1. `state/` held everything, keys included.
 
 ## Run it all at once
 
@@ -663,10 +756,10 @@ installed. To test the upgrade, they also download v0.6.2 (on macOS, only `dev` 
 | `cloud.py: cannot reach ...: certificate verify failed` | `WEISTACK` is an address the certificate was not made for, or `state/ca.pem` is from another installation | use one of this machine's own addresses; run `ws ca -lan > state/ca.pem` again |
 | `401 APIGW.0301` | the keys in your shell are from another WeiStack, or the clock is more than 15 minutes off | `eval "$(ws credentials)"` again; check `date` |
 | `doctor` says `Checked`, not `separated` | the failing line names the reason, often a group such as `docker` or a `sudo` rule | do what that line says, then run it again |
-| `doctor` says `Checked`, and every line says `pass` | the service has not been restarted since it was installed | restart it (step 1) |
 | `doctor` takes minutes | it reads the program directories, and the disk is slow or busy | let it finish |
 | No alert | `alert.py` started after the subscription was made, so it missed the confirmation | delete the subscription and add it again (step 4) |
 | `403 SMN.0069` when subscribing | the webhook is on a public address | allow it with `-smn-allow`: see [SMN](../../docs/services/smn.md#allowed-endpoints) |
+| `the agent was made without -lan` | the machine had no network address when the agent was made | connect it to a network, restart WeiStack, then remove the agents and do step 5 again |
 | An agent gets `403` on everything | the breaker suspended it after 20 denials in 5 minutes | `ws agent list`, then `ws agent resume NAME` |
 | `new_agent` says the agent exists, or already has a key | it was made before | `remove_agents`, then step 5 again |
 | `investigate.py` shows only `CREATE` | the two tasks of step 6 ran within a second, and Config records such changes as one | remove the rule (step 8) and run `open-ssh` again |

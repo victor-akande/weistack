@@ -11,7 +11,7 @@ first; it takes ten minutes.
 | 2 | [A production-style web app](web-app/README.md) | deploy, operate, break and recover a three-tier stack shared by a team, with IAM enforced | Linux; Terraform, KooCLI, Python, Go | v0.7.0 | yes |
 | 3 | [SSH keys and secrets, operated and audited](keys-and-secrets/README.md) | keep key pairs in KPS and an app's token in CSMS, rotate it, and check who can read it | what 2 needs | v0.7.0 | yes |
 | 4 | [An AI agent's session, audited end to end](agent-audit/README.md) | give an agent credentials that expire, and reconstruct what it did from CTS | Linux; Terraform, KooCLI, Python | v0.7.0 | yes |
-| 5 | [AI agents run staging safely, and on the record](agents-on-the-record/README.md) | keep agents away from the administrator's keys, record what changes, and be alerted to a dangerous one | Linux or macOS; Python, `jq` | v0.7.0 | yes |
+| 5 | [AI agents run staging safely, and on the record](agents-on-the-record/README.md) | keep agents away from the administrator's keys, record what changes, and be alerted to a dangerous one | Linux or macOS; Python, `jq` | v0.7.1 | yes |
 | 6 | [Codex as an agent, from read-only to tag-confined to throttled](codex-agent/README.md) | confine a real AI agent to its team's resources, and stop it when it keeps trying | the Codex CLI and a model | v0.7.0 | no: it needs a model |
 | 7 | [Three Antigravity agents, one change, one revoked](antigravity-agent/README.md) | have three real agents build, review and fix a change, and revoke one mid-task | the Antigravity CLI and a model | v0.7.0 | no: it needs a model |
 
