@@ -59,6 +59,13 @@ type RefusedError struct{ Path, Why, Fix string }
 
 func (e *RefusedError) Error() string { return e.Path + ": " + e.Why + "; " + e.Fix }
 
+// NoRulesError is what is wrong with an authority that surely has no
+// rules: nothing is lost, and a server goes on without them. After any
+// other error of Current, rules may exist that it could not read.
+type NoRulesError struct{ *RefusedError }
+
+func (e *NoRulesError) Unwrap() error { return e.RefusedError }
+
 const (
 	reset    = `run "sudo weistack approvals init -reset -service" (without the service: "weistack approvals init -reset"), which removes all rules, and then apply your rules again`
 	fixReset = "put the file back, or " + reset
@@ -504,15 +511,15 @@ func (a *Authority) take(v verdict, f found) {
 	case v.refused != nil:
 		a.err = v.refused
 	case v.problem != nil:
-		a.rules, a.epoch, a.err = nil, v.epoch(), v.problem
+		a.rules, a.epoch, a.err = nil, v.epoch(), &NoRulesError{v.problem}
 	default:
 		a.rules, a.epoch, a.err = v.rules, v.epoch(), nil
 	}
 }
 
-// Current returns the last good rules, nil only when there are none, a
+// Current returns the last good rules, nil when there were none, a
 // string that changes whenever they are replaced, and what is wrong with
-// the authority now. It looks at the files on each call, and reads them
+// the authority now: a *NoRulesError when it surely has no rules. It looks at the files on each call, and reads them
 // again when they changed.
 func (a *Authority) Current() (*approval.Rules, string, error) {
 	a.mu.Lock()

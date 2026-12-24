@@ -325,6 +325,10 @@ func TestAuthorityStartupMatrix(t *testing.T) {
 			}
 			if r.refuse || r.problem {
 				r.check(t, good, "while running", err)
+				var none *NoRulesError
+				if errors.As(err, &none) != r.problem {
+					t.Fatalf("while running: %T, want a NoRulesError only for a problem without rules", err)
+				}
 			} else if err != nil {
 				t.Fatalf("while running: %v", err)
 			}
