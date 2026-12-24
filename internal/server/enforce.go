@@ -199,16 +199,21 @@ func (s *Server) verifySignature(m *mounted, r *http.Request, id auth.Identity, 
 	if key.locked() {
 		return id, errLocked
 	}
-	body, err := signedBody(m, r)
+	body, err := signedBody(m, r, a)
 	if err != nil {
 		return id, err
 	}
 	if err := sigcheck.VerifySDKHMAC(r, a, key.secret, body, paths, s.now()); err != nil {
-		key.failed()
+		// Only a wrong signature counts towards the lockout: an old
+		// request may be anyone's copy of a right one.
+		if errors.Is(err, sigcheck.ErrMismatch) {
+			key.failed()
+		}
 		return id, errBadSignature
 	}
 	key.succeeded()
-	id.Known, id.Principal, id.Temporary, id.Verified = true, key.principal, key.temporary, true
+	// Who the caller is comes from what was verified, and from nothing else.
+	id.AccessKey, id.Known, id.Principal, id.Temporary, id.Verified = a.AccessKey, true, key.principal, key.temporary, true
 	return id, nil
 }
 
@@ -255,10 +260,9 @@ func (c credential) succeeded() {
 }
 
 // signedBody reads the body the signature covers, and puts it back for
-// the service. Bodies whose hash the client sent in X-Sdk-Content-Sha256
-// are not read.
-func signedBody(m *mounted, r *http.Request) ([]byte, error) {
-	if r.Header.Get("X-Sdk-Content-Sha256") != "" || r.Body == nil || r.Body == http.NoBody {
+// the service. A body its signer declared unsigned is not read.
+func signedBody(m *mounted, r *http.Request, a sigcheck.SDKHMACAuth) ([]byte, error) {
+	if !a.CoversBody(r) || r.Body == nil || r.Body == http.NoBody {
 		return nil, nil
 	}
 	limit := m.maxBody

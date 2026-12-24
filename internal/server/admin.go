@@ -46,19 +46,23 @@ func (s *Server) newAdmin() http.Handler {
 		admin := func(op string, mw ...func(http.Handler) http.Handler) chi.Router {
 			return r.With(append([]func(http.Handler) http.Handler{reqctx.Op(op), s.adminAuth}, mw...)...)
 		}
+		// These hand out something that outlives temporary credentials.
+		permanent := func(op string, mw ...func(http.Handler) http.Handler) chi.Router {
+			return r.With(append([]func(http.Handler) http.Handler{reqctx.Op(op), s.permanentAdminAuth}, mw...)...)
+		}
 		admin("ListServices").Get("/services", s.adminOp(s.handleServices))
 		admin("ListInventory").Get("/inventory", s.adminOp(s.handleInventory))
-		admin("DumpState", s.localOnly).Get("/state", s.adminOp(s.handleState))
+		permanent("DumpState", s.localOnly).Get("/state", s.adminOp(s.handleState))
 		admin("Reset", s.localOnly).Post("/reset", s.adminOp(s.handleReset))
 		if s.backups != nil {
-			admin("Backup", s.localOnly).Get("/backup", s.adminOp(s.handleBackup))
+			permanent("Backup", s.localOnly).Get("/backup", s.adminOp(s.handleBackup))
 		}
 		if s.accounts != nil {
 			admin("ListAccounts").Get("/accounts", s.adminOp(s.handleListAccounts))
-			admin("NewAccount").Post("/accounts", s.adminOp(s.handleNewAccount))
+			permanent("NewAccount").Post("/accounts", s.adminOp(s.handleNewAccount))
 		}
 		if s.agents != nil {
-			s.adminAgents(admin)
+			s.adminAgents(admin, permanent)
 		}
 		if s.buckets != nil {
 			admin("AdoptBuckets").Post("/obs/adopt", s.adminOp(s.handleAdoptBuckets))

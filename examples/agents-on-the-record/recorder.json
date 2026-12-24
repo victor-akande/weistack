@@ -1,0 +1,13 @@
+{
+  "channel": {
+    "obs": {"bucket_name": "staging-record", "region_id": "ap-southeast-1"},
+    "smn": {
+      "region_id": "ap-southeast-1",
+      "project_id": "{project}",
+      "topic_urn": "urn:smn:ap-southeast-1:{project}:staging-changes"
+    }
+  },
+  "selector": {"all_supported": true, "resource_types": []},
+  "retention_period_in_days": 90,
+  "agency_name": "rms_tracker_agency"
+}

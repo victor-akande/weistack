@@ -250,15 +250,11 @@ func Run(ctx context.Context, env Env) error {
 func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 	log := newLoggerForEnv(cfg, env)
 
-	cfg, iso := startupIsolation(cfg, newRealIsolationSource())
-
-	if cfg.Persist {
-		if err := reconcileDaemonRestore(cfg.DataDir, log); err != nil {
-			return dataError(err)
-		}
-		if err := checkDataDir(cfg, log); err != nil {
-			return dataError(err)
-		}
+	isoSrc := newRealIsolationSource()
+	cfg, iso := startupIsolation(cfg, isoSrc)
+	iso, err = prepareDataDir(cfg, iso, isoSrc, log)
+	if err != nil {
+		return dataError(err)
 	}
 	st, err := openStore(cfg)
 	if err != nil {

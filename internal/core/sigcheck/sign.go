@@ -50,11 +50,7 @@ func SignSDKHMAC(r *http.Request, accessKey, secretKey, path string, body []byte
 func SignV2(r *http.Request, scheme, accessKey, secretKey, resource string, now time.Time) {
 	date := now.UTC().Format(http.TimeFormat)
 	r.Header.Set("Date", date)
-	prefix := "x-amz-"
-	if scheme == SchemeOBS {
-		prefix = "x-obs-"
-	}
-	r.Header.Set("Authorization", scheme+" "+accessKey+":"+v2Signature(r, secretKey, date, resource, prefix))
+	r.Header.Set("Authorization", scheme+" "+accessKey+":"+v2Signature(r, secretKey, date, resource, v2Prefix(scheme)))
 }
 
 // signV2 signs with the OBS vectors' secret, over dateLine.
