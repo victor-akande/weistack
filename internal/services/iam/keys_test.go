@@ -2,8 +2,11 @@ package iam
 
 import (
 	"bytes"
+	"errors"
 	"net/http"
 	"testing"
+
+	"github.com/victor-akande/weistack/internal/core/store"
 )
 
 // newUser creates a user through classic IAM and returns its ID.
@@ -225,5 +228,31 @@ func TestResetForgetsAccessKeys(t *testing.T) {
 	e.want(t, http.StatusOK, http.MethodPost, "/_weistack/reset", "")
 	if _, ok := e.svc.dir.Lookup(ak); ok {
 		t.Fatal("a reset kept a user's key")
+	}
+}
+
+// TestNewKeyFollowsItsUserNow: a key made for a user that was disabled or
+// deleted after the request read it is disabled, or not made.
+func TestNewKeyFollowsItsUserNow(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	uid := e.newUser(t, "alice")
+	read, err := e.svc.users(t.Context()).Get(t.Context(), uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	e.want(t, http.StatusOK, http.MethodPut, "/v3.0/OS-USER/users/"+uid, `{"user":{"enabled":false}}`)
+	k, _, err := e.svc.createKey(t.Context(), read, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := e.svc.dir.Lookup(k.ID); !ok || !p.Disabled {
+		t.Errorf("the new key of a disabled user works: %+v, %v", p, ok)
+	}
+
+	e.want(t, http.StatusNoContent, http.MethodDelete, "/v3/users/"+uid, "")
+	if k, _, err := e.svc.createKey(t.Context(), read, ""); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("a key for a deleted user = %q, %v", k.ID, err)
 	}
 }

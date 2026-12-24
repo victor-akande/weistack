@@ -40,28 +40,7 @@ test/perf/             performance budgets (build tag perf)
 
 ## The life of a request
 
-```
-client ──► listener (8780, also [::1])
-             │
-             ├─ CONNECT to *.myhuaweicloud.com ─► TLS with WeiStack's CA ─┐
-             │                                                            │
-             ▼                                                            ▼
-        middleware chain: request ID → logging and metrics → panic recovery → CORS → credentials
-             │
-             ▼
-        route()
-             ├─ /_weistack/...                     → admin API
-             ├─ Host vpc.ap-southeast-1.myhuaweicloud.com
-             │  or ecs.localhost, iam.myhuaweicloud.com → service by host
-             ├─ /vpc/v1/...                        → service by path prefix
-             └─ anything else                      → 404 APIGW.0101
-             │
-             ▼
-        dispatch(): body size limit → (-iam=enforce) verify the signature or token
-             │
-             ▼
-        the service's chi router, on the real API path
-```
+![A client connects to the listener on port 8780, also on \[::1\]. A CONNECT to *.myhuaweicloud.com is first answered with TLS from WeiStack's CA; other requests go on directly. Every request passes the middleware chain: request ID, logging and metrics, panic recovery, CORS, credentials. Then route() chooses: /_weistack/... goes to the admin API; a host such as vpc.ap-southeast-1.myhuaweicloud.com, ecs.localhost or iam.myhuaweicloud.com names a service; so does a path prefix such as /vpc/v1/...; anything else gets 404 APIGW.0101. Requests for a service go through dispatch(), which limits the body size and, with -iam=enforce, verifies the signature or token, to the service's chi router, on the real API path.](diagrams/architecture.svg)
 
 - **Proxy mode** (`internal/server/proxy.go`). Clients set `HTTPS_PROXY`
   and keep the real endpoints. A `CONNECT` to an emulated domain is

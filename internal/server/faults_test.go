@@ -107,3 +107,60 @@ func TestFaultInjection(t *testing.T) {
 		}
 	}
 }
+
+// A region's outage reaches every service of that region, by any way of
+// naming it, and nothing else: not another region, nor a global service.
+func TestRegionOutage(t *testing.T) {
+	t.Parallel()
+	cfg, err := config.Load([]string{"-region", "af-south-1"}, func(string) string { return "" }, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := store.NewMemory()
+	t.Cleanup(func() { _ = st.Close() })
+	reg := faults.New(nil)
+	srv, err := New(Options{
+		Config: cfg, ProjectID: testProject, Logger: slog.New(slog.DiscardHandler), Store: st,
+		Engine: lifecycle.New(lifecycle.Options{Faults: reg}), IDs: ids.NewSeeded(1), Faults: reg,
+		Services: []Service{&fakeService{name: "vpc"}, &fakeService{name: "obs"}, &fakeService{name: "iam"}, &fakeService{name: "rms"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	do := func(method, host, target, body string) (int, string) {
+		r := httptest.NewRequest(method, target, strings.NewReader(body))
+		r.Host = host
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, r)
+		return w.Code, w.Body.String()
+	}
+
+	if code, out := do(http.MethodPost, "localhost", "/_weistack/faults", `{"type":"request","region":"af-south-1","status":503,"times":0}`); code != http.StatusCreated || !strings.Contains(out, `"region":"af-south-1"`) {
+		t.Fatalf("add = %d %s", code, out)
+	}
+	for _, c := range []struct {
+		host, target string
+		want         int
+	}{
+		{"vpc.af-south-1.myhuaweicloud.com", "/v1/p1/things", 503},
+		{"obs.af-south-1.myhuaweicloud.com", "/v1/p1/things", 503},
+		{"bucket.obs.af-south-1.myhuaweicloud.com", "/v1/p1/things", 503},
+		{"localhost", "/vpc/v1/p1/things", 503}, // the default region
+		{"vpc.ap-southeast-3.myhuaweicloud.com", "/v1/p1/things", 200},
+		{"obs.ap-southeast-3.myhuaweicloud.com", "/v1/p1/things", 200},
+		{"iam.myhuaweicloud.com", "/v1/p1/things", 200},
+		{"rms.myhuaweicloud.com", "/v1/p1/things", 200},
+		{"localhost", "/iam/v1/p1/things", 200},
+	} {
+		if code, out := do(http.MethodGet, c.host, c.target, ""); code != c.want {
+			t.Errorf("%s%s = %d %s, want %d", c.host, c.target, code, out, c.want)
+		}
+	}
+	do(http.MethodDelete, "localhost", "/_weistack/faults", "")
+	if code, _ := do(http.MethodGet, "vpc.af-south-1.myhuaweicloud.com", "/v1/p1/things", ""); code != http.StatusOK {
+		t.Errorf("after the outage = %d", code)
+	}
+	if code, out := do(http.MethodPost, "localhost", "/_weistack/faults", `{"type":"request","service":"iam","region":"af-south-1","status":503}`); code != http.StatusBadRequest || !strings.Contains(out, "global service") {
+		t.Errorf("a region for a global service = %d %s", code, out)
+	}
+}

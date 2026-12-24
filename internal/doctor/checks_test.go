@@ -515,10 +515,103 @@ func TestCheckCoreDumps(t *testing.T) {
 	t.Run("linux fail cannot run on unknown pipe handler", func(t *testing.T) {
 		t.Parallel()
 		sys := isolatedLinuxFake(false)
-		sys.fs.addFile("/proc/sys/kernel/core_pattern", 0o644, 0, 0, []byte("|/usr/share/apport/apport %p %s\n"))
+		sys.fs.addFile("/proc/sys/kernel/core_pattern", 0o644, 0, 0, []byte("|/opt/crash/collect %p %s\n"))
 		m, _ := sys.ReadMarker()
 		c := checkCoreDumps(context.Background(), sys, m, nil)
-		if c.Status != StatusFail || !strings.Contains(c.Detail, "cannot run") || !strings.Contains(c.Detail, "apport") {
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "cannot run") || !strings.Contains(c.Detail, "/opt/crash/collect") || c.Fix == "" {
+			t.Fatalf("got %+v", c)
+		}
+	})
+
+	// Ubuntu's default (#354): Apport writes its reports to /var/crash, for
+	// the user that crashed.
+	apport := func() *fakeSystem {
+		sys := isolatedLinuxFake(false)
+		sys.fs.addFile("/proc/sys/kernel/core_pattern", 0o644, 0, 0, []byte("|/usr/share/apport/apport -p%p -s%s -c%c -d%d -P%P -u%u -g%g -F%F -- %E\n"))
+		sys.fs.addDir("/var/crash", 0o3777, 0, 0)
+		return sys
+	}
+
+	t.Run("linux pass with apport and unreadable weistack report", func(t *testing.T) {
+		t.Parallel()
+		sys := apport()
+		sys.fs.addFile("/var/crash/_usr_local_bin_weistack.999.crash", 0o640, 999, 0, []byte("core"))
+		m, _ := sys.ReadMarker()
+		c := checkCoreDumps(context.Background(), sys, m, nil)
+		if c.Status != StatusPass || !strings.Contains(c.Detail, "/var/crash") {
+			t.Fatalf("got %+v", c)
+		}
+	})
+
+	t.Run("linux fail with apport and readable weistack report", func(t *testing.T) {
+		t.Parallel()
+		sys := apport()
+		sys.fs.addFile("/var/crash/_usr_local_bin_weistack.999.crash", 0o644, 999, 0, []byte("core"))
+		m, _ := sys.ReadMarker()
+		c := checkCoreDumps(context.Background(), sys, m, nil)
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "readable WeiStack core dump") {
+			t.Fatalf("got %+v", c)
+		}
+	})
+
+	// Apport puts the user ID of what crashed in every name, so a renamed
+	// program does not hide its report.
+	t.Run("linux fail with apport and readable report of a renamed service", func(t *testing.T) {
+		t.Parallel()
+		for _, name := range []string{"_opt_cloud_server.999.crash", "core._opt_cloud_server.999.1b4e28ba.4321.100"} {
+			sys := apport()
+			sys.fs.addFile("/var/crash/"+name, 0o644, 999, 0, []byte("core"))
+			m, _ := sys.ReadMarker()
+			c := checkCoreDumps(context.Background(), sys, m, nil)
+			if c.Status != StatusFail || !strings.Contains(c.Detail, name) {
+				t.Errorf("%s: got %+v", name, c)
+			}
+		}
+	})
+
+	t.Run("linux pass with apport and somebody else's report", func(t *testing.T) {
+		t.Parallel()
+		sys := apport()
+		sys.fs.addFile("/var/crash/_usr_bin_editor.1001.crash", 0o644, 1001, 0, []byte("core"))
+		m, _ := sys.ReadMarker()
+		if c := checkCoreDumps(context.Background(), sys, m, nil); c.Status != StatusPass {
+			t.Fatalf("got %+v", c)
+		}
+	})
+
+	t.Run("linux fail with apport for a member of the group that reads reports", func(t *testing.T) {
+		t.Parallel()
+		for name, prepare := range map[string]func(*fakeSystem){
+			"whoopsie":            func(sys *fakeSystem) { sys.ids.addGroup(109, "whoopsie") },
+			"the directory's own": func(sys *fakeSystem) { sys.fs.addDir("/var/crash", 0o3777, 0, 1001) },
+		} {
+			sys := apport()
+			sys.ids = newFakeIDs(1001, "alice", "/home/alice")
+			prepare(sys)
+			m, _ := sys.ReadMarker()
+			c := checkCoreDumps(context.Background(), sys, m, nil)
+			if c.Status != StatusFail || !strings.Contains(c.Detail, "group") {
+				t.Errorf("%s: got %+v", name, c)
+			}
+		}
+	})
+
+	t.Run("linux fail cannot run with apport and no service marker", func(t *testing.T) {
+		t.Parallel()
+		sys := apport()
+		c := checkCoreDumps(context.Background(), sys, service.Marker{}, errors.New("no marker"))
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "cannot run") {
+			t.Fatalf("got %+v", c)
+		}
+	})
+
+	t.Run("linux fail with apport and non-zero LimitCORE", func(t *testing.T) {
+		t.Parallel()
+		sys := apport()
+		sys.runner.set("systemctl show -p LimitCORE weistack.service", "LimitCORE=infinity\n", "", nil)
+		m, _ := sys.ReadMarker()
+		c := checkCoreDumps(context.Background(), sys, m, nil)
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "LimitCORE=infinity") {
 			t.Fatalf("got %+v", c)
 		}
 	})
@@ -634,7 +727,7 @@ func TestCheckServerProcess(t *testing.T) {
 		t.Parallel()
 		sys := isolatedLinuxFake(false)
 		m, _ := sys.ReadMarker()
-		c := checkServerProcess(context.Background(), sys, 4321, m, nil)
+		c := checkServerProcess(context.Background(), sys, Health{SeparatedUser: true, PID: 4321}, m, nil)
 		if c.Status != StatusPass {
 			t.Fatalf("got %+v", c)
 		}
@@ -645,7 +738,7 @@ func TestCheckServerProcess(t *testing.T) {
 		sys := isolatedLinuxFake(false)
 		sys.proc.addProcess(4321, 888)
 		m, _ := sys.ReadMarker()
-		c := checkServerProcess(context.Background(), sys, 4321, m, nil)
+		c := checkServerProcess(context.Background(), sys, Health{SeparatedUser: true, PID: 4321}, m, nil)
 		if c.Status != StatusFail || !strings.Contains(c.Detail, "does not match marker uid") {
 			t.Fatalf("got %+v", c)
 		}
@@ -656,7 +749,7 @@ func TestCheckServerProcess(t *testing.T) {
 		sys := isolatedLinuxFake(false)
 		sys.proc.uid = 999
 		m, _ := sys.ReadMarker()
-		c := checkServerProcess(context.Background(), sys, 4321, m, nil)
+		c := checkServerProcess(context.Background(), sys, Health{SeparatedUser: true, PID: 4321}, m, nil)
 		if c.Status != StatusFail || !strings.Contains(c.Detail, "matches server uid") {
 			t.Fatalf("got %+v", c)
 		}
@@ -667,8 +760,18 @@ func TestCheckServerProcess(t *testing.T) {
 		sys := isolatedLinuxFake(false)
 		sys.proc.uid = 0
 		m, _ := sys.ReadMarker()
-		c := checkServerProcess(context.Background(), sys, 4321, m, nil)
+		c := checkServerProcess(context.Background(), sys, Health{SeparatedUser: true, PID: 4321}, m, nil)
 		if c.Status != StatusFail || !strings.Contains(c.Detail, "root") {
+			t.Fatalf("got %+v", c)
+		}
+	})
+
+	t.Run("fail with a reason when the server does not confirm it", func(t *testing.T) {
+		t.Parallel()
+		sys := isolatedLinuxFake(false)
+		m, _ := sys.ReadMarker()
+		c := checkServerProcess(context.Background(), sys, Health{PID: 4321}, m, nil)
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "does not confirm") || c.Fix == "" {
 			t.Fatalf("got %+v", c)
 		}
 	})
@@ -677,7 +780,7 @@ func TestCheckServerProcess(t *testing.T) {
 		t.Parallel()
 		sys := isolatedDarwinFake(false)
 		m, _ := sys.ReadMarker()
-		c := checkServerProcess(context.Background(), sys, 4321, m, nil)
+		c := checkServerProcess(context.Background(), sys, Health{SeparatedUser: true, PID: 4321}, m, nil)
 		if c.Status != StatusPass {
 			t.Fatalf("got %+v", c)
 		}
@@ -688,7 +791,7 @@ func TestCheckServerProcess(t *testing.T) {
 		sys := isolatedDarwinFake(false)
 		sys.runner.set("ps -o uid= -p 4321", "501\n", "", nil)
 		m, _ := sys.ReadMarker()
-		c := checkServerProcess(context.Background(), sys, 4321, m, nil)
+		c := checkServerProcess(context.Background(), sys, Health{SeparatedUser: true, PID: 4321}, m, nil)
 		if c.Status != StatusFail || !strings.Contains(c.Detail, "does not match marker uid") {
 			t.Fatalf("got %+v", c)
 		}
@@ -776,7 +879,7 @@ func TestDirectProbesRejectSymlinks(t *testing.T) {
 		for _, c := range []Check{
 			checkServerEnviron(context.Background(), sys, 4321),
 			checkServerPtrace(context.Background(), sys, 4321),
-			checkServerProcess(context.Background(), sys, 4321, m, nil),
+			checkServerProcess(context.Background(), sys, Health{SeparatedUser: true, PID: 4321}, m, nil),
 		} {
 			if c.Status != StatusFail || !strings.Contains(c.Detail, "path component is a symlink: /proc/4321") {
 				t.Errorf("%s = %+v, want fail reporting symlinked intermediate /proc/4321", c.ID, c)

@@ -180,6 +180,7 @@ func TestKMSDependencyPermissions(t *testing.T) {
 	key1 := mustCreateKMSKey(t, e, "kps-authz-key-1")
 	key2 := mustCreateKMSKey(t, e, "kps-authz-key-2")
 	key1URN := "kms:" + testRegion + ":" + acct.ID + ":KeyId:" + key1
+	everyKMSKey := "kms:" + testRegion + ":" + acct.ID + ":KeyId:*"
 	key2URN := "kms:" + testRegion + ":" + acct.ID + ":KeyId:" + key2
 
 	pubSeed, privSeed := mustGenTestRSA(t)
@@ -417,7 +418,7 @@ func TestKMSDependencyPermissions(t *testing.T) {
 				},
 			},
 		}))
-		assertKPSDenied(t, e, st, out, "kms:cmk:list")
+		assertKPSDenied(t, e, st, out, "kms:cmk:list", everyKMSKey)
 		if _, err := e.svc.keypairs(testTenant).Get(context.Background(), "no-list-create"); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("no-list-create must not be persisted, got err=%v", err)
 		}
@@ -431,7 +432,7 @@ func TestKMSDependencyPermissions(t *testing.T) {
 				},
 			},
 		}))
-		assertKPSDenied(t, e, st, out, "kms:cmk:list")
+		assertKPSDenied(t, e, st, out, "kms:cmk:list", everyKMSKey)
 
 		st, out = doAs("u-no-list", prov, http.MethodPost, "/v3/{project}/keypairs/batch-import", mustJSON(t, []createKeypairRequest{
 			{
@@ -445,7 +446,7 @@ func TestKMSDependencyPermissions(t *testing.T) {
 				},
 			},
 		}))
-		assertKPSDenied(t, e, st, out, "kms:cmk:list")
+		assertKPSDenied(t, e, st, out, "kms:cmk:list", everyKMSKey)
 	})
 
 	t.Run("create_datakey_scoped_plus_list", func(t *testing.T) {

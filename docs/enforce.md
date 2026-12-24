@@ -101,6 +101,16 @@ For OBS uploads, WeiStack also checks:
 
 Either failure ends the upload, and nothing is stored.
 
+An OBS request with an `x-obs-*` or `x-amz-*` header its signature does
+not cover is refused (`SignatureDoesNotMatch`). A signature version 4
+covers the headers it lists, an OBS one the `x-obs-*` headers, an S3 v2
+one the `x-amz-*` headers. The few headers that Huawei's OBS SDK sends
+unsigned are accepted in header-signed requests, and ignored:
+`x-amz-request-payer` with an OBS signature; `x-obs-bucket-type`,
+`x-obs-expires`, `x-obs-fs-file-interface`,
+`x-obs-grant-read-delivered` and `x-obs-grant-full-control-delivered`
+with an S3 v2 one.
+
 **Your clock matters.** A request signed more than 15 minutes from
 WeiStack's clock is refused, as on Huawei Cloud. A pre-signed URL works
 until it expires.
@@ -135,7 +145,8 @@ OBS answers with its own codes, in its XML envelope:
 | `ContentSHA256Mismatch` | 400 | A body that does not match its `x-amz-content-sha256` |
 
 **Lockout.** As Huawei documents, more than five wrong signatures in a row
-lock a key for five minutes; a right one clears the count. The
+lock a key for five minutes; a right one clears the count, and a
+request refused for its date does not count. The
 administrator's key is never locked, so a typo in CI cannot lock you out
 of the emulator.
 
@@ -344,19 +355,29 @@ denial at the `info` level, with the action, resources, user and reason.
   `obs:prefix`) are absent from requests. Those supplied are the
   [encryption keys of disks](#encryption-keys-of-disks) and Config's
   ([Config](services/rms.md)).
-- **Resources named in request bodies.** Operations that take tag
-  condition keys name the resources their bodies give (see "Tag
-  conditions"). Other operations that create a resource, or act on one
-  their body names (the user a policy is attached to), are checked on no
-  particular resource, or on all of their type: a statement limited to
-  named resources does not allow them. Operations on resources named in
-  the path are checked on them.
+- **Some resources named in request bodies.** Operations are checked on
+  the resources their path names, and those that take tag condition keys
+  (see "Tag conditions"), act on key pairs, or attach a policy are
+  checked on the ones their body names too. An IAM 5.0 user, group,
+  policy or agency being created is checked on its name
+  (`iam::<account-id>:user:<name>`), and a user or group being renamed on
+  both names. Any other resource being created, and any other one only
+  the body names, is checked as all of its type: a statement limited to
+  named resources neither allows nor denies it.
+- **Named users and groups in the classic IAM API.** Huawei's table gives
+  the classic actions, such as `iam:users:create`, no resource, so a
+  statement limited to `user:prod-*` does not apply to them. To keep
+  someone from such names, deny the classic actions as well as limiting
+  the IAM 5.0 ones.
 - **Agency tokens** (`POST /v3/auth/tokens` with `assume_role`) and
   federation (`AssumeAgencyWithSAML`, `AssumeAgencyWithOIDC`) are not
   emulated.
 - **The admin API** (`/_weistack/*`) answers only the administrator
   under `-iam=enforce`: a request signed with the administrator's keys,
-  or temporary credentials of theirs without session policies. Others
+  or temporary credentials of theirs without session policies. Temporary
+  ones cannot add an account, take a backup, dump the stored state or
+  resume an agent (403 `WeiStack.0403`), since the result would outlive
+  them. Others
   get `APIGW.0305` without credentials, `APIGW.0301` with a bad
   signature, and 403 `WeiStack.0403` for any other caller, IAM users and
   other accounts' root users included. `/_weistack/health`,

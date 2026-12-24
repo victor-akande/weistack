@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/pagination"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
@@ -176,7 +177,14 @@ func (s *Service) handleCreateNatGateway(w http.ResponseWriter, r *http.Request,
 		}
 		return errTooManyTags()
 	}
-	if denied := checkNatCreate(r, "nat:natGateways:create", "gateway", v1CreateRequestTags(tags)); denied != nil {
+	var parents []authz.Resource
+	if req.NatGateway != nil {
+		parents = []authz.Resource{
+			vpcResource(r, t.Region, "vpc", req.NatGateway.RouterID),
+			vpcResource(r, t.Region, "subnet", req.NatGateway.InternalNetworkID),
+		}
+	}
+	if denied := checkNatCreate(r, "nat:natGateways:create", "gateway", v1CreateRequestTags(tags), parents...); denied != nil {
 		return denied
 	}
 	if req.NatGateway == nil {

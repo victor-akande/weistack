@@ -98,6 +98,11 @@ func TestGlob(t *testing.T) {
 		{"a*b*c", "axxbyyc", true},
 		{"a*b*c", "axxbyy", false},
 		{"**", "x", true},
+		{"a\x00*", "a*", true},
+		{"a\x00*", "ab", false},
+		{"*\x00?*", "ab?c", true},
+		{"*\x00?*", "abc", false},
+		{"a\x00", "a", false},
 	} {
 		if got := glob(tc.pattern, tc.s); got != tc.want {
 			t.Errorf("glob(%q, %q) = %v", tc.pattern, tc.s, got)
@@ -121,7 +126,7 @@ func TestSubstitute(t *testing.T) {
 		{"${g:TagKeys}", "", false},
 		{"${g:Missing, dflt}", "", false},
 	} {
-		got, ok := substitute(tc.in, keys)
+		got, ok := substitute(tc.in, keys, false)
 		if ok != tc.ok || ok && got != tc.want {
 			t.Errorf("substitute(%q) = %q, %v", tc.in, got, ok)
 		}

@@ -5,9 +5,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"maps"
 	"strings"
 	"time"
 
+	"github.com/victor-akande/weistack/internal/core/agents"
 	"github.com/victor-akande/weistack/internal/core/identity"
 	policydoc "github.com/victor-akande/weistack/internal/core/policy"
 	"github.com/victor-akande/weistack/internal/core/store"
@@ -224,8 +226,13 @@ func (s *Service) agencyAt(ctx context.Context, pathName string) (agency, bool) 
 // Trusts reports whether an agency of an account lets caller assume it:
 // a classic agency trusts the account it names; a trust agency's policy
 // must allow sts:agencies:assume to the caller. Nothing assumes a
-// service-linked agency, or one delegated to a cloud service, here.
-func (s *Service) Trusts(ctx context.Context, accountID, agencyID string, caller identity.Principal) bool {
+// service-linked agency, or one delegated to a cloud service, here, and an
+// operator agent's session assumes none: its policy denies that, but the
+// policies of agents made before v0.7.1 do not.
+//
+// keys are the request's own condition keys (authz.RequestKeys), to which
+// Trusts adds the caller's.
+func (s *Service) Trusts(ctx context.Context, accountID, agencyID string, caller identity.Principal, keys map[string][]string) bool {
 	acct, ok := s.dir.AccountByID(accountID)
 	if !ok {
 		return false
@@ -233,6 +240,11 @@ func (s *Service) Trusts(ctx context.Context, accountID, agencyID string, caller
 	a, ok := s.liveAgency(withAccount(ctx, acct), agencyID)
 	if !ok || a.ServicePrincipal != "" {
 		return false
+	}
+	if caller.Agency() {
+		if ag, ok := s.agentOf(ctx, caller.AccountID, caller.AgencyName); ok && ag.Policy == agents.PolicyOperator {
+			return false
+		}
 	}
 	if a.Classic {
 		return a.TrustDomainID != "" && a.TrustDomainID == caller.AccountID
@@ -245,8 +257,14 @@ func (s *Service) Trusts(ctx context.Context, accountID, agencyID string, caller
 	if err != nil {
 		return false
 	}
+	all := map[string][]string{"g:domainid": {callerAcct.ID}, "g:domainname": {callerAcct.Name}}
+	if !caller.Agency() {
+		all["g:userid"], all["g:username"] = []string{caller.UserID}, []string{caller.UserName}
+	}
+	maps.Copy(all, keys)
 	req := policydoc.Request{
 		Action: "sts:agencies:assume",
+		Keys:   all,
 		Caller: &policydoc.Caller{AccountID: callerAcct.ID, URN: caller.URN(callerAcct)},
 	}
 	return policydoc.Evaluate(req, []policydoc.Source{{Name: a.Name, Policy: pol}}).Allowed
@@ -282,8 +300,9 @@ func (s *Service) AgencyTrustsService(ctx context.Context, accountID, pathName, 
 	if err != nil {
 		return true, false
 	}
+	keys := map[string][]string{"g:currenttime": {s.now().UTC().Format(time.RFC3339)}}
 	for _, p := range principals {
-		req := policydoc.Request{Action: "sts:agencies:assume", Caller: &policydoc.Caller{Service: p}}
+		req := policydoc.Request{Action: "sts:agencies:assume", Keys: keys, Caller: &policydoc.Caller{Service: p}}
 		if policydoc.Evaluate(req, []policydoc.Source{{Name: a.Name, Policy: pol}}).Allowed {
 			return true, true
 		}

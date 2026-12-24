@@ -4,9 +4,12 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"runtime/debug"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
@@ -62,7 +65,7 @@ func (s *Server) observe(next http.Handler) http.Handler {
 			// The host names the bucket of a virtual-hosted OBS request
 			// and the endpoint a proxied client used.
 			slog.String("host", r.Host),
-			slog.String("path", r.URL.Path),
+			slog.String("path", logPath(r.URL.Path)),
 			slog.String("service", info.Service),
 			slog.String("operation", info.Operation()),
 			slog.String("region", info.Region),
@@ -81,6 +84,30 @@ func (s *Server) observe(next http.Handler) http.Handler {
 	})
 }
 
+// logPath is a request path as the log shows it. Characters that could
+// split, hide or reorder a line are percent-encoded again, as the client
+// sent them (/a%0Ab): control characters, format characters (Unicode Cf,
+// the bidirectional overrides among them), the line and paragraph
+// separators, and bytes that are not UTF-8. Printable Unicode stays
+// readable. The two ReplaceAll calls are the form CodeQL's
+// go/log-injection query recognises.
+func logPath(p string) string {
+	p = strings.ReplaceAll(p, "\n", "%0A")
+	p = strings.ReplaceAll(p, "\r", "%0D")
+	var b strings.Builder
+	b.Grow(len(p))
+	for i := 0; i < len(p); {
+		r, size := utf8.DecodeRuneInString(p[i:])
+		if (r == utf8.RuneError && size == 1) || unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) {
+			b.WriteString(url.PathEscape(p[i : i+size]))
+		} else {
+			b.WriteString(p[i : i+size])
+		}
+		i += size
+	}
+	return b.String()
+}
+
 // recoverPanics turns a handler panic into a 500 instead of a dropped
 // connection, and logs the stack.
 func (s *Server) recoverPanics(next http.Handler) http.Handler {
@@ -96,7 +123,7 @@ func (s *Server) recoverPanics(next http.Handler) http.Handler {
 			s.log.ErrorContext(r.Context(), "handler panicked",
 				"panic", rec,
 				"method", r.Method,
-				"path", r.URL.Path,
+				"path", logPath(r.URL.Path),
 				"request_id", reqctx.From(r.Context()).RequestID,
 				"stack", string(debug.Stack()),
 			)

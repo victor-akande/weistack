@@ -225,7 +225,7 @@ func (st *statement) matchesResource(r *urn, uris []string, keys map[string][]st
 		if st.vars {
 			// A variable that cannot be substituted makes the statement
 			// inapplicable, whichever its effect.
-			s, ok := substitute(p.raw, keys)
+			s, ok := substitute(p.raw, keys, true)
 			if !ok {
 				return false
 			}
@@ -239,7 +239,8 @@ func (st *statement) matchesResource(r *urn, uris []string, keys map[string][]st
 			// matches nothing cannot widen what an Allow grants.
 			return st.deny
 		}
-		if p.matches(r) {
+		// Matching restricts in a Deny's Resource and an Allow's NotResource.
+		if p.matches(r) || st.deny != st.notRes && p.matchesOldName(r) {
 			m = true
 			break
 		}

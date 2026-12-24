@@ -78,8 +78,8 @@ unexpectedly fails as "cannot run", so an unknown is never a pass.
 | `state-write` | the state directory cannot be written |
 | `server-environ` | the server's environment cannot be read |
 | `server-ptrace` | the server cannot be traced or its memory read |
-| `core-dumps` | the server cannot leave a core dump the user can read |
-| `server-process` | the server runs as the service user, not as this user |
+| `core-dumps` | the server cannot leave a core dump the user can read (with systemd-coredump, Ubuntu's Apport or a file path as the crash handler) |
+| `server-process` | the server runs as the service user, not as this user, and confirms that its data is under the service's state directory |
 
 Paths come from the service marker. Every path is opened without
 following symlinks, one component at a time. A symlink anywhere in it

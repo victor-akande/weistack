@@ -12,35 +12,55 @@ and Windows Server. It also runs in PowerShell 7. Every command is plain
 PowerShell (`Invoke-RestMethod`) against Huawei Cloud's documented APIs,
 so nothing else needs installing.
 
+You do not need to know WeiStack, Huawei Cloud or much PowerShell. Paste
+each block as it is, in order, and compare what you see with what the
+guide shows. IDs, dates and some addresses will differ on your machine.
+
 WeiStack emulates Huawei Cloud's APIs: every resource below is created,
 tracked and reported as Huawei Cloud would. No virtual machine boots and
 no database serves queries, so this is the stack's control plane, the
 part scripts, SDKs and Terraform talk to.
 
+## Before you start
+
+**You need** a Windows 10, Windows 11 or Windows Server computer with an
+internet connection for step 1. You do not need administrator rights, a
+cloud account or any other tool. On Linux or macOS, follow the
+[web-app example](../web-app/README.md) instead.
+
+**It takes** about 15 minutes. It costs nothing: no request leaves your
+computer after the download.
+
+**You use two PowerShell windows.** Terminal 1 runs WeiStack. Terminal 2 is
+where you paste everything else.
+
+**To paste a block:** copy all of it, right-click in the PowerShell window,
+and press Enter. If the prompt shows `>>`, press Enter once more.
+
+### Words used here
+
+| Word | What it means |
+| --- | --- |
+| API | the web address and message format a program uses to ask the cloud for something |
+| Region, zone | a region is a place where the cloud has data centres; a zone is one part of it |
+| Project | the part of your account, in one region, that holds your resources |
+| VPC, subnet | a VPC is a private network in the cloud; a subnet is a range of addresses inside it |
+| Security group | a firewall: the list of who may connect to a server, and on which port |
+| ECS server | a virtual machine in the cloud |
+| RDS | a database the cloud runs for you |
+| EIP | a public internet address you can attach to something |
+| Load balancer (ELB) | shares visitors between several servers |
+| NAT gateway | lets servers without a public address reach the internet; an SNAT rule says which subnet may use it |
+| KMS key | a key the cloud keeps and uses to encrypt your data |
+| CSMS secret | a password or token the cloud stores encrypted |
+| OBS bucket | a named place to store files, called objects |
+| SMN topic | a channel that sends a message to everyone who subscribed |
+| CTS | the cloud's record of who changed what |
+| IAM, access key | IAM decides who may do what; an access key is a public ID and a secret that sign requests |
+
 ## What you build
 
-```text
-               internet
-                  │
-           EIP (load balancer)               EIP (NAT, outbound only)
-                  │                                  │
- ┌─ VPC larkspur 10.10.0.0/16 ──────────────────────────────────────────┐
- │                │                                  │                  │
- │  ┌─ subnet web 10.10.1.0/24 ──────────────────────┴───────────────┐  │
- │  │  load balancer :80 ──► larkspur-web-0001, larkspur-web-0002    │  │
- │  │  security group larkspur-web: HTTP from anywhere                │  │
- │  └────────────────────────────────────────────────────────────────┘  │
- │  ┌─ subnet db 10.10.2.0/24 ───────────────────────────────────────┐  │
- │  │  PostgreSQL 16 (RDS), disk encrypted with the shop's KMS key    │  │
- │  │  security group larkspur-db: 5432 from larkspur-web only        │  │
- │  └────────────────────────────────────────────────────────────────┘  │
- └──────────────────────────────────────────────────────────────────────┘
-   KMS key larkspur/data   encrypts the database disk and its password
-   CSMS secret             the database password, never on disk
-   OBS bucket              book covers
-   SMN topic               alerts for the on-call engineer
-   CTS                     the audit trail of everything above
-```
+![Visitors reach the load balancer's public IP (EIP) from the internet. In Huawei Cloud, in the region ap-southeast-1, the VPC larkspur 10.10.0.0/16 has two subnets. The subnet web 10.10.1.0/24 has a load balancer on port 80 in front of the servers larkspur-web-0001 and larkspur-web-0002; the security group larkspur-web allows HTTP from anywhere. A NAT gateway with its own EIP gives the servers outbound access only. The subnet db 10.10.2.0/24 has PostgreSQL 16 (RDS), its disk encrypted with the shop's KMS key; the security group larkspur-db allows port 5432 from larkspur-web only. In the region but outside the VPC: the KMS key larkspur/data encrypts the database disk and its password; the CSMS secret holds the database password, never on disk; the SMN topic carries alerts for the on-call engineer; CTS is the audit trail. Outside the region, the global service OBS has a bucket for the book covers.](../../docs/diagrams/windows-powershell.svg)
 
 | Step | What | Services |
 | --- | --- | --- |
@@ -59,25 +79,37 @@ part scripts, SDKs and Terraform talk to.
 | [13](#13-lock-it-down) | Lock it down: every request signed | IAM |
 | [14](#14-tear-it-down) | Tear it down | all of them |
 
-It takes about 15 minutes. It needs WeiStack v0.7.0 or later.
-
 ## 1. Start WeiStack
 
-Download and unpack the Windows release, then remove the "downloaded from
-the internet" mark Windows puts on it, so it runs without a prompt.
-Open **PowerShell** (Start, type `powershell`) and run:
+Open **PowerShell** (press Start, type `powershell`, press Enter). This
+window is **terminal 1**.
+
+This block downloads the Windows release, checks that the file is the one
+the project published, and unpacks it to `weistack` in your home folder.
+It then removes the "downloaded from the internet" mark Windows puts on
+it, so it runs without a prompt:
 
 <!-- ci: skip -->
 ```powershell
-$Version = '0.7.0'
-$Zip = "$HOME\Downloads\weistack_${Version}_windows_amd64.zip"
-Invoke-WebRequest "https://github.com/victor-akande/weistack/releases/download/v$Version/weistack_${Version}_windows_amd64.zip" -OutFile $Zip -UseBasicParsing
-Expand-Archive $Zip -DestinationPath "$HOME\weistack" -Force
-Get-ChildItem "$HOME\weistack" -Recurse | Unblock-File
+$Version = '0.7.1'
+$Name = "weistack_${Version}_windows_amd64.zip"
+$Zip = Join-Path $env:TEMP $Name
+$Release = "https://github.com/victor-akande/weistack/releases/download/v$Version"
+$ProgressPreference = 'SilentlyContinue'   # the progress bar slows PowerShell 5.1 down
+Invoke-WebRequest "$Release/$Name" -OutFile $Zip -UseBasicParsing
+Invoke-WebRequest "$Release/checksums.txt" -OutFile "$Zip.checksums.txt" -UseBasicParsing
+$Line = Get-Content "$Zip.checksums.txt" | Where-Object { $_.EndsWith("  $Name") }
+if ($Line -and $Line.Split(' ')[0] -eq (Get-FileHash $Zip -Algorithm SHA256).Hash) {
+    Expand-Archive $Zip -DestinationPath "$HOME\weistack" -Force
+    Get-ChildItem "$HOME\weistack" -Recurse | Unblock-File
+    & "$HOME\weistack\weistack.exe" version
+} else { 'The download is damaged: run this block again' }
 ```
 
-Start it, keeping its data in its own folder so the staging stack
-survives a restart. This window is **terminal 1**; leave it running.
+It prints the version, starting with `weistack v0.7.1`.
+
+Now start WeiStack, keeping its data in its own folder so the staging
+stack survives a restart:
 
 <!-- ci: skip -->
 ```powershell
@@ -86,14 +118,22 @@ cd "$HOME\weistack"
 ```
 
 PowerShell only runs programs from the current folder when you say so,
-hence `.\weistack.exe`, not `weistack.exe`. WeiStack prints a banner, then
-one line for every request it serves. If Windows Defender Firewall asks,
+hence `.\weistack.exe`, not `weistack.exe`. WeiStack prints a banner that
+starts like this, then one line for every request it serves:
+
+```text
+  WeiStack v0.7.1 is ready on http://127.0.0.1:8780
+```
+
+The prompt does not come back while WeiStack runs: leave this window open. If Windows Defender Firewall asks,
 allow it on private networks only, or cancel: this guide only uses
 `127.0.0.1`.
 
 ## 2. Open a session
 
-Open a **second PowerShell window**, terminal 2, for everything else.
+Open a **second PowerShell window**: this is **terminal 2**. Everything
+from here on goes there, unless the guide says terminal 1.
+
 Ask WeiStack for its project ID, the ID every Huawei Cloud API path
 carries:
 
@@ -105,6 +145,10 @@ $Project = $Info.project_id
 $Region = $Info.region
 $Az = "${Region}a"
 "Project $Project in $Region, zone $Az"
+```
+
+```text
+Project 01b83a99cbf7e7db80ba150e4b7e91c3 in ap-southeast-1, zone ap-southeast-1a
 ```
 
 `/_weistack/services` is WeiStack's own endpoint. Everything after this
@@ -159,7 +203,8 @@ function Test-Gone([string]$Path) {
 }
 ```
 
-`Add-Signature` does not exist yet, so requests go unsigned: WeiStack
+This block prints nothing: it only defines the helpers. `Add-Signature`
+does not exist yet, so requests go unsigned: WeiStack
 starts in `-iam=accept` mode, which takes any request. Step 13 turns on
 the checks Huawei Cloud makes and adds the signature.
 
@@ -172,6 +217,9 @@ this session's:
 & "$HOME\weistack\weistack.exe" credentials -powershell | Out-String | Invoke-Expression
 "Acting as $env:HUAWEICLOUD_SDK_AK"
 ```
+
+It prints where the keys came from, then `Acting as` and the access key's
+ID, 20 letters and digits. The secret is never shown.
 
 Step 7 signs with them from the start, as Huawei's OBS requires; step 13
 signs everything else.
@@ -197,6 +245,11 @@ $DbSubnet = (Invoke-Ws POST "/vpc/v1/$Project/subnets" @{
 foreach ($s in $WebSubnet, $DbSubnet) {
     Wait-Until { (Invoke-Ws -Path "/vpc/v1/$Project/subnets/$($s.id)").subnet.status -eq 'ACTIVE' } "subnet $($s.name)"
 }
+```
+
+```text
+subnet larkspur-web is ready
+subnet larkspur-db is ready
 ```
 
 A new subnet reports `UNKNOWN` until it is `ACTIVE`, as on Huawei Cloud,
@@ -227,7 +280,8 @@ Invoke-Ws POST "/vpc/v3/$Project/vpc/security-group-rules" @{
 } | Out-Null
 ```
 
-Watch terminal 1: `CreateSecurityGroup` answers `201`. Huawei's console
+This block prints nothing in terminal 2 when it works; an error would be
+red. Watch terminal 1: `CreateSecurityGroup` answers `201`. Huawei's console
 and SDKs first make a dry run, which answers `202`, so you may see both
 when you use them.
 
@@ -252,6 +306,8 @@ Invoke-Ws POST "/kms/v1/$Project/secrets" @{
 } | Out-Null
 Remove-Variable Password, Bytes
 ```
+
+This block prints nothing when it works.
 
 CSMS lives under KMS's endpoint, so its paths start with `/kms/v1/`,
 while KMS's own start with `/kms/v1.0/`. Anyone who needs the password
@@ -279,6 +335,12 @@ $Rds = Invoke-Ws POST "/rds/v3/$Project/instances" @{
 }
 $DbId = $Rds.instance.id
 Wait-Until { (Invoke-Ws -Path "/rds/v3/$Project/instances?id=$DbId").instances[0].status -eq 'ACTIVE' } 'the database' 300
+```
+
+After a few seconds:
+
+```text
+the database is ready
 ```
 
 The create call answers at once with a `job_id`; the instance builds in
@@ -320,6 +382,10 @@ $Back = Join-Path $env:TEMP 'the-hobbit.back.txt'
 Invoke-Obs GET "/$Bucket/covers/the-hobbit.txt" -OutFile $Back
 if ((Get-FileHash $Cover).Hash -ne (Get-FileHash $Back).Hash) { throw 'The cover came back different' }
 'Cover stored and read back intact'
+```
+
+```text
+Cover stored and read back intact
 ```
 
 OBS speaks XML, not JSON, so these are `Invoke-WebRequest` calls. The
@@ -365,6 +431,13 @@ $Servers = foreach ($id in $ServerIds) {
     [pscustomobject]@{ Name = $s.name; Id = $s.id; Ip = $ip }
 }
 $Servers | Format-Table
+```
+
+```text
+Name              Id                                   Ip
+----              --                                   --
+larkspur-web-0001 97f51233-63bb-4a01-8a52-667b02878e2b 10.10.1.2
+larkspur-web-0002 c3ffeabd-3f13-40eb-a445-1b60a88ffb25 10.10.1.3
 ```
 
 With `count = 2` and `isAutoRename`, ECS names them `larkspur-web-0001`
@@ -414,6 +487,14 @@ $Tree = (Invoke-Ws -Path "/elb/v3/$Project/elb/loadbalancers/$($Lb.id)/statuses"
 "The shop is at http://$((Invoke-Ws -Path "/vpc/v1/$Project/publicips/$($LbEip.id)").publicip.public_ip_address)"
 ```
 
+```text
+larkspur-lb: ACTIVE, members: 10.10.1.2, 10.10.1.3
+The shop is at http://192.0.2.1
+```
+
+Do not open that address in a browser: no real server runs behind it.
+WeiStack hands out addresses reserved for documentation.
+
 The load balancer takes an EIP only once the EIP is `DOWN`, created but
 unbound; before that it answers `ELB.8907` "The EIP is not ready". The
 status tree (`/statuses`) is what the console's topology view draws.
@@ -441,6 +522,10 @@ $Snat = (Invoke-Ws POST "/nat/v2/$Project/snat_rules" @{
 Wait-Until { (Invoke-Ws -Path "/nat/v2/$Project/snat_rules/$($Snat.id)").snat_rule.status -eq 'ACTIVE' } 'the SNAT rule'
 ```
 
+```text
+the SNAT rule is ready
+```
+
 `router_id` is the VPC's ID, a name kept from OpenStack.
 
 ## 11. Alerts
@@ -458,7 +543,13 @@ Invoke-Ws POST "/smn/v2/$Project/notifications/topics/$TopicUrn/subscriptions" @
     Select-Object protocol, endpoint, status
 ```
 
-The topic URN, `urn:smn:<region>:<project>:larkspur-alerts`, goes into
+```text
+protocol endpoint           status
+-------- --------           ------
+email    oncall@example.com      0
+```
+
+No e-mail is sent. The topic URN, `urn:smn:<region>:<project>:larkspur-alerts`, goes into
 the path as it is. Escaping its colons as `%3A` (as
 `[uri]::EscapeDataString` does) works too from WeiStack v0.7.0. The new
 subscription waits for the engineer to confirm it, as on Huawei Cloud
@@ -482,6 +573,19 @@ Everything the shop now runs, in one table:
     Format-Table -AutoSize
 ```
 
+The table has ten rows, each with an ID except the bucket:
+
+```text
+Kind          Name                     Id
+----          ----                     --
+VPC           larkspur                 6410f334-92ae-4c33-85c0-e89b474999d2
+Subnet        larkspur-web             00c09e16-523c-4d1d-bb5a-247b33ac238d
+...
+Bucket        larkspur-covers-01b83a99
+Server        larkspur-web-0001        97f51233-63bb-4a01-8a52-667b02878e2b
+Server        larkspur-web-0002        c3ffeabd-3f13-40eb-a445-1b60a88ffb25
+```
+
 Cloud Trace Service (CTS) recorded every change. Count them by service,
 then show the last five:
 
@@ -491,6 +595,23 @@ $Traces | Group-Object service_type | Sort-Object Count -Descending | Select-Obj
 $Traces | Select-Object -First 5 @{ n = 'When'; e = { [DateTimeOffset]::FromUnixTimeMilliseconds($_.time).LocalDateTime } },
     service_type, trace_name, resource_name, code | Format-Table -AutoSize
 ```
+
+```text
+Count Name
+----- ----
+   10 VPC
+    6 ELB
+    4 DEW
+...
+When                  service_type trace_name     resource_name   code
+----                  ------------ ----------     -------------   ----
+12/24/2026 8:41:01 AM SMN          subscribe      larkspur-alerts 201
+12/24/2026 8:41:01 AM SMN          createTopic    larkspur-alerts 201
+...
+```
+
+DEW is the family KMS, CSMS and KPS belong to. Your counts can differ by
+a few.
 
 The password never appears in a trace or in terminal 1's log: WeiStack
 hides secrets wherever they would be recorded.
@@ -508,11 +629,18 @@ checking every request. `-persist` keeps the whole stack:
 .\weistack.exe -persist -data-dir "$env:LOCALAPPDATA\larkspur-staging" -iam=enforce
 ```
 
-In **terminal 2**, the same call as before is now refused:
+Wait for the banner to appear again. Then, in **terminal 2**, the same
+call as before is now refused:
 
 ```powershell
 try { Invoke-Ws -Path "/vpc/v1/$Project/vpcs" | Out-Null; throw 'An unsigned call was accepted' }
 catch { if ("$_" -notmatch '\(401\)') { throw } ; "Refused, as on Huawei Cloud: $_" }
+```
+
+The answer starts like this:
+
+```text
+Refused, as on Huawei Cloud: GET /vpc/v1/01b83a99cbf7e7db80ba150e4b7e91c3/vpcs failed (401): ...
 ```
 
 Huawei Cloud's API signature, `SDK-HMAC-SHA256`, is an HMAC over a
@@ -563,14 +691,23 @@ function Add-Signature([string]$Method, [string]$Uri, [byte[]]$Body) {
 (Invoke-Ws -Path "/vpc/v1/$Project/vpcs").vpcs | Select-Object name, cidr, status
 ```
 
+The signed call works again:
+
+```text
+name     cidr         status
+----     ----         ------
+larkspur 10.10.0.0/16 OK
+```
+
 The same function signs requests to the real Huawei Cloud: there `Uri`
 is `https://vpc.$Region.myhuaweicloud.com/v1/...`, and the keys are an
 IAM user's.
 
 ## 14. Tear it down
 
-Delete everything, the last created first, and wait until each is gone.
-Every request is signed now.
+In terminal 2, delete everything, the last created first, and wait until
+each is gone. Every request is signed now. The first block takes less
+than a minute:
 
 ```powershell
 Invoke-Ws DELETE "/nat/v2/$Project/nat_gateways/$($Nat.id)/snat_rules/$($Snat.id)" | Out-Null
@@ -607,7 +744,12 @@ Invoke-Ws DELETE "/smn/v2/$Project/notifications/topics/$TopicUrn" | Out-Null
 'Compute, database, secrets and alerts deleted'
 ```
 
-Then the cover and the bucket, with step 7's `Invoke-Obs`:
+```text
+Compute, database, secrets and alerts deleted
+```
+
+Then the cover and the bucket, with step 7's `Invoke-Obs`. It prints
+nothing when it works:
 
 ```powershell
 Invoke-Obs DELETE "/$Bucket/covers/the-hobbit.txt" | Out-Null
@@ -628,18 +770,27 @@ Invoke-Ws DELETE "/vpc/v1/$Project/vpcs/$($Vpc.id)" | Out-Null
 "VPCs left: $(@((Invoke-Ws -Path "/vpc/v1/$Project/vpcs").vpcs).Count)"
 ```
 
+```text
+VPCs left: 0
+```
+
 The key is only scheduled for deletion, as on Huawei Cloud: KMS keeps
 it seven days, in case something still needs it.
 
-Finally, stop WeiStack in terminal 1 with **Ctrl+C**, and remove what
-this guide left on the machine: the staging data, and the keys in
-terminal 2's environment.
+Finally, stop WeiStack in terminal 1 with **Ctrl+C**. Then, in terminal 2,
+remove what this guide left on the machine: the staging data, the
+download, and the keys in terminal 2's environment.
 
 <!-- ci: skip -->
 ```powershell
 Remove-Item "$env:LOCALAPPDATA\larkspur-staging" -Recurse -Force
+Remove-Item "$env:TEMP\weistack_0.7.1_windows_amd64.zip*"
 Remove-Item Env:\HUAWEICLOUD_SDK_AK, Env:\HUAWEICLOUD_SDK_SK, Env:\HW_ACCESS_KEY, Env:\HW_SECRET_KEY
 ```
+
+WeiStack itself is still in `weistack` in your home folder, ready for
+another guide. If you are done with it, close terminal 1 and delete that
+folder, and `%APPDATA%\weistack`, which holds its administrator keys and CA.
 
 This guide talked to WeiStack directly over `http://127.0.0.1`, so it
 did not need WeiStack's certificate authority (CA). If you trusted it
@@ -649,6 +800,31 @@ earlier to use WeiStack as a proxy, remove it too:
 ```powershell
 Get-ChildItem Cert:\CurrentUser\Root | Where-Object Subject -like '*WeiStack local CA*' | Remove-Item
 ```
+
+## If you close a window
+
+- **Terminal 1:** open PowerShell and run the second block of step 1 again.
+  If you had reached step 13, run step 13's first block instead, after
+  `cd "$HOME\weistack"`. Your resources are kept.
+- **Terminal 2:** the IDs of what you created were in that window, and
+  later steps need them. Starting over is quickest. Stop WeiStack with
+  **Ctrl+C** in terminal 1, delete the data with
+  `Remove-Item "$env:LOCALAPPDATA\larkspur-staging" -Recurse -Force`, and
+  go on from the second block of step 1.
+
+Do the same if a step failed halfway and running it again reports that a
+name already exists.
+
+## When something goes wrong
+
+| What you see | Why | Fix |
+| --- | --- | --- |
+| `Unable to connect to the remote server` | WeiStack is not running | look at terminal 1; start it with the second block of step 1 |
+| `Only one usage of each socket address` in terminal 1 | another program, or another WeiStack, uses port 8780 | close the other one, then start WeiStack again |
+| `The term 'Invoke-Ws' is not recognized` | this window has not run step 2 | see [If you close a window](#if-you-close-a-window) |
+| `running scripts is disabled on this system` | a block was saved as a `.ps1` file | paste the block into the window instead |
+| `Timed out waiting for ...` | the resource did not become ready | read the last lines in terminal 1, then start over as above |
+| nothing happens in terminal 1 | a click in the window selects text and pauses the program | press Esc in terminal 1 |
 
 ## PowerShell pitfalls
 
