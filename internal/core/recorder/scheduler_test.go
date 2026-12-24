@@ -129,7 +129,10 @@ func TestNotifyBurstGivesOneDebouncedCapture(t *testing.T) {
 		t.Fatal("captured before the debounce window ended")
 	}
 	clk.timer(0).c <- clk.Now()
-	eventually(t, "one capture", func() bool { return src.calls.Load() == 1 })
+	eventually(t, "one capture in the history", func() bool {
+		h, _ := ListHistory(t.Context(), st, "acct-admin")
+		return src.calls.Load() == 1 && len(h) == 1
+	})
 
 	hist, err := ListHistory(t.Context(), st, "acct-admin")
 	if err != nil || len(hist) != 1 {
@@ -149,7 +152,10 @@ func TestSingleMutationKeepsItsRequestID(t *testing.T) {
 	rec.Notify("req-only")
 	eventually(t, "the debounce timer", func() bool { return clk.timerCount() == 1 })
 	clk.timer(0).c <- clk.Now()
-	eventually(t, "one capture", func() bool { return src.calls.Load() == 1 })
+	eventually(t, "one capture in the history", func() bool {
+		h, _ := ListHistory(t.Context(), st, "acct-admin")
+		return src.calls.Load() == 1 && len(h) == 1
+	})
 	hist, err := ListHistory(t.Context(), st, "acct-admin")
 	if err != nil || len(hist) != 1 || hist[0].RequestID != "req-only" {
 		t.Fatalf("history = %+v, %v; want request_id req-only", hist, err)
