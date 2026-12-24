@@ -86,7 +86,6 @@ another example, run `git -C ~/weistack pull` in place of the first line:
 ```bash
 git clone https://github.com/victor-akande/weistack.git ~/weistack
 cd ~/weistack/examples/no-room-at-the-inn
-mkdir state
 ```
 
 Download WeiStack, and check that the file is the one that was released. On
@@ -318,8 +317,8 @@ An angel of the Lord:
   in David's city, a Savior, who is Christ the Lord.
 ```
 
-Those are the words of *Luke 2:10-11*. One message to a topic reaches everyone subscribed, whether that is three
-shepherds or all the people.
+Those are the words of *Luke 2:10-11*. One message to a topic reaches
+everyone subscribed, whether that is three shepherds or all the people.
 
 **It worked if** the shepherds heard it.
 
@@ -363,8 +362,8 @@ cloud -as melchior PUT obs /bethlehem-manger/gifts/frankincense 'Frankincense, f
 cloud -as balthasar PUT obs /bethlehem-manger/gifts/myrrh 'Myrrh, for the one who will die for us'
 ```
 
-A visitor may give, but not take. If Balthasar changes his mind about the
-gold:
+A visitor may leave gifts, but not take any away. If Balthasar tries to
+remove the gold:
 
 ```bash
 cloud -as balthasar DELETE obs /bethlehem-manger/gifts/gold
@@ -472,8 +471,8 @@ rm -r state weistack
 ## Run it all at once
 
 [`test.sh`](test.sh) plays the whole story and checks every scene. CI runs
-it on Linux and macOS. Run it before you start, or after you have cleaned
-up all but `weistack`:
+it on Linux and macOS. Run it before step 1, or after you have stopped
+everything and run `rm -r state`:
 
 ```bash
 ./test.sh
@@ -487,7 +486,7 @@ It ends with `PASS`.
 | --- | --- | --- |
 | `connection refused`, `no administrator keys`, or `night.py: cannot reach` | WeiStack is not running | start it in terminal 2 (step 1), then `. ./night.sh` again |
 | `address already in use` in terminal 2 | another program uses port 8780, perhaps another WeiStack | stop it; or add `-port 8790`, run `export PORT=8790` before `. ./night.sh` in every new terminal 1, and use 8790 in step 5 |
-| `401`, or `403 WeiStack.0403` | WeiStack was restarted since this terminal loaded `night.sh` | `. ./night.sh` again |
+| `401`, or `403 WeiStack.0403` | WeiStack was restarted since this terminal loaded `night.sh` | `. ./night.sh` again. If only a visitor gets it, make him again, as in the last row |
 | `room` says `vpc_id` is invalid | terminal 1 does not know the town | found the town (step 1), then `. ./night.sh` again |
 | `room` says the CIDR block `conflicts with the existing subnet` | the room is taken already: you ran step 2 before | go on with step 3 |
 | `Address already in use` in terminal 3 | another program uses port 9000 | add `-port 9010` to `shepherds.py`, and use 9010 in the subscription |

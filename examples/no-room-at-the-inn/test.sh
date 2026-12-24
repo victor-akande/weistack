@@ -96,6 +96,7 @@ cloud -as melchior PUT obs /bethlehem-manger/gifts/frankincense 'Frankincense, f
 cloud -as balthasar PUT obs /bethlehem-manger/gifts/myrrh 'Myrrh, for the one who will die for us'
 expect "Gold, for a king" cloud GET obs /bethlehem-manger/gifts/gold
 refused AccessDenied cloud -as balthasar DELETE obs /bethlehem-manger/gifts/gold
+refused AccessDenied cloud -as balthasar PUT obs /bethlehem-manger/birth.json changed
 
 step "7. Herod is refused"
 expect "agent herod created" ws agent create herod -policy-file policies/herod.json
