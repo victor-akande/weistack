@@ -5,6 +5,7 @@
 package approval
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -236,7 +237,12 @@ func (h *hasher) sum() Digest { return sha256.Sum256(h.b) }
 // keys that Go decodes into the same field, which is so when they are
 // equal without case. ok is false when b is not one JSON document.
 func DuplicateKeys(b []byte) (dup, ok bool) {
-	dec := json.NewDecoder(strings.NewReader(string(b)))
+	// Valid also sees what a decoder leaves: "{}}" and "{}]" are no document.
+	if !json.Valid(b) {
+		return false, false
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber() // 1e999 is JSON, and no float64
 	type level struct {
 		keys   map[string]bool // nil in an array
 		isName bool
@@ -245,7 +251,7 @@ func DuplicateKeys(b []byte) (dup, ok bool) {
 	for {
 		tok, err := dec.Token()
 		if err != nil {
-			return dup, false
+			return false, false
 		}
 		top := len(stack) - 1
 		if d, isDelim := tok.(json.Delim); isDelim && (d == '}' || d == ']') {
@@ -273,7 +279,7 @@ func DuplicateKeys(b []byte) (dup, ok bool) {
 			stack[top].isName = stack[top].keys != nil
 			continue
 		}
-		return dup, !dec.More()
+		return dup, true
 	}
 }
 

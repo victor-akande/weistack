@@ -129,9 +129,6 @@ func (c *Call) decide(ctx context.Context, targets []Target) (string, error) {
 	if c.o.Blocked != "" {
 		return "", c.refuse(errUnavailable(c.o.Blocked))
 	}
-	if limit := c.o.Store.Limits().Targets; len(c.seen) > limit {
-		return "", c.refuse(errUnavailable(ReasonTargets(limit)))
-	}
 	described, err := c.o.Describe(ctx, slices.Clone(c.seen))
 	switch {
 	case errors.Is(err, ErrUnclear):
@@ -141,6 +138,9 @@ func (c *Call) decide(ctx context.Context, targets []Target) (string, error) {
 	}
 	if err != nil {
 		return "", c.refuse(err)
+	}
+	if limit := c.o.Store.Limits().Targets; len(c.seen) > limit {
+		return "", c.refuse(errUnavailable(ReasonTargets(limit)))
 	}
 	var rules []string
 	for _, t := range described {
