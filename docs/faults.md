@@ -121,10 +121,16 @@ Invoke-RestMethod -Method Post -Uri "http://localhost:8780/_weistack/faults" -Co
 - The region is the one in the endpoint's name, such as
   `vpc.af-south-1.myhuaweicloud.com`. A request whose address names no
   region, such as `/vpc/...` on `localhost`, is in WeiStack's own region
-  (`-region`).
+  (`-region`), and so is every request to a `-service-ports` listener.
+- WeiStack does not check that the region exists: a misspelled one is
+  accepted and never applies. `hits`, in the list of faults, shows whether
+  a fault has applied.
 - Global services (IAM, STS, EPS and Config) belong to no region: the
   outage does not reach them, and a fault that names one of them takes no
   `region`. OBS endpoints do name a region, so OBS is part of the outage.
+- For OBS, too, the endpoint counts, not where the bucket is: WeiStack
+  answers for a bucket on any region's endpoint, so a bucket in the failed
+  region can still be read through another region's.
 - Only requests fail. Resources keep their state, and work already
   started, such as a server being built, still finishes.
 - When several faults match a request, the oldest one applies.
