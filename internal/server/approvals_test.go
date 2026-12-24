@@ -14,6 +14,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/audit"
+	"github.com/victor-akande/weistack/internal/core/authority"
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/identity"
 	"github.com/victor-akande/weistack/internal/core/inventory"
@@ -139,10 +140,10 @@ func signAs(r *http.Request, key, secret, body string) {
 	sigcheck.SignSDKHMAC(r, key, secret, r.URL.Path, []byte(body), enforceNow)
 }
 
-// A fault of the authority is nobody's concern until there are rules.
+// A fault of an authority that surely has no rules is nobody's concern.
 func TestProblemWithoutRulesIsSilent(t *testing.T) {
 	t.Parallel()
-	src := &fakeAuthority{problem: errors.New("mode 0755")}
+	src := &fakeAuthority{problem: &authority.NoRulesError{RefusedError: &authority.RefusedError{Why: "mode 0755"}}}
 	e := newEnforceEnv(t, "enforce", func(o *Options) { o.Approvals, o.Audit = src, audit.Discard })
 	r := httptest.NewRequest(http.MethodGet, "/_weistack/health", nil)
 	r.Host, r.RemoteAddr = "localhost", "127.0.0.1:1"
@@ -151,7 +152,51 @@ func TestProblemWithoutRulesIsSilent(t *testing.T) {
 	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "approvals") {
 		t.Errorf("health: %d %s", w.Code, w.Body)
 	}
-	if _, _, blocked := e.srv.approvalRules(context.Background()); blocked != "" && !e.srv.audit.Failed() {
-		t.Errorf("blocked: %s", blocked)
+	if rules, _, blocked := e.srv.approvalRules(context.Background()); rules != nil || blocked != "" {
+		t.Errorf("rules %v, blocked: %s", rules, blocked)
+	}
+}
+
+// When rules may exist that the server never could read, every call that
+// a rule could name is refused, until the authority is good again.
+func TestDamagedAuthorityWithoutRulesRefuses(t *testing.T) {
+	t.Parallel()
+	e := newHookEnv(t, deleteRule)
+	e.src.use(nil, "")
+	if code, body := e.do(alice, http.MethodPost, dbPath+"db1/restart", `{}`); code != http.StatusAccepted {
+		t.Fatalf("before: %d %s", code, body)
+	}
+	health := func() string {
+		r := httptest.NewRequest(http.MethodGet, "/_weistack/health", nil)
+		r.Host, r.RemoteAddr = "localhost", "127.0.0.1:1"
+		w := httptest.NewRecorder()
+		e.srv.Handler().ServeHTTP(w, r)
+		return w.Body.String()
+	}
+
+	e.src.set("", errors.New("rules.json is missing or changed"))
+	for range 2 {
+		code, body := e.do(alice, http.MethodPost, dbPath+"db1/restart", `{}`)
+		if code != http.StatusForbidden || !strings.Contains(body, approval.CodeUnavailable) || strings.Contains(body, "rules.json") {
+			t.Errorf("damaged: %d %s, want %s without the cause", code, body, approval.CodeUnavailable)
+		}
+	}
+	if code, body := e.del(rootCaller, "db2"); code != http.StatusAccepted {
+		t.Errorf("the administrator, whom no rule holds: %d %s", code, body)
+	}
+	if h := health(); !strings.Contains(h, `"ready":false,"rules":0`) {
+		t.Errorf("health: %s", h)
+	}
+	code, list := e.do(rootCaller, http.MethodGet, "/_weistack/approvals", "")
+	if code != http.StatusOK || !strings.Contains(list, `"available":false`) || !strings.Contains(list, "rules.json is missing or changed") || !strings.Contains(list, `"rules":0`) {
+		t.Errorf("the list: %d %s", code, list)
+	}
+	if n := len(e.sink.named(approval.EventUnavailable)); n != 1 {
+		t.Errorf("%s is recorded %d times, want once", approval.EventUnavailable, n)
+	}
+
+	e.src.use(nil, "")
+	if code, body := e.do(alice, http.MethodPost, dbPath+"db1/restart", `{}`); code != http.StatusAccepted || strings.Contains(health(), "approvals") {
+		t.Errorf("repaired: %d %s, health %s", code, body, health())
 	}
 }

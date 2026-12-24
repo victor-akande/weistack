@@ -1065,7 +1065,7 @@ func TestWithoutRulesNothingChanges(t *testing.T) {
 		before, eventsBefore := mix(mode, nil)
 		for name, src := range map[string]*fakeAuthority{
 			"no rules":                   {epoch: "0"},
-			"no rules, and a problem":    {epoch: "0", problem: errors.New("mode 0755")},
+			"no rules, and a problem":    {epoch: "0", problem: &authority.NoRulesError{RefusedError: &authority.RefusedError{Why: "mode 0755"}}},
 			"an empty authority, set up": {epoch: "1:"},
 		} {
 			after, events := mix(mode, src)

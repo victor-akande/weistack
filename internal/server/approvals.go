@@ -39,7 +39,9 @@ type ApprovalSource interface {
 	// Current returns the last good rules, which are nil when there are
 	// none, and a value that changes whenever they are replaced. problem
 	// is set while approvals cannot be given, because the authority on
-	// disk is missing or damaged; the rules stay in force.
+	// disk is missing or damaged; the rules stay in force. Without rules
+	// it means that there may be some, unless it is an
+	// *authority.NoRulesError.
 	Current() (rules *approval.Rules, epoch string, problem error)
 }
 
@@ -62,12 +64,30 @@ func (s *Server) newApprovals(src ApprovalSource) error {
 	return nil
 }
 
+// unknownRules stand in for rules that a server without any cannot read:
+// they name every call, so that each is refused.
+var unknownRules = func() *approval.Rules {
+	rules, err := approval.ParseRules([]byte(`{"version":1,"rules":[{"id":"unknown","actions":["*:*:*"]}]}`))
+	if err != nil {
+		panic(err)
+	}
+	return rules
+}()
+
+// countRules is how many rules are known to be in force.
+func countRules(rules *approval.Rules) int {
+	if rules == nil || rules == unknownRules {
+		return 0
+	}
+	return len(rules.Rules)
+}
+
 // approvalRules returns the rules in force, a string that changes with
 // them, and why nothing can be approved ("" when it can). A change of
 // rules, or a problem, ends every unused approval.
 func (s *Server) approvalRules(ctx context.Context) (rules *approval.Rules, epoch, blocked string) {
 	rules, epoch, problem := s.approvalSource.Current()
-	if rules == nil {
+	if none := (*authority.NoRulesError)(nil); errors.As(problem, &none) {
 		problem = nil // nothing waits for a person, so nothing is lost
 	}
 	if problem != nil {
@@ -90,6 +110,9 @@ func (s *Server) approvalRules(ctx context.Context) (rules *approval.Rules, epoc
 		if rules != nil && s.cfg.IAM != config.IAMEnforce {
 			s.log.ErrorContext(ctx, "approval rules are in force, and they only work with -iam=enforce: start WeiStack with it")
 		}
+	}
+	if rules == nil && problem != nil {
+		rules = unknownRules
 	}
 	switch {
 	case s.cfg.Approvals == config.ApprovalsDeny:
@@ -440,9 +463,7 @@ func (s *Server) handleListApprovals(w http.ResponseWriter, r *http.Request) err
 	if problem != nil {
 		out.Reason = problem.Error()
 	}
-	if rules != nil {
-		out.Rules = len(rules.Rules)
-	}
+	out.Rules = countRules(rules)
 	for _, a := range s.approvals.List() {
 		out.Approvals = append(out.Approvals, detailsOf(a))
 	}
@@ -502,5 +523,5 @@ func (s *Server) approvalHealth(r *http.Request) *approvalHealth {
 	if rules == nil {
 		return nil
 	}
-	return &approvalHealth{Mode: "administrator", Ready: blocked == "", Rules: len(rules.Rules)}
+	return &approvalHealth{Mode: "administrator", Ready: blocked == "", Rules: countRules(rules)}
 }
