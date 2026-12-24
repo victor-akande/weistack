@@ -312,3 +312,31 @@ func TestDerivedFrom(t *testing.T) {
 		t.Errorf("a chain of %d sessions was allowed", maxLineage+1)
 	}
 }
+
+// The root of a chain is where it began, however long it is.
+func TestDerivedFromKeepsTheRoot(t *testing.T) {
+	t.Parallel()
+	agency := func(name string) Principal {
+		// What the agency itself holds is not the root.
+		return Principal{AccountID: "a", AgencyID: "id-" + name, AgencyName: name, RootKey: "wrong", RootUser: "wrong"}
+	}
+	for _, tt := range []struct{ name, key, user string }{
+		{"a permanent key", "AK1", "dev"}, {"a password", RootPassword, "dev"},
+		{"a session from before roots were kept", "TEMPAK", ""},
+	} {
+		permanent := Principal{AccountID: "a", UserID: "u", UserName: "dev", RootKey: tt.key, RootUser: tt.user}
+		p, ok := agency("one").DerivedFrom(permanent)
+		if !ok || p.RootKey != tt.key || p.RootUser != tt.user || p.Via != nil || p.Temporary {
+			t.Errorf("%s, from a permanent caller: %+v", tt.name, p)
+		}
+		p.Temporary = true // as the credentials issued for it are
+		for hop := 1; hop <= 3; hop++ {
+			if p, ok = agency("next").DerivedFrom(p); !ok || p.RootKey != tt.key || p.RootUser != tt.user {
+				t.Errorf("%s, %d hops on: %+v", tt.name, hop, p)
+			}
+			if p.Via == nil || len(p.Via.Links) != hop {
+				t.Errorf("%s, %d hops on: lineage %+v", tt.name, hop, p.Via)
+			}
+		}
+	}
+}

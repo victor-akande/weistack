@@ -3,7 +3,8 @@ package policy
 import "strings"
 
 // Glob reports whether s matches pattern as a policy's Action does: *
-// is any run of characters, ? exactly one.
+// is any run of characters, ? exactly one. Case counts: a policy's
+// actions are compared in lower case, which is the caller's to do.
 func Glob(pattern, s string) bool { return glob(pattern, s) }
 
 // ValidURN reports whether a resource pattern has the five parts of a
