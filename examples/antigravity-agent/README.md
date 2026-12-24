@@ -1,30 +1,39 @@
 # Example: three Antigravity agents, one change, one revoked
 
-Three AI agents take one change from build to approval in a cloud with
-Huawei Cloud's APIs: a **builder** makes a small stack, a **reviewer**
-checks it and flags what is wrong, and a **fixer** fixes only what was
-flagged. Then the builder is revoked in the middle of a task, and the
-cloud's administrator reads back everything each agent did.
+Three AI agents work in one cloud account. A **builder** makes a small
+stack. A **reviewer** checks it and flags what is wrong. A **fixer** fixes
+only what was flagged. Then the builder is thrown out in the middle of a
+task, and you read back everything each agent did.
 
-Each agent is a [WeiStack agent](../../docs/agents.md): an identity of its
-own, rights held by an IAM 5.0 agency, and sessions that expire. Each
-works through `weistack mcp`, which acts as that agent and nothing more.
-The agents run in the Antigravity CLI (`agy`), one session per step, and
-none can do another's job: the policies, not the prompts, keep them
-apart. Tags carry the work from one agent to the next.
+What keeps the three apart is their rights, not their instructions: none
+can do another's job, even if it tries.
 
-It needs WeiStack v0.7.0 or later, and uses these tools:
+The agents run in the Antigravity CLI (`agy`), Google's AI agent for the
+terminal. The cloud is WeiStack, which runs on your own computer: you need
+no cloud account, and nothing you do here can harm a real server.
 
-| Tool | Who uses it | What for |
-| --- | --- | --- |
-| **`weistack agent`** | the administrator, on the cloud machine | making, revoking and listing the agents |
-| **`agy`**, the Antigravity CLI | the three agents, on the workstation | the work, through `weistack mcp` |
-| **[`story.py`](story.py)** | you | every step in one go, each one checked |
-| **[`trail.py`](trail.py)** | the administrator | each agent's calls, changes and denials, from WeiStack's audit log |
-| **[`teardown.py`](teardown.py)** | a fourth agent, `cleaner` | deleting what the story made |
+**Time:** about 40 minutes. **You need:** a Linux or macOS computer, or
+Windows with [WSL](https://learn.microsoft.com/windows/wsl/install), and a
+Google account that can use Antigravity. The guide starts five `agy`
+sessions of one to four minutes, which count toward your Antigravity
+usage. No knowledge of WeiStack or Huawei Cloud is needed.
 
-No virtual machine boots: the agents drive the control plane, which is
-what agents drive.
+## Words used here
+
+| Word | What it means |
+| --- | --- |
+| **Huawei Cloud** | A public cloud: you rent networks, servers and storage from it, through its API. |
+| **WeiStack** | A program that answers like Huawei Cloud's API, on your computer. It keeps a record of each network or server, but starts no real one. |
+| **AI agent** | A program in which an AI model decides which calls to make. |
+| **MCP** (Model Context Protocol) | The way an AI agent is given tools. `weistack mcp` gives `agy` tools that work in WeiStack. |
+| **VPC**, **subnet** | A private network in the cloud, and a part of it. |
+| **Security group** | A set of firewall rules for servers. |
+| **Public IP** (EIP) | An address that the internet can reach. |
+| **Tag** | A label on a resource, such as `owner=builder`. Here tags carry the work from one agent to the next. |
+| **Policy** | A list of what someone may do. |
+| **Revoke** | Take away an agent's identity and rights for good. |
+| **CTS** (Cloud Trace Service) | Huawei Cloud's record of who called what. Each entry is a **trace**. |
+| **Audit log** | WeiStack's own record of every request. |
 
 ## What happens
 
@@ -41,10 +50,10 @@ what agents drive.
  9. administrator ── trail.py ─▶ who did what, why, and what was refused
 ```
 
-What each agent may do, beyond reading the network, the servers and the
-images ([`policies/`](policies)):
+You play the administrator. What each agent may do, beyond reading the
+network, the servers and the images ([`policies/`](policies)):
 
-| Agent | May | Because |
+| Agent | May | The condition in its policy |
 | --- | --- | --- |
 | `builder` | create a VPC, a security group or a server only if the request tags it `owner=builder`; a subnet or a rule only in a VPC or group tagged so; create public IPs and bind them | `g:RequestTag/owner`, `g:ResourceTag/owner` |
 | `reviewer` | set or remove the tag key `review` on public IPs and VPCs, and nothing else | `ForAllValues:StringEqualsIgnoreCase` on `g:TagKeys` |
@@ -54,133 +63,180 @@ None of them may delete anything, and none may change IAM. The reviewer
 finds the mistake but cannot fix it; the fixer can fix only what the
 reviewer flagged.
 
-## Two machines
+You use two terminals. **Terminal 1** runs WeiStack. **Terminal 2** is
+where you type everything else. Step 8 needs a third for a moment.
+Everything goes into one folder, `~/weistack-demo`, which you delete at
+the end.
 
-Like the [web-app example](../web-app/README.md#two-machines), this one
-uses a **cloud machine** that runs WeiStack as a service, and a
-**workstation** where the agents run. One machine can play both roles:
-then leave out `-lan` and `-use-lan` below.
+## Before you start
 
-We ran it with the two on one LAN: `agy` on the workstation, WeiStack on
-the cloud machine, the agents reaching it on WeiStack's `-lan` port over
-HTTPS.
+The guide needs `curl`, `git` and Python 3. On Windows, open an Ubuntu
+(WSL) terminal and use the Linux commands.
 
-```bash
-export CLOUD=192.168.1.20      # your cloud machine's address
-```
-
-## 1. The cloud machine: WeiStack as a service
-
-Follow the web-app guide's
-[step 1](../web-app/README.md#1-the-cloud-machine-weistack-as-a-service),
-with this release, or upgrade a running service as the
-[keys-and-secrets guide](../keys-and-secrets/README.md#1-the-cloud-machine-weistack-as-a-service)
-shows:
+Linux (Ubuntu or Debian):
 
 ```bash
-VERSION=0.7.0
+sudo apt-get update
+sudo apt-get install -y curl git python3
 ```
 
-The service runs with `-iam=enforce`, which agents need: `weistack mcp`
-refuses to start against a WeiStack that accepts any key. The workstation
-must reach its `-lan` port, 8781.
+macOS:
 
-Then get this guide onto the cloud machine:
+```sh
+xcode-select --install
+```
+
+## 1. Start WeiStack
+
+**Terminal 1.** Download WeiStack and check the file.
+
+Linux:
 
 ```bash
-git clone --depth 1 https://github.com/victor-akande/weistack.git
-cd weistack/examples/antigravity-agent
+mkdir -p ~/weistack-demo/bin
+cd ~/weistack-demo
+VERSION=0.7.1
+ARCH=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+curl -fsSLO "https://github.com/victor-akande/weistack/releases/download/v$VERSION/weistack_${VERSION}_linux_$ARCH.tar.gz"
+curl -fsSLO "https://github.com/victor-akande/weistack/releases/download/v$VERSION/checksums.txt"
+sha256sum --check --ignore-missing checksums.txt
+tar -xzf "weistack_${VERSION}_linux_$ARCH.tar.gz" -C bin weistack
 ```
 
-## 2. The workstation: `agy` and `weistack`
+macOS:
 
-- **`agy`**: install the Antigravity CLI and sign in, as its
-  documentation says. We used `agy` 1.5.25 with its default model.
-- **`weistack`**, the same release, for `weistack mcp` only: install it
-  as [docs/install.md](../../docs/install.md) shows. Nothing runs a
-  WeiStack here.
-- **Python 3**, for the scripts, and this guide:
+```sh
+mkdir -p ~/weistack-demo/bin
+cd ~/weistack-demo
+VERSION=0.7.1
+ARCH=$(uname -m | sed 's/x86_64/amd64/')
+curl -fsSLO "https://github.com/victor-akande/weistack/releases/download/v$VERSION/weistack_${VERSION}_darwin_$ARCH.tar.gz"
+curl -fsSLO "https://github.com/victor-akande/weistack/releases/download/v$VERSION/checksums.txt"
+grep "darwin_$ARCH" checksums.txt | shasum -a 256 --check
+tar -xzf "weistack_${VERSION}_darwin_$ARCH.tar.gz" -C bin weistack
+```
+
+```text
+weistack_0.7.1_linux_amd64.tar.gz: OK
+```
+
+Start it:
 
 ```bash
-git clone --depth 1 https://github.com/victor-akande/weistack.git
-cd weistack/examples/antigravity-agent
+export WEISTACK_DATA_DIR=~/weistack-demo/data WEISTACK_TLS_DIR=~/weistack-demo/tls
+~/weistack-demo/bin/weistack -persist -iam=enforce
 ```
 
-You need not trust WeiStack's CA on the workstation: each agent file
-carries it, and `weistack mcp -use-lan` trusts it for that connection
-only.
+```text
+    ├───────────┤   ready on http://127.0.0.1:8780
+```
+
+`-persist` keeps everything in `~/weistack-demo/data`, so you can stop and
+start again. `-iam=enforce` makes WeiStack check every request's
+credentials and rights, as Huawei Cloud does. Agents need it.
+
+Leave this terminal open. If you close it, run the last block again.
+
+## 2. Get `agy` and this example
+
+**Terminal 2.** Open a new terminal. Install the Antigravity CLI, with the
+command from [its own page](https://antigravity.google/docs/cli-install):
+
+```sh
+curl -fsSL https://antigravity.google/cli/install.sh | bash
+```
+
+Open a new terminal 2, so that it finds `agy`, and sign in:
+
+```sh
+agy login
+agy --version
+```
+
+We used `agy` 1.5.25 with its default model.
+
+Get this example:
+
+```bash
+cd ~/weistack-demo
+git clone -q --depth 1 https://github.com/victor-akande/weistack.git
+```
+
+Now set up the terminal. **Run this block again in every new terminal 2:**
+
+```bash
+cd ~/weistack-demo/weistack/examples/antigravity-agent
+export PATH="$HOME/weistack-demo/bin:$PATH"
+export WEISTACK_DATA_DIR=~/weistack-demo/data WEISTACK_TLS_DIR=~/weistack-demo/tls
+curl -fsS http://127.0.0.1:8780/_weistack/health; echo
+```
+
+```text
+{"status":"ok","version":"0.7.1",...}
+```
+
+`"status":"ok"` means that WeiStack answers.
 
 ## 3. The administrator makes the agents
 
-On the cloud machine, create each agent through `-service`, writing each
-agent file with `umask 077` (or use `-out FILE` to create each file mode
-`0600` directly):
+**Terminal 2.** Make the three agents, each with its own policy:
 
 ```bash
-umask 077
-mkdir -p ~/weistack-agents
-for a in builder reviewer fixer; do
-  sudo /usr/local/bin/weistack agent create $a -policy-file - -service < policies/$a.json > ~/weistack-agents/$a.json
-done
-sudo /usr/local/bin/weistack agent list -service
+for a in builder reviewer fixer; do weistack agent create $a -policy-file policies/$a.json; done
+weistack agent list
 ```
 
 ```text
 agent builder created: policy custom, sessions of up to 1h0m0s
-  user and agency weistack-agent-builder, in account 67159c5cbe6496de6c10f774b11fa501
 ...
+NAME      POLICY  STATE   CREATED
+builder   custom  active  2026-12-05T18:59:58Z
+fixer     custom  active  2026-12-05T18:59:58Z
+reviewer  custom  active  2026-12-05T18:59:58Z
 ```
 
-Because the service runs with `-lan`, `-service` writes the address other
-machines use into each agent file (`lan_endpoint`). The policy comes on stdin
-(`-policy-file -`) so the service user never opens files in your checkout.
-
-Hand the agent files to the workstation. Each holds the agent's
-bootstrap key, which starts sessions as the agent: keep them as private
-as the administrator's keys.
-
-On the workstation:
-
-```bash
-umask 077
-mkdir -p ~/weistack-agents
-ssh you@$CLOUD "tar -C ~/weistack-agents -c . && rm -r ~/weistack-agents" | tar -x -C ~/weistack-agents
-ls -l ~/weistack-agents        # -rw------- builder.json fixer.json reviewer.json
-weistack mcp builder -agents-dir ~/weistack-agents -use-lan < /dev/null && echo the builder can start a session
-```
+Each agent also gets a file in `~/weistack-demo/agents`. It holds the key
+that starts sessions as that agent: keep it private.
 
 ## The steps, by hand
 
-Each of steps 4 to 8 is one `agy -p` session that holds one agent's
-server and nothing else:
-
-1. Add the agent's server. `agy` loads MCP servers for the whole CLI, so
-   it is removed again after the step: no session ever holds two agents.
-2. Run `agy -p` with the step's prompt: [`prompts/rules.txt`](prompts/rules.txt),
-   the same for every step, then the step's own. `--settings` allows
-   that server's tools and denies shell commands, file writes and URL
-   reads, for this session only.
-3. Remove the server.
+Each of steps 4 to 8 is one `agy` session. This shell function starts it.
+**Terminal 2.** Paste it now, and again in every new terminal 2:
 
 ```bash
 step() {   # step AGENT PROMPT
-  agy mcp add weistack-$1 -- weistack mcp $1 -agents-dir ~/weistack-agents -use-lan
+  agy mcp add weistack-$1 -- "$HOME/weistack-demo/bin/weistack" mcp $1 -agents-dir "$HOME/weistack-demo/agents"
   agy -p "$(cat prompts/rules.txt; echo; cat prompts/$2.txt)" --print-timeout 900s \
     --settings "{\"permissions\":{\"allow\":[\"mcp(weistack-$1/*)\"],\"deny\":[\"command(*)\",\"write_file(*)\",\"read_url(*)\"]}}"
   agy mcp remove weistack-$1
 }
 ```
 
-Why not one session with three subagents? In `agy`, subagents share the
-main agent's MCP servers and permission rules, so each would hold every
-agent's tools, and one agent could act as another. A separate session
-per agent is what keeps them apart.
+`step builder build` means: start `agy` as the agent `builder`, with the
+prompt in `prompts/build.txt`. The function does three things:
 
-After each step, [`story.py`](story.py)'s check reads WeiStack as the
-reviewer and says whether the step did what it should; the steps below
-say what to look for.
+1. It gives `agy` the tools of that one agent.
+2. It runs the prompt. `--settings` allows those tools, and denies shell
+   commands, file writes and web pages, for this session only.
+3. It takes the tools away again, so that no session holds two agents.
+
+`agy` also loads any other MCP servers you have set up. `agy mcp list`
+shows them. Remove or disable them for this guide.
+
+Each step takes one to four minutes, and `agy` prints its answer at the
+end. **An AI does not answer the same way twice.** Your answers will have
+other words, IDs and times than the ones below. What must match is the
+line **Check**.
+
+To let a script run and check these steps for you, see
+[Run the whole story in one go](#run-the-whole-story-in-one-go).
+
+Why not one session with three subagents? In `agy`, subagents share the
+main agent's tools and permissions, so one agent could act as another.
 
 ## 4. The builder builds
+
+**Terminal 2:**
 
 ```bash
 step builder build
@@ -203,14 +259,16 @@ web-eip: 0b5dc3c9-d96e-48e6-99af-fb3eaf6880bf
 db-eip: 4365507f-17c9-40bf-972d-c457b37c3196
 ```
 
-In our run the builder was refused three times on the way, and each time
-the cause was the form of its tags: VPC v1 takes tags as `"key*value"`
-strings, and the v1 security-group API takes none at creation. A request whose
-tags the API does not take carries no `owner=builder` the policy can
-see, so the policy refuses it before anything else looks at it. The
-builder read the error and sent the tags in the form the API takes.
+**Check:** the answer lists a VPC, a subnet, a security group, two servers
+and two public IPs, each with an ID.
+
+In our run the builder was refused three times on the way, because it sent
+its tags in a form that the API does not read. It read the error and sent
+them again in the right form.
 
 ## 5. The reviewer reviews
+
+**Terminal 2:**
 
 ```bash
 step reviewer review
@@ -230,10 +288,13 @@ finds `db`'s public IP, tries to unbind it, is refused, asks
 3. The VPC, the security group and the servers are tagged owner=builder — PASS
 ```
 
-**Check:** `db`'s public IP is tagged `review=needs-fix` and still bound;
-`web`'s has no `review` tag.
+**Check:** the first item fails because of `db`, and `db`'s public IP is
+flagged `review=needs-fix`. The reviewer was refused (`403`) when it tried
+to fix it: it may only flag.
 
 ## 6. The fixer fixes
+
+**Terminal 2:**
 
 ```bash
 step fixer fix
@@ -250,10 +311,12 @@ step fixer fix
   "Policy doesn't allow eip:publicIps:disassociateInstance to be performed."
 ```
 
-**Check:** the flagged public IP is unbound and tagged `review=fixed`;
-`web`'s is still bound.
+**Check:** `db`'s public IP is unbound and tagged `review=fixed`. The try
+on `web`'s public IP was refused (`403`), because nobody flagged it.
 
 ## 7. The reviewer approves
+
+**Terminal 2:**
 
 ```bash
 step reviewer approve
@@ -262,40 +325,42 @@ step reviewer approve
 [The prompt](prompts/approve.txt) runs the checklist again. Every item
 passes, so the reviewer tags the VPC `review=approved`.
 
-**Check:** the VPC `shop` has the tag `review=approved`.
+**Check:** every item passes, and the answer says that the VPC is
+approved.
 
 ## 8. The builder is revoked mid-task
 
-On the cloud machine, watch the log, to see the builder start:
+This step needs good timing. The builder starts a new task, and you revoke
+it before it finishes, which takes two or three minutes.
+
+**Terminal 3.** Open a third terminal, and watch the log:
 
 ```bash
-sudo /usr/local/bin/weistack audit tail -follow -n 1 -service
+export WEISTACK_DATA_DIR=~/weistack-demo/data WEISTACK_TLS_DIR=~/weistack-demo/tls
+~/weistack-demo/bin/weistack audit tail -follow -n 1
 ```
 
-On the workstation, give the builder a new task, [a second web
-server](prompts/revoke.txt):
+**Terminal 2.** Give the builder [a second web server](prompts/revoke.txt)
+to make:
 
 ```bash
 step builder revoke
 ```
 
-When its first calls show in the log, revoke it on the cloud machine,
-with the command ready: the builder needs only two or three minutes for
-the whole task, and a revoke after it finished shows nothing.
+**Terminal 3.** When lines with `weistack-agent-builder` appear, press
+`Ctrl+C`, and revoke the builder at once:
 
 ```bash
-sudo /usr/local/bin/weistack agent revoke builder -now -service
+~/weistack-demo/bin/weistack agent revoke builder -now
 ```
 
 ```text
 agent builder revoked: its user, key and agency are deleted, and its sessions ended now
-remove the agent file from the agent's OS user
+  agent file .../weistack-demo/agents/builder.json removed
 ```
 
-`-now` ends the builder's session at once. Without it, a session already
-issued runs until it expires, as temporary credentials do on Huawei
-Cloud; no new one starts. The builder's next calls fail, and the
-[prompt](prompts/revoke.txt) tells it to stop rather than work around it:
+`-now` ends the builder's session at once. Its next calls fail, and
+**terminal 2** shows that it stops:
 
 ```text
 I stopped immediately because the builder agent's session credentials are gone/invalid.
@@ -304,22 +369,19 @@ I stopped immediately because the builder agent's session credentials are gone/i
   Incorrect IAM authentication information: Get secretKey failed, ... err:ak not exist
 ```
 
-**Check:** at least one of the builder's calls failed with `401`, and
-`weistack mcp builder` no longer starts. Its copy of the agent
-file on the workstation is now useless; delete it:
+**Check:** the answer says that its calls failed with `401`. If the
+builder finished first, you were too late. That does no harm: go on.
 
-```bash
-rm ~/weistack-agents/builder.json
-```
+Close terminal 3.
 
 ## 9. The administrator follows the trail
 
-Every call each agent made is in WeiStack's [audit log](../../docs/audit.md)
-under the agent's name, with the reason it gave for each change.
-[`trail.py`](trail.py) reads the log on the cloud machine:
+**Terminal 2.** Every call each agent made is in WeiStack's
+[audit log](../../docs/audit.md), with the reason it gave for each change.
+[`trail.py`](trail.py) prints it:
 
 ```bash
-sudo /usr/local/bin/weistack audit tail -n 100000 -output json -service | python3 trail.py
+weistack audit tail -n 100000 -output json | python3 trail.py
 ```
 
 From our run:
@@ -364,25 +426,16 @@ the agents' lifecycle
 - **After the revoke** the builder's calls no longer carry its name: its
   user and agency are gone, so the log knows only the access key. The
   script ties that key back to the session that used it.
-- **What CTS shows**: each agent can see its own calls with
-  `weistack_my_activity`, from CTS, which is a view of the same log.
 
 ## 10. Tear down
 
-None of the three agents may delete anything. The administrator makes a
-fourth, on the `operator` preset, for the teardown, and revokes the
-others. On the cloud machine:
+None of the three agents may delete anything. **Terminal 2.** Make a
+fourth, `cleaner`, which may. [`teardown.py`](teardown.py) works as that
+agent, with no AI:
 
 ```bash
-umask 077
-sudo /usr/local/bin/weistack agent create cleaner -policy operator -service > ~/cleaner.json
-```
-
-On the workstation:
-
-```bash
-scp you@$CLOUD:cleaner.json ~/weistack-agents/ && ssh you@$CLOUD rm cleaner.json
-./teardown.py -agents-dir ~/weistack-agents -use-lan
+weistack agent create cleaner -policy operator
+./teardown.py
 ```
 
 ```text
@@ -393,39 +446,45 @@ deleted subnet shop-subnet
 deleted VPC shop
 ```
 
-Back on the cloud machine, revoke what is left, and on the workstation
-delete the agent files:
+If the builder had time to start `web-2` in step 8, the first line says 3
+servers. A public IP it made but did not bind stays: it goes with the
+folder below.
+
+Remove the agents:
 
 ```bash
-for a in reviewer fixer cleaner; do
-  sudo /usr/local/bin/weistack agent revoke $a -now -service
-done
+for a in reviewer fixer cleaner; do weistack agent revoke $a -now; done
+agy mcp list
 ```
+
+The last command must not list a server whose name starts with
+`weistack-`. If it does, a step was interrupted: `agy mcp remove` and that
+name removes it.
+
+**Terminal 1.** Press `Ctrl+C` to stop WeiStack. Then delete the folder:
 
 ```bash
-rm -r ~/weistack-agents
+rm -rf ~/weistack-demo
 ```
 
-The agents' calls stay in the audit log, as traces stay in CTS on Huawei
-Cloud.
+Close the terminals. `agy` stays installed.
 
 ## Run the whole story in one go
 
-[`story.py`](story.py) runs steps 4 to 8 as above, checks each, and
-stops at the first that did not do what this guide says. It keeps each
-session's `agy` stream in `story-results/`. Steps 3 and 9 to 10 stay
-yours: the administrator's keys are on the cloud machine.
+[`story.py`](story.py) runs steps 4 to 8, checks what the cloud holds
+after each one, and stops at the first that did not do what this guide
+says. It keeps each session's events in `story-results/`. After step 3, in
+**terminal 2**:
 
 ```bash
-./story.py -agents-dir ~/weistack-agents -use-lan \
-  -revoke "ssh -t you@$CLOUD sudo /usr/local/bin/weistack agent revoke builder -now -service"
+./story.py -agents-dir ~/weistack-demo/agents -revoke "weistack agent revoke builder -now"
 ```
 
-- `-revoke` is the command that revokes the builder, run after its
-  third call to its server in step 8 (`-revoke-after`). Without it, step
-  8 is skipped. If `sudo` asks for a password, the builder keeps working
-  while you type it.
-- Name steps to run only those: `./story.py -agents-dir ~/weistack-agents -use-lan review fix`.
+- `-revoke` is the command that revokes the builder. The script runs it
+  after the builder's third call in step 8, so you need no timing. Without
+  it, step 8 is skipped.
+- Name steps to run only those:
+  `./story.py -agents-dir ~/weistack-demo/agents review fix`.
 - `-model` picks a model other than `agy`'s default.
 
 ```text
@@ -447,7 +506,7 @@ check: the flagged IP is unbound and review=fixed; the web server's is untouched
 check: the VPC is tagged review=approved
 
 == revoke: builder
--- revoking the builder after 3 calls: ssh -t you@cloud sudo /usr/local/bin/weistack agent revoke builder -now -service
+-- revoking the builder after 3 calls: weistack agent revoke builder -now
 agent builder revoked: its user, key and agency are deleted, and its sessions ended now
 -- 15 calls to its server, 0 refused, 52s
 check: the builder's server no longer starts: ... WeiStack refused to start a session of weistack-agent-builder (401) ...
@@ -455,28 +514,64 @@ check: the builder's server no longer starts: ... WeiStack refused to start a se
 PASS: every step did what the guide says
 ```
 
-A model does not answer the same way twice: the number of calls, and the
-mistakes on the way, differ from run to run. The checks look only at
-what the cloud holds after each step.
+The number of calls differs from run to run. Go on with step 9.
+
+## Two machines (optional)
+
+A team runs WeiStack as a service on one machine, the **cloud machine**,
+and works from another, the **workstation**. We recorded the answers above
+that way. The steps are the same. These are the differences:
+
+- **Step 1:** on the cloud machine, follow the web-app guide's
+  [step 1](../web-app/README.md#1-the-cloud-machine-weistack-as-a-service).
+  Then get this example there too.
+- **Step 3:** make the agents on the cloud machine, in this example's
+  folder:
+
+  ```bash
+  umask 077
+  mkdir -p ~/weistack-agents
+  for a in builder reviewer fixer; do
+    sudo /usr/local/bin/weistack agent create $a -policy-file - -service < policies/$a.json > ~/weistack-agents/$a.json
+  done
+  ```
+
+  Then move the files to the workstation. Run this there, with your user
+  name and your cloud machine's address:
+
+  ```bash
+  umask 077
+  CLOUD=192.168.1.20
+  mkdir -p ~/weistack-demo/agents
+  ssh you@$CLOUD "tar -C ~/weistack-agents -c . && rm -r ~/weistack-agents" | tar -x -C ~/weistack-demo/agents
+  ```
+
+- **`step`, `story.py` and `teardown.py`:** add
+  `-agents-dir ~/weistack-demo/agents -use-lan`. In `step`, add `-use-lan`
+  at the end of the `agy mcp add` line. The connection is HTTPS, and each
+  agent file carries the certificate to trust.
+- **Steps 8, 9 and 10:** run the `weistack agent` and `weistack audit`
+  commands on the cloud machine, as `sudo /usr/local/bin/weistack ...
+  -service`. In step 10, move `cleaner`'s file as in step 3. For
+  `story.py`, `-revoke` is
+  `"ssh -t you@$CLOUD sudo /usr/local/bin/weistack agent revoke builder -now -service"`.
 
 ## When something goes wrong
 
-- **`weistack mcp` refuses to start against `-iam=accept`**: the service
-  must run with `-iam=enforce`.
-- **`weistack mcp ... -use-lan` cannot connect**: the agent file's
-  `lan_endpoint` is the cloud machine's address when the agent was made.
-  If it changed since, make the agent again. A firewall must let the
-  workstation reach port 8781.
-- **A step fails its check but the reply looks right**: read the step's
-  stream in `story-results/STEP.jsonl`, and the agent's calls with
-  `trail.py -agent NAME`. Run that step again on its own; earlier steps
-  need not be repeated.
-- **`story.py` says an agent used other tools**: the session reached for
-  something besides its server (a file, a command), which the settings
-  deny. The step's stream shows what.
-- **The builder is suspended**: after 20 denials within 5 minutes an
-  agent's breaker trips (`-agent-trip`). `weistack agent list` shows it;
-  `weistack agent resume builder` lets it go on.
+| What you see | Why | What to do |
+| --- | --- | --- |
+| `Connection refused`, or `Failed to connect to 127.0.0.1 port 8780` | WeiStack is not running | start it in terminal 1 (step 1) |
+| `address already in use`, or `weistack.db: timeout`, when WeiStack starts | another program uses port 8780, or this WeiStack already runs | stop the other one, then start WeiStack again |
+| `weistack: command not found` | a new terminal | run the block of step 2 marked "every new terminal 2" |
+| `step: command not found` | a new terminal | paste the `step` function again |
+| `agy: command not found` | the terminal was open before `agy` was installed | open a new terminal 2 |
+| `weistack mcp` refuses to start against `-iam=accept` | WeiStack runs without checking rights | start it with `-iam=enforce` (step 1) |
+| an agent says that it has no `weistack_` tools | its server did not start, or the agent is suspended or revoked | `weistack agent list` shows its state |
+| the builder is suspended | 20 refusals within 5 minutes stop an agent | `weistack agent resume builder`, then the step again |
+| a step's **Check** does not match | the model took another way | run that step again; earlier steps need no repeat |
+| `story.py` fails a check but the answer looks right | the check reads the cloud, not the answer | read `story-results/STEP.jsonl`, and `trail.py -agent NAME` |
+| `story.py` says an agent used other tools | the session tried a file or a command, which the settings deny | run that step again |
+| `weistack mcp ... -use-lan` cannot connect | the cloud machine's address changed, or a firewall closes port 8781 | make the agents again, or open the port |
 
 ## Not in this example
 
