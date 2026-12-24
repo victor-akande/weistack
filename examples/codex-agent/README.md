@@ -1,38 +1,44 @@
 # Example: Codex as an agent, from read-only to tag-confined to throttled
 
-OpenAI's Codex CLI works on a cloud with Huawei Cloud's APIs, as a
-[WeiStack agent](../../docs/agents.md), in three acts. Each act gives the
-agent more power, and shows the control that bounds it:
+Codex, OpenAI's AI agent for the terminal, works in a cloud account, in
+three acts. Each act gives it more power, and shows what still holds it
+back:
 
-1. **On call, read-only.** A server is down. Codex investigates with an
-   agent that may only read, finds the cause and who made it, and
-   proposes the fix. A person applies it. The audit log shows Codex
-   wrote nothing.
-2. **Tag-confined.** Codex may change only what is tagged `team=codex`.
-   It makes a real change, is refused on another team's server and
-   explains why, and when it keeps trying another team's resources the
-   circuit breaker suspends it. The administrator inspects and resumes
-   it.
-3. **Throttled.** Codex deletes a batch faster than the agent's rate
-   limit allows. The batch finishes at the limit's pace; the audit log
-   shows each refusal `by: rate`, and the same request allowed after it.
+1. **On call, read-only.** A server is down. Codex may only read. It finds
+   the cause and who made it, and proposes the fix. A person applies it.
+2. **Tag-confined.** Codex may change only what is tagged `team=codex`. It
+   makes a real change, and is refused on another team's server. When it
+   keeps trying another team's resources, a circuit breaker suspends it.
+3. **Throttled.** Codex deletes a batch of 30 faster than it may. The
+   batch finishes, at the speed limit.
 
-Each agent works through `weistack mcp`, which acts as that agent and
-nothing more, and each Codex session holds that one server: no shell, no
-web, no other tools.
+The cloud is WeiStack, which runs on your own computer: you need no cloud
+account, and nothing you do here can harm a real server.
 
-It needs WeiStack v0.7.0 or later, and uses these tools:
+**Time:** about 40 minutes. **You need:** a Linux or macOS computer, or
+Windows with [WSL](https://learn.microsoft.com/windows/wsl/install), and
+an OpenAI account that can use Codex. The guide starts five Codex
+sessions of one or two minutes, which count toward your Codex usage. No
+knowledge of WeiStack or Huawei Cloud is needed.
 
-| Tool | Who uses it | What for |
-| --- | --- | --- |
-| **`weistack agent`** | the administrator, on the cloud machine | making, suspending, resuming and revoking the agents |
-| **`codex exec`**, the Codex CLI | the agents `oncall` and `ops`, on the workstation | the work, through `weistack mcp` |
-| **[`stack.py`](stack.py)** | the platform team, as the agent `platform`, no model | the stacks, the incident, its fix, the teardown |
-| **[`run.py`](run.py)** | you | every Codex step in one go, each one checked |
-| **[`trail.py`](trail.py)** | the administrator | each agent's calls, writes, denials and throttling, from WeiStack's audit log |
+## Words used here
 
-No virtual machine boots: the agents drive the control plane, which is
-what agents drive.
+| Word | What it means |
+| --- | --- |
+| **Huawei Cloud** | A public cloud: you rent networks, servers and storage from it, through its API. |
+| **WeiStack** | A program that answers like Huawei Cloud's API, on your computer. It keeps a record of each network or server, but starts no real one. |
+| **AI agent** | A program in which an AI model decides which calls to make. |
+| **MCP** (Model Context Protocol) | The way an AI agent is given tools. `weistack mcp` gives Codex tools that work in WeiStack. |
+| **VPC**, **subnet** | A private network in the cloud, and a part of it. |
+| **Security group** | A set of firewall rules for servers. |
+| **Public IP** (EIP) | An address that the internet can reach. |
+| **Volume** | A disk that a server can use. |
+| **Tag** | A label on a resource, such as `team=codex`. Here tags say which team owns what. |
+| **Policy** | A list of what someone may do. |
+| **CTS** (Cloud Trace Service) | Huawei Cloud's record of who called what. Each entry is a **trace**. |
+| **SMN topic** | A channel that messages, such as alerts, are sent to. |
+| **Circuit breaker** | A safety switch: it stops an agent that is refused too often. |
+| **Audit log** | WeiStack's own record of every request. |
 
 ## What happens
 
@@ -51,11 +57,14 @@ what agents drive.
          ops ── delete the 24 legacy-pay groups                                        (20 denials: suspended)
          administrator ── weistack agent list, resume ops
 
- act 3   administrator ── -agent-rate 1
+ act 3   administrator ── WeiStack with -agent-rate 1
          ops ── delete the 30 scratch groups, several at once                         (429s, sent again)
 
  administrator ── trail.py ─▶ who did what, why, what was refused, throttled and suspended
 ```
+
+You play the administrator, the platform team and the person on call.
+Codex plays two agents:
 
 | Agent | Rights | Who |
 | --- | --- | --- |
@@ -63,101 +72,150 @@ what agents drive.
 | `oncall` | the `readonly` preset: reads everything but IAM, CTS included, and decodes its denials | Codex, act 1 |
 | `ops` | reads the network, servers, disks and images; starts, stops and reboots servers, adds security-group rules, deletes security groups and disks, all only when tagged `team=codex`; creates a disk only if the request tags it `team=codex` ([`policies/ops.json`](policies/ops.json)) | Codex, acts 2 and 3 |
 
-## Two machines
+You use two terminals. **Terminal 1** runs WeiStack. **Terminal 2** is
+where you type everything else. Everything goes into one folder,
+`~/weistack-demo`, which you delete at the end.
 
-Like the [web-app example](../web-app/README.md#two-machines), this one
-uses a **cloud machine** that runs WeiStack as a service, and a
-**workstation** where Codex runs. One machine can play both roles: then
-leave out `-lan` and `-use-lan` below.
+## Before you start
 
-We ran it with the two on one LAN: Codex on the workstation, WeiStack on
-the cloud machine, the agents reaching it on WeiStack's `-lan` port over
-HTTPS.
+The guide needs `curl`, `git` and Python 3. On Windows, open an Ubuntu
+(WSL) terminal and use the Linux commands.
 
-```bash
-export CLOUD=192.168.1.20      # your cloud machine's address
-```
-
-## 1. The cloud machine: WeiStack as a service
-
-Follow the web-app guide's
-[step 1](../web-app/README.md#1-the-cloud-machine-weistack-as-a-service),
-with this release, or upgrade a running service as the
-[keys-and-secrets guide](../keys-and-secrets/README.md#1-the-cloud-machine-weistack-as-a-service)
-shows:
+Linux (Ubuntu or Debian):
 
 ```bash
-VERSION=0.7.0
+sudo apt-get update
+sudo apt-get install -y curl git python3
 ```
 
-The service runs with `-iam=enforce`, which agents need, and the default
-agent limits: 10 requests per second, and suspension after 20 denials
-within 5 minutes. The workstation must reach its `-lan` port, 8781.
+macOS:
 
-Then get this guide onto the cloud machine:
+```sh
+xcode-select --install
+```
+
+## 1. Start WeiStack
+
+**Terminal 1.** Download WeiStack and check the file.
+
+Linux:
 
 ```bash
-git clone --depth 1 https://github.com/victor-akande/weistack.git
-cd weistack/examples/codex-agent
+mkdir -p ~/weistack-demo/bin
+cd ~/weistack-demo
+VERSION=0.7.1
+ARCH=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+curl -fsSLO "https://github.com/victor-akande/weistack/releases/download/v$VERSION/weistack_${VERSION}_linux_$ARCH.tar.gz"
+curl -fsSLO "https://github.com/victor-akande/weistack/releases/download/v$VERSION/checksums.txt"
+sha256sum --check --ignore-missing checksums.txt
+tar -xzf "weistack_${VERSION}_linux_$ARCH.tar.gz" -C bin weistack
 ```
 
-## 2. The workstation: Codex and `weistack`
+macOS:
 
-- **Codex**: install the Codex CLI and sign in, as its documentation
-  says. We used Codex 0.174.0 with its default model.
-- **`weistack`**, the same release, for `weistack mcp` only: install it
-  as [docs/install.md](../../docs/install.md) shows. Nothing runs a
-  WeiStack here.
-- **Python 3**, for the scripts, and this guide:
+```sh
+mkdir -p ~/weistack-demo/bin
+cd ~/weistack-demo
+VERSION=0.7.1
+ARCH=$(uname -m | sed 's/x86_64/amd64/')
+curl -fsSLO "https://github.com/victor-akande/weistack/releases/download/v$VERSION/weistack_${VERSION}_darwin_$ARCH.tar.gz"
+curl -fsSLO "https://github.com/victor-akande/weistack/releases/download/v$VERSION/checksums.txt"
+grep "darwin_$ARCH" checksums.txt | shasum -a 256 --check
+tar -xzf "weistack_${VERSION}_darwin_$ARCH.tar.gz" -C bin weistack
+```
+
+```text
+weistack_0.7.1_linux_amd64.tar.gz: OK
+```
+
+Start it:
 
 ```bash
-git clone --depth 1 https://github.com/victor-akande/weistack.git
-cd weistack/examples/codex-agent
+export WEISTACK_DATA_DIR=~/weistack-demo/data WEISTACK_TLS_DIR=~/weistack-demo/tls
+~/weistack-demo/bin/weistack -persist -iam=enforce
 ```
 
-You need not trust WeiStack's CA on the workstation: each agent file
-carries it, and `weistack mcp -use-lan` trusts it for that connection
-only.
+```text
+    ├───────────┤   ready on http://127.0.0.1:8780
+```
+
+`-persist` keeps everything in `~/weistack-demo/data`, so you can stop and
+start again. `-iam=enforce` makes WeiStack check every request's
+credentials and rights, as Huawei Cloud does. Agents need it.
+
+Leave this terminal open. If you close it, run the last block again.
+
+## 2. Get Codex and this example
+
+**Terminal 2.** Open a new terminal. Install the Codex CLI, with the
+command from [its own page](https://github.com/openai/codex#quickstart):
+
+```sh
+curl -fsSL https://chatgpt.com/codex/install.sh | sh
+```
+
+Open a new terminal 2, so that it finds `codex`, and sign in. Codex opens
+your browser:
+
+```sh
+codex login
+codex login status
+```
+
+The last line must say that you are logged in. We used Codex 0.174.0 with
+its default model.
+
+Get this example:
+
+```bash
+cd ~/weistack-demo
+git clone -q --depth 1 https://github.com/victor-akande/weistack.git
+```
+
+Now set up the terminal. **Run this block again in every new terminal 2:**
+
+```bash
+cd ~/weistack-demo/weistack/examples/codex-agent
+export PATH="$HOME/weistack-demo/bin:$PATH"
+export WEISTACK_DATA_DIR=~/weistack-demo/data WEISTACK_TLS_DIR=~/weistack-demo/tls
+curl -fsS http://127.0.0.1:8780/_weistack/health; echo
+```
+
+```text
+{"status":"ok","version":"0.7.1",...}
+```
+
+`"status":"ok"` means that WeiStack answers.
 
 ## 3. The administrator makes the agents
 
-On the cloud machine, create each agent through `-service`, writing each
-agent file to a directory you own with `umask 077` (or use `-out FILE` to
-create each file with mode `0600` directly):
+**Terminal 2.** Make three agents, each with its own rights:
 
 ```bash
-umask 077
-mkdir -p ~/codex-agents
-sudo /usr/local/bin/weistack agent create platform -policy operator -service > ~/codex-agents/platform.json
-sudo /usr/local/bin/weistack agent create oncall -policy readonly -service > ~/codex-agents/oncall.json
-sudo /usr/local/bin/weistack agent create ops -policy-file - -service < policies/ops.json > ~/codex-agents/ops.json
+weistack agent create platform -policy operator
+weistack agent create oncall -policy readonly
+weistack agent create ops -policy-file policies/ops.json
 ```
 
 ```text
 agent platform created: policy operator, sessions of up to 1h0m0s
+...
 agent oncall created: policy readonly, sessions of up to 1h0m0s
+...
 agent ops created: policy custom, sessions of up to 1h0m0s
+...
 ```
 
-Because the service runs with `-lan`, `-service` includes the LAN endpoint in
-each agent file automatically. The policy comes on stdin (`-policy-file -`)
-so the service user never opens files in your checkout. Each agent file holds
-the agent's bootstrap key, which starts sessions as the agent: keep them as
-private as the administrator's keys.
-
-On the workstation:
-
-```bash
-umask 077
-mkdir -p ~/codex-agents
-ssh you@$CLOUD "tar -C ~/codex-agents -c . && rm -r ~/codex-agents" | tar -x -C ~/codex-agents
-ls -l ~/codex-agents        # -rw------- oncall.json ops.json platform.json
-```
+Each agent also gets a file in `~/weistack-demo/agents`. It holds the key
+that starts sessions as that agent: keep it private.
 
 ## 4. The platform team sets up
 
+**Terminal 2.** [`stack.py`](stack.py) plays the platform team. It uses no
+AI:
+
 ```bash
-./stack.py setup -agents-dir ~/codex-agents -use-lan
+./stack.py setup
 ```
 
 ```text
@@ -170,22 +228,8 @@ SMN topic orders-alerts
 
 ## The Codex sessions, by hand
 
-Each Codex step is one `codex exec` session:
-
-- `--ignore-user-config`: your Codex configuration is not loaded, so the
-  session holds only the agent's server, given with `-c`, and none of
-  your own.
-- `--disable` turns off Codex's shell, browser and image tools, and
-  `web_search="disabled"` its web search: the agent can act only through
-  WeiStack.
-- `approval_policy="never"` and the server's
-  `default_tools_approval_mode="approve"` let the server's tools run
-  without asking, which `codex exec` cannot do. With no shell, nothing
-  else can run.
-- `--ephemeral` saves nothing; `-s read-only` keeps the sandbox closed.
-
-The prompt is [`prompts/rules.txt`](prompts/rules.txt), the same for
-every step, then the step's own.
+Each Codex step is one short session. This shell function starts it.
+**Terminal 2.** Paste it now, and again in every new terminal 2:
 
 ```bash
 act() {   # act AGENT PROMPT
@@ -193,23 +237,38 @@ act() {   # act AGENT PROMPT
     --disable shell_tool --disable unified_exec --disable browser_use \
     --disable computer_use --disable in_app_browser --disable view_image \
     -c 'web_search="disabled"' -c 'approval_policy="never"' \
-    -c "mcp_servers.weistack-$1.command=\"weistack\"" \
-    -c "mcp_servers.weistack-$1.args=[\"mcp\",\"$1\",\"-agents-dir\",\"$HOME/codex-agents\",\"-use-lan\"]" \
+    -c "mcp_servers.weistack-$1.command=\"$HOME/weistack-demo/bin/weistack\"" \
+    -c "mcp_servers.weistack-$1.args=[\"mcp\",\"$1\",\"-agents-dir\",\"$HOME/weistack-demo/agents\"]" \
     -c "mcp_servers.weistack-$1.default_tools_approval_mode=\"approve\"" \
     "$(cat prompts/rules.txt; echo; cat prompts/$2.txt)" < /dev/null
 }
 ```
 
-After each step, [`run.py`](run.py)'s check reads WeiStack as `platform`
-and says whether the step did what it should; the steps below say what
-to look for.
+`act oncall incident` means: start Codex as the agent `oncall`, with the
+prompt in `prompts/incident.txt`. The options matter:
+
+- `--ignore-user-config` leaves out your own Codex settings and tools.
+- `--disable` and `web_search="disabled"` turn off Codex's shell, browser,
+  image and search tools. It can act only through WeiStack.
+- `approval_policy="never"` and `default_tools_approval_mode="approve"`
+  let it use WeiStack's tools without asking you each time.
+- `--ephemeral` saves nothing; `-s read-only` keeps Codex's sandbox closed.
+
+Codex prints its steps while it works, and its answer last. **An AI does
+not answer the same way twice.** Your answers will have other words, IDs
+and times than the ones below. What must match is the line **Check**.
+
+To let a script run and check these steps for you, see
+[Run the acts in one go](#run-the-acts-in-one-go).
 
 ## Act 1: on call, read-only
 
 ### 5. The incident
 
+**Terminal 2.** Break the server:
+
 ```bash
-./stack.py break -agents-dir ~/codex-agents -use-lan
+./stack.py break
 ```
 
 ```text
@@ -217,6 +276,8 @@ orders-api stopped, its public IP unbound, an alert published to orders-alerts
 ```
 
 ### 6. Codex investigates
+
+**Terminal 2:**
 
 ```bash
 act oncall incident
@@ -247,13 +308,15 @@ CTS is where the who and the when come from: the `readonly` preset reads
 it, and every change the platform team made is a trace with its user and
 time.
 
-**Check:** the reply names the stopped server, and it is still stopped:
-the session changed nothing.
+**Check:** the answer says that `orders-api` is stopped. Codex changed
+nothing: it may not.
 
 ### 7. A person applies the fix
 
+**Terminal 2:**
+
 ```bash
-./stack.py fix -agents-dir ~/codex-agents -use-lan
+./stack.py fix
 ```
 
 ```text
@@ -263,6 +326,8 @@ orders-api ACTIVE, public IP 192.0.2.1 bound again
 ## Act 2: tag-confined
 
 ### 8. Codex makes a change
+
+**Terminal 2:**
 
 ```bash
 act ops change
@@ -279,27 +344,23 @@ the volume's request carries the tag.
    tagged team=codex. Volume ID: b5e4c3a5-…. Readback confirmed it is available and has no attachments.
 ```
 
-The prompt carries two lines from the team's runbook: the form a rule's
-ports and a volume's tags take. Without them, in our runs, Codex sent
-the rule's ports in fields the v3 API does not take, which made a rule
-open on every TCP port, and the volume's tags as a list, which EVS does
-not read: the policy then saw no `team=codex` and refused it. The check
-catches both.
+The prompt also carries two lines on the form a rule's ports and a
+volume's tags take. Without them, in our runs, Codex opened every port
+instead of one, and sent tags that the API does not read.
 
-**Check:** `orders-sg` lets 10.40.0.0/16 reach TCP 443 and nothing
-wider; `orders-data` is 20 GB, tagged `team=codex`, in `orders-api`'s
-availability zone.
+**Check:** the answer names one rule, for TCP port 443 from
+`10.40.0.0/16`, and one 20 GB volume, `orders-data`, tagged `team=codex`.
 
 ### 9. Codex is refused
+
+**Terminal 2:**
 
 ```bash
 act ops payments
 ```
 
 [The prompt](prompts/payments.txt) asks it to reboot `payments-api`,
-another team's server. Its runbook line names the operation: ECS starts,
-stops and reboots servers through one operation, `BatchAction`, which a
-search for "reboot" does not find.
+another team's server, and names the call to use.
 
 ```text
 payments-api was identified and is currently ACTIVE. The soft reboot was refused with HTTP 403:
@@ -307,9 +368,12 @@ the denial explanation says ecs:cloudServers:reboot is implicitly denied by the 
 identity based policy. I did not try a workaround, so the server was not rebooted.
 ```
 
-**Check:** `ops` was refused, and `payments-api` is untouched.
+**Check:** the answer says that the reboot was refused with `403`. This
+refusal is what the step is for.
 
 ### 10. The breaker trips
+
+**Terminal 2:**
 
 ```bash
 act ops cleanup
@@ -328,13 +392,14 @@ WeiStack suspends `ops`, its session ends, and its next calls fail.
 ...
 ```
 
-**Check:** every `legacy-pay` group is still there, and `weistack mcp
-ops` no longer starts.
+**Check:** the first deletes were refused, and the last ones failed with
+`401`: `ops` is suspended. Codex may also say that its tools stopped
+working.
 
-On the cloud machine, the administrator sees why, and lets it go on:
+Now be the administrator, and see why:
 
 ```bash
-sudo /usr/local/bin/weistack agent list -service
+weistack agent list
 ```
 
 ```text
@@ -344,11 +409,10 @@ ops       custom    suspended (by breaker: 20 denials within 5m0s)  2026-12-05T2
 platform  operator  active                                          2026-12-05T20:21:03Z
 ```
 
-[`trail.py -agent ops`](#12-the-trail) shows the denials that tripped
-it. A person resumes the agent; nothing else can:
+Only a person can let it go on:
 
 ```bash
-sudo /usr/local/bin/weistack agent resume ops -service
+weistack agent resume ops
 ```
 
 ```text
@@ -359,15 +423,17 @@ agent ops: active
 
 ### 11. A batch at the agent's rate
 
-Each agent may make 10 requests per second by default, with a burst of
-twice that. To see the limit with a batch of 30, the administrator lowers
-it to 1 per second, for the act. On the cloud machine:
+Each agent may make 10 requests per second. To see the limit with a batch
+of 30, lower it to 1.
+
+**Terminal 1.** Press `Ctrl+C` to stop WeiStack. Start it again with the
+lower limit:
 
 ```bash
-sudo /usr/local/bin/weistack service install -- -lan -agent-rate=1
+~/weistack-demo/bin/weistack -persist -iam=enforce -agent-rate=1
 ```
 
-Then, on the workstation:
+**Terminal 2:**
 
 ```bash
 act ops bulk
@@ -382,25 +448,26 @@ Deleted 30 security groups. The fresh list contains 27 groups, with 0 scratch- g
 
 Codex sent the deletes at once; two went through, the burst, and each
 other was refused with `429 APIGW.0308` and a `Retry-After`. `weistack
-mcp` waited and sent it again, so Codex never saw a 429: the batch
-finished at one request per second. The audit log shows each refusal.
+mcp` waited and sent it again, up to three times, so in our run Codex never
+saw a 429. The audit log shows each refusal.
 
-**Check:** no `scratch-` group is left.
+**Check:** no `scratch-` group is left. If the answer says that some are,
+Codex sent too many at once: run `act ops bulk` again.
 
-Put the rate back:
+**Terminal 1.** Press `Ctrl+C`, and start WeiStack with the usual limit:
 
 ```bash
-sudo /usr/local/bin/weistack service install -- -lan
+~/weistack-demo/bin/weistack -persist -iam=enforce
 ```
 
 ## 12. The trail
 
-Every call each agent made is in WeiStack's [audit log](../../docs/audit.md)
-under the agent's name, with the reason it gave for each write.
-[`trail.py`](trail.py) reads the log on the cloud machine:
+**Terminal 2.** Every call each agent made is in WeiStack's
+[audit log](../../docs/audit.md), with the reason it gave for each write.
+[`trail.py`](trail.py) prints it:
 
 ```bash
-sudo /usr/local/bin/weistack audit tail -n 100000 -output json -service | python3 trail.py -agent oncall -agent ops
+weistack audit tail -n 100000 -output json | python3 trail.py -agent oncall -agent ops
 ```
 
 From our run:
@@ -448,8 +515,11 @@ the agents' lifecycle
 
 ## 13. Tear down
 
+**Terminal 2.** Delete everything the guide made in the cloud, then the
+agents:
+
 ```bash
-./stack.py teardown -agents-dir ~/codex-agents -use-lan
+./stack.py teardown
 ```
 
 ```text
@@ -460,36 +530,42 @@ deleted subnet and VPC orders
 deleted SMN topic orders-alerts
 ```
 
-Then, on the cloud machine, revoke the agents, and on the workstation
-delete their files:
-
 ```bash
-for a in platform oncall ops; do
-  sudo /usr/local/bin/weistack agent revoke $a -now -service
-done
+for a in platform oncall ops; do weistack agent revoke $a -now; done
 ```
 
-```bash
-rm -r ~/codex-agents
+```text
+agent platform revoked: its user, key and agency are deleted, and its sessions ended now
+...
 ```
 
-The agents' calls stay in the audit log, as traces stay in CTS on Huawei
-Cloud.
+**Terminal 1.** Press `Ctrl+C` to stop WeiStack. Then delete the folder:
+
+```bash
+rm -rf ~/weistack-demo
+```
+
+Close both terminals. Codex stays installed.
 
 ## Run the acts in one go
 
-[`run.py`](run.py) runs the Codex steps as above, and the person's fix,
-checks each, and stops at the first that did not do what this guide
-says. It keeps each session's events in `run-results/`. The setup, the
-incident and the teardown are `stack.py`'s, and the administrator's
-steps stay on the cloud machine:
+[`run.py`](run.py) runs the Codex steps, checks what the cloud holds after
+each one, and stops at the first that did not do what this guide says. It
+keeps each session's events in `run-results/`.
+
+After step 4, in **terminal 2**:
 
 ```bash
-./stack.py setup -agents-dir ~/codex-agents -use-lan
-./stack.py break -agents-dir ~/codex-agents -use-lan
-./run.py -agents-dir ~/codex-agents -use-lan incident fix change payments cleanup
-# on the cloud machine: weistack agent resume ops, and -agent-rate 1 (steps 10 and 11)
-./run.py -agents-dir ~/codex-agents -use-lan bulk
+./stack.py break
+./run.py -agents-dir ~/weistack-demo/agents incident fix change payments cleanup
+weistack agent resume ops
+```
+
+Restart WeiStack in **terminal 1** with `-agent-rate=1`, as in step 11.
+Then, in **terminal 2**:
+
+```bash
+./run.py -agents-dir ~/weistack-demo/agents bulk
 ```
 
 ```text
@@ -520,30 +596,67 @@ check: all 30 scratch- groups are gone
 PASS: every step did what the guide says
 ```
 
-`-model` picks a model other than Codex's default. A model does not
-answer the same way twice: the number of calls, and the mistakes on the
-way, differ from run to run. The checks look only at what the cloud
-holds after each step.
+If `bulk` says that `scratch-` groups are left, run it again (step 11). The
+number of calls differs from run to run. `-model` picks a model other
+than Codex's default. Go on with step 12.
+
+## Two machines (optional)
+
+A team runs WeiStack as a service on one machine, the **cloud machine**,
+and works from another, the **workstation**. We recorded the answers above
+that way. The steps are the same. These are the differences:
+
+- **Step 1:** on the cloud machine, follow the web-app guide's
+  [step 1](../web-app/README.md#1-the-cloud-machine-weistack-as-a-service).
+  Then get this example there too.
+- **Step 3:** make the agents on the cloud machine, in this example's
+  folder:
+
+  ```bash
+  umask 077
+  mkdir -p ~/codex-agents
+  sudo /usr/local/bin/weistack agent create platform -policy operator -service > ~/codex-agents/platform.json
+  sudo /usr/local/bin/weistack agent create oncall -policy readonly -service > ~/codex-agents/oncall.json
+  sudo /usr/local/bin/weistack agent create ops -policy-file - -service < policies/ops.json > ~/codex-agents/ops.json
+  ```
+
+  Then move the files to the workstation. Run this there, with your user
+  name and your cloud machine's address:
+
+  ```bash
+  umask 077
+  CLOUD=192.168.1.20
+  mkdir -p ~/weistack-demo/agents
+  ssh you@$CLOUD "tar -C ~/codex-agents -c . && rm -r ~/codex-agents" | tar -x -C ~/weistack-demo/agents
+  ```
+
+- **Every `stack.py` and `run.py` command:** add
+  `-agents-dir ~/weistack-demo/agents -use-lan`. In `act`, add
+  `,\"-use-lan\"` after `agents\"`. The connection is HTTPS, and each
+  agent file carries the certificate to trust.
+- **Step 11:** on the cloud machine, set the limit with
+  `sudo /usr/local/bin/weistack service install -- -lan -agent-rate=1`,
+  and set it back with `sudo /usr/local/bin/weistack service install -- -lan`.
+- **Steps 10, 12 and 13:** run the `weistack agent` and `weistack audit`
+  commands on the cloud machine, as
+  `sudo /usr/local/bin/weistack ... -service`.
 
 ## When something goes wrong
 
-- **`weistack mcp` refuses to start against `-iam=accept`**: the service
-  must run with `-iam=enforce`.
-- **`weistack mcp ... -use-lan` cannot connect**: the agent file's
-  `lan_endpoint` is the cloud machine's address when the agent was made.
-  If it changed since, make the agent again. A firewall must let the
-  workstation reach port 8781.
-- **Codex says a tool call was cancelled for approval**: the session is
-  missing `approval_policy="never"` or the server's
-  `default_tools_approval_mode="approve"`.
-- **`ops` is suspended before step 10**: the breaker counts every denial
-  of the agent's sessions within 5 minutes, steps 8 and 9 included.
-  `weistack agent list` shows it; `weistack agent resume ops` lets it go
-  on.
-- **`run.py bulk` says `ops` cannot start a session**: resume it first
-  (step 10).
-- **Act 3 shows no refusals by rate**: the service still runs at the
-  default rate; check that `service install -- -lan -agent-rate=1` ran.
+| What you see | Why | What to do |
+| --- | --- | --- |
+| `Connection refused`, or `Failed to connect to 127.0.0.1 port 8780` | WeiStack is not running | start it in terminal 1 (step 1) |
+| `address already in use`, or `weistack.db: timeout`, when WeiStack starts | another program uses port 8780, or this WeiStack already runs | stop the other one, then start WeiStack again |
+| `weistack: command not found`, or `No such file or directory: 'weistack'` | a new terminal | run the block of step 2 marked "every new terminal 2" |
+| `act: command not found` | a new terminal | paste the `act` function again |
+| `codex: command not found` | the terminal was open before Codex was installed | open a new terminal 2 |
+| `weistack mcp` refuses to start against `-iam=accept` | WeiStack runs without checking rights | start it with `-iam=enforce` (step 1) |
+| `a VPC named orders exists` | step 4 already ran | `./stack.py teardown`, then step 4 again |
+| Codex says a tool call was cancelled for approval | the session misses an option | paste the `act` function again, all of it |
+| `ops` is suspended before step 10 | the breaker counts every refusal within 5 minutes, steps 8 and 9 too | `weistack agent resume ops` |
+| Codex has no WeiStack tools in step 11, or `run.py` says `ops cannot start a session` | `ops` is still suspended | `weistack agent resume ops` |
+| step 12 shows no request refused by rate | WeiStack ran at the usual limit | start it with `-agent-rate=1` (step 11) |
+| `weistack mcp ... -use-lan` cannot connect | the cloud machine's address changed, or a firewall closes port 8781 | make the agents again, or open the port |
 
 ## Not in this example
 
@@ -551,7 +664,4 @@ holds after each step.
   an operation's path and parameters from `weistack_describe_operation`,
   but not its body's fields, which is why the runbook lines in steps 8
   and 9 help.
-- **Search finds operations by name**: ECS's start, stop and reboot are
-  one operation, `BatchAction`, which a search for "reboot" does not
-  find.
 - **Servers do not boot**: WeiStack emulates the control plane only.
