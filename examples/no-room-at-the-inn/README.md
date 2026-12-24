@@ -301,7 +301,8 @@ cloud POST smn '/v2/{project}/notifications/topics' '{"name": "good-news"}'
 cloud POST smn "$TOPIC/subscriptions" '{"protocol": "http", "endpoint": "http://127.0.0.1:9000/"}'
 ```
 
-Terminal 3 says `The shepherds are listening.` Now send the angel's message
+Wait until terminal 3 says `The shepherds are listening.` A message sent
+before that does not reach them. Now send the angel's message
 ([`messages/angel.json`](messages/angel.json)):
 
 ```bash
