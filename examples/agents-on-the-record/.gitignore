@@ -1,0 +1,3 @@
+# The CA copy, alerts and, in the no-root variant, keys and data.
+state/
+__pycache__/
