@@ -1,0 +1,16 @@
+{
+  "Version": "5.0",
+  "Statement": [
+    {
+      "Sid": "HeIsTheKing",
+      "Effect": "Allow",
+      "Action": ["obs:*:*"]
+    },
+    {
+      "Sid": "ButNotTheManger",
+      "Effect": "Deny",
+      "Action": ["obs:*:*"],
+      "Resource": ["obs:*:*:bucket:bethlehem-manger", "obs:*:*:object:bethlehem-manger/*"]
+    }
+  ]
+}

@@ -310,6 +310,12 @@ one needs.
   alert, and the operator finds who did it, why and which server it
   exposed. It needs only Python and `jq`, and has a variant without root.
   CI runs the whole guide on Linux and macOS.
+- **[No room at the inn](examples/no-room-at-the-inn/README.md):**
+  the Christmas story, played on a cloud in 15 minutes. The inn is a
+  network whose quota is full, the manger a bucket, and the angel's news a
+  message to a topic. Wise men with passes that expire bring gifts to the
+  child Jesus, a Deny keeps Herod out, and the audit log tells who came.
+  A good first example. CI runs the whole guide on Linux and macOS.
 - **[Three Antigravity agents, one change, one revoked](examples/antigravity-agent/README.md):**
   a builder, a reviewer and a fixer, each a WeiStack agent in the
   Antigravity CLI, take a change from build to approval. Tags carry the

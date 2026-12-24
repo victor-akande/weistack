@@ -14,12 +14,14 @@ first; it takes ten minutes.
 | 5 | [AI agents run staging safely, and on the record](agents-on-the-record/README.md) | keep agents away from the administrator's keys, record what changes, and be alerted to a dangerous one | Linux or macOS; Python, `jq` | v0.7.1 | yes |
 | 6 | [Codex as an agent, from read-only to tag-confined to throttled](codex-agent/README.md) | confine a real AI agent to its team's resources, and stop it when it keeps trying | the Codex CLI and a model | v0.7.0 | no: it needs a model |
 | 7 | [Three Antigravity agents, one change, one revoked](antigravity-agent/README.md) | have three real agents build, review and fix a change, and revoke one mid-task | the Antigravity CLI and a model | v0.7.0 | no: it needs a model |
+| 8 | [No room at the inn: a Christmas story](no-room-at-the-inn/README.md) | meet quotas, buckets, topics, policies and the audit log, one scene at a time | Linux or macOS; Python, `jq` | v0.7.1 | yes |
 
 **WeiStack** is the earliest release whose commands the guide uses.
 
 **Not sure which?** For Terraform and a team, start with 2. For AI agents,
-start with 5: it needs the fewest tools, no model, and has a variant that
-installs nothing.
+start with 5: it needs few tools, no model, and has a variant that
+installs nothing. For a gentle first look in 15 minutes, start with 8: it
+stands on its own.
 
 The examples that CI runs have a `test.sh` (`test.ps1` for the PowerShell
 one) that does every step and checks it. Read it when a step does not do
