@@ -37,18 +37,7 @@ usage. No knowledge of WeiStack or Huawei Cloud is needed.
 
 ## What happens
 
-```text
- administrator ── weistack agent create ─▶ builder, reviewer, fixer (each its own policy)
-
- 4. builder  ── creates VPC shop, subnet, security group, servers web and db,
-                a public IP bound to each                    (the mistake: db has one)
- 5. reviewer ── finds db's public IP; may not unbind it (403); tags it review=needs-fix
- 6. fixer    ── unbinds what is tagged review=needs-fix, tags it review=fixed;
-                may not touch web's public IP (403)
- 7. reviewer ── every item passes; tags the VPC review=approved
- 8. builder  ── starts adding web-2; the administrator revokes it; its calls fail (401)
- 9. administrator ── trail.py ─▶ who did what, why, and what was refused
-```
+![The administrator runs weistack agent create and gets the agents builder, reviewer and fixer, each with its own policy. Step 4: the builder creates the VPC shop, a subnet, a security group, and the servers web and db, with a public IP bound to each; the mistake is that db has one. Step 5: the reviewer finds db's public IP, may not unbind it (403), and tags it review=needs-fix. Step 6: the fixer unbinds what is tagged review=needs-fix and tags it review=fixed; it may not touch web's public IP (403). Step 7: every item passes, and the reviewer tags the VPC review=approved. Step 8: the builder starts adding web-2; the administrator revokes it, and its calls fail (401). Step 9: the administrator runs trail.py: who did what, why, and what was refused.](../../docs/diagrams/antigravity-agent.svg)
 
 You play the administrator. What each agent may do, beyond reading the
 network, the servers and the images ([`policies/`](policies)):

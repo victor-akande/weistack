@@ -42,26 +42,7 @@ knowledge of WeiStack or Huawei Cloud is needed.
 
 ## What happens
 
-```text
- administrator ── weistack agent create ─▶ platform (operator), oncall (readonly), ops (policies/ops.json)
- platform ── stack.py setup ─▶ VPC orders: orders-api (team=codex, a public IP), payments-api (team=payments),
-                               SMN topic orders-alerts, 24 legacy-pay-NN groups (team=payments),
-                               30 scratch-NN groups (team=codex)
-
- act 1   platform ── stack.py break ─▶ orders-api stopped, its public IP unbound, an alert published
-         oncall   ── reads servers, IPs, CTS ─▶ the cause, who and when, the fix      (writes nothing)
-         a person ── stack.py fix
-
- act 2   ops ── a rule on orders-sg, a volume tagged team=codex                       (allowed)
-         ops ── reboot payments-api                                                    (403, explained)
-         ops ── delete the 24 legacy-pay groups                                        (20 denials: suspended)
-         administrator ── weistack agent list, resume ops
-
- act 3   administrator ── WeiStack with -agent-rate 1
-         ops ── delete the 30 scratch groups, several at once                         (429s, sent again)
-
- administrator ── trail.py ─▶ who did what, why, what was refused, throttled and suspended
-```
+![The administrator runs weistack agent create for platform (operator), oncall (readonly) and ops (policies/ops.json). platform runs stack.py setup and gets the VPC orders with the server orders-api (team=codex, a public IP) and the server payments-api (team=payments), the SMN topic orders-alerts, 24 legacy-pay-NN groups (team=payments) and 30 scratch-NN groups (team=codex). Act 1: platform runs stack.py break: orders-api is stopped, its public IP unbound, an alert published. oncall reads the servers, IPs and CTS and finds the cause, who and when, and the fix, and writes nothing. A person runs stack.py fix. Act 2: ops adds a rule on orders-sg and a volume tagged team=codex (allowed), tries to reboot payments-api (403, explained), and to delete the 24 legacy-pay groups (20 denials, then suspended). The administrator runs weistack agent list and resumes ops. Act 3: the administrator starts WeiStack with -agent-rate 1; ops deletes the 30 scratch groups, several at once (429s, sent again). At the end the administrator runs trail.py: who did what, why, and what was refused, throttled and suspended.](../../docs/diagrams/codex-agent.svg)
 
 You play the administrator, the platform team and the person on call.
 Codex plays two agents:

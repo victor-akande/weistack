@@ -60,28 +60,7 @@ and press Enter. If the prompt shows `>>`, press Enter once more.
 
 ## What you build
 
-```text
-               internet
-                  │
-           EIP (load balancer)               EIP (NAT, outbound only)
-                  │                                  │
- ┌─ VPC larkspur 10.10.0.0/16 ──────────────────────────────────────────┐
- │                │                                  │                  │
- │  ┌─ subnet web 10.10.1.0/24 ──────────────────────┴───────────────┐  │
- │  │  load balancer :80 ──► larkspur-web-0001, larkspur-web-0002    │  │
- │  │  security group larkspur-web: HTTP from anywhere                │  │
- │  └────────────────────────────────────────────────────────────────┘  │
- │  ┌─ subnet db 10.10.2.0/24 ───────────────────────────────────────┐  │
- │  │  PostgreSQL 16 (RDS), disk encrypted with the shop's KMS key    │  │
- │  │  security group larkspur-db: 5432 from larkspur-web only        │  │
- │  └────────────────────────────────────────────────────────────────┘  │
- └──────────────────────────────────────────────────────────────────────┘
-   KMS key larkspur/data   encrypts the database disk and its password
-   CSMS secret             the database password, never on disk
-   OBS bucket              book covers
-   SMN topic               alerts for the on-call engineer
-   CTS                     the audit trail of everything above
-```
+![Visitors reach the load balancer's public IP (EIP) from the internet. In Huawei Cloud, in the region ap-southeast-1, the VPC larkspur 10.10.0.0/16 has two subnets. The subnet web 10.10.1.0/24 has a load balancer on port 80 in front of the servers larkspur-web-0001 and larkspur-web-0002; the security group larkspur-web allows HTTP from anywhere. A NAT gateway with its own EIP gives the servers outbound access only. The subnet db 10.10.2.0/24 has PostgreSQL 16 (RDS), its disk encrypted with the shop's KMS key; the security group larkspur-db allows port 5432 from larkspur-web only. In the region but outside the VPC: the KMS key larkspur/data encrypts the database disk and its password; the CSMS secret holds the database password, never on disk; the SMN topic carries alerts for the on-call engineer; CTS is the audit trail. Outside the region, the global service OBS has a bucket for the book covers.](../../docs/diagrams/windows-powershell.svg)
 
 | Step | What | Services |
 | --- | --- | --- |

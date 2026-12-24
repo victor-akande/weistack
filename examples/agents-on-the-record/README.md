@@ -44,22 +44,7 @@ not know WeiStack, Huawei Cloud or AI agents.
 
 ## What you build
 
-```text
-  your machine
- ┌───────────────────────────────────────────────────────────────────────┐
- │  OS user ws-builder ──┐                                               │
- │  OS user ws-reviewer ─┤ HTTPS, each signed as itself                  │
- │  you, the operator ───┤                                               │
- │                       ▼                                               │
- │  OS user weistack:  WeiStack  (checks and audits each API request)    │
- │                       │                                               │
- │                       ├─ Config records what changed                  │
- │                       │    ├─▶ OBS bucket staging-record (files)      │
- │                       │    └─▶ SMN topic staging-changes              │
- │                       │              └─▶ alert.py: "port 22 is open"  │
- │                       └─ audit log: who, why, allowed or denied       │
- └───────────────────────────────────────────────────────────────────────┘
-```
+![On your machine, two agents and you, the operator, call WeiStack over HTTPS, each request signed as its sender. The agents run as the OS users ws-builder and ws-reviewer, WeiStack as the OS user weistack. WeiStack checks and audits each API request, and writes who, why, and allowed or denied to its audit log. Inside the Huawei Cloud it emulates, the global service Config records what changed: files go to an OBS bucket, staging-record, and messages to the SMN topic staging-changes in the region ap-southeast-1. The topic calls alert.py on your machine, which reports that port 22 is open.](../../docs/diagrams/agents-on-the-record.svg)
 
 | Who | Runs as | May |
 | --- | --- | --- |
