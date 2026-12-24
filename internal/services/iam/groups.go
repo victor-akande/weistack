@@ -118,13 +118,18 @@ func (s *Service) createGroup(r *http.Request, name, description string, e group
 
 // updateGroup renames or redescribes the group in the path.
 func (s *Service) updateGroup(r *http.Request, name, description *string, e groupErrs) (group, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.updateGroupLocked(r, name, description, e)
+}
+
+// updateGroupLocked is updateGroup for a caller that holds s.mu.
+func (s *Service) updateGroupLocked(r *http.Request, name, description *string, e groupErrs) (group, error) {
 	ctx := r.Context()
 	id := chi.URLParam(r, "group_id")
 	if id == s.adminGroupID(ctx) && name != nil {
 		return group{}, e.builtIn()
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if name != nil {
 		if other, taken, err := s.groupByName(ctx, *name); err != nil || (taken && other.ID != id) {
 			if err == nil {

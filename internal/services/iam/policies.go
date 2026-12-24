@@ -18,6 +18,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	policydoc "github.com/victor-akande/weistack/internal/core/policy"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
@@ -244,7 +245,12 @@ type createPolicyV5Body struct {
 func (s *Service) handleCreatePolicyV5(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	var b createPolicyV5Body
-	if err := decodeV5(r, &b); err != nil {
+	decodeErr := decodeV5(r, &b)
+	name := deref(b.PolicyName)
+	if name != "" {
+		name = deref(b.Path) + name
+	}
+	if err := checkCreate(r, "iam:policies:createV5", "policy", name, decodeErr); err != nil {
 		return err
 	}
 	switch {
@@ -571,60 +577,93 @@ func (s *Service) subjectExists(ctx context.Context, sub policySubject, id strin
 }
 
 // attach answers POST /v5/policies/{policy_id}/attach-user and
-// attach-group, and detach the detach- ones: 200, no body.
-func (s *Service) attach(sub policySubject, on bool) handler {
+// attach-group, and detach the detach- ones: 200, no body. The caller must
+// be allowed action on the user, group or agency the body names.
+func (s *Service) attach(action string, sub policySubject, on bool) handler {
 	return func(w http.ResponseWriter, r *http.Request) error {
-		b := sub.body()
-		if err := decodeV5(r, b); err != nil {
-			return err
-		}
-		id := b.id()
-		if id == nil || *id == "" {
-			return errV5Input
-		}
-		// The trace names the user, group or agency the body names.
-		reqctx.From(r.Context()).SetResource(*id, "")
 		ctx := r.Context()
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		p, err := s.getPolicy(r)
-		if err != nil {
-			return err
+		b := sub.body()
+		decodeErr := decodeV5(r, b)
+		id := b.id()
+		if id != nil {
+			// The trace names the user, group or agency the body names.
+			reqctx.From(ctx).SetResource(*id, "")
 		}
-		if ok, err := s.subjectExists(ctx, sub, *id); err != nil || !ok {
-			if err == nil {
-				err = sub.notFound
+		return s.allowed(r, action, sub, deref(id), nil, func() error {
+			if decodeErr != nil {
+				return decodeErr
 			}
-			return err
-		}
-		aid := attachmentID(p.ID, sub.kind, *id)
-		if !on {
-			err := s.policyAttachments(ctx).Delete(ctx, aid)
-			if errors.Is(err, store.ErrNotFound) {
-				return errV5NoAttachment
+			if id == nil || *id == "" {
+				return errV5Input
 			}
+			p, err := s.getPolicy(r)
 			if err != nil {
+				return err
+			}
+			if ok, err := s.subjectExists(ctx, sub, *id); err != nil || !ok {
+				if err == nil {
+					err = sub.notFound
+				}
+				return err
+			}
+			aid := attachmentID(p.ID, sub.kind, *id)
+			if !on {
+				err := s.policyAttachments(ctx).Delete(ctx, aid)
+				if errors.Is(err, store.ErrNotFound) {
+					return errV5NoAttachment
+				}
+				if err != nil {
+					return err
+				}
+				w.WriteHeader(http.StatusOK)
+				return nil
+			}
+			held, err := s.attachmentsWhere(ctx, func(a policyAttachment) bool { return a.Subject == sub.kind && a.SubjectID == *id })
+			if err != nil {
+				return err
+			}
+			if slices.ContainsFunc(held, func(a policyAttachment) bool { return a.ID == aid }) {
+				return errV5AttachmentExists
+			}
+			if len(held) >= maxPoliciesPerSubject {
+				return sub.tooMany
+			}
+			a := policyAttachment{ID: aid, PolicyID: p.ID, Subject: sub.kind, SubjectID: *id, AttachedAt: s.now().UTC()}
+			if err := s.policyAttachments(ctx).Create(ctx, a.ID, a); err != nil {
 				return err
 			}
 			w.WriteHeader(http.StatusOK)
 			return nil
+		})
+	}
+}
+
+// allowed runs do once the caller is allowed action on the user, group or
+// agency with the given ID. do holds s.mu, and the subject still has the
+// name the action was checked on: if it was renamed meanwhile, the action
+// is checked again, on the name it has now. Policies are evaluated without
+// the lock. When there is no such subject, the action is checked on all of
+// them. A rename is checked on the new name too.
+func (s *Service) allowed(r *http.Request, action string, sub policySubject, id string, newName *string, do func() error) error {
+	for {
+		res, found := s.subjectResource(r.Context(), sub, id)
+		checked := res
+		if !found {
+			checked.Path = "*"
 		}
-		held, err := s.attachmentsWhere(ctx, func(a policyAttachment) bool { return a.Subject == sub.kind && a.SubjectID == *id })
-		if err != nil {
+		on := []authz.Resource{checked}
+		if newName != nil && *newName != "" && *newName != checked.Path {
+			on = append(on, authz.Resource{Type: sub.kind, Path: *newName})
+		}
+		if err := authz.Check(r, action, on...); err != nil {
 			return err
 		}
-		if slices.ContainsFunc(held, func(a policyAttachment) bool { return a.ID == aid }) {
-			return errV5AttachmentExists
+		s.mu.Lock()
+		if now, ok := s.subjectResource(r.Context(), sub, id); ok == found && now.Path == res.Path {
+			defer s.mu.Unlock()
+			return do()
 		}
-		if len(held) >= maxPoliciesPerSubject {
-			return sub.tooMany
-		}
-		a := policyAttachment{ID: aid, PolicyID: p.ID, Subject: sub.kind, SubjectID: *id, AttachedAt: s.now().UTC()}
-		if err := s.policyAttachments(ctx).Create(ctx, a.ID, a); err != nil {
-			return err
-		}
-		w.WriteHeader(http.StatusOK)
-		return nil
+		s.mu.Unlock()
 	}
 }
 

@@ -183,15 +183,22 @@ func Parse(h http.Header) Identity {
 	return id
 }
 
-// param finds "name=value" in a comma-separated parameter list.
+// param finds "name=value" in a comma-separated parameter list. A name
+// given twice names nothing: which one a signature is checked with is not
+// for this package to guess.
 func param(list, name string) string {
+	value, found := "", false
 	for _, part := range strings.Split(list, ",") {
 		k, v, ok := strings.Cut(strings.TrimSpace(part), "=")
-		if ok && k == name {
-			return v
+		if !ok || k != name {
+			continue
 		}
+		if found {
+			return ""
+		}
+		value, found = v, true
 	}
-	return ""
+	return value
 }
 
 type ctxKey struct{}

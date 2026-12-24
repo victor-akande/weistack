@@ -87,8 +87,9 @@ func (s *Service) handleCreateSecurityToken(w http.ResponseWriter, r *http.Reque
 		return err
 	}
 	var (
-		p identity.Principal
-		d *int
+		p       identity.Principal
+		d       *int
+		longest = maxClassicDuration
 	)
 	switch {
 	case slices.Equal(id.Methods, []string{"token"}):
@@ -103,7 +104,7 @@ func (s *Service) handleCreateSecurityToken(w http.ResponseWriter, r *http.Reque
 			return errRequired("assume_role")
 		}
 		d = id.AssumeRole.DurationSeconds
-		p, err = s.assumeClassic(r, id.AssumeRole.AgencyName, nameID{ID: id.AssumeRole.DomainID, Name: id.AssumeRole.DomainName}, id.AssumeRole.SessionUser)
+		p, longest, err = s.assumeClassic(r, id.AssumeRole.AgencyName, nameID{ID: id.AssumeRole.DomainID, Name: id.AssumeRole.DomainName}, id.AssumeRole.SessionUser)
 	default:
 		return errInvalidField("methods", "")
 	}
@@ -112,7 +113,7 @@ func (s *Service) handleCreateSecurityToken(w http.ResponseWriter, r *http.Reque
 	}
 	seconds := defaultClassicDuration
 	if d != nil {
-		if *d < minClassicDuration || *d > maxClassicDuration {
+		if *d < minClassicDuration || *d > longest {
 			return errInvalidField("duration_seconds", strconv.Itoa(*d))
 		}
 		seconds = *d
@@ -200,18 +201,22 @@ func (s *Service) principalOf(r *http.Request) identity.Principal {
 // assumeClassic is the "assume_role" method: the caller acts as an agency
 // of the account domain names. Under -iam=enforce the caller needs
 // iam:tokens:assume on the agency (/iam/agencies/<id> in a classic
-// policy) and the agency must trust the caller's account.
+// policy) and the agency must trust the caller's account. It also returns
+// the longest session, in seconds: a trust agency's max_session_duration,
+// as with STS. Huawei defines that as the "maximum session duration of a
+// trust agency" (api-iam5 CreateAgencyV5) and does not say what this
+// operation, which is older, does with it.
 func (s *Service) assumeClassic(r *http.Request, name string, domain nameID, su *struct {
 	Name string `json:"name"`
-}) (identity.Principal, error) {
+}) (identity.Principal, int, error) {
 	ctx := r.Context()
 	switch {
 	case name == "":
-		return identity.Principal{}, errRequired("agency_name")
+		return identity.Principal{}, 0, errRequired("agency_name")
 	case domain.ID == "" && domain.Name == "":
-		return identity.Principal{}, errRequired("domain_id")
+		return identity.Principal{}, 0, errRequired("domain_id")
 	case su != nil && !validSessionUser(su.Name):
-		return identity.Principal{}, errInvalidField("session_user.name", su.Name)
+		return identity.Principal{}, 0, errInvalidField("session_user.name", su.Name)
 	}
 	caller := s.principalOf(r)
 	acct, found := s.accountNamed(domain)
@@ -225,22 +230,22 @@ func (s *Service) assumeClassic(r *http.Request, name string, domain nameID, su 
 	}
 	res := authz.Resource{URIs: uris}
 	if err := authz.Check(r, "iam:tokens:assume", res); err != nil {
-		return identity.Principal{}, err
+		return identity.Principal{}, 0, err
 	}
 	if !found {
 		if err := authz.Refuse(r, "iam:tokens:assume", "the agency does not exist", res); err != nil {
-			return identity.Principal{}, err
+			return identity.Principal{}, 0, err
 		}
-		return identity.Principal{}, errForbidden()
+		return identity.Principal{}, 0, errForbidden()
 	}
 	if s.AgentSuspended(ctx, acct.ID, a.Name) {
 		if err := authz.Refuse(r, "iam:tokens:assume", "the agent is suspended", res); err != nil {
-			return identity.Principal{}, err
+			return identity.Principal{}, 0, err
 		}
-		return identity.Principal{}, errForbidden()
+		return identity.Principal{}, 0, errForbidden()
 	}
-	if authz.Enforced(r) && !s.Trusts(ctx, acct.ID, a.ID, caller) {
-		return identity.Principal{}, authz.Refuse(r, "iam:tokens:assume", "the agency does not trust the caller's account", res)
+	if authz.Enforced(r) && !s.Trusts(ctx, acct.ID, a.ID, caller, authz.RequestKeys(r, "iam:tokens:assume", nil)) {
+		return identity.Principal{}, 0, authz.Refuse(r, "iam:tokens:assume", "the agency does not trust the caller's account", res)
 	}
 	session := caller.UserName
 	switch {
@@ -254,9 +259,13 @@ func (s *Service) assumeClassic(r *http.Request, name string, domain nameID, su 
 	p, ok := identity.Principal{AccountID: acct.ID, AgencyID: a.ID, AgencyName: a.Name, SessionName: session}.DerivedFrom(caller)
 	if !ok {
 		if err := authz.Refuse(r, "iam:tokens:assume", "the chain of sessions is too long", res); err != nil {
-			return identity.Principal{}, err
+			return identity.Principal{}, 0, err
 		}
-		return identity.Principal{}, errForbidden()
+		return identity.Principal{}, 0, errForbidden()
 	}
-	return p, nil
+	longest := maxClassicDuration
+	if !a.Classic && a.MaxSession > 0 {
+		longest = min(longest, a.MaxSession)
+	}
+	return p, longest, nil
 }

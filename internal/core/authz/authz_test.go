@@ -461,3 +461,77 @@ func TestURIResourcesAndRefuse(t *testing.T) {
 		t.Errorf("Refuse without a gate = %d", w.Code)
 	}
 }
+
+// TestEveryResourceOfTheType: an action checked with no resource, such as
+// listing or creating, is checked on every resource of its documented type,
+// so statements limited to the type apply to it.
+func TestEveryResourceOfTheType(t *testing.T) {
+	t.Parallel()
+	const region, acct = "ap-southeast-1", "acct"
+	for _, tc := range []struct {
+		service, action, urn string
+		global               bool
+	}{
+		{"vpc", "vpc:vpcs:list", "vpc:" + region + ":" + acct + ":vpc:*", false},
+		{"vpc", "eip:publicIps:create", "vpc:" + region + ":" + acct + ":publicip:*", false},
+		{"kms", "kms:cmk:create", "kms:" + region + ":" + acct + ":KeyId:*", false},
+		{"elb", "elb:certificates:create", "elb:" + region + ":" + acct + ":certificate:*", false},
+		{"eps", "eps:enterpriseProjects:list", "eps::" + acct + ":enterpriseProject:*", true},
+		{"obs", "obs:bucket:listAllMyBuckets", "obs:::bucket:*", true},
+	} {
+		typ := tc.urn[:strings.LastIndex(tc.urn, ":")]
+		statement := func(effect, resource string) string {
+			return `{"Effect":"` + effect + `","Action":["` + tc.action + `"],"Resource":["` + resource + `"]}`
+		}
+		for doc, want := range map[string]int{
+			statement("Allow", "*"):                                              http.StatusOK,
+			statement("Allow", typ+":*"):                                         http.StatusOK,
+			statement("Allow", typ+":one"):                                       http.StatusForbidden,
+			statement("Allow", "*") + "," + statement("Deny", typ+":*"):          http.StatusForbidden,
+			statement("Allow", "*") + "," + statement("Deny", typ+":one"):        http.StatusOK,
+			statement("Allow", "*") + "," + statement("Deny", "ims:*:*:image:*"): http.StatusOK,
+		} {
+			var seen []string
+			r := chi.NewRouter()
+			r.Use(Service(ServiceOptions{Name: tc.service, Global: tc.global, Style: apierr.StyleFlat, Deny: func(d *Denial) *apierr.Error {
+				seen = d.Resources
+				return apierr.New(http.StatusForbidden, "Denied", "denied")
+			}}))
+			r.With(Action(tc.action)).Get("/v1/{project_id}", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+			g := NewGate(GateOptions{
+				Principal: identity.Principal{UserID: "u", AccountID: acct}, Account: acct,
+				Provider: &fakeProvider{grants: Grants{Sources: mustPolicy(t, `{"Version":"5.0","Statement":[`+doc+`]}`)}},
+			})
+			if w := serve(r, g, http.MethodGet, "/v1/p"); w.Code != want {
+				t.Errorf("%s with %s = %d, want %d", tc.action, doc, w.Code, want)
+			}
+			if want == http.StatusForbidden && (len(seen) != 1 || seen[0] != tc.urn) {
+				t.Errorf("%s was checked on %v, want %s", tc.action, seen, tc.urn)
+			}
+		}
+	}
+}
+
+// TestOldChildNamesInSessionPolicies: a session policy that names an ELB
+// member without its pool, as before v0.7.1, still refuses it.
+func TestOldChildNamesInSessionPolicies(t *testing.T) {
+	t.Parallel()
+	r := chi.NewRouter()
+	r.Use(Service(ServiceOptions{Name: "elb", Style: apierr.StyleFlat}))
+	member := func(r *http.Request) (Resource, bool) {
+		return Resource{Type: "member", Path: "pool/" + chi.URLParam(r, "id")}, true
+	}
+	r.With(Action("elb:members:update", member)).Put("/v3/{project_id}/members/{id}", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	g := func() *Gate {
+		return NewGate(GateOptions{Principal: identity.Principal{UserID: "u", AccountID: "acct"}, Account: "acct", Provider: &fakeProvider{grants: Grants{
+			All: true,
+			Session: mustPolicy(t, `{"Version":"5.0","Statement":[{"Effect":"Allow","Action":["*:*:*"]},
+				{"Effect":"Deny","Action":["elb:members:update"],"Resource":["elb:*:*:member:m1"]}]}`),
+		}}})
+	}
+	for id, want := range map[string]int{"m1": http.StatusForbidden, "m2": http.StatusOK} {
+		if w := serve(r, g(), http.MethodPut, "/v3/p/members/"+id); w.Code != want {
+			t.Errorf("updating %s = %d, want %d", id, w.Code, want)
+		}
+	}
+}

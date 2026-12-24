@@ -202,9 +202,14 @@ func (s *Service) createUser(r *http.Request, c userChange, mandatory error) (us
 
 // updateUser applies c to the user named in the path.
 func (s *Service) updateUser(r *http.Request, c userChange) (user, error) {
-	id := chi.URLParam(r, "user_id")
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.updateUserLocked(r, c)
+}
+
+// updateUserLocked is updateUser for a caller that holds s.mu.
+func (s *Service) updateUserLocked(r *http.Request, c userChange) (user, error) {
+	id := chi.URLParam(r, "user_id")
 	ctx := r.Context()
 	if c.Name != nil {
 		if other, taken, err := s.userByName(ctx, *c.Name); err != nil || (taken && other.ID != id) {

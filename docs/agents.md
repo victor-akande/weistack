@@ -71,7 +71,7 @@ make a look-alike agent.
 | `-policy` | Rights |
 | --- | --- |
 | `readonly` | What Tenant Guest and CTS ReadOnlyAccess allow: it reads everything but IAM, and changes nothing. It may also decode the authorization message a denial gives it (`sts::decodeAuthorizationMessage`, which Tenant Guest does not allow), to learn why it was refused |
-| `operator` | What Tenant Administrator allows: everything but IAM |
+| `operator` | What Tenant Administrator allows: everything but IAM. It cannot assume agencies, whose rights could be more than its own |
 | `-policy-file FILE` | The IAM 5.0 identity policy in `FILE`, created as `weistack-agent-NAME` and attached to the agency |
 
 `readonly` and `operator` are created as an IAM 5.0 identity policy,
@@ -81,7 +81,9 @@ takes identity policies, not classic roles. Revoking the agent deletes
 the policy with it.
 
 There are no administrator agents: an agent with IAM rights could raise
-its own.
+its own. The same holds for a policy of your own that allows
+`sts:agencies:assume` or `iam:tokens:assume`: the agent then has the
+rights of every agency that trusts your account.
 
 ### Sessions
 

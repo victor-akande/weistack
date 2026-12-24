@@ -129,10 +129,35 @@ func (s *Service) deleteKeysOf(ctx context.Context, userID string) error {
 // errQuota is returned by createKey when the user has all their keys.
 var errQuota = errors.New("access key quota reached")
 
+// errTemporaryCaller is returned by createKey and updateKey to a caller
+// with temporary credentials.
+var errTemporaryCaller = errors.New("temporary credentials cannot create or update a permanent access key")
+
+// permanentCaller refuses, when permissions are enforced, a caller with
+// temporary credentials, a user's or an assumed agency's alike: a key it
+// made or activated would outlive the session, and would not be held to
+// its session policy. Deleting a key is left to the caller's permissions,
+// since it extends nothing.
+func permanentCaller(ctx context.Context) error {
+	if authz.GateFrom(ctx) != nil && auth.FromContext(ctx).Principal.Temporary {
+		return errTemporaryCaller
+	}
+	return nil
+}
+
 // createKey makes a key for u. It returns the key and its secret.
 func (s *Service) createKey(ctx context.Context, u user, description string) (accessKey, string, error) {
+	if err := permanentCaller(ctx); err != nil {
+		return accessKey{}, "", err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// The user as it is now: it may have been disabled or deleted since
+	// the caller read it.
+	u, err := s.users(ctx).Get(ctx, u.ID)
+	if err != nil {
+		return accessKey{}, "", err
+	}
 	keys, err := s.keysOf(ctx, u.ID)
 	if err != nil {
 		return accessKey{}, "", err
@@ -171,6 +196,9 @@ func (s *Service) createKey(ctx context.Context, u user, description string) (ac
 
 // updateKey sets a key's status or description; nil leaves them.
 func (s *Service) updateKey(ctx context.Context, k accessKey, status, description *string) (accessKey, error) {
+	if err := permanentCaller(ctx); err != nil {
+		return accessKey{}, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	u, err := s.users(ctx).Get(ctx, k.UserID)
@@ -259,9 +287,6 @@ type createCredentialBody struct {
 
 // POST /v3.0/OS-CREDENTIAL/credentials.
 func (s *Service) handleCreateCredential(w http.ResponseWriter, r *http.Request) error {
-	if temporaryUser(r) {
-		return errForbidden()
-	}
 	ctx := r.Context()
 	var b createCredentialBody
 	if err := decodeClassic(r, &b); err != nil {
@@ -286,6 +311,12 @@ func (s *Service) handleCreateCredential(w http.ResponseWriter, r *http.Request)
 	k, secret, err := s.createKey(ctx, u, deref(b.Credential.Description))
 	if errors.Is(err, errQuota) {
 		return writeKeyQuota(w)
+	}
+	if errors.Is(err, errTemporaryCaller) {
+		return errForbidden().WithCause(err)
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		return errNotFound("user", u.ID)
 	}
 	if err != nil {
 		return err
@@ -377,9 +408,6 @@ type updateCredentialBody struct {
 
 // PUT /v3.0/OS-CREDENTIAL/credentials/{access_key}.
 func (s *Service) handleUpdateCredential(w http.ResponseWriter, r *http.Request) error {
-	if temporaryUser(r) {
-		return errForbidden()
-	}
 	// Permission first, as the gateway checks it before the body.
 	k, err := s.getCredential(r, "iam::updateAccessKey")
 	if err != nil {
@@ -400,17 +428,13 @@ func (s *Service) handleUpdateCredential(w http.ResponseWriter, r *http.Request)
 	if errors.Is(err, store.ErrNotFound) {
 		return errNotFound("credential", ak)
 	}
+	if errors.Is(err, errTemporaryCaller) {
+		return errForbidden().WithCause(err)
+	}
 	if err != nil {
 		return err
 	}
 	return httpx.WriteJSON(w, http.StatusOK, credentialResponse{credential(k)})
-}
-
-// temporaryUser reports, when permissions are enforced, whether the
-// caller is a user's temporary credentials.
-func temporaryUser(r *http.Request) bool {
-	id := auth.FromContext(r.Context())
-	return authz.Enforced(r) && id.Principal.Temporary && id.Principal.UserID != ""
 }
 
 // DELETE /v3.0/OS-CREDENTIAL/credentials/{access_key}.
@@ -475,6 +499,12 @@ func (s *Service) handleCreateAccessKeyV5(w http.ResponseWriter, r *http.Request
 	if errors.Is(err, errQuota) {
 		return errV5Input.WithCause(err)
 	}
+	if errors.Is(err, errTemporaryCaller) {
+		return errV5Denied(err.Error())
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		return errV5NoUser
+	}
 	if err != nil {
 		return err
 	}
@@ -528,6 +558,9 @@ func (s *Service) handleUpdateAccessKeyV5(w http.ResponseWriter, r *http.Request
 	k, err = s.updateKey(r.Context(), k, b.Status, nil)
 	if errors.Is(err, store.ErrNotFound) {
 		return errV5NoKey(ak)
+	}
+	if errors.Is(err, errTemporaryCaller) {
+		return errV5Denied(err.Error())
 	}
 	if err != nil {
 		return err

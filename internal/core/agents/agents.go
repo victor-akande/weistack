@@ -33,6 +33,9 @@ type Record struct {
 	RetireAt *time.Time `json:"retire_at,omitempty"`
 }
 
+// PolicyOperator is the Policy of an agent that may do everything but IAM.
+const PolicyOperator = "operator"
+
 // IdentityName is the name of agent name's user and agency.
 func IdentityName(name string) string { return Prefix + name }
 

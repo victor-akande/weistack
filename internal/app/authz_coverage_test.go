@@ -4,10 +4,12 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -471,4 +473,31 @@ func TestEveryRouteIsTraced(t *testing.T) {
 			t.Errorf("trace %s %s (%s) names no operation a route serves", tr.Service, tr.Operation, tr.Name)
 		}
 	}
+}
+
+// TestEveryTypedActionNamesAResource: a request for an action that acts on
+// a resource type is checked on a resource of a type, so a Deny on every
+// resource refuses it, although each type is named rather than "*".
+func TestEveryTypedActionNamesAResource(t *testing.T) {
+	t.Parallel()
+	types := map[string]bool{}
+	for _, a := range actions.All() {
+		if a.Resource == "" {
+			continue
+		}
+		service, _, _ := strings.Cut(a.Name, ":")
+		if service == "eip" {
+			service = "vpc" // as Huawei names them
+		}
+		types[`"`+service+`:*:*:`+a.Resource+`:*"`] = true
+	}
+	doc := `{"Version":"5.0","Statement":[{"Effect":"Allow","Action":["*:*:*"]},{"Effect":"Deny","Action":["*:*:*"],"Resource":[` +
+		strings.Join(slices.Sorted(maps.Keys(types)), ",") + `]}]}`
+	probeRoutesAs(t, "{}", grantsOf(t, doc), func(p probe) {
+		for _, name := range p.gate.Checked() {
+			if a := actions.MustLookup(name); a.Resource != "" && p.res.Code != http.StatusForbidden {
+				t.Errorf("%s %s %s: %s was checked on no %s: %d", p.service, p.method, p.route, name, a.Resource, p.res.Code)
+			}
+		}
+	})
 }

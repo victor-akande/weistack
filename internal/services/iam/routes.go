@@ -1,6 +1,8 @@
 package iam
 
 import (
+	"cmp"
+	"context"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -151,19 +153,39 @@ func (s *Service) roleRoutes(r chi.Router) {
 
 // The resources of IAM 5.0 operations, whose URNs name users, groups and
 // policies (iam::<account>:user:<name>): found by the ID in the path. An
-// operation that lists or creates them acts on every one ("*"). A path
+// operation that lists them acts on every one ("*"); a create or a rename
+// is checked by its handler, on the name in the body. A path
 // naming nothing that exists is checked on no particular resource, and
 // the handler then answers that it does not exist.
 func (s *Service) userResource(r *http.Request) (authz.Resource, bool) {
-	ctx := r.Context()
-	u, err := s.users(ctx).Get(ctx, chi.URLParam(r, "user_id"))
-	return authz.Resource{Type: "user", Path: u.Name}, err == nil
+	return s.subjectResource(r.Context(), policyUser, chi.URLParam(r, "user_id"))
 }
 
 func (s *Service) groupResource(r *http.Request) (authz.Resource, bool) {
-	ctx := r.Context()
-	g, err := s.groups(ctx).Get(ctx, chi.URLParam(r, "group_id"))
-	return authz.Resource{Type: "group", Path: g.Name}, err == nil
+	return s.subjectResource(r.Context(), policyGroup, chi.URLParam(r, "group_id"))
+}
+
+// subjectResource is the user, group or agency with the given ID.
+func (s *Service) subjectResource(ctx context.Context, sub policySubject, id string) (authz.Resource, bool) {
+	var (
+		name string
+		err  error
+	)
+	switch sub.kind {
+	case subjectUser:
+		var u user
+		u, err = s.users(ctx).Get(ctx, id)
+		name = u.Name
+	case subjectGroup:
+		var g group
+		g, err = s.groups(ctx).Get(ctx, id)
+		name = g.Name
+	case subjectAgency:
+		var a agency
+		a, err = s.agencies(ctx).Get(ctx, id)
+		name = a.Path + a.Name
+	}
+	return authz.Resource{Type: sub.kind, Path: name}, err == nil
 }
 
 func (s *Service) policyResource(r *http.Request) (authz.Resource, bool) {
@@ -172,14 +194,25 @@ func (s *Service) policyResource(r *http.Request) (authz.Resource, bool) {
 	return authz.Resource{Type: "policy", Path: p.Path + p.Name}, err == nil
 }
 
+// checkCreate reports whether the caller may create the user, group, policy
+// or agency the body names, by its path and name. A body that does not
+// decode (decodeErr) or gives no name is checked on every one, before the
+// handler reports what is wrong with it.
+func checkCreate(r *http.Request, action, typ, name string, decodeErr error) error {
+	if decodeErr != nil {
+		name = ""
+	}
+	return cmp.Or(authz.Check(r, action, authz.Resource{Type: typ, Path: cmp.Or(name, "*")}), decodeErr)
+}
+
 func (s *Service) v5Routes(r chi.Router) {
 	act := authz.Action
 	user, group, anyUser, anyGroup := s.userResource, s.groupResource, authz.Fixed("user", "*"), authz.Fixed("group", "*")
 
-	r.With(reqctx.Op("CreateUserV5"), act("iam:users:createUserV5", anyUser)).Post("/v5/users", s.handle(s.handleCreateUserV5))
+	r.With(reqctx.Op("CreateUserV5"), authz.DeferAction("iam:users:createUserV5")).Post("/v5/users", s.handle(s.handleCreateUserV5))
 	r.With(reqctx.Op("ListUsersV5"), act("iam:users:listUsersV5", anyUser)).Get("/v5/users", s.handle(s.handleListUsersV5))
 	r.With(reqctx.Op("ShowUserV5"), act("iam:users:getUserV5", user)).Get("/v5/users/{user_id}", s.handle(s.handleShowUserV5))
-	r.With(reqctx.Op("UpdateUserV5"), act("iam:users:updateUserV5", user)).Put("/v5/users/{user_id}", s.handle(s.handleUpdateUserV5))
+	r.With(reqctx.Op("UpdateUserV5"), authz.DeferAction("iam:users:updateUserV5")).Put("/v5/users/{user_id}", s.handle(s.handleUpdateUserV5))
 	r.With(reqctx.Op("DeleteUserV5"), act("iam:users:deleteUserV5", user)).Delete("/v5/users/{user_id}", s.handle(s.handleDeleteUserV5))
 	r.With(reqctx.Op("ShowUserLastLoginV5"), act("iam:users:showUserLastLoginV5", user)).Get("/v5/users/{user_id}/last-login", s.handle(s.handleShowUserLastLoginV5))
 	r.With(reqctx.Op("CreateAccessKeyV5"), act("iam:credentials:createCredentialV5", user)).Post("/v5/users/{user_id}/access-keys", s.handle(s.handleCreateAccessKeyV5))
@@ -188,10 +221,10 @@ func (s *Service) v5Routes(r chi.Router) {
 	r.With(reqctx.Op("DeleteAccessKeyV5"), act("iam:credentials:deleteCredentialV5", user)).Delete("/v5/users/{user_id}/access-keys/{access_key_id}", s.handle(s.handleDeleteAccessKeyV5))
 	r.With(reqctx.Op("ShowAccessKeyLastUsedV5"), act("iam:credentials:showAccessKeyLastUsedV5", user)).Get("/v5/users/{user_id}/access-keys/{access_key_id}/last-used", s.handle(s.handleShowAccessKeyLastUsedV5))
 
-	r.With(reqctx.Op("CreateGroupV5"), act("iam:groups:createGroupV5", anyGroup)).Post("/v5/groups", s.handle(s.handleCreateGroupV5))
+	r.With(reqctx.Op("CreateGroupV5"), authz.DeferAction("iam:groups:createGroupV5")).Post("/v5/groups", s.handle(s.handleCreateGroupV5))
 	r.With(reqctx.Op("ListGroupsV5"), act("iam:groups:listGroupsV5", anyGroup)).Get("/v5/groups", s.handle(s.handleListGroupsV5))
 	r.With(reqctx.Op("ShowGroupV5"), act("iam:groups:getGroupV5", group)).Get("/v5/groups/{group_id}", s.handle(s.handleShowGroupV5))
-	r.With(reqctx.Op("UpdateGroupV5"), act("iam:groups:updateGroupV5", group)).Put("/v5/groups/{group_id}", s.handle(s.handleUpdateGroupV5))
+	r.With(reqctx.Op("UpdateGroupV5"), authz.DeferAction("iam:groups:updateGroupV5")).Put("/v5/groups/{group_id}", s.handle(s.handleUpdateGroupV5))
 	r.With(reqctx.Op("DeleteGroupV5"), act("iam:groups:deleteGroupV5", group)).Delete("/v5/groups/{group_id}", s.handle(s.handleDeleteGroupV5))
 	r.With(reqctx.Op("AddUserToGroupV5"), act("iam:permissions:addUserToGroupV5", group)).Post("/v5/groups/{group_id}/add-user", s.handle(s.v5Membership(true)))
 	r.With(reqctx.Op("RemoveUserFromGroupV5"), act("iam:permissions:removeUserFromGroupV5", group)).Post("/v5/groups/{group_id}/remove-user", s.handle(s.v5Membership(false)))
@@ -201,7 +234,7 @@ func (s *Service) policyRoutes(r chi.Router) {
 	act := authz.Action
 	pol, anyPolicy := s.policyResource, authz.Fixed("policy", "*")
 
-	r.With(reqctx.Op("CreatePolicyV5"), act("iam:policies:createV5", anyPolicy)).Post("/v5/policies", s.handle(s.handleCreatePolicyV5))
+	r.With(reqctx.Op("CreatePolicyV5"), authz.DeferAction("iam:policies:createV5")).Post("/v5/policies", s.handle(s.handleCreatePolicyV5))
 	r.With(reqctx.Op("ListPoliciesV5"), act("iam:policies:listV5", anyPolicy)).Get("/v5/policies", s.handle(s.handleListPoliciesV5))
 	r.With(reqctx.Op("GetPolicyV5"), act("iam:policies:getV5", pol)).Get("/v5/policies/{policy_id}", s.handle(s.handleGetPolicyV5))
 	r.With(reqctx.Op("UpdatePolicyV5"), act("iam:policies:updateV5", pol)).Put("/v5/policies/{policy_id}", s.handle(s.handleUpdatePolicyV5))
@@ -213,17 +246,17 @@ func (s *Service) policyRoutes(r chi.Router) {
 	r.With(reqctx.Op("DeletePolicyVersionV5"), act("iam:policies:deleteVersionV5", pol)).Delete("/v5/policies/{policy_id}/versions/{version_id}", s.handle(s.handleDeletePolicyVersionV5))
 	r.With(reqctx.Op("SetDefaultPolicyVersionV5"), act("iam:policies:setDefaultVersionV5", pol)).Post("/v5/policies/{policy_id}/versions/{version_id}/set-default", s.handle(s.handleSetDefaultPolicyVersionV5))
 
-	// Attaching acts on the user, group or agency the body names; it is
-	// checked on every user, group or agency.
-	r.With(reqctx.Op("AttachUserPolicyV5"), act("iam:users:attachPolicyV5", authz.Fixed("user", "*"))).Post("/v5/policies/{policy_id}/attach-user", s.handle(s.attach(policyUser, true)))
-	r.With(reqctx.Op("DetachUserPolicyV5"), act("iam:users:detachPolicyV5", authz.Fixed("user", "*"))).Post("/v5/policies/{policy_id}/detach-user", s.handle(s.attach(policyUser, false)))
-	r.With(reqctx.Op("AttachGroupPolicyV5"), act("iam:groups:attachPolicyV5", authz.Fixed("group", "*"))).Post("/v5/policies/{policy_id}/attach-group", s.handle(s.attach(policyGroup, true)))
-	r.With(reqctx.Op("DetachGroupPolicyV5"), act("iam:groups:detachPolicyV5", authz.Fixed("group", "*"))).Post("/v5/policies/{policy_id}/detach-group", s.handle(s.attach(policyGroup, false)))
+	// Attaching acts on the user, group or agency the body names: the
+	// handler checks it there.
+	r.With(reqctx.Op("AttachUserPolicyV5"), authz.DeferAction("iam:users:attachPolicyV5")).Post("/v5/policies/{policy_id}/attach-user", s.handle(s.attach("iam:users:attachPolicyV5", policyUser, true)))
+	r.With(reqctx.Op("DetachUserPolicyV5"), authz.DeferAction("iam:users:detachPolicyV5")).Post("/v5/policies/{policy_id}/detach-user", s.handle(s.attach("iam:users:detachPolicyV5", policyUser, false)))
+	r.With(reqctx.Op("AttachGroupPolicyV5"), authz.DeferAction("iam:groups:attachPolicyV5")).Post("/v5/policies/{policy_id}/attach-group", s.handle(s.attach("iam:groups:attachPolicyV5", policyGroup, true)))
+	r.With(reqctx.Op("DetachGroupPolicyV5"), authz.DeferAction("iam:groups:detachPolicyV5")).Post("/v5/policies/{policy_id}/detach-group", s.handle(s.attach("iam:groups:detachPolicyV5", policyGroup, false)))
 	r.With(reqctx.Op("ListEntitiesForPolicyV5"), act("iam:policies:listEntitiesV5", pol)).Get("/v5/policies/{policy_id}/attached-entities", s.handle(s.handleListEntitiesForPolicyV5))
 	r.With(reqctx.Op("ListAttachedUserPoliciesV5"), act("iam:users:listAttachedPoliciesV5", s.userResource)).Get("/v5/users/{user_id}/attached-policies", s.handle(s.listAttached(policyUser)))
 	r.With(reqctx.Op("ListAttachedGroupPoliciesV5"), act("iam:groups:listAttachedPoliciesV5", s.groupResource)).Get("/v5/groups/{group_id}/attached-policies", s.handle(s.listAttached(policyGroup)))
-	r.With(reqctx.Op("AttachAgencyPolicyV5"), act("iam:agencies:attachPolicyV5", authz.Fixed("agency", "*"))).Post("/v5/policies/{policy_id}/attach-agency", s.handle(s.attach(policyAgency, true)))
-	r.With(reqctx.Op("DetachAgencyPolicyV5"), act("iam:agencies:detachPolicyV5", authz.Fixed("agency", "*"))).Post("/v5/policies/{policy_id}/detach-agency", s.handle(s.attach(policyAgency, false)))
+	r.With(reqctx.Op("AttachAgencyPolicyV5"), authz.DeferAction("iam:agencies:attachPolicyV5")).Post("/v5/policies/{policy_id}/attach-agency", s.handle(s.attach("iam:agencies:attachPolicyV5", policyAgency, true)))
+	r.With(reqctx.Op("DetachAgencyPolicyV5"), authz.DeferAction("iam:agencies:detachPolicyV5")).Post("/v5/policies/{policy_id}/detach-agency", s.handle(s.attach("iam:agencies:detachPolicyV5", policyAgency, false)))
 	r.With(reqctx.Op("ListAttachedAgencyPoliciesV5"), act("iam:agencies:listAttachedPoliciesV5", s.agencyResource)).Get("/v5/agencies/{agency_id}/attached-policies", s.handle(s.listAttached(policyAgency)))
 }
 
@@ -265,21 +298,19 @@ func (s *Service) classicAgencyRoutes(r chi.Router) {
 func (s *Service) v5AgencyRoutes(r chi.Router) {
 	act := authz.Action
 	agency, anyAgency := s.agencyResource, authz.Fixed("agency", "*")
-	r.With(reqctx.Op("CreateAgencyV5"), act("iam:agencies:createV5", anyAgency)).Post("/v5/agencies", s.handle(s.handleCreateAgencyV5))
+	r.With(reqctx.Op("CreateAgencyV5"), authz.DeferAction("iam:agencies:createV5")).Post("/v5/agencies", s.handle(s.handleCreateAgencyV5))
 	r.With(reqctx.Op("ListAgenciesV5"), act("iam:agencies:listV5", anyAgency)).Get("/v5/agencies", s.handle(s.handleListAgenciesV5))
 	r.With(reqctx.Op("GetAgencyV5"), act("iam:agencies:getV5", agency)).Get("/v5/agencies/{agency_id}", s.handle(s.handleGetAgencyV5))
 	r.With(reqctx.Op("UpdateAgencyV5"), act("iam:agencies:updateV5", agency)).Put("/v5/agencies/{agency_id}", s.handle(s.handleUpdateAgencyV5))
 	r.With(reqctx.Op("DeleteAgencyV5"), act("iam:agencies:deleteV5", agency)).Delete("/v5/agencies/{agency_id}", s.handle(s.handleDeleteAgencyV5))
 	r.With(reqctx.Op("UpdateTrustPolicyV5"), act("iam:agencies:updateTrustPolicyV5", agency)).Put("/v5/agencies/{agency_id}/trust-policy", s.handle(s.handleUpdateTrustPolicyV5))
-	r.With(reqctx.Op("CreateServiceLinkedAgencyV5"), act("iam:agencies:createServiceLinkedAgencyV5", anyAgency)).Put("/v5/service-linked-agencies", s.handle(s.handleCreateServiceLinkedAgencyV5))
+	r.With(reqctx.Op("CreateServiceLinkedAgencyV5"), authz.DeferAction("iam:agencies:createServiceLinkedAgencyV5")).Put("/v5/service-linked-agencies", s.handle(s.handleCreateServiceLinkedAgencyV5))
 	r.With(reqctx.Op("DeleteServiceLinkedAgencyV5"), act("iam:agencies:deleteServiceLinkedAgencyV5", agency)).Delete("/v5/service-linked-agencies/{agency_id}", s.handle(s.handleDeleteServiceLinkedAgencyV5))
 	r.With(reqctx.Op("GetServiceLinkedAgencyDeletionStatusV5"), act("iam:agencies:getServiceLinkedAgencyDeletionStatusV5", anyAgency)).Get("/v5/service-linked-agencies/deletion-task/{deletion_task_id}", s.handle(s.handleGetDeletionTaskV5))
 }
 
 func (s *Service) agencyResource(r *http.Request) (authz.Resource, bool) {
-	ctx := r.Context()
-	a, err := s.agencies(ctx).Get(ctx, chi.URLParam(r, "agency_id"))
-	return authz.Resource{Type: "agency", Path: a.Path + a.Name}, err == nil
+	return s.subjectResource(r.Context(), policyAgency, chi.URLParam(r, "agency_id"))
 }
 
 // authorizeOwn checks action unless the caller is ownerID: IAM users

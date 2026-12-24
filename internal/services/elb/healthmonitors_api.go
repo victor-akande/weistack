@@ -1,10 +1,12 @@
 package elb
 
 import (
+	"cmp"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/pagination"
 )
@@ -118,8 +120,17 @@ func toHealthMonitorResponse(t Tenant, hm healthMonitor) healthMonitorResponse {
 
 func (s *Service) handleCreateHealthMonitor(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req createHealthMonitorRequest
-	if err := decode(r, &req); err != nil {
+	decodeErr := decode(r, &req)
+	pool := "*"
+	if req.HealthMonitor != nil {
+		pool = cmp.Or(req.HealthMonitor.PoolID, "*")
+	}
+	if err := authz.Check(r, "elb:healthmonitors:create",
+		authz.Resource{Type: "pool", Path: pool}, authz.Resource{Type: "healthmonitor", Path: "*"}); err != nil {
 		return err
+	}
+	if decodeErr != nil {
+		return decodeErr
 	}
 	if req.HealthMonitor == nil {
 		return errInvalidInput("healthmonitor")

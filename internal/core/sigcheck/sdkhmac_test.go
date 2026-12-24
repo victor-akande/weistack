@@ -1,6 +1,8 @@
 package sigcheck
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -160,11 +162,57 @@ func TestUnsignedPayload(t *testing.T) {
 	}
 }
 
+// TestContentSHA256: X-Sdk-Content-Sha256 counts only if it is signed,
+// and a signed SHA-256 must be the body's.
+func TestContentSHA256(t *testing.T) {
+	t.Parallel()
+	const signed, changed = `{"a":1}`, `{"a":2}`
+	hash := func(body string) string {
+		sum := sha256.Sum256([]byte(body))
+		return hex.EncodeToString(sum[:])
+	}
+	for name, tc := range map[string]struct {
+		before, after string // the header, set before signing or after
+		body          string
+		want          error
+	}{
+		"no header":                          {"", "", signed, nil},
+		"no header, another body":            {"", "", changed, ErrMismatch},
+		"signed hash":                        {hash(signed), "", signed, nil},
+		"signed hash in upper case":          {strings.ToUpper(hash(signed)), "", signed, nil},
+		"signed hash, another body":          {hash(signed), "", changed, ErrMismatch},
+		"signed, not a hash":                 {"anything", "", signed, ErrMismatch},
+		"declared unsigned":                  {"UNSIGNED-PAYLOAD", "", changed, nil},
+		"unsigned header":                    {"", hash(signed), signed, nil},
+		"unsigned header, another body":      {"", hash(signed), changed, ErrMismatch},
+		"unsigned header, declares unsigned": {"", "UNSIGNED-PAYLOAD", changed, ErrMismatch},
+	} {
+		r := httptest.NewRequest(http.MethodPost, "http://ecs.localhost/v1/p/cloudservers", nil)
+		if tc.before != "" {
+			r.Header.Set(headerContentSHA256, tc.before)
+		}
+		SignSDKHMAC(r, vectorAK, vectorSK, r.URL.Path, []byte(signed), vectorTime)
+		if tc.after != "" {
+			r.Header.Set(headerContentSHA256, tc.after)
+		}
+		if err := verify(t, r, tc.body, []string{r.URL.Path}, vectorTime); !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v, want %v", name, err, tc.want)
+		}
+	}
+}
+
 func TestParseSDKHMAC(t *testing.T) {
 	t.Parallel()
 	for _, bad := range []string{
 		"", "SDK-HMAC-SHA256", "OBS AK:sig", "SDK-HMAC-SHA256 SignedHeaders=a, Signature=b",
 		"SDK-HMAC-SHA256 Access=AK, SignedHeaders=a",
+		"SDK-HMAC-SHA256 Access=AK, SignedHeaders=a, Signature=",
+		"SDK-HMAC-SHA256 Access=, SignedHeaders=a, Signature=b",
+		"SDK-HMAC-SHA256 Access=AK, Access=AK2, SignedHeaders=a, Signature=b",
+		"SDK-HMAC-SHA256 Access=AK, Access=AK, SignedHeaders=a, Signature=b",
+		"SDK-HMAC-SHA256 Access=AK, SignedHeaders=a, SignedHeaders=b, Signature=b",
+		"SDK-HMAC-SHA256 Access=AK, SignedHeaders=, SignedHeaders=b, Signature=b",
+		"SDK-HMAC-SHA256 Access=AK, SignedHeaders=a, Signature=b, Signature=c",
 	} {
 		if _, err := ParseSDKHMAC(bad); !errors.Is(err, ErrMalformed) {
 			t.Errorf("%q: %v", bad, err)

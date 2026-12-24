@@ -83,6 +83,34 @@ func (s *Service) ServerExists(ctx context.Context, region, projectID, serverID 
 	return srv.Name, true, nil
 }
 
+// ServerKeyName returns the name of the key pair a server is bound to, or
+// "" when it has none or does not exist.
+func (s *Service) ServerKeyName(ctx context.Context, region, projectID, serverID string) (string, error) {
+	srv, err := s.servers(Tenant{Region: region, ProjectID: projectID}).Get(ctx, serverID)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
+	}
+	return srv.KeyName, err
+}
+
+// ClearKeyName clears the key_name of a server if it still is bound, and
+// reports whether it was.
+func (s *Service) ClearKeyName(ctx context.Context, region, projectID, serverID, bound string) (bool, error) {
+	now := s.now().UTC().Format(timeLayout)
+	same := false
+	_, err := s.servers(Tenant{Region: region, ProjectID: projectID}).Update(ctx, serverID, func(srv *Server) error {
+		if same = srv.KeyName == bound; same {
+			srv.KeyName = ""
+			srv.Updated = now
+		}
+		return nil
+	})
+	if errors.Is(err, store.ErrNotFound) {
+		return false, errServerNotFound(serverID)
+	}
+	return same, err
+}
+
 // SetKeyName sets or clears (when keyName == "") the key_name of a server.
 func (s *Service) SetKeyName(ctx context.Context, region, projectID, serverID, keyName string) error {
 	now := s.now().UTC().Format(timeLayout)

@@ -23,7 +23,10 @@ var (
 	errNotFound            = kpsErr(http.StatusNotFound, "KPS.6004", "No Keypair find.")
 	errNoPrivateKey        = kpsErr(http.StatusBadRequest, "KPS.6005", "No private key managed.")
 	errEncryptFailed       = kpsErr(http.StatusBadRequest, "KPS.6008", "Encrypt private key failed.")
-	errKeyMismatch         = kpsErr(http.StatusBadRequest, "KPS.6011", "The imported private key not match public key.")
+	// errOtherKeyBound is the documented permission error, for an unbind
+	// task: the permission was checked on another key pair.
+	errOtherKeyBound = kpsErr(http.StatusForbidden, "KPS.9003", "No operation permission: the server's key pair changed after the request.")
+	errKeyMismatch   = kpsErr(http.StatusBadRequest, "KPS.6011", "The imported private key not match public key.")
 )
 
 func errDuplicateKeypair(name string) *apierr.Error {

@@ -79,6 +79,10 @@ func (f *fakeServers) ServerExists(_ context.Context, _, _, serverID string) (st
 	return s.Name, true, nil
 }
 
+func (f *fakeServers) ServerKeyName(_ context.Context, _, _, serverID string) (string, error) {
+	return f.keyName(serverID), nil
+}
+
 func (f *fakeServers) SetKeyName(_ context.Context, _, _, serverID, keyName string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -88,6 +92,20 @@ func (f *fakeServers) SetKeyName(_ context.Context, _, _, serverID, keyName stri
 	}
 	s.KeyName = keyName
 	return nil
+}
+
+func (f *fakeServers) ClearKeyName(_ context.Context, _, _, serverID, bound string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s, ok := f.servers[serverID]
+	if !ok {
+		return false, apierr.New(http.StatusNotFound, "Ecs.0114", "The ECS %s does not exist.", serverID)
+	}
+	if s.KeyName != bound {
+		return false, nil
+	}
+	s.KeyName = ""
+	return true, nil
 }
 
 // env is a KPS service mounted on a real KMS service behind the real server
