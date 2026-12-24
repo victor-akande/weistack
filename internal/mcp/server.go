@@ -47,6 +47,9 @@ const (
 	ToolExplain  = "weistack_explain_denial"
 )
 
+// configService is the catalogue's name for Config (RMS).
+const configService = "rms"
+
 // ErrAcceptMode is returned when WeiStack runs under -iam=accept, where
 // any key works and an agent's limits mean nothing.
 var ErrAcceptMode = errors.New("WeiStack runs with -iam=accept, where any key works and an agent's limits mean nothing: start it with -iam=enforce")
@@ -139,7 +142,7 @@ func (s *Server) MCP() *mcp.Server {
 	destructive := true
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: ToolCall,
-		Description: "Call one operation as this agent. path_params fills the path's {parameters} ({project_id} defaults to the agent's project); query and body are sent as given. " +
+		Description: "Call one operation as this agent. path_params fills the path's {parameters} ({project_id} defaults to the agent's project, and {domain_id} to its account for Config, service rms); query and body are sent as given. " +
 			"An operation that writes needs a reason (1 to 500 characters), recorded in the audit log. Returns the HTTP status and the response body.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructive, OpenWorldHint: &closed},
 	}, s.call)
@@ -152,6 +155,7 @@ type WhoamiOut struct {
 	Agent          string `json:"agent"`
 	Agency         string `json:"agency"`
 	Policy         string `json:"policy,omitempty"`
+	AccountID      string `json:"account_id"`
 	ProjectID      string `json:"project_id"`
 	Region         string `json:"region"`
 	Endpoint       string `json:"endpoint"`
@@ -164,7 +168,7 @@ func (s *Server) whoami(ctx context.Context, _ *mcp.CallToolRequest, _ struct{})
 	}
 	return nil, WhoamiOut{
 		Agent: s.file.Name, Agency: s.file.AgencyName, Policy: s.file.Policy,
-		ProjectID: s.file.ProjectID, Region: s.file.Region, Endpoint: s.caller.base,
+		AccountID: s.file.AccountID, ProjectID: s.file.ProjectID, Region: s.file.Region, Endpoint: s.caller.base,
 		SessionExpires: s.caller.Expires().UTC().Format(time.RFC3339),
 	}, nil
 }
@@ -425,13 +429,20 @@ func (s *Server) pick(service, name, path string) (Operation, error) {
 }
 
 // fill puts the parameters in op's path, each escaped: a value cannot
-// add a segment or reach another path.
+// add a segment or reach another path. The agent's project is the default
+// for {project_id}, and its account for {domain_id} in Config's
+// operations; elsewhere {domain_id} can choose what the call acts on (the
+// scope of an IAM grant, for one), so the caller names it.
 func (s *Server) fill(op Operation, params map[string]string) (string, error) {
 	path := op.Path
 	for _, name := range op.PathParams {
 		v, ok := params[name]
-		if !ok && name == "project_id" {
+		switch {
+		case ok:
+		case name == "project_id":
 			v, ok = s.file.ProjectID, true
+		case name == "domain_id" && op.Service == configService:
+			v, ok = s.file.AccountID, true
 		}
 		if !ok || v == "" {
 			return "", fmt.Errorf("%s needs path_params.%s", op.Operation, name)

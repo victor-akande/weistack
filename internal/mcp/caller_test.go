@@ -95,6 +95,28 @@ func TestFillEscapesParameters(t *testing.T) {
 	}
 }
 
+// TestFillDefaultsTheAccountForConfig: {domain_id} defaults to the agent's
+// account for Config's operations, and only for those.
+func TestFillDefaultsTheAccountForConfig(t *testing.T) {
+	t.Parallel()
+	s := &Server{file: agents.File{ProjectID: "proj", AccountID: "acct"}}
+	op := Operation{Service: "rms", Operation: "ShowTrackerConfig",
+		Path: "/rms/v1/resource-manager/domains/{domain_id}/tracker-config", PathParams: []string{"domain_id"}}
+	for want, params := range map[string]map[string]string{
+		"acct":  nil,
+		"other": {"domain_id": "other"},
+	} {
+		got, err := s.fill(op, params)
+		if err != nil || got != "/rms/v1/resource-manager/domains/"+want+"/tracker-config" {
+			t.Errorf("fill(%v) = %q, %v; want account %s", params, got, err, want)
+		}
+	}
+	op.Service = "iam"
+	if got, err := s.fill(op, nil); err == nil {
+		t.Errorf("another service's {domain_id} was filled in: %q", got)
+	}
+}
+
 // throttling answers AssumeAgency, and refuses the first refuse of the
 // other requests with status (429 when 0) and retryAfter, as WeiStack's
 // -agent-rate does.
