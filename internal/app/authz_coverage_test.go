@@ -24,6 +24,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/core/vault"
+	"github.com/victor-akande/weistack/internal/server"
 )
 
 // noGrants is a provider for a principal that holds nothing.
@@ -91,7 +92,7 @@ var paramRE = regexp.MustCompile(`\{[^}]+\}`)
 type probe struct {
 	service, version string
 	method, route    string
-	gate             *authz.Gate
+	gate             *authz.Gate // nil when probed without one
 	info             *reqctx.Info
 	res              *httptest.ResponseRecorder
 }
@@ -108,6 +109,21 @@ func probeRoutes(t *testing.T, body string, visit func(probe)) {
 // probeRoutesAs is probeRoutes for a principal holding what grants
 // answers.
 func probeRoutesAs(t *testing.T, body string, grants authz.Provider, visit func(probe)) {
+	t.Helper()
+	probeRoutesWith(t, probeOptions{body: body, grants: grants}, visit)
+}
+
+// probeEnv is every service, on an empty store, for calling routes
+// without a server.
+type probeEnv struct {
+	services []server.Service // by name
+	account  identity.Account
+	vault    *vault.Vault
+	cfg      config.Config
+	log      *slog.Logger
+}
+
+func newProbeEnv(t *testing.T) probeEnv {
 	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	acct, err := identity.NewAccount()
@@ -135,8 +151,35 @@ func probeRoutesAs(t *testing.T, body string, grants authz.Provider, visit func(
 		t.Fatal(err)
 	}
 	sort.Slice(services, func(i, j int) bool { return services[i].Name() < services[j].Name() })
+	return probeEnv{services: services, account: acct, vault: vlt, cfg: cfg, log: log}
+}
 
-	for _, svc := range services {
+// probeOptions say how probeRoutesWith calls each route.
+type probeOptions struct {
+	body string
+	// grants is what the principal holds; nil calls the routes without a
+	// gate, as -iam=accept does.
+	grants authz.Provider
+	// sealer takes the explanations of denials; nil uses the vault.
+	sealer authz.Sealer
+	// param is the value of a path parameter, by name; nil gives every
+	// parameter the value p1.
+	param func(name string) string
+}
+
+// probeRoutesWith is probeRoutes with every choice open.
+func probeRoutesWith(t *testing.T, o probeOptions, visit func(probe)) {
+	t.Helper()
+	if o.param == nil {
+		o.param = func(string) string { return "p1" }
+	}
+	env := newProbeEnv(t)
+	acct, cfg, log := env.account, env.cfg, env.log
+	if o.sealer == nil {
+		o.sealer = env.vault
+	}
+
+	for _, svc := range env.services {
 		r := chi.NewRouter()
 		svc.Routes(r)
 		var routes [][2]string
@@ -152,17 +195,22 @@ func probeRoutesAs(t *testing.T, body string, grants authz.Provider, visit func(
 			if svc.Name() == "obs" && method != http.MethodGet {
 				continue // one catch-all route
 			}
-			path := paramRE.ReplaceAllString(strings.ReplaceAll(route, "/*", "/bucket/key"), "p1")
-			gate := authz.NewGate(authz.GateOptions{
-				Principal: identity.Principal{AccountID: acct.ID, UserID: "u1", UserName: "nobody"},
-				Account:   acct.ID, Provider: grants, Sealer: vlt, Log: log,
-			})
-			req := httptest.NewRequest(method, path, strings.NewReader(body))
+			path := paramRE.ReplaceAllStringFunc(strings.ReplaceAll(route, "/*", "/bucket/key"),
+				func(p string) string { return o.param(strings.Trim(p, "{}")) })
+			req := httptest.NewRequest(method, path, strings.NewReader(o.body))
 			req.Header.Set("Content-Type", "application/json")
 			info := &reqctx.Info{RequestID: "r", Service: svc.Name(), Region: cfg.Region}
 			ctx := reqctx.With(req.Context(), info)
+			var gate *authz.Gate
+			if o.grants != nil {
+				gate = authz.NewGate(authz.GateOptions{
+					Principal: identity.Principal{AccountID: acct.ID, UserID: "u1", UserName: "nobody"},
+					Account:   acct.ID, Provider: o.grants, Sealer: o.sealer, Log: log,
+				})
+				ctx = authz.WithGate(ctx, gate)
+			}
 			w := httptest.NewRecorder()
-			r.ServeHTTP(w, req.WithContext(authz.WithGate(ctx, gate)))
+			r.ServeHTTP(w, req.WithContext(ctx))
 			visit(probe{service: svc.Name(), version: svc.Version(), method: method, route: route, gate: gate, info: info, res: w})
 		}
 	}
