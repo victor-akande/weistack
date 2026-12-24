@@ -60,6 +60,11 @@ func (f *fakeService) Routes(r chi.Router) {
 		}
 		_, _ = w.Write(body)
 	})
+	// An operation named by the path, sent as POST.
+	r.Post("/v1/operations/{operation}", func(w http.ResponseWriter, req *http.Request) {
+		reqctx.From(req.Context()).SetOperation(chi.URLParam(req, "operation"))
+		w.WriteHeader(http.StatusCreated)
+	})
 	// A query sent as POST, like Huawei's tag filters.
 	r.Post("/v1/things/resource_instances/action", func(w http.ResponseWriter, req *http.Request) {
 		reqctx.From(req.Context()).SetOperation("ListThingsByTags")

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -488,5 +489,57 @@ func TestMCPCommandRefusals(t *testing.T) {
 	}
 	if err := run(nil, "ghost", "-agents-dir", dir); err == nil || !strings.Contains(err.Error(), "no agent file") {
 		t.Errorf("no file = %v", err)
+	}
+}
+
+// TestMCPSignInKeepsTheChangesRequestID: an agent's sign-in is not a
+// change, so the Config history of its first change names the request
+// that made it (#342).
+func TestMCPSignInKeepsTheChangesRequestID(t *testing.T) {
+	t.Parallel()
+	e := newMCPEnv(t)
+	e.mustRun(t, "create", "ops", "-policy", "operator")
+	account := e.readAgentFile(t, "ops").AccountID
+	admin := func(method, path, body string, want int) string {
+		t.Helper()
+		status, out := e.do(t, e.admin, "", method, path, body)
+		if status != want {
+			t.Fatalf("%s %s = %d %s, want %d", method, path, status, out, want)
+		}
+		return out
+	}
+
+	obsTraceClient{addr: e.inst.addr, creds: e.admin}.mustDo(t, http.MethodPut, "/config-archive", "", nil, http.StatusOK)
+	admin(http.MethodPost, "/iam/v3.0/OS-AGENCY/agencies",
+		`{"agency": {"name": "rms_tracker_agency", "domain_id": "`+account+`", "trust_domain_name": "op_svc_rms"}}`, http.StatusCreated)
+	admin(http.MethodPut, "/rms/v1/resource-manager/domains/"+account+"/tracker-config",
+		`{"channel": {"obs": {"bucket_name": "config-archive", "region_id": "ap-southeast-1"}},
+		"selector": {"all_supported": true, "resource_types": []}, "agency_name": "rms_tracker_agency"}`, http.StatusOK)
+	// Everything so far is captured, so only what follows is pending.
+	admin(http.MethodPost, "/_weistack/config/capture", "", http.StatusOK)
+
+	cs := e.mcpClient(t, "ops", "") // signs in
+	var made mcp.CallOut
+	callTool(t, cs, mcp.ToolCall, map[string]any{
+		"service": "vpc", "operation": "CreateVpc", "reason": "first change",
+		"body": map[string]any{"vpc": map[string]any{"name": "first", "cidr": "10.0.0.0/16"}},
+	}, &made)
+	id := findString(made.Body, "id")
+	if made.Status != http.StatusOK || id == "" || made.RequestID == "" {
+		t.Fatalf("CreateVpc = %+v", made)
+	}
+	admin(http.MethodPost, "/_weistack/config/capture", "", http.StatusOK)
+
+	var history struct {
+		Items []struct {
+			RequestID string `json:"request_id"`
+		} `json:"items"`
+	}
+	out := admin(http.MethodGet, "/_weistack/config/history?resource_id="+id, "", http.StatusOK)
+	if err := json.Unmarshal([]byte(out), &history); err != nil {
+		t.Fatal(err)
+	}
+	if len(history.Items) == 0 || history.Items[0].RequestID != made.RequestID {
+		t.Errorf("history = %s, want request_id %s", out, made.RequestID)
 	}
 }
