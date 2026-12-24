@@ -10,6 +10,7 @@ on:
       - "internal/tlsca/**"
       - "internal/doctor/**"
       - "internal/app/doctor*"
+      - "internal/app/isolation.go"
       - ".github/scripts/doctor-check.sh"
       - ".github/scripts/purge-check.sh"
       - ".github/scripts/restore-pipe-check.sh"
@@ -68,6 +69,11 @@ jobs:
         run: |
           sudo /usr/local/bin/weistack service install -- -lan
           systemctl is-active weistack.service weistack.socket weistack-lan.socket
+
+      # Before anything restarts it: a first start must already know that it
+      # runs separated (#350).
+      - name: The first start reports the service user
+        run: curl -fsS http://127.0.0.1:8780/_weistack/health | jq -e '.isolation.separated_user == true'
 
       - name: Check unit security exposure
         run: |
@@ -352,6 +358,11 @@ jobs:
         run: |
           sudo /usr/local/libexec/weistack/weistack service install -- -lan
           plutil -lint /Library/LaunchDaemons/com.weistack.weistack.plist
+
+      # Before anything restarts it: a first start must already know that it
+      # runs separated (#350).
+      - name: The first start reports the service user
+        run: curl -fsS http://127.0.0.1:8780/_weistack/health | jq -e '.isolation.separated_user == true'
 
       - name: Verify install idempotence
         run: |

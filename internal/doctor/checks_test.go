@@ -634,7 +634,7 @@ func TestCheckServerProcess(t *testing.T) {
 		t.Parallel()
 		sys := isolatedLinuxFake(false)
 		m, _ := sys.ReadMarker()
-		c := checkServerProcess(context.Background(), sys, 4321, m, nil)
+		c := checkServerProcess(context.Background(), sys, Health{SeparatedUser: true, PID: 4321}, m, nil)
 		if c.Status != StatusPass {
 			t.Fatalf("got %+v", c)
 		}
@@ -645,7 +645,7 @@ func TestCheckServerProcess(t *testing.T) {
 		sys := isolatedLinuxFake(false)
 		sys.proc.addProcess(4321, 888)
 		m, _ := sys.ReadMarker()
-		c := checkServerProcess(context.Background(), sys, 4321, m, nil)
+		c := checkServerProcess(context.Background(), sys, Health{SeparatedUser: true, PID: 4321}, m, nil)
 		if c.Status != StatusFail || !strings.Contains(c.Detail, "does not match marker uid") {
 			t.Fatalf("got %+v", c)
 		}
@@ -656,7 +656,7 @@ func TestCheckServerProcess(t *testing.T) {
 		sys := isolatedLinuxFake(false)
 		sys.proc.uid = 999
 		m, _ := sys.ReadMarker()
-		c := checkServerProcess(context.Background(), sys, 4321, m, nil)
+		c := checkServerProcess(context.Background(), sys, Health{SeparatedUser: true, PID: 4321}, m, nil)
 		if c.Status != StatusFail || !strings.Contains(c.Detail, "matches server uid") {
 			t.Fatalf("got %+v", c)
 		}
@@ -667,8 +667,18 @@ func TestCheckServerProcess(t *testing.T) {
 		sys := isolatedLinuxFake(false)
 		sys.proc.uid = 0
 		m, _ := sys.ReadMarker()
-		c := checkServerProcess(context.Background(), sys, 4321, m, nil)
+		c := checkServerProcess(context.Background(), sys, Health{SeparatedUser: true, PID: 4321}, m, nil)
 		if c.Status != StatusFail || !strings.Contains(c.Detail, "root") {
+			t.Fatalf("got %+v", c)
+		}
+	})
+
+	t.Run("fail with a reason when the server does not confirm it", func(t *testing.T) {
+		t.Parallel()
+		sys := isolatedLinuxFake(false)
+		m, _ := sys.ReadMarker()
+		c := checkServerProcess(context.Background(), sys, Health{PID: 4321}, m, nil)
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "does not confirm") || c.Fix == "" {
 			t.Fatalf("got %+v", c)
 		}
 	})
@@ -677,7 +687,7 @@ func TestCheckServerProcess(t *testing.T) {
 		t.Parallel()
 		sys := isolatedDarwinFake(false)
 		m, _ := sys.ReadMarker()
-		c := checkServerProcess(context.Background(), sys, 4321, m, nil)
+		c := checkServerProcess(context.Background(), sys, Health{SeparatedUser: true, PID: 4321}, m, nil)
 		if c.Status != StatusPass {
 			t.Fatalf("got %+v", c)
 		}
@@ -688,7 +698,7 @@ func TestCheckServerProcess(t *testing.T) {
 		sys := isolatedDarwinFake(false)
 		sys.runner.set("ps -o uid= -p 4321", "501\n", "", nil)
 		m, _ := sys.ReadMarker()
-		c := checkServerProcess(context.Background(), sys, 4321, m, nil)
+		c := checkServerProcess(context.Background(), sys, Health{SeparatedUser: true, PID: 4321}, m, nil)
 		if c.Status != StatusFail || !strings.Contains(c.Detail, "does not match marker uid") {
 			t.Fatalf("got %+v", c)
 		}
@@ -776,7 +786,7 @@ func TestDirectProbesRejectSymlinks(t *testing.T) {
 		for _, c := range []Check{
 			checkServerEnviron(context.Background(), sys, 4321),
 			checkServerPtrace(context.Background(), sys, 4321),
-			checkServerProcess(context.Background(), sys, 4321, m, nil),
+			checkServerProcess(context.Background(), sys, Health{SeparatedUser: true, PID: 4321}, m, nil),
 		} {
 			if c.Status != StatusFail || !strings.Contains(c.Detail, "path component is a symlink: /proc/4321") {
 				t.Errorf("%s = %+v, want fail reporting symlinked intermediate /proc/4321", c.ID, c)
