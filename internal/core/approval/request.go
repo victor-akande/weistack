@@ -6,6 +6,7 @@ package approval
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -39,13 +40,16 @@ type Identity struct {
 	// RootKey is the permanent access key at the root of the caller's
 	// credentials, or identity.RootPassword.
 	RootKey string
+	// RootUserID is the user RootKey belongs to. Many users have the
+	// root "password", and only this tells their sessions apart.
+	RootUserID string
 	// Session is the SHA-256 of the session's policies.
 	Session [sha256.Size]byte
 }
 
 // IdentityOf is p as an approval sees it.
 func IdentityOf(p identity.Principal) Identity {
-	id := Identity{AccountID: p.AccountID, AgencyID: p.AgencyID, UserID: p.UserID, RootKey: p.RootKey}
+	id := Identity{AccountID: p.AccountID, AgencyID: p.AgencyID, UserID: p.UserID, RootKey: p.RootKey, RootUserID: p.RootUserID}
 	if p.Via != nil {
 		for _, l := range p.Via.Links {
 			id.Lineage = append(id.Lineage, l.AccountID+"/"+l.AgencyID+"/"+l.UserID)
@@ -68,7 +72,15 @@ func (i Identity) write(h *hasher) {
 	h.add(i.UserID)
 	h.list(i.Lineage)
 	h.add(i.RootKey)
+	h.add(i.RootUserID)
 	h.add(string(i.Session[:]))
+}
+
+// rooted reports whether it is known where i began: at a key, or at the
+// password of a user who is known. Otherwise two callers could look the
+// same, so nothing can be approved for i.
+func (i Identity) rooted() bool {
+	return i.RootKey != "" && (i.RootKey != identity.RootPassword || i.RootUserID != "")
 }
 
 // Key identifies i, for finding its own approvals.
@@ -79,13 +91,13 @@ func (i Identity) Key() Digest {
 }
 
 // LimitKey is what the limit of waiting requests counts by: the root key,
-// or the user when there is none. Session policies are left out, or a
+// or the user at the root when that is a password or unknown. Session policies are left out, or a
 // caller could raise its limit by changing them.
 func (i Identity) LimitKey() string {
-	if i.RootKey == identity.RootPassword {
-		return i.AccountID + "/" + i.UserID
+	if i.RootKey == "" || i.RootKey == identity.RootPassword {
+		return "user/" + i.AccountID + "/" + cmp.Or(i.RootUserID, i.UserID)
 	}
-	return i.AccountID + "/" + i.RootKey
+	return "key/" + i.AccountID + "/" + i.RootKey
 }
 
 // Request is a call as received, after authentication.
@@ -191,13 +203,33 @@ func (r Request) ShownHeaders() []Header {
 	return out
 }
 
+// secretWords are in the name of a header that can hold a secret. They
+// err on hiding: a person sees the hash of such a value, and that there
+// is one. visibleHeaders are the ones known to hold none.
+var (
+	secretWords = []string{
+		"auth", "key", "pass", "pwd", "secret", "token", "cookie", "cred", "sign", "session", "private", "jwt", "bearer", "otp",
+	}
+	visibleHeaders = map[string]bool{
+		"X-Amz-Bypass-Governance-Retention":                         true,
+		"X-Amz-Copy-Source-Server-Side-Encryption-Customer-Key-Md5": true,
+		"X-Amz-Server-Side-Encryption-Aws-Kms-Key-Id":               true,
+		"X-Amz-Server-Side-Encryption-Bucket-Key-Enabled":           true,
+		"X-Amz-Server-Side-Encryption-Customer-Key-Md5":             true,
+		"X-Obs-Copy-Source-Server-Side-Encryption-Customer-Key-Md5": true,
+		"X-Obs-Server-Side-Encryption-Customer-Key-Md5":             true,
+		"X-Obs-Server-Side-Encryption-Kms-Key-Id":                   true,
+		"X-Obs-Sse-Kms-Key-Project-Id":                              true,
+	}
+	joiners = strings.NewReplacer("-", "", "_", "", ".", "")
+)
+
 func secretHeader(name string) bool {
-	n := strings.ToLower(name)
-	if strings.HasSuffix(n, "-md5") {
+	if visibleHeaders[name] {
 		return false
 	}
-	return slices.ContainsFunc([]string{"token", "secret", "password", "cookie", "authorization", "credential", "customer-key", "api-key"},
-		func(s string) bool { return strings.Contains(n, s) })
+	n := joiners.Replace(strings.ToLower(name))
+	return slices.ContainsFunc(secretWords, func(w string) bool { return strings.Contains(n, w) })
 }
 
 // ShownSize is how much of r a person has to read beside its body.
@@ -320,12 +352,15 @@ type Limits struct {
 	PerIdentity int           // waiting for one LimitKey
 	Total       int           // waiting in all
 	Targets     int           // in one approval, dependents included
+	Ended       int           // ended and still kept, for one LimitKey
+	EndedTotal  int           // the same, in all
 }
 
 // DefaultLimits are the limits of a server.
 var DefaultLimits = Limits{
 	PendingFor: 30 * time.Minute, ApprovedFor: 10 * time.Minute, DeniedFor: 10 * time.Minute,
 	KeepFor: time.Hour, PerIdentity: 20, Total: 100, Targets: 100,
+	Ended: 100, EndedTotal: 1000,
 }
 
 // Target is one resource a request acts on, or that goes with one: a

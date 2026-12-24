@@ -36,7 +36,8 @@ type CallOptions struct {
 	// Blocked is the Reason why no matching call can be approved, or "".
 	Blocked string
 	// Describe adds the inventory's ID, name and creation time. It must
-	// not take a service's lock: Confirm runs under one.
+	// not take a service's lock: Confirm runs under one. It is asked again
+	// for every check that follows an approval, with all targets so far.
 	Describe func(context.Context, []Target) ([]Target, error)
 	// Dependents lists what else a target's action destroys, releases,
 	// attaches or reaches: Action, URN, Of, Effect and Hash of each. It
@@ -121,12 +122,10 @@ func (c *Call) decide(ctx context.Context, targets []Target) (string, error) {
 	if c.used == nil && !c.matched {
 		return "", nil
 	}
-	if c.used != nil && !slices.ContainsFunc(targets, func(t Target) bool { return !has(c.used.Targets, t) }) {
-		return c.used.ID, nil
-	}
-	// An approval already spent on this request did not list all of it.
-	// It stays spent.
-	if c.o.Blocked != "" {
+	switch {
+	case c.o.Blocked != ReasonOff && !c.o.Request.Identity.rooted():
+		return "", c.refuse(errUnavailable(ReasonUnavailable))
+	case c.o.Blocked != "":
 		return "", c.refuse(errUnavailable(c.o.Blocked))
 	}
 	described, err := c.o.Describe(ctx, slices.Clone(c.seen))
@@ -139,6 +138,11 @@ func (c *Call) decide(ctx context.Context, targets []Target) (string, error) {
 	if err != nil {
 		return "", c.refuse(err)
 	}
+	if c.used != nil && c.used.index.holds(described) {
+		return c.used.ID, nil
+	}
+	// An approval already spent on this request did not list all of it,
+	// or something was replaced since. It stays spent.
 	if limit := c.o.Store.Limits().Targets; len(c.seen) > limit {
 		return "", c.refuse(errUnavailable(ReasonTargets(limit)))
 	}
@@ -197,8 +201,8 @@ func Confirm(ctx context.Context, action string, dependents []Target) error {
 	if err != nil {
 		return c.refuse(err)
 	}
-	if !slices.ContainsFunc(now, func(t Target) bool { return !c.known[t.named()] }) {
-		return nil // the same, or less because something has gone
+	if c.used == nil && !slices.ContainsFunc(now, func(t Target) bool { return !c.known[t.named()] }) {
+		return nil // nothing more that a rule could name
 	}
 	before := c.seen
 	c.seen, c.known = nil, nil
@@ -223,8 +227,4 @@ func (c *Call) see(t Target) {
 	c.known[k] = true
 	c.seen = append(c.seen, t)
 	c.matched = c.matched || len(t.Rules) > 0
-}
-
-func has(ts []Target, t Target) bool {
-	return slices.ContainsFunc(ts, func(x Target) bool { return x.named() == t.named() })
 }

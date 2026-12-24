@@ -10,6 +10,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/actions"
 	"github.com/victor-akande/weistack/internal/core/identity"
+	"github.com/victor-akande/weistack/internal/core/policy"
 )
 
 // rulesFile is a file with one rule, with the fields given after its id
@@ -48,7 +49,6 @@ func TestRulesFileRefusals(t *testing.T) {
 		"no actions":               {`{"version":1,"rules":[{"id":"a"}]}`, "actions is empty"},
 		"empty actions":            {`{"version":1,"rules":[{"id":"a","actions":[]}]}`, "actions is empty"},
 		"an unknown action":        {`{"version":1,"rules":[{"id":"a","actions":["rds:*","rds:nothing"]}]}`, `"rds:nothing" matches no action`},
-		"an action in upper case":  {`{"version":1,"rules":[{"id":"a","actions":["RDS:*"]}]}`, "matches no action"},
 		"empty resources":          {rulesFile(`,"resources":[]`), "left out, not empty"},
 		"a resource of four parts": {rulesFile(`,"resources":["rds:r:a:instance"]`), "resources:"},
 		"no resource service":      {rulesFile(`,"resources":[":r:a:instance:x"]`), "resources:"},
@@ -130,7 +130,7 @@ func TestRulesMatchActions(t *testing.T) {
 	a := all[i]
 	for pattern, want := range map[string]bool{
 		a.Name: true, a.Aliases[0]: true, "*": true, a.Name[:len(a.Name)-1] + "?": true,
-		a.Name + "x": false, a.Name[:len(a.Name)-1]: false, strings.ToUpper(a.Name): false,
+		a.Name + "x": false, a.Name[:len(a.Name)-1]: false, strings.ToUpper(a.Name): true, strings.ToLower(a.Aliases[0]): true,
 	} {
 		rs := &Rules{Rules: []Rule{{ID: "x", Actions: []string{pattern}}}}
 		if got := len(rs.Match(alice, a, "")) == 1; got != want {
@@ -204,5 +204,59 @@ func TestRulesMatchPrincipals(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// A request on all members of a pool reaches the one that a rule names.
+func TestRulesMatchAPartOfAll(t *testing.T) {
+	t.Parallel()
+	a := actions.MustLookup("elb:members:list")
+	rs := &Rules{Rules: []Rule{{ID: "x", Actions: []string{"elb:members:*"}, Resources: []string{"elb:*:*:member:pool1/m1"}}}}
+	for urn, want := range map[string]bool{
+		"elb:r:acct:member:pool1/*": true, "elb:r:acct:member:pool1/m1": true, "elb:r:acct:member:*": true,
+		"elb:r:acct:member:pool2/*": false, "elb:r:acct:member:pool1/m2": false, "elb:r:acct:pool:pool1/*": false,
+	} {
+		if got := len(rs.Match(alice, a, urn)) == 1; got != want {
+			t.Errorf("%s: %v", urn, got)
+		}
+	}
+}
+
+// A rule holds for an action exactly when a policy's Action would.
+func TestRulesMatchActionsAsPoliciesDo(t *testing.T) {
+	t.Parallel()
+	all := actions.All()
+	patterns := []string{"*:*Delete*", "*:*:DELETE*", "*:*:delete*", "VPC:*:*", "vpc:vpcs:Delete", "*:*:*", "ecs:cloudServers:delete", "rds:instance:?elete*"}
+	for _, a := range all {
+		patterns = append(patterns, a.Name)
+		if len(a.Aliases) > 0 {
+			patterns = append(patterns, strings.ToUpper(a.Aliases[0]))
+		}
+	}
+	matched := 0
+	for _, x := range patterns {
+		doc, _ := json.Marshal(map[string]any{"Version": "1.1", "Statement": []any{map[string]any{"Effect": "Allow", "Action": []string{x}}}})
+		pol, err := policy.Parse(doc)
+		if err != nil {
+			t.Fatalf("%s: %v", x, err)
+		}
+		src := []policy.Source{{Name: "p", Policy: pol}}
+		rs := &Rules{Rules: []Rule{{ID: "x", Actions: []string{x}}}}
+		for _, a := range all {
+			want := policy.Evaluate(policy.Request{Action: a.Name, Aliases: a.Aliases}, src).Allowed
+			if got := len(rs.Match(alice, a, "")) == 1; got != want {
+				t.Errorf("%s on %s: a rule %v, a policy %v", x, a.Name, got, want)
+			}
+			if want {
+				matched++
+			}
+		}
+	}
+	if matched < len(all) {
+		t.Errorf("%d matches: the patterns tell nothing", matched)
+	}
+	rs := &Rules{Rules: []Rule{{ID: "x", Actions: []string{"*:*Delete*"}}}}
+	if len(rs.Match(alice, actions.MustLookup("vpc:vpcs:delete"), "")) != 1 {
+		t.Error("*:*Delete* misses vpc:vpcs:delete")
 	}
 }

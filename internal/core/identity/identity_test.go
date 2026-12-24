@@ -318,20 +318,20 @@ func TestDerivedFromKeepsTheRoot(t *testing.T) {
 	t.Parallel()
 	agency := func(name string) Principal {
 		// What the agency itself holds is not the root.
-		return Principal{AccountID: "a", AgencyID: "id-" + name, AgencyName: name, RootKey: "wrong", RootUser: "wrong"}
+		return Principal{AccountID: "a", AgencyID: "id-" + name, AgencyName: name, RootKey: "wrong", RootUser: "wrong", RootUserID: "wrong"}
 	}
-	for _, tt := range []struct{ name, key, user string }{
-		{"a permanent key", "AK1", "dev"}, {"a password", RootPassword, "dev"},
-		{"a session from before roots were kept", "TEMPAK", ""},
+	for _, tt := range []struct{ name, key, user, id string }{
+		{"a permanent key", "AK1", "dev", "u"}, {"a password", RootPassword, "dev", "u"},
+		{"a session from before roots were kept", "TEMPAK", "", ""},
 	} {
-		permanent := Principal{AccountID: "a", UserID: "u", UserName: "dev", RootKey: tt.key, RootUser: tt.user}
+		permanent := Principal{AccountID: "a", UserID: "u", UserName: "dev", RootKey: tt.key, RootUser: tt.user, RootUserID: tt.id}
 		p, ok := agency("one").DerivedFrom(permanent)
-		if !ok || p.RootKey != tt.key || p.RootUser != tt.user || p.Via != nil || p.Temporary {
+		if !ok || p.RootKey != tt.key || p.RootUser != tt.user || p.RootUserID != tt.id || p.Via != nil || p.Temporary {
 			t.Errorf("%s, from a permanent caller: %+v", tt.name, p)
 		}
 		p.Temporary = true // as the credentials issued for it are
 		for hop := 1; hop <= 3; hop++ {
-			if p, ok = agency("next").DerivedFrom(p); !ok || p.RootKey != tt.key || p.RootUser != tt.user {
+			if p, ok = agency("next").DerivedFrom(p); !ok || p.RootKey != tt.key || p.RootUser != tt.user || p.RootUserID != tt.id {
 				t.Errorf("%s, %d hops on: %+v", tt.name, hop, p)
 			}
 			if p.Via == nil || len(p.Via.Links) != hop {

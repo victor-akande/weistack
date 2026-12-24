@@ -104,3 +104,29 @@ func TestNamesNone(t *testing.T) {
 		}
 	}
 }
+
+func TestMayMatchURN(t *testing.T) {
+	t.Parallel()
+	for _, p := range resourcePatterns {
+		for _, name := range patternNames {
+			if MatchURN(p, name) && !MayMatchURN(p, name) {
+				t.Errorf("%q covers %q, and may not match it", p, name)
+			}
+		}
+	}
+	for _, tt := range []struct {
+		pattern, name string
+		want          bool
+	}{
+		{"elb:*:*:member:pool/m1", "elb:r:a:member:pool/*", true}, {"elb:*:*:member:p?ol/m*", "elb:r:a:member:pool/*", true},
+		{"elb:*:*:member:*m1", "elb:r:a:member:pool/*", true}, {"elb:*:*:member:p*1", "elb:r:a:member:pool/*", true},
+		{"elb:*:*:member:other/m1", "elb:r:a:member:pool/*", false}, {"elb:*:*:member:pool", "elb:r:a:member:pool/*", false},
+		{"elb:*:b:member:pool/m1", "elb:r:a:member:pool/*", false}, {"elb:*:*:l7rule:pool/m1", "elb:r:a:member:pool/*", false},
+		{"e*:*:*:member:pool/m1", "elb:r:a:member:pool/*", false}, {"elb:*:*:member:pool/m1", "elb:r:a:member:pool/m*", false},
+		{"no pattern", "elb:r:a:member:pool/*", false}, {"elb:*:*:member:pool/m1", "pool/*", false},
+	} {
+		if got := MayMatchURN(tt.pattern, tt.name); got != tt.want {
+			t.Errorf("MayMatchURN(%q, %q) = %v", tt.pattern, tt.name, got)
+		}
+	}
+}
