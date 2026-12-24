@@ -80,7 +80,9 @@ func TestParseRecord(t *testing.T) {
 // has the same rows on disk.
 func TestStartTable(t *testing.T) {
 	denied := errors.New("permission denied")
-	file := func(name, data string) entry { return entry{path: "/t/authority/" + name, exists: true, data: []byte(data)} }
+	file := func(name, data string) entry {
+		return entry{path: "/t/authority/" + name, exists: true, data: []byte(data)}
+	}
 	base := func(rec string) found {
 		return found{
 			dir:     entry{path: "/t/authority", isDir: true, exists: true},

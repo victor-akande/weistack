@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/victor-akande/weistack/internal/core/approval"
@@ -120,7 +121,7 @@ func shellWord(s string) string {
 const (
 	stepCreateNew = "create 1: the new directory"
 	stepCreateDir = "create 2: its rename"
-	stepWitness   = "create 3: the witness"
+	stepWitness   = "create 3: the witness" //nolint:gosec // the name of a step
 
 	stepApplyNext   = "apply 1: rules.json.next"
 	stepApplyRecord = "apply 2: the record"
@@ -171,19 +172,25 @@ func begin(o Options) (unlock func(), v verdict, err error) {
 // lockGood takes the lock of an authority that exists, and returns its
 // good record with nothing left to finish, or an error.
 func lockGood(o Options) (unlock func(), v verdict, err error) {
-	unlock, err = lock(o)
+	release, err := lock(o)
 	if err != nil {
 		return nil, verdict{}, err
 	}
+	good := false
+	defer func() {
+		if !good {
+			release()
+		}
+	}()
 	v, f := look(o, true)
-	if err = v.unusable(); err == nil {
-		err = finish(o, v, f)
-	}
-	if err != nil {
-		unlock()
+	if err = v.unusable(); err != nil {
 		return nil, verdict{}, err
 	}
-	return unlock, v, nil
+	if err = finish(o, v, f); err != nil {
+		return nil, verdict{}, err
+	}
+	good = true
+	return release, v, nil
 }
 
 // finish does the steps that a stopped command did not get to. Only the
@@ -191,7 +198,7 @@ func lockGood(o Options) (unlock func(), v verdict, err error) {
 // before it is done: the rules in force may lie in rules.json.next, which
 // the next change writes over.
 func finish(o Options, v verdict, f found) error {
-	if err := writeWitness(o, f); err != nil {
+	if err := writeWitness(f); err != nil {
 		return err
 	}
 	if v.fromNext {
@@ -203,7 +210,7 @@ func finish(o Options, v verdict, f found) error {
 	return nil
 }
 
-func writeWitness(o Options, f found) error {
+func writeWitness(f found) error {
 	if f.created.exists {
 		return nil
 	}
@@ -333,8 +340,10 @@ func Reset(o Options) (epoch string, err error) {
 		return "", err
 	}
 	afterStep(stepResetRecord)
-	if err := writeWitness(o, f); err != nil {
-		return "", err
+	if v.unusable() != nil { // else finish wrote it
+		if err := writeWitness(f); err != nil {
+			return "", err
+		}
 	}
 	sweep(o)
 	return r.epochString(), nil
@@ -423,4 +432,119 @@ func removeRules(o Options) error {
 		return err
 	}
 	return syncDir(o.path(DirName))
+}
+
+// Authority is what a server reads the rules in force from.
+type Authority struct {
+	o Options
+
+	mu sync.Mutex
+	// seen: there was a directory. From then on its absence is a loss.
+	seen bool
+	// The last good rules, and what is wrong since then.
+	rules *approval.Rules
+	epoch string
+	err   error
+	// What they were read from, if looking again can tell.
+	from    snapshot
+	current bool
+}
+
+// Open reads the authority. On a machine that never had one it returns an
+// Authority without rules, and writes nothing. A *RefusedError means that
+// the server must not start.
+func Open(o Options) (*Authority, error) {
+	a := &Authority{o: o}
+	v, f := look(o, false)
+	if v.refused != nil {
+		return nil, v.refused
+	}
+	if v.problem != nil {
+		o.warn("approvals cannot be used", "path", v.problem.Path, "problem", v.problem.Why, "fix", v.problem.Fix)
+	} else if !v.none && (!f.created.exists || v.fromNext) {
+		// A command was stopped. Without the witness a later loss of the
+		// directory would look like a new machine, so that has to work.
+		// The rules are in force wherever they lie.
+		unlock, _, err := lockGood(o)
+		switch {
+		case err == nil:
+			unlock()
+		case !f.created.exists:
+			return nil, fmt.Errorf("the approvals record has no witness: %w", err)
+		default:
+			o.warn("the approval rules are in force, but not in their place", "path", f.next.path, "error", err)
+		}
+		if v, f = look(o, true); v.refused != nil {
+			return nil, v.refused
+		}
+	}
+	a.take(v, f)
+	return a, nil
+}
+
+// take keeps a verdict. After a refusal the last good rules stay.
+func (a *Authority) take(v verdict, f found) {
+	a.seen = a.seen || f.dir.exists
+	a.from = f.snapshot()
+	a.current = !f.changed && !v.uncertain && a.from.settled(time.Now())
+	switch {
+	case v.refused != nil:
+		a.err = v.refused
+	case v.problem != nil:
+		a.rules, a.epoch, a.err = nil, v.epoch(), v.problem
+	default:
+		a.rules, a.epoch, a.err = v.rules, v.epoch(), nil
+	}
+}
+
+// Current returns the last good rules, nil only when there are none, a
+// string that changes whenever they are replaced, and what is wrong with
+// the authority now. It looks at the files on each call, and reads them
+// again when they changed.
+func (a *Authority) Current() (*approval.Rules, string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.current || stat(a.o).snapshot() != a.from {
+		a.take(look(a.o, a.seen))
+	}
+	return a.rules, a.epoch, a.err
+}
+
+// Drain passes each journal entry to record, which returns once it is on
+// disk, and then removes it. An entry can be recorded twice after a
+// crash, with the same ID, and is never lost.
+func (a *Authority) Drain(record func(Entry) error) error {
+	a.mu.Lock()
+	seen := a.seen
+	a.mu.Unlock()
+	v, _ := look(a.o, seen)
+	if v.refused != nil {
+		return v.refused
+	}
+	if v.none || v.problem != nil || len(v.rec.Journal) == 0 {
+		return nil // with a problem, the entries wait until it is solved
+	}
+	unlock, v, err := lockGood(a.o)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	r := *v.rec
+	done := 0
+	for _, e := range r.Journal {
+		if err = record(e); err != nil {
+			break
+		}
+		done++
+	}
+	if done == 0 {
+		return err
+	}
+	afterStep(stepDrainRecorded)
+	r.Journal = r.Journal[done:]
+	if werr := writeRecord(a.o, &r); werr != nil {
+		return errors.Join(err, werr)
+	}
+	afterStep(stepDrainRecord)
+	return err
 }

@@ -14,15 +14,15 @@ import (
 // ownerAndModes: this system says who owns a file, and who may read it.
 const ownerAndModes = true
 
-// uint64Of widens a device or inode number, whose type differs by system.
-func uint64Of[T ~int16 | ~int32 | ~uint32 | ~int64 | ~uint64](v T) uint64 {
+// uint64Of widens a mode, or a device or inode number, whose type differs by system.
+func uint64Of[T ~uint16 | ~int32 | ~uint32 | ~int64 | ~uint64](v T) uint64 {
 	return uint64(v) //nolint:gosec // only ever compared for equality
 }
 
 func metaOf(st *unix.Stat_t) meta {
 	sec, nsec := st.Mtim.Unix()
 	csec, cnsec := st.Ctim.Unix()
-	kind := uint32(st.Mode) & unix.S_IFMT
+	kind := uint64Of(st.Mode) & unix.S_IFMT
 	return meta{
 		id: identity{
 			dev: uint64Of(st.Dev), ino: uint64Of(st.Ino), size: st.Size,
@@ -30,7 +30,7 @@ func metaOf(st *unix.Stat_t) meta {
 		},
 		regular: kind == unix.S_IFREG,
 		dir:     kind == unix.S_IFDIR,
-		perm:    os.FileMode(uint32(st.Mode) & 0o777),
+		perm:    os.FileMode(uint64Of(st.Mode) & 0o777),
 		uid:     int(st.Uid),
 	}
 }

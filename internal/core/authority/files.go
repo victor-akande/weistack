@@ -57,6 +57,9 @@ var (
 	rereadAfter = 20 * time.Millisecond
 )
 
+// fileClockTick is longer than the tick of any file system's clock.
+const fileClockTick = 2 * time.Second
+
 // rereads is how often files that do not fit together are read again.
 const rereads = 3
 
@@ -219,6 +222,20 @@ func (f found) snapshot() snapshot {
 		s.insides = f.insideErr.Error()
 	}
 	return s
+}
+
+// settled reports whether the files are old enough for their times to
+// tell a later write. File systems count time in ticks: two writes within
+// one leave the same times.
+func (s snapshot) settled(now time.Time) bool {
+	for _, m := range s.metas {
+		for _, t := range [][2]int64{m.id.mtime, m.id.ctime} {
+			if t != ([2]int64{}) && now.Sub(time.Unix(t[0], t[1])) < fileClockTick {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // look observes and decides. Files that do not fit together may be in the
