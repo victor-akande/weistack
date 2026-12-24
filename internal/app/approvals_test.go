@@ -59,6 +59,7 @@ func (r *ruled) populate(t *testing.T) *ruled {
 	r.user = &canaryClient{inst: r.inst, project: backupProject, observed: map[string]bool{},
 		creds: identity.Credentials{AccessKey: jsonField(t, key, "credential", "access"), SecretKey: jsonField(t, key, "credential", "secret")}}
 	r.vpc = jsonField(t, r.admin.mustDo(t, http.MethodPost, "/vpc/v1/"+backupProject+"/vpcs", `{"vpc":{"name":"n","cidr":"10.0.0.0/16"}}`, http.StatusOK), "vpc", "id")
+	computeAwait(t, r.admin, "/vpc/v1/"+backupProject+"/vpcs/"+r.vpc, `"status":"OK"`) // or a delete is refused
 	return r
 }
 

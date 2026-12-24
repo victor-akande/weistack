@@ -345,8 +345,10 @@ func TestTwoUsersOfOneAgencyShareNoApproval(t *testing.T) {
 	const tokens = "/iam/v3.0/OS-CREDENTIAL/securitytokens"
 	e := newApprovalEnv(t, `{"id":"r","actions":["vpc:vpcs:delete"]}`)
 	newVPC := func() string {
-		return "/vpc/v1/" + approvalProject + "/vpcs/" + jsonField(t, e.must(t, http.StatusOK, http.MethodPost,
+		vpc := "/vpc/v1/" + approvalProject + "/vpcs/" + jsonField(t, e.must(t, http.StatusOK, http.MethodPost,
 			"/vpc/v1/"+approvalProject+"/vpcs", `{"vpc":{"name":"n","cidr":"10.0.0.0/16"}}`), "vpc", "id")
+		e.await(t, vpc, `"status":"OK"`) // or its delete is refused
+		return vpc
 	}
 	target := newVPC()
 	all := jsonField(t, e.must(t, http.StatusCreated, http.MethodPost, "/iam/v5/policies",
