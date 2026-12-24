@@ -32,6 +32,7 @@ const (
 	procYamaPtraceScope    = "/proc/sys/kernel/yama/ptrace_scope"
 	darwinCoresDir         = "/cores"
 	reinstallServiceFix    = "run sudo weistack service install"
+	restartServiceFix      = "restart the WeiStack service; if this stays, run sudo weistack service install"
 	runAsAgentUserFix      = "run weistack doctor as the non-root agent OS user"
 	fixCoreLimitServiceFix = "ensure LimitCORE=0 in weistack.service and reinstall with sudo weistack service install"
 )
@@ -138,7 +139,7 @@ func runDirectProbes(ctx context.Context, sys System, health Health, marker serv
 		checkServerEnviron(ctx, sys, health.PID),
 		checkServerPtrace(ctx, sys, health.PID),
 		checkCoreDumps(ctx, sys, marker, markerErr),
-		checkServerProcess(ctx, sys, health.PID, marker, markerErr),
+		checkServerProcess(ctx, sys, health, marker, markerErr),
 	)
 	return checks
 }
@@ -738,8 +739,9 @@ func parsePlistHardCoreLimit(data []byte) (val int64, found bool, err error) {
 	}
 }
 
-func checkServerProcess(ctx context.Context, sys System, pid int, marker service.Marker, markerErr error) Check {
+func checkServerProcess(ctx context.Context, sys System, health Health, marker service.Marker, markerErr error) Check {
 	const id = "server-process"
+	pid := health.PID
 	if markerErr != nil {
 		return cannotRunCheck(id, fmt.Sprintf("service marker %s: %v", service.MarkerPath, markerErr), reinstallServiceFix)
 	}
@@ -771,6 +773,9 @@ func checkServerProcess(ctx context.Context, sys System, pid int, marker service
 	}
 	if int64(callerUID) == int64(srvUIDs.effective) {
 		return failCheck(id, fmt.Sprintf("caller uid %d matches server uid %d", callerUID, srvUIDs.effective), runAsAgentUserFix)
+	}
+	if !health.SeparatedUser {
+		return failCheck(id, "the server does not confirm that it runs as the service user with its data under "+marker.StateDir, restartServiceFix)
 	}
 	return passCheck(id, fmt.Sprintf("server uid %d matches marker uid %d and differs from caller uid %d", srvUIDs.effective, marker.UID, callerUID))
 }
