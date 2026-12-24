@@ -404,6 +404,9 @@ func detailsOf(a approval.Approval) approvalDetails {
 	if d.Headers == nil {
 		d.Headers = []approval.Header{}
 	}
+	if d.Targets == nil { // it has ended: the audit log has them
+		d.Targets = []approval.Target{}
+	}
 	return d
 }
 

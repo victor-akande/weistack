@@ -950,6 +950,12 @@ func TestApprovalEvents(t *testing.T) {
 		t.Errorf("the call that used it: %+v", d)
 	}
 	check(approval.EventUsed, two, true, approval.Used, approval.HowAdministrator, "", id)
+	if _, body := e.do(rootCaller, http.MethodGet, "/_weistack/approvals/"+id+"/details", ""); !strings.Contains(strings.Join(strings.Fields(body), ""), `"targets":[]`) {
+		t.Errorf("the details of one that has ended: %s", body)
+	}
+	e.sink.mu.Lock()
+	e.sink.events = nil
+	e.sink.mu.Unlock()
 
 	id = e.ask(t, asker, "db2")
 	check(approval.EventRequested, one, true, approval.Pending, "", "", id)
