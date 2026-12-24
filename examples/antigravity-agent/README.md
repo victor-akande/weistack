@@ -13,7 +13,7 @@ The agents run in the Antigravity CLI (`agy`), one session per step, and
 none can do another's job: the policies, not the prompts, keep them
 apart. Tags carry the work from one agent to the next.
 
-It needs WeiStack v0.6.0 or later, and uses these tools:
+It needs WeiStack v0.7.0 or later, and uses these tools:
 
 | Tool | Who uses it | What for |
 | --- | --- | --- |
@@ -78,7 +78,7 @@ with this release, or upgrade a running service as the
 shows:
 
 ```bash
-VERSION=0.6.0
+VERSION=0.7.0
 ```
 
 The service runs with `-iam=enforce`, which agents need: `weistack mcp`
