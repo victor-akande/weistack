@@ -187,7 +187,7 @@ func (s *Service) handleCreateTransitIP(w http.ResponseWriter, r *http.Request, 
 	}
 	res := make([]authz.Resource, 0, 2)
 	if req.TransitIP != nil {
-		res = append(res, authz.Resource{URN: vpcSubnetURN(r, t.Region, req.TransitIP.VirsubnetID)})
+		res = append(res, vpcResource(r, t.Region, "subnet", req.TransitIP.VirsubnetID))
 	}
 	res = append(res, authz.Resource{Type: "privateTransitIp", Path: "*"})
 	if denied := authz.CheckRequest(r, "nat:privateNatTransitIps:create", authz.Request{

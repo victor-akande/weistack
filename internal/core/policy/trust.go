@@ -3,6 +3,7 @@ package policy
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -81,9 +82,25 @@ func ParseTrust(doc []byte) (*Policy, error) {
 			return nil, err
 		}
 		st.principals, st.notPrin = prin, not
+		for j := range st.conds {
+			c := &st.conds[j]
+			c.unknown = !trustKey(c.key) || slices.ContainsFunc(c.varKeys, func(k string) bool { return !trustKey(k) })
+		}
 		p.statements = append(p.statements, st)
 	}
 	return p, nil
+}
+
+// trustKey reports whether WeiStack knows the value, or the absence, of
+// the lower-case condition key k when an agency is assumed: the caller's
+// and the request's keys, and those of MFA, which WeiStack has not.
+func trustKey(k string) bool {
+	switch k {
+	case "g:userid", "g:username", "g:domainid", "g:domainname",
+		"g:currenttime", "g:sourceip", "g:mfapresent", "g:mfaage", TagKeysKey:
+		return true
+	}
+	return strings.HasPrefix(k, RequestTagPrefix)
 }
 
 func parsePrincipals(el map[string]json.RawMessage) (principals, bool, *Error) {

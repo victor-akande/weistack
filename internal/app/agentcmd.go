@@ -70,7 +70,7 @@ const (
 // The policies an agent can have.
 const (
 	agentPolicyReadonly = "readonly"
-	agentPolicyOperator = "operator"
+	agentPolicyOperator = agents.PolicyOperator
 	agentPolicyCustom   = "custom"
 )
 
@@ -91,9 +91,17 @@ var agentExtra = map[string][]string{
 	agentPolicyReadonly: {"sts::decodeAuthorizationMessage"},
 }
 
-// withActions adds a statement that allows actions to the 5.0 policy
-// doc, or returns doc when there are none.
-func withActions(doc string, actions []string) (string, error) {
+// agentDenied are actions a policy denies the agent although its roles
+// allow them. Tenant Administrator excludes IAM's own actions but not
+// assuming an agency: an operator agent could leave its policy for the
+// rights of any agency that trusts the account, IAM's included.
+var agentDenied = map[string][]string{
+	agentPolicyOperator: {"sts:agencies:assume", "iam:tokens:assume"},
+}
+
+// withActions adds a statement that allows or denies actions to the 5.0
+// policy doc, or returns doc when there are none.
+func withActions(doc, effect string, actions []string) (string, error) {
 	if len(actions) == 0 {
 		return doc, nil
 	}
@@ -104,7 +112,7 @@ func withActions(doc string, actions []string) (string, error) {
 	if err := json.Unmarshal([]byte(doc), &p); err != nil {
 		return "", err
 	}
-	p.Statement = append(p.Statement, map[string]any{"Effect": "Allow", "Action": actions})
+	p.Statement = append(p.Statement, map[string]any{"Effect": effect, "Action": actions})
 	b, err := json.Marshal(p)
 	return string(b), err
 }
@@ -578,7 +586,10 @@ func (a *agentMaker) steps(ctx context.Context, cfg config.Config) (agents.Recor
 		if err != nil {
 			return agents.Record{}, agentFile{}, err
 		}
-		if doc, err = withActions(doc, agentExtra[a.policy]); err != nil {
+		if doc, err = withActions(doc, "Allow", agentExtra[a.policy]); err != nil {
+			return agents.Record{}, agentFile{}, err
+		}
+		if doc, err = withActions(doc, "Deny", agentDenied[a.policy]); err != nil {
 			return agents.Record{}, agentFile{}, err
 		}
 		document, policyName = doc, identityName+"-"+a.policy
