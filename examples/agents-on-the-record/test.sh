@@ -106,7 +106,7 @@ if [ "$variant" = service ]; then
 	step "1. Install WeiStack as a service (root)"
 	sudo mkdir -p "$(dirname "$WEISTACK_BIN")"
 	sudo install -m 0755 "$new" "$WEISTACK_BIN"
-	sudo "$WEISTACK_BIN" service install -- -lan -config-notification-interval 1m
+	sudo "$WEISTACK_BIN" service install -- -lan -config-notification-interval 1m -config-snapshot-interval 1m
 	local_url=http://127.0.0.1:8780
 	# v0.7.0 needs one restart before doctor can say "separated" (#350).
 	if [ "$(uname -s)" = Darwin ]; then
@@ -129,7 +129,7 @@ else
 		server_pid=$!
 		until_ok 30 "WeiStack did not start" curl -fsS "http://127.0.0.1:$PORT/_weistack/health"
 	}
-	start "$WEISTACK_BIN" -config-notification-interval 1m
+	start "$WEISTACK_BIN" -config-notification-interval 1m -config-snapshot-interval 1m
 	local_url="http://127.0.0.1:$PORT"
 	WEISTACK="https://$(lan_address):$LAN_PORT"
 fi
@@ -163,7 +163,7 @@ config='/v1/resource-manager/domains/{account}'
 ./cloud.py GET rms "$config/tracker-config" |
 	jq -e --arg topic "$topic" '.channel.smn.topic_urn == $topic and .channel.obs.bucket_name == "staging-record"' >/dev/null ||
 	fail "the recorder does not read back as set"
-echo "Config records every resource, to the bucket and the topic"
+echo "Config records the resources it supports, to the bucket and the topic"
 
 # ---- 4 -----------------------------------------------------------------------
 step "4. Start the alert"
@@ -187,6 +187,49 @@ echo "the subscription is confirmed; a forged message is ignored"
 # ---- 5 -----------------------------------------------------------------------
 step "5. Give each agent an identity"
 if [ "$variant" = service ]; then
+	no_users() {
+		for p in /home/ws-builder /home/ws-reviewer /Users/ws-builder /Users/ws-reviewer; do
+			sudo test ! -e "$p" || fail "$1: $p is left"
+		done
+		for u in ws-builder ws-reviewer; do
+			if id "$u" >/dev/null 2>&1; then fail "$1: the user $u is left"; fi
+		done
+	}
+	no_identities() {
+		ws agent list -output json | jq -e 'all(.agents[]; .revoked_at != null)' >/dev/null || fail "$1: an identity is left"
+	}
+	# The last command that makes the second user fails.
+	mkdir state/bin
+	for c in chmod chown; do
+		printf '#!/bin/sh\ncase "$*" in */ws-reviewer) echo "%s: forced failure" >&2; exit 1 ;; esac\nPATH="${PATH#*:}" exec %s "$@"\n' $c $c >state/bin/$c
+		chmod 755 state/bin/$c
+	done
+	if sudo env PATH="$PWD/state/bin:$PATH" ./users.sh add; then fail "users.sh add hid a failure"; fi
+	no_users "after a failed users.sh add"
+	# The name of the second user is somebody else's.
+	if [ "$(uname -s)" = Linux ]; then
+		sudo useradd ws-reviewer
+		if sudo ./users.sh add; then foreign=used; else foreign=refused; fi
+		if id ws-builder >/dev/null 2>&1; then foreign="refused too late"; fi
+		sudo userdel ws-reviewer
+		[ "$foreign" = refused ] || fail "users.sh add with somebody else's ws-reviewer: $foreign"
+	fi
+	# The reviewer's identity is made, but its key cannot be saved.
+	sudo ./users.sh add
+	new_agent builder -policy-file - <policies/builder.json
+	as_agent reviewer sh -c 'ln -s nowhere "$HOME/agent.json"'
+	if new_agent reviewer -policy readonly; then fail "new_agent hid a failure"; fi
+	ws agent list -output json | jq -e '[.agents[] | select(.revoked_at == null) | .name] == ["builder"]' >/dev/null ||
+		fail "after a failed new_agent: not just the builder is left"
+	# A second new_agent leaves the builder's key as it was.
+	if new_agent builder -policy readonly; then fail "new_agent replaced an agent"; fi
+	as_agent builder sh -c 'test -s "$HOME/agent.json"' || fail "new_agent emptied an existing key file"
+	# Clean-up works from there, and again when there is nothing left.
+	remove_agents
+	no_identities "after remove_agents"
+	no_users "after remove_agents"
+	remove_agents
+	echo "a failure in the middle leaves nothing behind, and clean-up can run twice"
 	sudo ./users.sh add
 fi
 new_agent builder -policy-file - <policies/builder.json
@@ -240,6 +283,7 @@ jq -se --arg g "$group" 'length == 1 and .[0].alert == "ALERT" and .[0].group_id
 rule="$(jq -r .rule_id state/alerts.jsonl)"
 grep ALERT state/alert.log
 agent builder stop-record "$ACCOUNT"
+agent reviewer stop-record "$ACCOUNT"
 agent reviewer close-ssh
 ./cloud.py GET rms "$config/tracker-config" >/dev/null || fail "the recorder is off"
 
@@ -255,14 +299,22 @@ grep -q 'the contractor cannot reach staging-web-1' state/investigation.txt || f
 grep -q 'DeleteSecurityGroupRule by weistack-agent-reviewer: denied, 403' state/investigation.txt || fail "the reviewer's refusal is not in it"
 grep -q 'ecs.cloudservers staging-web-1' state/investigation.txt || fail "the server behind the group is not in it"
 
+objects() { ./cloud.py GET obs '/staging-record?prefix=RMSLogs/' | grep -o '<Key>[^<]*' | cut -c6-; }
+snapshot() {
+	ws admin POST config/capture >/dev/null
+	./cloud.py GET obs "/staging-record/$(objects | grep /Snapshot/ | tail -n 1)" | gunzip -c >state/snapshot.json
+	jq -e --arg r "$rule" '[.items[].resource] | any(.name == "staging-web-1" and .type == "cloudservers") and
+		any(.[].properties.securityGroupRules[]?; .id == $r and .remoteIpPrefix == "0.0.0.0/0")' state/snapshot.json >/dev/null
+}
+until_ok 120 "no snapshot in the bucket holds the server and the open rule" snapshot
+echo "in the bucket: a snapshot with the server staging-web-1 and the open rule"
+
 # ---- 8 -----------------------------------------------------------------------
 step "8. The operator fixes it, and the record shows that too"
 ./cloud.py DELETE vpc "/v3/{project}/vpc/security-group-rules/$rule"
 until_ok 30 "alert.py did not see the group closed" grep -q CLOSED state/alert.log
 grep CLOSED state/alert.log
 history | jq -e --arg r "$rule" 'all(.items[-1].resource.properties.securityGroupRules[]; .id != $r)' >/dev/null || fail "Config's history lacks the fix"
-objects() { ./cloud.py GET obs '/staging-record?prefix=RMSLogs/' | grep -o '<Key>[^<]*' | cut -c6-; }
-objects | grep -q '/Snapshot/' || fail "no snapshot in the bucket"
 # The change file that holds the open rule. Files are written by the first
 # capture after the interval (1 minute here).
 change_file() {
@@ -279,7 +331,7 @@ change_file() {
 	return 1
 }
 until_ok 120 "no change file in the bucket holds the open rule" change_file
-echo "in the bucket: a snapshot, and the change in $(sed 's/.*NotificationChunk_/..._/' state/change-key)"
+echo "in the bucket: the change, in $(sed 's/.*NotificationChunk_/..._/' state/change-key)"
 if [ "$variant" = service ]; then ws audit verify; else "$WEISTACK_BIN" audit verify -data-dir state/data; fi
 
 # ---- 9 -----------------------------------------------------------------------
@@ -289,16 +341,13 @@ clean_up_shell() { unset HW_ACCESS_KEY HW_SECRET_KEY HUAWEICLOUD_SDK_AK HUAWEICL
 stop "$alert_pid"
 alert_pid=""
 if [ "$variant" = service ]; then
-	ws agent revoke builder -now
-	ws agent revoke reviewer -now
-	sudo ./users.sh remove
+	remove_agents
 	sudo "$WEISTACK_BIN" service uninstall -purge -yes
-	for p in /var/lib/weistack "/Library/Application Support/WeiStack" /etc/weistack/service.json /home/ws-builder /home/ws-reviewer /Users/ws-builder /Users/ws-reviewer; do
+	for p in /var/lib/weistack "/Library/Application Support/WeiStack" /etc/weistack/service.json; do
 		sudo test ! -e "$p" || fail "$p is left"
 	done
-	for u in ws-builder ws-reviewer; do
-		if id "$u" >/dev/null 2>&1; then fail "the user $u is left"; fi
-	done
+	no_users "after the clean-up"
+	remove_agents
 else
 	ws agent revoke builder -now -agents-dir state/agents
 	ws agent revoke reviewer -now -agents-dir state/agents
@@ -314,7 +363,7 @@ echo "the agents, their keys and users, and WeiStack's data are gone"
 mkdir state
 if [ "$variant" = service ] && [ "$(uname -s)" = Darwin ]; then
 	echo
-	echo "PASS: the guide works. No service upgrade to test: v0.6 had no macOS service."
+	echo "PASS (service, macOS): the guide works. NOT RUN: the upgrade from v0.6, which had no macOS service."
 	exit 0
 fi
 step "Upgrade from v0.6 (v0.6.2), keeping the data"
@@ -357,4 +406,4 @@ fi
 echo "the VPC, the project and the administrator's key from v0.6.2 are still there"
 
 echo
-echo "PASS: the guide works ($variant)"
+echo "PASS ($variant, $(uname -s)): the guide works, and so does the upgrade from v0.6.2"

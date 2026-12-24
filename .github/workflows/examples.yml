@@ -205,7 +205,8 @@ jobs:
         run: cat "${{ steps.weistack.outputs.log-file }}"
 
   agents-on-the-record:
-    name: agents-on-the-record (${{ matrix.os }})
+    # v0.6 had no macOS service, so there is no service upgrade to test there.
+    name: agents-on-the-record (${{ matrix.os }}${{ matrix.os == 'macos-latest' && ', no service upgrade' || '' }})
     needs: check
     if: ${{ !cancelled() && (github.event_name != 'schedule' || (needs.check.result == 'success' && needs.check.outputs.run == 'true')) }}
     strategy:

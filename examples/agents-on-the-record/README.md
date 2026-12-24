@@ -6,16 +6,18 @@ trusts them with it:
 
 - **No way around the rules.** An agent reaches the cloud only as itself,
   and cannot read the administrator's keys.
-- **A record of every change** that no agent can switch off.
+- **A record of what changed**, and by whom, that the agents cannot
+  switch off.
 - **An alert within seconds** when something dangerous changes.
 
 This guide sets that up on WeiStack, then puts it to the test: an agent
 opens SSH to the whole internet. The alert fires, the operator finds out
 who did it, why, and which server it exposed, and closes it.
 
-WeiStack emulates Huawei Cloud's APIs. Every call below is signed,
-checked, answered and recorded as Huawei Cloud would, but no virtual
-machine boots and nothing is really exposed. No AI model takes part
+WeiStack emulates Huawei Cloud's APIs. It checks the signature and the
+rights of the API calls below, and keeps each one, refused or not, in its
+[audit log](../../docs/audit.md#what-is-recorded). No virtual machine
+boots and nothing is really exposed. No AI model takes part
 either: [`agent.py`](agent.py) makes the calls a model would make, through
 `weistack mcp`, the server a real AI client connects to. So the guide runs
 the same way every time, in CI too.
@@ -31,9 +33,9 @@ the same way every time, in CI too.
  │  OS user ws-reviewer ─┤ HTTPS, each signed as itself                  │
  │  you, the operator ───┤                                               │
  │                       ▼                                               │
- │  OS user weistack:  WeiStack  (every request checked and audited)     │
+ │  OS user weistack:  WeiStack  (checks and audits each API request)    │
  │                       │                                               │
- │                       ├─ Config records every change                  │
+ │                       ├─ Config records what changed                  │
  │                       │    ├─▶ OBS bucket staging-record (files)      │
  │                       │    └─▶ SMN topic staging-changes              │
  │                       │              └─▶ alert.py: "port 22 is open"  │
@@ -116,7 +118,7 @@ sudo install -d -o root -g wheel -m 0755 /usr/local/libexec/weistack
 sudo install -o root -g wheel -m 0755 weistack /usr/local/libexec/weistack/weistack
 ```
 
-[`service.sh`](service.sh) defines four short shell functions that the
+[`service.sh`](service.sh) defines five short shell functions that the
 rest of the guide uses. Load it now, and in every new terminal:
 
 ```bash
@@ -129,13 +131,15 @@ rest of the guide uses. Load it now, and in every new terminal:
 | `as_agent NAME ...` | a command as the agent's OS user: `sudo -u ws-NAME ...` |
 | `new_agent NAME ...` | `weistack agent create`, its key piped to that user's home |
 | `agent NAME TASK` | `agent.py`, as that user |
+| `remove_agents` | revokes both agents and removes their OS users |
 
 **(root)** Install the service. It gets an OS user of its own, checks
-every request (`-iam=enforce`, always on for a service), and with `-lan`
-answers your network over HTTPS:
+who sends an API request and what they may do (`-iam=enforce`, always on
+for a service), and with `-lan` answers your network over HTTPS:
 
 ```bash
-sudo "$WEISTACK_BIN" service install -- -lan -config-notification-interval 1m
+sudo "$WEISTACK_BIN" service install -- -lan \
+  -config-notification-interval 1m -config-snapshot-interval 1m
 ```
 
 ```text
@@ -158,9 +162,10 @@ sudo systemctl restart weistack                               # Linux
 sudo launchctl kickstart -k system/com.weistack.weistack      # macOS
 ```
 
-`-config-notification-interval 1m` makes Config write its change files
-every minute, so that step 8 has one to show. The default is Huawei
-Cloud's six hours; leave the flag out of a real installation.
+The two `1m` flags make Config write its files each minute, so that steps
+7 and 8 have some to show. The defaults are Huawei Cloud's: changes every
+six hours, a snapshot once a day. Leave the flags out of a real
+installation.
 
 ## 2. Set up your shell
 
@@ -205,7 +210,8 @@ APIGW.0305
 ## 3. Turn the recorder on
 
 [Config](../../docs/services/rms.md) (Huawei also calls it RMS) keeps the
-history of every resource once its recorder is on. The recorder needs
+history of the [resource types it supports](../../docs/inventory.md) once
+its recorder is on. The recorder needs
 somewhere to write. Make a bucket for its files:
 
 ```bash
@@ -226,7 +232,7 @@ And an agency, which lets the Config service write to both:
 ```
 
 Each of the last two prints what it made. Now turn the recorder on, for
-every type of resource ([`recorder.json`](recorder.json)):
+every type Config supports ([`recorder.json`](recorder.json)):
 
 ```bash
 ./cloud.py PUT rms '/v1/resource-manager/domains/{account}/tracker-config' @recorder.json
@@ -239,7 +245,7 @@ every type of resource ([`recorder.json`](recorder.json)):
 
 ## 4. Start the alert
 
-[`alert.py`](alert.py) is a small webhook. SMN calls it with every change
+[`alert.py`](alert.py) is a small webhook. SMN calls it with the changes
 Config records, and it raises an alert when a security group lets everyone
 in. It holds no keys: it checks SMN's signature on each message, and
 ignores a message without a good one.
@@ -294,7 +300,7 @@ new_agent reviewer -policy readonly
 ```
 
 Now prove it. `weistack doctor` runs **as the agent's user** and tries
-everything that user could do to get at WeiStack's keys, files or process:
+the ways that user could get at WeiStack's keys, files or process:
 
 ```bash
 as_agent builder "$WEISTACK_BIN" doctor -require separated
@@ -318,6 +324,15 @@ as_agent builder cat "/Library/Application Support/WeiStack/tls/admin-credential
 
 ```text
 cat: /var/lib/weistack/tls/admin-credentials.json: Permission denied
+```
+
+**If a command of this step fails**, it removes what it had made itself, or
+prints what is left and the command that removes it. Fix the cause and run
+that command again. To start the step over, or to give up on it, run this;
+it works from any half-finished state, as often as you like:
+
+```bash
+remove_agents
 ```
 
 ## 6. The agents work, and one makes a mistake
@@ -411,6 +426,27 @@ what is behind it (Config's relationships)
 Each part is one or two requests that you can send with `cloud.py`; the
 script shows which.
 
+Keep the evidence before you fix anything. Config writes a snapshot of the
+resources it has recorded to the bucket: wait a minute (the interval of
+step 1), have Config look for changes, and read the newest one:
+
+```bash
+ws admin POST config/capture
+./cloud.py GET obs '/staging-record?prefix=RMSLogs/' | grep -o '<Key>[^<]*' | cut -c6- > state/files
+./cloud.py GET obs "/staging-record/$(grep /Snapshot/ state/files | tail -n 1)" | gunzip |
+  jq -c '.items[].resource | select(.name == "staging-web" or .name == "staging-web-1")
+    | [.type, .name, (.properties.securityGroupRules // [] | map(.remoteIpPrefix // empty))]'
+```
+
+```json
+["cloudservers","staging-web-1",[]]
+["networks","staging-web",[]]
+["securityGroups","staging-web",["0.0.0.0/0","10.0.0.0/8"]]
+```
+
+The server is there (and the subnet, which has the same name as the
+security group), and the rule that lets `0.0.0.0/0` in.
+
 ## 8. Fix it
 
 Delete the rule, by the ID the alert recorded:
@@ -429,15 +465,13 @@ CLOSED  security group staging-web
 Run `./investigate.py staging-web` again: your own change is on the record
 too.
 
-Config also keeps files in the bucket, for whoever needs the record
-outside the cloud: a snapshot of every resource once a day, and the
-changes since the last file. Wait a minute (the interval of step 1), then
-have Config look for changes, and list them:
+The bucket also gets files with the changes since the last file, for
+whoever needs the record outside the cloud. Wait a minute, have Config
+look for changes, and list them:
 
 ```bash
 ws admin POST config/capture
 ./cloud.py GET obs '/staging-record?prefix=RMSLogs/' | grep -o '<Key>[^<]*' | cut -c6- > state/files
-grep -c /Snapshot/ state/files
 grep _VPC_SECURITYGROUPS_ state/files
 ```
 
@@ -469,19 +503,18 @@ audit log intact: 212 events (1 to 212) in 1 segments, 0 checkpoints, in /var/li
 
 ## 9. Clean up
 
-Stop `alert.py` in the second terminal with Ctrl+C. Then revoke the
-agents, which ends their sessions at once:
+Stop `alert.py` in the second terminal with Ctrl+C. Then remove the agents:
+this revokes them, which ends their sessions at once, and **(root)**
+deletes their OS users with their homes:
 
 ```bash
-ws agent revoke builder -now
-ws agent revoke reviewer -now
+remove_agents
 ```
 
-**(root)** Remove their OS users with their homes, then WeiStack with all
-its data and its own user. **This deletes everything in this WeiStack:**
+**(root)** Remove WeiStack with all its data and its own user. **This
+deletes everything in this WeiStack:**
 
 ```bash
-sudo ./users.sh remove
 sudo "$WEISTACK_BIN" service uninstall -purge -yes
 ```
 
@@ -559,7 +592,8 @@ release as in step 1, but do not install it. Then:
 
    ```bash
    cd ~/weistack/examples/agents-on-the-record
-   ./weistack -persist -data-dir state/data -tls-dir state/tls -iam=enforce -lan -config-notification-interval 1m
+   ./weistack -persist -data-dir state/data -tls-dir state/tls -iam=enforce -lan \
+     -config-notification-interval 1m -config-snapshot-interval 1m
    ```
 
 2. In the other terminals, load [`dev.sh`](dev.sh) instead of `service.sh`.
@@ -590,7 +624,7 @@ release as in step 1, but do not install it. Then:
 ## Run it all at once
 
 [`test.sh`](test.sh) does all of the above and checks each step. CI runs it
-on Linux and macOS on every change:
+on Linux and macOS:
 
 ```bash
 WEISTACK=./weistack ./test.sh dev          # without root
@@ -613,8 +647,8 @@ installed. To test the upgrade, they also download v0.6.2 (on macOS, only `dev` 
   agent again, and watch `open-ssh` be refused.
 - **Stop an agent at once:** `ws agent suspend builder -reason "opened SSH"`,
   then run any of its tasks. `ws agent resume builder` lets it work again.
-- **Alert on something else.** `on_change` in `alert.py` sees every
-  change: a deleted server, a new bucket.
+- **Alert on something else.** `on_change` in `alert.py` sees the
+  changes Config records: a deleted server, a new bucket.
 - **Set the recorder up with Terraform:**
   [`test/terraform/rms.tf`](../../test/terraform/rms.tf) has the bucket,
   topic, agency and `huaweicloud_rms_resource_recorder`.
@@ -634,7 +668,7 @@ installed. To test the upgrade, they also download v0.6.2 (on macOS, only `dev` 
 | No alert | `alert.py` started after the subscription was made, so it missed the confirmation | delete the subscription and add it again (step 4) |
 | `403 SMN.0069` when subscribing | the webhook is on a public address | allow it with `-smn-allow`: see [SMN](../../docs/services/smn.md#allowed-endpoints) |
 | An agent gets `403` on everything | the breaker suspended it after 20 denials in 5 minutes | `ws agent list`, then `ws agent resume NAME` |
-| `new_agent` says the agent exists | it was made before | `ws agent revoke NAME -now`, then again |
+| `new_agent` says the agent exists, or already has a key | it was made before | `remove_agents`, then step 5 again |
 | `investigate.py` shows only `CREATE` | the two tasks of step 6 ran within a second, and Config records such changes as one | remove the rule (step 8) and run `open-ssh` again |
 | No change file in the bucket | the interval has not passed, or nothing has been captured since | wait a minute, then `ws admin POST config/capture` |
 | `uninstall -purge` stops and lists paths | it could not look there, for example on a network disk | check that nothing there belongs to `weistack`, then add `-purge-unread-ok` |

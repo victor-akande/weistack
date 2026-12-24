@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The team's alert: a webhook that SMN calls with every change Config
+"""The team's alert: a webhook that SMN calls with the changes Config
 records. It raises an alert when a security group lets everyone in, and
 says when the group is closed again.
 
