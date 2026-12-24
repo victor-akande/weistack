@@ -432,7 +432,12 @@ Every route checks Huawei's ELB IAM actions (`elb:loadbalancers:*`,
 `elb:availability-zones:list`, `elb:quotas:*`, `elb:loadbalancerTags:*`,
 `elb:listenerTags:*`) and their documented classic aliases (`:get` for
 `:show`, `:put` for `:update`) against ELB resource URNs
-(`elb:<region>:<account-id>:<type>:<id>`). `ListAllL7Rules` checks
+(`elb:<region>:<account-id>:<type>:<id>`; a member is
+`member:<pool-id>/<member-id>` and a forwarding rule
+`l7rule:<l7policy-id>/<l7rule-id>`). Statements that name a member or rule
+by its own ID alone, as before v0.7.1, still restrict (a `Deny` with
+`Resource`, an `Allow` with `NotResource`) but no longer allow anything.
+`ListAllL7Rules` checks
 `elb:l7rules:list`, and both `/v2.0` and `/v3` tag routes check the
 documented `elb:loadbalancerTags:*` and `elb:listenerTags:*` actions.
 Under `-iam=enforce`, denials return `403 WeiStack.0403` with an

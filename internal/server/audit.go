@@ -321,8 +321,11 @@ func (s *Server) authenticationFailed(r *http.Request, err error) {
 		return
 	}
 	d := audit.Decision{Outcome: audit.OutcomeDenied, By: audit.ByAuthentication}
-	if errors.Is(err, errNotAdmin) {
+	switch {
+	case errors.Is(err, errNotAdmin):
 		d.Detail = "not the administrator"
+	case errors.Is(err, errNotPermanent):
+		d.Detail = "temporary credentials"
 	}
 	reqctx.From(r.Context()).SetDecision(d)
 }

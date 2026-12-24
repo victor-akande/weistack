@@ -120,11 +120,11 @@ func (s *Service) assumeAgency(w http.ResponseWriter, r *http.Request) error {
 	info.SetResource(b.AgencyURN, b.SessionName)
 
 	caller := s.caller(r)
+	tags := make([]authz.RequestTag, len(b.Tags))
+	for i, tag := range b.Tags {
+		tags[i] = authz.RequestTag{Key: tag.Key, Value: tag.Value, HasValue: true}
+	}
 	check := func(res authz.Resource) error {
-		tags := make([]authz.RequestTag, len(b.Tags))
-		for i, tag := range b.Tags {
-			tags[i] = authz.RequestTag{Key: tag.Key, Value: tag.Value, HasValue: true}
-		}
 		if err := authz.CheckRequest(r, "sts:agencies:assume", authz.Request{Resources: []authz.Resource{res}, Tags: tags}); err != nil {
 			return err
 		}
@@ -166,7 +166,7 @@ func (s *Service) assumeAgency(w http.ResponseWriter, r *http.Request) error {
 	if s.agencies.AgentSuspended(ctx, accountID, agencyName) {
 		return s.refuse(r, "the agent is suspended", res)
 	}
-	if authz.Enforced(r) && !s.agencies.Trusts(ctx, accountID, agencyID, caller) {
+	if authz.Enforced(r) && !s.agencies.Trusts(ctx, accountID, agencyID, caller, authz.RequestKeys(r, "sts:agencies:assume", tags)) {
 		return s.refuse(r, "the agency's trust policy does not allow the caller", res)
 	}
 	if len(b.PolicyIDs) > 0 && !s.agencies.SessionPolicies(ctx, accountID, b.PolicyIDs) {

@@ -281,9 +281,12 @@ func sanitizeLog(s string) string {
 func (s *Service) handleCreateKeypair(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req createKeypairRequest
 	if err := httpx.DecodeJSON(r, &req); err != nil || req.Keypair == nil {
-		return errParam
+		return cmp.Or(checkKeypairs(r, "kps:SSHKeyPair:create"), error(errParam))
 	}
 	reportKeypair(r, req.Keypair.Name)
+	if err := checkKeypairs(r, "kps:SSHKeyPair:create", req.Keypair.Name); err != nil {
+		return err
+	}
 	kp, privKey, err := s.createKeypair(r.Context(), r, t, *req.Keypair)
 	if err != nil {
 		return err

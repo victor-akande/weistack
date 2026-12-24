@@ -43,14 +43,14 @@ func (s *Service) Routes(r chi.Router) {
 			r.With(reqctx.Op("ListNatGatewaySnatRules"), act("nat:snatRules:list")).Get("/snat_rules", s.handle(s.handleListSnatRules))
 			r.With(reqctx.Op("ShowNatGatewaySnatRule"), authz.DeferAction("nat:snatRules:get")).Get("/snat_rules/{snat_rule_id}", s.handle(s.handleShowSnatRule))
 			r.With(reqctx.Op("UpdateNatGatewaySnatRule"), authz.DeferAction("nat:snatRules:update")).Put("/snat_rules/{snat_rule_id}", s.handle(s.handleUpdateSnatRule))
-			r.With(reqctx.Op("DeleteNatGatewaySnatRule"), act("nat:snatRules:delete", gw)).Delete("/nat_gateways/{nat_gateway_id}/snat_rules/{snat_rule_id}", s.handle(s.handleDeleteSnatRule))
+			r.With(reqctx.Op("DeleteNatGatewaySnatRule"), act("nat:snatRules:delete", gw, authz.Param("snatRule", "snat_rule_id"))).Delete("/nat_gateways/{nat_gateway_id}/snat_rules/{snat_rule_id}", s.handle(s.handleDeleteSnatRule))
 
 			r.With(reqctx.Op("CreateNatGatewayDnatRule"), authz.DeferAction("nat:dnatRules:create")).Post("/dnat_rules", s.handle(s.handleCreateDnatRule))
 			r.With(reqctx.Op("BatchCreateNatGatewayDnatRules"), authz.DeferAction("nat:dnatRules:create")).Post("/dnat_rules/batch", s.handle(s.handleBatchCreateDnatRules))
 			r.With(reqctx.Op("ListNatGatewayDnatRules"), act("nat:dnatRules:list")).Get("/dnat_rules", s.handle(s.handleListDnatRules))
 			r.With(reqctx.Op("ShowNatGatewayDnatRule"), authz.DeferAction("nat:dnatRules:get")).Get("/dnat_rules/{dnat_rule_id}", s.handle(s.handleShowDnatRule))
 			r.With(reqctx.Op("UpdateNatGatewayDnatRule"), authz.DeferAction("nat:dnatRules:update")).Put("/dnat_rules/{dnat_rule_id}", s.handle(s.handleUpdateDnatRule))
-			r.With(reqctx.Op("DeleteNatGatewayDnatRule"), act("nat:dnatRules:delete", gw)).Delete("/nat_gateways/{nat_gateway_id}/dnat_rules/{dnat_rule_id}", s.handle(s.handleDeleteDnatRule))
+			r.With(reqctx.Op("DeleteNatGatewayDnatRule"), act("nat:dnatRules:delete", gw, authz.Param("dnatRule", "dnat_rule_id"))).Delete("/nat_gateways/{nat_gateway_id}/dnat_rules/{dnat_rule_id}", s.handle(s.handleDeleteDnatRule))
 		})
 
 		// §3.4 Public gateway tags (v2.0 prefix used by Terraform provider) and quotas.

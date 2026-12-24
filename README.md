@@ -275,6 +275,9 @@ and the admin API.
 
 ## Examples
 
+[examples/](examples/README.md) lists them in learning order, with what each
+one needs.
+
 - **[A production-style web app](examples/web-app/README.md):** a
   three-tier stack with load balancer, servers, database, bucket, NAT and
   encryption keys, deployed step by step on a WeiStack shared by a team,
@@ -300,6 +303,29 @@ and the admin API.
   network and hits a denial. A reviewer reconstructs the session from
   CTS, and the administrator follows a request through WeiStack's audit
   log, verifies it, and catches an edit. CI runs the whole guide.
+- **[AI agents run staging safely, and on the record](examples/agents-on-the-record/README.md):**
+  WeiStack runs as a service, each agent has an OS user of its own, and
+  `weistack doctor` proves that it cannot reach the administrator's keys.
+  An agent opens SSH to the internet: Config's notification raises an
+  alert, and the operator finds who did it, why and which server it
+  exposed. It needs only Python and `jq`, and has a variant without root.
+  CI runs the whole guide on Linux and macOS.
+- **[No room at the inn](examples/no-room-at-the-inn/README.md):**
+  the Christmas story, played on a cloud in 15 minutes. The inn is a
+  network whose quota is full, the manger a bucket, and the angel's news a
+  message to a topic. Wise men with passes that expire bring gifts to the
+  child Jesus, a Deny keeps Herod out, and the audit log tells who came.
+  A good first example. CI runs the whole guide on Linux and macOS.
+- **[Keeping watch by night](examples/keeping-watch-by-night/README.md):**
+  the shepherds' Christmas, in 10 minutes. The flock is three servers
+  behind a load balancer. One goes missing, the search fails until you try
+  again, and then the shepherds find the child in the manger. It needs only
+  `curl` and `jq`. CI runs the whole guide on Linux and macOS.
+- **[The road to Egypt](examples/the-road-to-egypt/README.md):**
+  Joseph's Christmas, in 10 minutes. A record of the child is encrypted with
+  a KMS key, carried by night to another region with a key of its own, and
+  the old key is disabled, so that the copy left behind stays closed. CI
+  runs the whole guide on Linux and macOS.
 - **[Three Antigravity agents, one change, one revoked](examples/antigravity-agent/README.md):**
   a builder, a reviewer and a fixer, each a WeiStack agent in the
   Antigravity CLI, take a change from build to approval. Tags carry the

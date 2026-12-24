@@ -129,7 +129,8 @@ func (s *Service) handleCreateUserV5(w http.ResponseWriter, r *http.Request) err
 		Description *string `json:"description"`
 		Enabled     *bool   `json:"enabled"`
 	}
-	if err := decodeV5(r, &b); err != nil {
+	decodeErr := decodeV5(r, &b)
+	if err := checkCreate(r, "iam:users:createUserV5", "user", deref(b.Name), decodeErr); err != nil {
 		return err
 	}
 	u, err := s.createUser(r, userChange{Name: b.Name, Description: b.Description, Enabled: b.Enabled}, errV5Input)
@@ -211,10 +212,15 @@ func (s *Service) handleUpdateUserV5(w http.ResponseWriter, r *http.Request) err
 		NewDescription *string `json:"new_description"`
 		Enabled        *bool   `json:"enabled"`
 	}
-	if err := decodeV5(r, &b); err != nil {
+	decodeErr := decodeV5(r, &b)
+	var u user
+	err := s.allowed(r, "iam:users:updateUserV5", policyUser, chi.URLParam(r, "user_id"), b.NewUserName, func() (err error) {
+		if decodeErr != nil {
+			return decodeErr
+		}
+		u, err = s.updateUserLocked(r, userChange{Name: b.NewUserName, Description: b.NewDescription, Enabled: b.Enabled})
 		return err
-	}
-	u, err := s.updateUser(r, userChange{Name: b.NewUserName, Description: b.NewDescription, Enabled: b.Enabled})
+	})
 	var e *apierr.Error
 	if errors.As(err, &e) && e.Code == "IAM.0004" {
 		return errV5NoUser
@@ -284,7 +290,8 @@ func (s *Service) handleCreateGroupV5(w http.ResponseWriter, r *http.Request) er
 		GroupName   *string `json:"group_name"`
 		Description *string `json:"description"`
 	}
-	if err := decodeV5(r, &b); err != nil {
+	decodeErr := decodeV5(r, &b)
+	if err := checkCreate(r, "iam:groups:createGroupV5", "group", deref(b.GroupName), decodeErr); err != nil {
 		return err
 	}
 	if b.GroupName == nil || !validGroupFields(b.GroupName, b.Description) {
@@ -345,13 +352,18 @@ func (s *Service) handleUpdateGroupV5(w http.ResponseWriter, r *http.Request) er
 		NewGroupName        *string `json:"new_group_name"`
 		NewGroupDescription *string `json:"new_group_description"`
 	}
-	if err := decodeV5(r, &b); err != nil {
+	decodeErr := decodeV5(r, &b)
+	var g group
+	err := s.allowed(r, "iam:groups:updateGroupV5", policyGroup, chi.URLParam(r, "group_id"), b.NewGroupName, func() (err error) {
+		if decodeErr != nil {
+			return decodeErr
+		}
+		if !validGroupFields(b.NewGroupName, b.NewGroupDescription) {
+			return errV5Input
+		}
+		g, err = s.updateGroupLocked(r, b.NewGroupName, b.NewGroupDescription, v5GroupErrs)
 		return err
-	}
-	if !validGroupFields(b.NewGroupName, b.NewGroupDescription) {
-		return errV5Input
-	}
-	g, err := s.updateGroup(r, b.NewGroupName, b.NewGroupDescription, v5GroupErrs)
+	})
 	if err != nil {
 		return err
 	}

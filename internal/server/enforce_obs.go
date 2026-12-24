@@ -25,7 +25,8 @@ var (
 				WithHint("WeiStack knows no such access key: create one through IAM, or use the administrator's keys (weistack credentials)")
 	errOBSBadSignature = apierr.New(http.StatusForbidden, "SignatureDoesNotMatch",
 		"The signature included in the request does not match the signature calculated by the system.").
-		WithHint("check the secret key, and that the client signs the bucket and host WeiStack received (path style or virtual-hosted)")
+		WithHint("check the secret key, and that the client signs the bucket and host WeiStack received (path style or virtual-hosted) " +
+			"and every x-obs- and x-amz- header it sends")
 	errOBSSkewed = apierr.New(http.StatusForbidden, "RequestTimeTooSkewed",
 		"There is a large difference between the OBS server time and the client's request time.").
 		WithHint("the request's date differs too much from this machine's clock: check the client's clock")
@@ -124,16 +125,15 @@ func obsPaths(r *http.Request, received *url.URL) []string {
 
 // obsResources are the paths a v2 signature may cover: the escaped path
 // as received and as served (without an /obs prefix), each with
-// "/bucket" before it for a virtual-hosted request.
+// "/bucket" before it for a virtual-hosted request. The path alone is not
+// enough there: a v2 signature does not cover the host, so it would be
+// valid for every bucket.
 func obsResources(r *http.Request, received *url.URL) []string {
 	paths := obsPaths(r, received)
-	bucket := sigcheck.HostBucketAsSent(r.Host)
-	if bucket == "" {
-		return paths
+	if bucket := sigcheck.HostBucketAsSent(r.Host); bucket != "" {
+		for i, p := range paths {
+			paths[i] = "/" + bucket + p
+		}
 	}
-	out := make([]string, 0, 2*len(paths))
-	for _, p := range paths {
-		out = append(out, "/"+bucket+p, p)
-	}
-	return out
+	return paths
 }

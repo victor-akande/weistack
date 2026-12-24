@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -227,6 +228,58 @@ func TestConditions(t *testing.T) {
 				t.Fatalf("allowed = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestSubstitutedTextIsLiteral: * and ? are wildcards where a policy
+// writes them, not where a variable puts them: neither ${*} and ${?},
+// which Huawei documents as the characters themselves, nor a request's
+// value, in resources and in the operators that take wildcards.
+func TestSubstitutedTextIsLiteral(t *testing.T) {
+	t.Parallel()
+	const resource = `{"Version":"5.0","Statement":[{"Effect":"Allow","Action":["a:b:c"],"Resource":["%s"]}]}`
+	const condition = `{"Version":"5.0","Statement":[{"Effect":"Allow","Action":["a:b:c"],"Condition":{"%s":{"a:key":["%s"]}}}]}`
+	for name, tc := range map[string]struct {
+		doc  string
+		tag  string // the value of the variable ${a:tag}
+		on   string // the resource's path, or the value of a:key
+		want bool
+	}{
+		"resource, ${*}, another":        {fmt.Sprintf(resource, "a:*:*:t:b/${*}"), "", "b/x", false},
+		"resource, ${*}, itself":         {fmt.Sprintf(resource, "a:*:*:t:b/${*}"), "", "b/*", true},
+		"resource, ${?}, another":        {fmt.Sprintf(resource, "a:*:*:t:b/${?}"), "", "b/x", false},
+		"resource, ${?}, itself":         {fmt.Sprintf(resource, "a:*:*:t:b/${?}"), "", "b/?", true},
+		"resource, ${*} beside *":        {fmt.Sprintf(resource, "a:*:*:t:b/*${*}*"), "", "b/x*y", true},
+		"resource, ${*} beside *, other": {fmt.Sprintf(resource, "a:*:*:t:b/*${*}*"), "", "b/xy", false},
+		"resource, value *":              {fmt.Sprintf(resource, "a:*:*:t:${a:tag}/x"), "*", "b/x", false},
+		"resource, value * itself":       {fmt.Sprintf(resource, "a:*:*:t:${a:tag}/x"), "*", "*/x", true},
+		"resource, value ?":              {fmt.Sprintf(resource, "a:*:*:t:${a:tag}/x"), "?", "b/x", false},
+		"resource, plain value, then *":  {fmt.Sprintf(resource, "a:*:*:t:${a:tag}/*"), "b", "b/x", true},
+		"resource, a default's *":        {fmt.Sprintf(resource, "a:*:*:t:${a:none, 'b*'}"), "", "b/x", true},
+		"StringMatch, ${*}, another":     {fmt.Sprintf(condition, "StringMatch", "a${*}"), "", "abc", false},
+		"StringMatch, ${*}, itself":      {fmt.Sprintf(condition, "StringMatch", "a${*}"), "", "a*", true},
+		"StringMatch, value *":           {fmt.Sprintf(condition, "StringMatch", "${a:tag}"), "*", "abc", false},
+		"StringMatch, value a?c":         {fmt.Sprintf(condition, "StringMatch", "${a:tag}"), "a?c", "abc", false},
+		"StringMatch, value * itself":    {fmt.Sprintf(condition, "StringMatch", "${a:tag}"), "*", "*", true},
+		"StringMatch, plain value, *":    {fmt.Sprintf(condition, "StringMatch", "${a:tag}*"), "a", "abc", true},
+		"StringNotMatch, value *":        {fmt.Sprintf(condition, "StringNotMatch", "${a:tag}"), "*", "abc", true},
+		"StringEquals, ${*}, itself":     {fmt.Sprintf(condition, "StringEquals", "a${*}"), "", "a*", true},
+		"StringEquals, value *, another": {fmt.Sprintf(condition, "StringEquals", "${a:tag}"), "*", "abc", false},
+		"StringEquals, value * itself":   {fmt.Sprintf(condition, "StringEquals", "${a:tag}"), "*", "*", true},
+		"StringLike, value * itself":     {fmt.Sprintf(condition, "StringLike", "${a:tag}"), "b*", "ab*c", true},
+		"StringStartWith, value *":       {fmt.Sprintf(condition, "StringStartWith", "${a:tag}"), "*", "abc", false},
+	} {
+		p, err := Parse([]byte(tc.doc))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		req := Request{Action: "a:b:c", Resources: []string{"a:r:acct:t:" + tc.on}, Keys: map[string][]string{"a:key": {tc.on}}}
+		if tc.tag != "" {
+			req.Keys["a:tag"] = []string{tc.tag}
+		}
+		if got := Evaluate(req, []Source{{Name: "p", Policy: p}}).Allowed; got != tc.want {
+			t.Errorf("%s: allowed = %v, want %v", name, got, tc.want)
+		}
 	}
 }
 
