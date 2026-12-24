@@ -52,14 +52,20 @@ type attachVolumeOption struct {
 }
 
 func (s *Service) handleAttachVolume(w http.ResponseWriter, r *http.Request, t Tenant) error {
+	serverID := chi.URLParam(r, "server_id")
 	var req attachVolumeRequest
 	if err := decode(r, &req); err != nil {
+		if denied := checkServerPathOnly(r, serverID, "ecs:cloudServers:attach"); denied != nil {
+			return denied
+		}
+		return err
+	}
+	if err := s.checkAttach(r, t, serverID, req.VolumeAttachment); err != nil {
 		return err
 	}
 	if req.VolumeAttachment == nil || req.VolumeAttachment.VolumeID == "" {
 		return errInvalidRequest("volumeAttachment.volumeId is required")
 	}
-	serverID := chi.URLParam(r, "server_id")
 	jobID, err := s.attachVolume(r.Context(), t, serverID, req.VolumeAttachment.VolumeID, req.VolumeAttachment.Device, req.DryRun)
 	if err != nil {
 		return err

@@ -55,9 +55,9 @@ type Decision struct {
 	// Policy and Sid name the deciding Deny statement's source, or for
 	// an allowed request the first Allow found.
 	Policy, Sid string
-	// OnTags reports that the deciding Deny refers to tag condition
-	// keys, so that on other resources or with other tags it might not
-	// apply.
+	// OnTags reports that the deciding Deny refers to condition keys that
+	// differ by resource or request (tags, or a disk's encryption and
+	// key), so that on another it might not apply.
 	OnTags bool
 }
 
@@ -81,8 +81,8 @@ func Evaluate(req Request, sources []Source) Decision {
 }
 
 // EvaluateUntagged is Evaluate with the Deny statements that refer to tag
-// keys left out: it tells whether a Deny that does not depend on tags
-// would still decide.
+// or disk keys left out: it tells whether a Deny that does not depend on
+// them would still decide.
 func EvaluateUntagged(req Request, sources []Source) Decision {
 	return evaluate(req, sources, true)
 }
