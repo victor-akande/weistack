@@ -38,6 +38,9 @@ afterwards, see [Run it with a real agent](#run-it-with-a-real-agent-optional).
 | **Audit log** | WeiStack's own record of every request. CTS shows a part of it. |
 | **Terraform** | A tool that creates cloud resources from files that describe them. |
 | **CA certificate** | A file that tells your tools which HTTPS servers to trust. |
+| **JSON** | A text format for data that programs read easily. |
+| **Python environment** (venv) | A folder with this guide's own Python packages, apart from your system's. |
+| **`PATH`** | The list of folders in which your terminal looks for programs. |
 
 ## What happens
 
@@ -279,7 +282,8 @@ is what counts. The script checked that:
   it built;
 - every trace is `audit-agent`'s;
 - the agent's first look (`listVpcs`) is there;
-- the public IP is a denied trace, rated `warning`.
+- the public IP is a denied trace, rated `warning`: CTS rates each trace
+  `normal`, `warning` or `incident`.
 
 The odd names (`createSecurity-group`) are Huawei Cloud's own. `showVpc
 x11` is the agent asking eleven times whether the VPC is ready. The `404`

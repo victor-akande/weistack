@@ -41,6 +41,9 @@ not know WeiStack, Huawei Cloud or AI agents.
 | agent | a program, usually driven by an AI model, that works in the cloud by itself |
 | MCP | the protocol through which an AI model uses tools, here the cloud |
 | webhook | a small web server that waits for messages from another program |
+| CA | a certificate authority: it signs the certificate a server shows, so that your tools can trust the server |
+| SHA-256 | a fingerprint of a file or a certificate: if it matches, the content is the same |
+| JSON | a text format for data that programs read easily |
 
 ## What you build
 
@@ -475,6 +478,9 @@ what is behind it (Config's relationships)
   isAssociatedWith ecs.cloudservers staging-web-1
 ```
 
+You may also see the `builder`'s own rule for port 443, from when it built
+the staging network. That one is as it should be.
+
 - **What changed** is Config's history of the group
   (`ShowResourceHistory`).
 - **Who** is certain: it comes from the signature on the request. **Why**
@@ -647,7 +653,8 @@ no `sudo`. What you lose is the first promise: everything runs as you, so
 nothing keeps an agent from reading WeiStack's files. Do not run real
 agents this way.
 
-1. Do [Before you start](#before-you-start).
+1. Do [Before you start](#before-you-start). If a tool is missing and you may
+   not use `sudo`, ask whoever looks after the machine to install it.
 2. **Terminal 1.** Do only the first part of [step 1](#1-install-weistack-as-a-service):
    download WeiStack, and check that it says `OK`.
 3. **Terminal 3.** This is one more than the guide says. Start WeiStack in

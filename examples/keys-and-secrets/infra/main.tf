@@ -3,7 +3,8 @@
 #   bastion (ECS) with an EIP: SSH in with the KPS key pair
 #   its system disk (EVS): encrypted with the KMS key
 #   its security group: SSH from the admin network only
-#   KMS key: encrypts the key pair's private key, the secret and the disk
+#   KMS key: encrypts the key pair's private key, the secret,
+#     the disk and the bucket
 #   CSMS secret: the app's API token, read at start, rotated in step 7
 #   OBS bucket: the app's configuration, which names the secret but
 #   never holds it
