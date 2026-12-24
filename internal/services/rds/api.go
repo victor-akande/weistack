@@ -15,6 +15,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
+	"github.com/victor-akande/weistack/internal/core/reqbody"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/core/zones"
@@ -30,6 +31,7 @@ func (s *Service) Routes(r chi.Router) {
 	act, instance := authz.Action, authz.Param("instance", "instance_id")
 	r.Route("/v3/{project_id}", func(r chi.Router) {
 		r.Use(authz.Service(authz.ServiceOptions{Name: "rds", Style: apierr.StyleFlat}))
+		r.Use(reqbody.Use(requestBodies))
 		r.Use(auditResource("instance_id", "backup_id"))
 		r.With(reqctx.Op("ListDatastores"), act("rds:instance:listDatabaseVersion")).Get("/datastores/{database_name}", s.handle(s.handleListDatastores))
 		r.With(reqctx.Op("ListFlavors"), act("rds:instance:listFlavors")).Get("/flavors/{database_name}", s.handle(s.handleListFlavors))

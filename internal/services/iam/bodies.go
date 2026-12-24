@@ -1,0 +1,47 @@
+package iam
+
+import "github.com/victor-akande/weistack/internal/core/reqbody"
+
+// requestBodies are the types the operations' handlers decode their
+// request bodies into, for the operation catalogue.
+var requestBodies = reqbody.Types{
+	"AddUserToGroupV5":                         reqbody.Of[membershipV5Body](),
+	"AssociateRoleToAgencyOnEnterpriseProject": reqbody.Of[roleAssignmentsBody](),
+	"AttachAgencyPolicyV5":                     reqbody.Of[policyAgencyBody](),
+	"AttachGroupPolicyV5":                      reqbody.Of[policyGroupBody](),
+	"AttachUserPolicyV5":                       reqbody.Of[policyUserBody](),
+	"CreateAgency":                             reqbody.Of[agencyBody](),
+	"CreateAgencyV5":                           reqbody.Of[createAgencyV5Body](),
+	"CreateCloudServiceCustomPolicy":           reqbody.Of[customRoleBody](),
+	"CreateGroupV5":                            reqbody.Of[createGroupV5Body](),
+	"CreatePermanentAccessKey":                 reqbody.Of[createCredentialBody](),
+	"CreatePolicyV5":                           reqbody.Of[createPolicyV5Body](),
+	"CreatePolicyVersionV5":                    reqbody.Of[createPolicyVersionV5Body](),
+	"CreateServiceLinkedAgencyV5":              reqbody.Of[createServiceLinkedAgencyV5Body](),
+	"CreateTemporaryAccessKey":                 reqbody.Of[securityTokenRequest](),
+	"CreateUser":                               reqbody.Of[userBody](),
+	"CreateUserV5":                             reqbody.Of[createUserV5Body](),
+	"DetachAgencyPolicyV5":                     reqbody.Of[policyAgencyBody](),
+	"DetachGroupPolicyV5":                      reqbody.Of[policyGroupBody](),
+	"DetachUserPolicyV5":                       reqbody.Of[policyUserBody](),
+	"KeystoneCreateGroup":                      reqbody.Of[groupBody](),
+	"KeystoneCreateUser":                       reqbody.Of[userBody](),
+	"KeystoneCreateUserToken":                  reqbody.Of[authRequest](),
+	"KeystoneUpdateGroup":                      reqbody.Of[groupBody](),
+	"KeystoneUpdateUserByAdmin":                reqbody.Of[userBody](),
+	"KeystoneUpdateUserPassword":               reqbody.Of[changePasswordBody](),
+	"RemoveUserFromGroupV5":                    reqbody.Of[membershipV5Body](),
+	"RevokeRoleFromAgencyOnEnterpriseProject":  reqbody.Of[roleAssignmentsBody](),
+	"UpdateAccessKeyV5":                        reqbody.Of[updateAccessKeyV5Body](),
+	"UpdateAgency":                             reqbody.Of[agencyBody](),
+	"UpdateAgencyV5":                           reqbody.Of[updateAgencyV5Body](),
+	"UpdateCloudServiceCustomPolicy":           reqbody.Of[customRoleBody](),
+	"UpdateGroupV5":                            reqbody.Of[updateGroupV5Body](),
+	"UpdateLoginProtect":                       reqbody.Of[loginProtectBody](),
+	"UpdatePermanentAccessKey":                 reqbody.Of[updateCredentialBody](),
+	"UpdatePolicyV5":                           reqbody.Of[updatePolicyV5Body](),
+	"UpdateTrustPolicyV5":                      reqbody.Of[updateTrustPolicyV5Body](),
+	"UpdateUser":                               reqbody.Of[userBody](),
+	"UpdateUserInformation":                    reqbody.Of[userInformationBody](),
+	"UpdateUserV5":                             reqbody.Of[updateUserV5Body](),
+}

@@ -146,6 +146,10 @@ func smnRequestTags(stored []Tag, add []Tag, keys []string, deleting bool) []aut
 	return out
 }
 
+type createTagRequestBody struct {
+	Tag *tagInput `json:"tag"`
+}
+
 func (s *Service) handleCreateResourceTag(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	if err := checkTagResourceType(r); err != nil {
 		if denied := s.refuseTagWrite(r, "smn:tag:create"); denied != nil {
@@ -153,9 +157,7 @@ func (s *Service) handleCreateResourceTag(w http.ResponseWriter, r *http.Request
 		}
 		return err
 	}
-	var body struct {
-		Tag *tagInput `json:"tag"`
-	}
+	var body createTagRequestBody
 	if err := decodeJSON(r, &body); err != nil {
 		if authErr := authz.CheckRequest(r, "smn:tag:create", authz.Request{Resources: []authz.Resource{{Type: "topic", Path: chi.URLParam(r, "resource_id")}}}); authErr != nil {
 			return authErr
@@ -231,6 +233,11 @@ func (s *Service) handleListResourceTags(w http.ResponseWriter, r *http.Request,
 	return httpx.WriteJSON(w, http.StatusOK, listResourceTagsResponse{Tags: tags})
 }
 
+type batchTagsRequestBody struct {
+	Action string     `json:"action"`
+	Tags   []tagInput `json:"tags"`
+}
+
 func (s *Service) handleBatchCreateOrDeleteResourceTags(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	if err := checkTagResourceType(r); err != nil {
 		if denied := s.refuseTagWrite(r, "smn:tag:batchModify"); denied != nil {
@@ -238,10 +245,7 @@ func (s *Service) handleBatchCreateOrDeleteResourceTags(w http.ResponseWriter, r
 		}
 		return err
 	}
-	var body struct {
-		Action string     `json:"action"`
-		Tags   []tagInput `json:"tags"`
-	}
+	var body batchTagsRequestBody
 	if err := decodeJSON(r, &body); err != nil {
 		if authErr := authz.CheckRequest(r, "smn:tag:batchModify", authz.Request{Resources: []authz.Resource{{Type: "topic", Path: chi.URLParam(r, "resource_id")}}}); authErr != nil {
 			return authErr

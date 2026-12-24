@@ -90,10 +90,12 @@ func (s *Service) handleKeyTags(w http.ResponseWriter, r *http.Request, t tenant
 	}{tagViews(k.Tags), len(k.Tags)})
 }
 
+type createTagRequest struct {
+	Tag *tagItem `json:"tag"`
+}
+
 func (s *Service) handleCreateTag(w http.ResponseWriter, r *http.Request, t tenant) error {
-	var b struct {
-		Tag *tagItem `json:"tag"`
-	}
+	var b createTagRequest
 	if err := decode(r, &b); err != nil {
 		return err
 	}
@@ -156,11 +158,13 @@ func (s *Service) handleDeleteTag(w http.ResponseWriter, r *http.Request, t tena
 	return nil
 }
 
+type batchTagsRequest struct {
+	Tags   []tagItem `json:"tags"`
+	Action string    `json:"action"`
+}
+
 func (s *Service) handleBatchTags(w http.ResponseWriter, r *http.Request, t tenant) error {
-	var b struct {
-		Tags   []tagItem `json:"tags"`
-		Action string    `json:"action"`
-	}
+	var b batchTagsRequest
 	if err := decode(r, &b); err != nil {
 		return err
 	}

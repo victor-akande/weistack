@@ -145,15 +145,17 @@ func viewGrant(g grant) grantView {
 	}
 }
 
+type createGrantRequest struct {
+	KeyID                string   `json:"key_id"`
+	GranteePrincipal     string   `json:"grantee_principal"`
+	Operations           []string `json:"operations"`
+	Name                 string   `json:"name"`
+	RetiringPrincipal    string   `json:"retiring_principal"`
+	GranteePrincipalType string   `json:"grantee_principal_type"`
+}
+
 func (s *Service) handleCreateGrant(w http.ResponseWriter, r *http.Request, t tenant) error {
-	var b struct {
-		KeyID                string   `json:"key_id"`
-		GranteePrincipal     string   `json:"grantee_principal"`
-		Operations           []string `json:"operations"`
-		Name                 string   `json:"name"`
-		RetiringPrincipal    string   `json:"retiring_principal"`
-		GranteePrincipalType string   `json:"grantee_principal_type"`
-	}
+	var b createGrantRequest
 	if err := decode(r, &b); err != nil {
 		return err
 	}
@@ -252,12 +254,14 @@ func grantPage(gs []grant, limit, marker number) (any, error) {
 	return out, nil
 }
 
+type listGrantsRequest struct {
+	KeyID  string `json:"key_id"`
+	Limit  number `json:"limit"`
+	Marker number `json:"marker"`
+}
+
 func (s *Service) handleListGrants(w http.ResponseWriter, r *http.Request, t tenant) error {
-	var b struct {
-		KeyID  string `json:"key_id"`
-		Limit  number `json:"limit"`
-		Marker number `json:"marker"`
-	}
+	var b listGrantsRequest
 	if err := decode(r, &b); err != nil {
 		return err
 	}
@@ -276,11 +280,13 @@ func (s *Service) handleListGrants(w http.ResponseWriter, r *http.Request, t ten
 	return write(w, out)
 }
 
+type listRetirableGrantsRequest struct {
+	Limit  number `json:"limit"`
+	Marker number `json:"marker"`
+}
+
 func (s *Service) handleListRetirableGrants(w http.ResponseWriter, r *http.Request, t tenant) error {
-	var b struct {
-		Limit  number `json:"limit"`
-		Marker number `json:"marker"`
-	}
+	var b listRetirableGrantsRequest
 	if err := decode(r, &b); err != nil {
 		return err
 	}

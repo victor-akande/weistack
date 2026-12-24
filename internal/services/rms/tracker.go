@@ -12,6 +12,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/inventory"
 	"github.com/victor-akande/weistack/internal/core/recorder"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
@@ -135,6 +136,7 @@ func (s *Service) handlePutTracker(w http.ResponseWriter, r *http.Request, domai
 		return errInvalidParameter
 	}
 	var b trackerBody
+	reqctx.From(r.Context()).SetBodyType(&b)
 	if err := json.Unmarshal(raw, &b); err != nil {
 		return errInvalidParameter
 	}

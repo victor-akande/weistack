@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/victor-akande/weistack/internal/core/reqbody"
 )
 
 // Catalogue is GET /_weistack/operations.
@@ -24,6 +26,9 @@ type Operation struct {
 	ReadOnly   bool     `json:"read_only"`
 	Trace      string   `json:"trace,omitempty"`
 	Docs       string   `json:"docs"`
+	// Body is the fields of the request body, from the types WeiStack
+	// decodes it into. Only describe_operation returns it.
+	Body []reqbody.Field `json:"body,omitempty"`
 	// Allowed is what the agent's policies say of the operation's
 	// actions: allowed, denied, or depends (on the resource or the
 	// request's conditions). Empty when WeiStack could not say.

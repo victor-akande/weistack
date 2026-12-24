@@ -29,6 +29,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/identity"
 	"github.com/victor-akande/weistack/internal/core/ids"
 	"github.com/victor-akande/weistack/internal/core/quota"
+	"github.com/victor-akande/weistack/internal/core/reqbody"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
@@ -136,6 +137,7 @@ func (s *Service) Version() string { return "v3 (traces, trackers, notifications
 func (s *Service) Routes(r chi.Router) {
 	act := authz.Action
 	r.Use(authz.Service(authz.ServiceOptions{Name: "cts", Style: apierr.StyleFlat, Deny: denied}))
+	r.Use(reqbody.Use(requestBodies))
 
 	r.With(reqctx.Op("ListTraces"), act("cts:trace:list")).Get("/v3/{project_id}/traces", s.handle(s.handleListTraces))
 	r.With(reqctx.Op("ShowConfiguration"), authz.Public()).Get("/v3/{project_id}/configuration", s.handle(s.handleShowConfiguration))

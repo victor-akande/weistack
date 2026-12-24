@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/victor-akande/weistack/internal/mcp"
@@ -180,5 +181,50 @@ func TestCatalogueHasEveryBodysAction(t *testing.T) {
 		if !seen[a] {
 			t.Errorf("no body reached %s", a)
 		}
+	}
+}
+
+// TestDescribeResultsFit checks that describing any operation, in every
+// service that has one of its name, stays under the size of a tool's
+// result (#220). A result carries its JSON twice: as text and as
+// structured content.
+func TestDescribeResultsFit(t *testing.T) {
+	t.Parallel()
+	inst := startInstance(t, map[string]string{"WEISTACK_TLS_DIR": t.TempDir()})
+	res, err := http.Get("http://" + inst.addr + "/_weistack/operations") //nolint:noctx // a test against a local instance
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var cat mcp.Catalogue
+	if err := json.NewDecoder(res.Body).Decode(&cat); err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]mcp.OperationsOut{}
+	bodies := 0
+	for _, op := range cat.Operations {
+		if len(op.Body) > 0 {
+			bodies++
+		}
+		op.Allowed = "depends"
+		name := strings.ToLower(op.Operation)
+		byName[name] = mcp.OperationsOut{Operations: append(byName[name].Operations, op)}
+	}
+	if bodies == 0 {
+		t.Fatal("no operation in the catalogue has a body")
+	}
+	largest, size := "", 0
+	for name, out := range byName {
+		raw, err := json.Marshal(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if 2*len(raw) > size {
+			largest, size = name, 2*len(raw)
+		}
+	}
+	t.Logf("%d operations with a body; the largest result, %s, is %d bytes", bodies, largest, size)
+	if size > mcp.MaxResult {
+		t.Errorf("describing %s returns %d bytes, more than %d", largest, size, mcp.MaxResult)
 	}
 }

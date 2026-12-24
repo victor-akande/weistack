@@ -18,6 +18,9 @@ type number struct {
 	bad bool
 }
 
+// JSONType implements reqbody.Alternatives.
+func (*number) JSONType() any { return "integer or string" }
+
 func (n *number) UnmarshalJSON(b []byte) error {
 	b = bytes.TrimSpace(b)
 	if string(b) == "null" {

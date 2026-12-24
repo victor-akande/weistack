@@ -22,8 +22,8 @@ import (
 	"github.com/victor-akande/weistack/internal/core/audit"
 )
 
-// maxResult bounds the body a tool returns to the agent, in bytes.
-const maxResult = 64 << 10
+// MaxResult bounds the body a tool returns to the agent, in bytes.
+const MaxResult = 64 << 10
 
 // maxLine bounds one JSON-RPC message from the client.
 const maxLine = 1 << 20
@@ -129,8 +129,11 @@ func (s *Server) MCP() *mcp.Server {
 		InputSchema: searchSchema,
 	}, s.search)
 	mcp.AddTool(srv, &mcp.Tool{
-		Name:        ToolDescribe,
-		Description: "One operation: its method, path and path parameters, the IAM actions that authorize it, its audit trace name, whether it only reads, and its documentation page, which has the request body's fields.",
+		Name: ToolDescribe,
+		Description: "One operation: its method, path and path parameters, the IAM actions that authorize it, its audit trace name, whether it only reads, its documentation page, and the fields of its request body. " +
+			"In body, a name is a path: vpc.name is name inside vpc, servers[].id is id in each item of servers, and [] starts a body that is itself an array. " +
+			"required is yes, no (WeiStack accepts a request without it), or depends (on the request's other fields); when absent, it is not known. A field inside an object is required only when the object is sent. " +
+			"more marks an object whose own fields are not listed: they are on the documentation page. Without body, the operation takes none.",
 		Annotations: reads,
 	}, s.describe)
 	destructive := true
@@ -221,6 +224,10 @@ func (s *Server) search(ctx context.Context, _ *mcp.CallToolRequest, in SearchIn
 		out.Operations = []Operation{}
 	}
 	out.Operations = slices.Clone(out.Operations)
+	for i := range out.Operations {
+		// A page of bodies would be too large: describe has them.
+		out.Operations[i].Body = nil
+	}
 	s.annotate(ctx, out.Operations)
 	if out.HasMore {
 		out.NextOffset = to
@@ -268,7 +275,7 @@ type CallOut struct {
 	Hint string `json:"hint,omitempty"`
 }
 
-// truncatedHint is CallOut.Hint for a body cut at maxResult.
+// truncatedHint is CallOut.Hint for a body cut at MaxResult.
 const truncatedHint = "The response was cut at 64 KiB, so body is text, not JSON. Ask for fewer items: " +
 	"most list operations take limit, with marker or offset, in query (the operation's documentation page lists them)."
 
@@ -338,8 +345,8 @@ func (s *Server) send(ctx context.Context, req *mcp.CallToolRequest, op Operatio
 	}
 	out := CallOut{Status: status, RequestID: header.Get("X-Request-Id")}
 	got = bytes.TrimSpace(got)
-	if len(got) > maxResult {
-		got, out.Truncated, out.Hint = cut(got, maxResult), true, truncatedHint
+	if len(got) > MaxResult {
+		got, out.Truncated, out.Hint = cut(got, MaxResult), true, truncatedHint
 	}
 	if len(got) > 0 {
 		var v any

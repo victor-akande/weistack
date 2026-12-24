@@ -9,6 +9,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/authz"
+	"github.com/victor-akande/weistack/internal/core/reqbody"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 )
 
@@ -35,6 +36,7 @@ func v5Denied(d *authz.Denial) *apierr.Error {
 func (s *Service) Routes(r chi.Router) {
 	r.Group(func(r chi.Router) {
 		r.Use(authz.Service(authz.ServiceOptions{Name: "iam", Global: true, Style: apierr.StyleFlat, Deny: classicDenied}))
+		r.Use(reqbody.Use(requestBodies))
 		r.Use(recordPathResource)
 		s.classicRoutes(r)
 		s.roleRoutes(r)
@@ -42,6 +44,7 @@ func (s *Service) Routes(r chi.Router) {
 	})
 	r.Group(func(r chi.Router) {
 		r.Use(authz.Service(authz.ServiceOptions{Name: "iam", Global: true, Style: apierr.StyleFlat, Deny: v5Denied}))
+		r.Use(reqbody.Use(requestBodies))
 		r.Use(recordPathResource)
 		s.v5Routes(r)
 		s.policyRoutes(r)

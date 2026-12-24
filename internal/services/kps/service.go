@@ -26,6 +26,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/identity"
 	"github.com/victor-akande/weistack/internal/core/ids"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
+	"github.com/victor-akande/weistack/internal/core/reqbody"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/core/vault"
@@ -128,6 +129,7 @@ func (s *Service) routes(r chi.Router) {
 
 	r.Route("/v3/{project_id}", func(r chi.Router) {
 		r.Use(authz.Service(authz.ServiceOptions{Name: "kps", Style: apierr.StyleFlat, Deny: denied}))
+		r.Use(reqbody.Use(requestBodies))
 
 		r.With(reqctx.Op("CreateKeypair"), authz.DeferAction("kps:SSHKeyPair:create")).Post("/keypairs", s.handle(s.handleCreateKeypair))
 		r.With(reqctx.Op("ListKeypairs"), act("kps:SSHKeyPair:list")).Get("/keypairs", s.handle(s.handleListKeypairs))

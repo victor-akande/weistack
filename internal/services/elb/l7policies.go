@@ -32,6 +32,9 @@ type l7Optional[T any] struct {
 	Value *T
 }
 
+// JSONType implements reqbody.Alternatives.
+func (*l7Optional[T]) JSONType() any { return new(T) }
+
 func (o *l7Optional[T]) UnmarshalJSON(data []byte) error {
 	o.Set = true
 	trimmed := strings.TrimSpace(string(data))

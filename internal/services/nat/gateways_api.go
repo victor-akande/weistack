@@ -22,6 +22,7 @@ func decodePublic(r *http.Request, dst any) error {
 	if err := decode(r, &raw); err != nil {
 		return err
 	}
+	reqctx.From(r.Context()).SetBodyType(dst)
 	if err := json.Unmarshal(raw, dst); err != nil {
 		var typeErr *json.UnmarshalTypeError
 		if errors.As(err, &typeErr) {

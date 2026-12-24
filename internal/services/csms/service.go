@@ -26,6 +26,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/ids"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
 	"github.com/victor-akande/weistack/internal/core/quota"
+	"github.com/victor-akande/weistack/internal/core/reqbody"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/core/vault"
@@ -118,6 +119,7 @@ func (s *Service) routes(r chi.Router) {
 
 	r.Route("/v1/{project_id}", func(r chi.Router) {
 		r.Use(authz.Service(authz.ServiceOptions{Name: "csms", Style: apierr.StyleFlat, Deny: denied}))
+		r.Use(reqbody.Use(requestBodies))
 
 		// Secrets
 		r.With(reqctx.Op("CreateSecret"), deferAct("csms:secret:create")).Post("/secrets", s.handle(s.handleCreateSecret))
