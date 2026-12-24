@@ -3,6 +3,7 @@ package authority
 import (
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -165,5 +166,60 @@ func TestLock(t *testing.T) {
 	}
 	if _, err := lock(o); err == nil || !strings.Contains(err.Error(), "by hand") {
 		t.Fatalf("a link as lock file: %v", err)
+	}
+}
+
+// TestLinkInPlaceOfTheDirectory: a link that appears after the first look
+// is refused, and nothing changes where it leads.
+func TestLinkInPlaceOfTheDirectory(t *testing.T) {
+	needModes(t)
+	link := func(t *testing.T) (o Options, target string) {
+		t.Helper()
+		o, target = options(t), t.TempDir()
+		mustChmod(t, target, 0o755)
+		if err := os.MkdirAll(o.TLSDir, dirMode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, o.path(DirName)); err != nil {
+			t.Fatal(err)
+		}
+		return o, target
+	}
+	for name, do := range map[string]func(o Options) error{
+		"create": func(o Options) error {
+			_, err := create(o, &record{Format: Format, Mode: modeAdministrator, Epoch: 1})
+			return err
+		},
+		"repair": repairModes,
+	} {
+		t.Run(name, func(t *testing.T) {
+			o, target := link(t)
+			before := tree(t, target)
+			var refused *RefusedError
+			if err := do(o); !errors.As(err, &refused) {
+				t.Fatalf("%v: want a refusal", err)
+			}
+			if after := tree(t, target); !maps.Equal(before, after) {
+				t.Fatalf("changed from %v to %v", before, after)
+			}
+		})
+	}
+}
+
+// TestTimesAreSeconds: old files are settled on every system, so that
+// they are not read again at each request.
+func TestTimesAreSeconds(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "file")
+	mustWrite(t, path, "x", fileMode)
+	m, err := lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := snapshot{metas: [5]meta{m}}
+	if s.settled(time.Now()) {
+		t.Error("a new file is settled")
+	}
+	if !s.settled(time.Now().Add(time.Minute)) {
+		t.Errorf("a file is not settled after a minute: %+v", m.id)
 	}
 }

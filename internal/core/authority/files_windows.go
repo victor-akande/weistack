@@ -21,7 +21,8 @@ func metaOf(info os.FileInfo) meta {
 	m.id.size = info.Size()
 	m.id.mtime = [2]int64{info.ModTime().Unix(), int64(info.ModTime().Nanosecond())}
 	if d, ok := info.Sys().(*syscall.Win32FileAttributeData); ok {
-		m.id.ctime = [2]int64{d.CreationTime.Nanoseconds()}
+		ns := d.CreationTime.Nanoseconds()
+		m.id.ctime = [2]int64{ns / 1e9, ns % 1e9}
 	}
 	return m
 }
@@ -50,11 +51,19 @@ func openFile(path string, flag int) (*os.File, error) {
 	return os.OpenFile(path, flag, fileMode) //nolint:gosec // the authority's own files
 }
 
-// renameFile tries again for a moment: a reader that has the target open
-// holds up its replacement.
+// renameFile and removeFile try again for a moment: a reader that has the
+// file open holds them up.
 func renameFile(from, to string) error {
+	return patiently(func() error { return os.Rename(from, to) })
+}
+
+func removeFile(path string) error {
+	return patiently(func() error { return os.Remove(path) })
+}
+
+func patiently(do func() error) error {
 	for try := 0; ; try++ {
-		err := os.Rename(from, to)
+		err := do()
 		if err == nil || try == 50 ||
 			!errors.Is(err, windows.ERROR_ACCESS_DENIED) && !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
 			return err
