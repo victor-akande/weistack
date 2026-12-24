@@ -78,12 +78,12 @@ func approvalsInit(env Env, args []string) error {
 		fmt.Fprintln(out, "This removes every approval rule. Calls will not wait for a person until you apply rules again.")
 		fmt.Fprintln(out, "Type yes to go on:")
 		if !saidYes(env.stdinReader()) {
-			const unchanged = "Nothing was changed."
+			unchanged := errors.New("Nothing was changed.") //nolint:staticcheck,revive // what the person reads
 			if jsonOut {
-				return errors.New(unchanged)
+				return unchanged
 			}
 			fmt.Fprintln(out, unchanged)
-			return &exitError{kind: "internal", code: exitInternal, reported: true, err: errors.New(unchanged)}
+			return &exitError{kind: "internal", code: exitInternal, reported: true, err: unchanged}
 		}
 		_, err = authority.Reset(o)
 	} else {

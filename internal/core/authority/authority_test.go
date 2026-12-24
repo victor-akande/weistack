@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -506,7 +507,13 @@ func until(t *testing.T, n int, op func() error) (steps []string) {
 // The next start has the rules named here, or refuses; the operation run
 // again then does what it was asked to.
 func TestAuthorityCrashMatrix(t *testing.T) {
-	const refuses = "refuses"
+	// Refusals: a stop leaves nothing worse than what this says.
+	const (
+		rulesGone  = "the approval rules are missing or changed"
+		recordGone = "the approvals record is missing"
+		damaged    = "the approvals record is damaged"
+	)
+	refusals := []string{rulesGone, recordGone, damaged}
 	initOp := func(_ *testing.T, o Options) error { return Init(o) }
 	apply := func(_ *testing.T, o Options) error { return second(Apply(o, []byte(otherRules))) }
 	resetOp := func(_ *testing.T, o Options) error { return second(Reset(o)) }
@@ -547,20 +554,20 @@ func TestAuthorityCrashMatrix(t *testing.T) {
 			[]string{databases, databases, others, others}, others},
 		{"Reset", ruled, resetOp,
 			[]string{stepResetRemove, stepResetRecord},
-			[]string{refuses, "none"}, "none"},
+			[]string{rulesGone, "none"}, "none"},
 		{"Reset without the witness", func(t *testing.T, o Options) { ruled(t, o); remove(t, o.path(WitnessName)) }, resetOp,
 			[]string{stepWitness, stepResetRemove, stepResetRecord},
-			[]string{databases, refuses, "none"}, "none"},
+			[]string{databases, rulesGone, "none"}, "none"},
 		{"Reset of a damaged record without the witness", func(t *testing.T, o Options) {
 			ruled(t, o)
 			remove(t, o.path(WitnessName))
 			mustWrite(t, o.inside(recordName), "{", fileMode)
 		}, resetOp,
 			[]string{stepResetRemove, stepResetRecord, stepWitness},
-			[]string{refuses, "none", "none"}, "none"},
+			[]string{damaged, "none", "none"}, "none"},
 		{"Reset without the directory", func(t *testing.T, o Options) { ruled(t, o); remove(t, o.path(DirName)) }, resetOp,
 			[]string{stepCreateNew, stepCreateDir},
-			[]string{refuses, "none"}, "none"},
+			[]string{recordGone, "none"}, "none"},
 		{"Drain", ruled, drain,
 			[]string{stepDrainRecorded, stepDrainRecord},
 			[]string{databases, databases}, databases},
@@ -579,10 +586,11 @@ func TestAuthorityCrashMatrix(t *testing.T) {
 					until(t, i, func() error { return c.op(t, o) })
 					// What the machine shows before anybody mends it.
 					v, f := look(o, false)
+					refuses := slices.Contains(refusals, c.want[i])
 					switch {
-					case c.want[i] == refuses:
-						if v.refused == nil {
-							t.Fatalf("a start has the rules %s, want a refusal", ids(v.rules))
+					case refuses:
+						if v.refused == nil || v.refused.Why != c.want[i] {
+							t.Fatalf("a start has the rules %s (%v), want the refusal: %s", ids(v.rules), v.unusable(), c.want[i])
 						}
 					case step == stepCreateNew:
 						if !v.none {
@@ -593,10 +601,10 @@ func TestAuthorityCrashMatrix(t *testing.T) {
 					case step == stepCreateDir && c.name != "Reset without the directory" && f.created.exists:
 						t.Fatal("the witness was there before the record")
 					}
-					if c.want[i] != refuses {
+					if !refuses {
 						wantRules(t, o, c.want[i])
 					}
-					if c.want[i] != refuses && step != stepCreateNew {
+					if !refuses && step != stepCreateNew {
 						// The start finished what was left.
 						if _, f := look(o, false); !f.created.exists || f.next.exists && step != stepApplyNext {
 							t.Errorf("the start did not finish it: %v", tree(t, o.TLSDir))

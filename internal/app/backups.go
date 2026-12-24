@@ -13,6 +13,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/backup"
 	"github.com/victor-akande/weistack/internal/core/audit"
+	"github.com/victor-akande/weistack/internal/core/authority"
 	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/services/obs"
@@ -31,14 +32,55 @@ const (
 // backupSource describes the data directory to archive, with the
 // database copied by snapshot.
 // The audit log's lock file is left out; its segments go in, and
-// auditLastSeq is the newest event already on disk.
+// auditLastSeq is the newest event already on disk. The approval rules
+// are left out too (authorityExcludes).
 func backupSource(cfg config.Config, snapshot func(func(store.Snapshot) error) error, auditLastSeq uint64) backup.Source {
 	return backup.Source{
 		Dir: cfg.DataDir, Database: databaseFile, Snapshot: snapshot, VaultKey: vaultKeyFile,
-		Exclude:      []string{backupsDir, objectsDir + "/" + obs.TempDir, auditDir + "/" + audit.LockFile},
+		Exclude:      append([]string{backupsDir, objectsDir + "/" + obs.TempDir, auditDir + "/" + audit.LockFile}, authorityExcludes(cfg)...),
 		Version:      version.Version,
 		AuditLastSeq: auditLastSeq,
 	}
+}
+
+// imageTLSDir is where the container image keeps the TLS directory, in
+// the data directory.
+const imageTLSDir = "tls"
+
+// authorityExcludes returns the authority's directory where it lies in
+// the data directory, so that an old archive never brings back old
+// approval rules. Its witness goes into the archive: what is restored
+// from it does not start without a word that the rules are gone.
+//
+// The image's place is always left out: a backup made from outside the
+// container may name the data directory only.
+func authorityExcludes(cfg config.Config) []string {
+	out := []string{imageTLSDir + "/" + authority.DirName}
+	dir := tlsDir(cfg)
+	if dir == "" {
+		return out
+	}
+	add := func(data, tls string) {
+		rel, err := filepath.Rel(data, filepath.Join(tls, authority.DirName))
+		if err == nil && filepath.IsLocal(rel) {
+			out = append(out, filepath.ToSlash(rel))
+		}
+	}
+	data, derr := filepath.Abs(cfg.DataDir)
+	tls, terr := filepath.Abs(dir)
+	if derr != nil || terr != nil {
+		return out
+	}
+	add(data, tls)
+	// The same directories by their real names, if a link leads to them.
+	if d, err := filepath.EvalSymlinks(data); err == nil {
+		data = d
+	}
+	if d, err := filepath.EvalSymlinks(tls); err == nil {
+		tls = d
+	}
+	add(data, tls)
+	return out
 }
 
 // dataBackups archives a running WeiStack's persisted data.
