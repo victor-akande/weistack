@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/user"
 	"path"
 	"strconv"
 	"strings"
@@ -28,12 +29,14 @@ const (
 
 	systemdServiceUnit     = "weistack.service"
 	systemdCoredumpDir     = "/var/lib/systemd/coredump"
+	apportReportDir        = "/var/crash"
 	procCorePatternPath    = "/proc/sys/kernel/core_pattern"
 	procYamaPtraceScope    = "/proc/sys/kernel/yama/ptrace_scope"
 	darwinCoresDir         = "/cores"
 	reinstallServiceFix    = "run sudo weistack service install"
 	restartServiceFix      = "restart the WeiStack service; if this stays, run sudo weistack service install"
 	runAsAgentUserFix      = "run weistack doctor as the non-root agent OS user"
+	fixCorePatternFix      = "set kernel.core_pattern to systemd-coredump, Apport or a file path, which doctor can check"
 	fixCoreLimitServiceFix = "ensure LimitCORE=0 in weistack.service and reinstall with sudo weistack service install"
 )
 
@@ -546,6 +549,7 @@ func checkCoreDumpsLinux(ctx context.Context, sys System, marker service.Marker,
 	}
 
 	var coreDir string
+	isOurs := namesWeistack
 	switch {
 	case strings.HasPrefix(pattern, "|"):
 		fields := strings.Fields(strings.TrimPrefix(pattern, "|"))
@@ -553,10 +557,25 @@ func checkCoreDumpsLinux(ctx context.Context, sys System, marker service.Marker,
 			return cannotRunCheck(id, fmt.Sprintf("%s has empty pipe handler", procCorePatternPath), "")
 		}
 		handler := fields[0]
-		if path.Base(handler) != "systemd-coredump" {
-			return cannotRunCheck(id, fmt.Sprintf("unsupported core_pattern pipe handler %q", handler), "")
+		switch path.Base(handler) {
+		case "systemd-coredump":
+			coreDir = systemdCoredumpDir
+		case "apport":
+			// Ubuntu's default. With LimitCORE=0 it writes no core file,
+			// but its reports hold the core too.
+			coreDir = apportReportDir
+			if markerErr != nil {
+				return cannotRunCheck(id, fmt.Sprintf("service marker %s: %v", service.MarkerPath, markerErr), reinstallServiceFix)
+			}
+			if chk, failed := checkApportGroups(sys, id); failed {
+				return chk
+			}
+			// Apport names a file after the program and the user ID.
+			uid := fmt.Sprintf(".%d.", marker.UID)
+			isOurs = func(name string) bool { return namesWeistack(name) || strings.Contains(name, uid) }
+		default:
+			return cannotRunCheck(id, fmt.Sprintf("unsupported core_pattern pipe handler %q", handler), fixCorePatternFix)
 		}
-		coreDir = systemdCoredumpDir
 	case strings.HasPrefix(pattern, "/"):
 		coreDir = path.Dir(pattern)
 	default:
@@ -572,7 +591,7 @@ func checkCoreDumpsLinux(ctx context.Context, sys System, marker service.Marker,
 		}
 	}
 
-	if chk, failed := scanCoreDir(sys, id, coreDir); failed {
+	if chk, failed := scanCoreDir(sys, id, coreDir, isOurs); failed {
 		return chk
 	}
 	return passCheck(id, fmt.Sprintf("LimitCORE=0 and no readable WeiStack core in %s", coreDir))
@@ -599,13 +618,44 @@ func checkCoreDumpsDarwin(sys System) Check {
 		return failCheck(id, fmt.Sprintf("%s HardResourceLimits Core=%d, want 0", service.DarwinPlistPath, limit), reinstallServiceFix)
 	}
 
-	if chk, failed := scanCoreDir(sys, id, darwinCoresDir); failed {
+	if chk, failed := scanCoreDir(sys, id, darwinCoresDir, namesWeistack); failed {
 		return chk
 	}
 	return passCheck(id, fmt.Sprintf("HardResourceLimits Core=0 and no readable WeiStack core in %s", darwinCoresDir))
 }
 
-func scanCoreDir(sys System, id, coreDir string) (Check, bool) {
+// checkApportGroups fails when the user is in a group that may read the
+// reports Apport writes later: they go to the whoopsie group, or without it
+// to the group of the reports' directory.
+func checkApportGroups(sys System, id string) (Check, bool) {
+	dir, err := sys.Stat(apportReportDir)
+	if err != nil {
+		return cannotRunCheck(id, fmt.Sprintf("reading %s: %v", apportReportDir, err), ""), true
+	}
+	gids, err := sys.EffectiveGroups()
+	if err != nil {
+		return cannotRunCheck(id, fmt.Sprintf("reading effective groups: %v", err), ""), true
+	}
+	for _, gid := range gids {
+		name, lookupErr := sys.LookupGroupName(gid)
+		if name == "whoopsie" || int64(gid) == int64(dir.GID) {
+			return failCheck(id, fmt.Sprintf("the user's group %d can read Apport's crash reports", gid), "remove the user from that group"), true
+		}
+		var unknown user.UnknownGroupIdError
+		if lookupErr != nil && !errors.As(lookupErr, &unknown) {
+			return cannotRunCheck(id, fmt.Sprintf("looking up group %d: %v", gid, lookupErr), ""), true
+		}
+	}
+	return Check{}, false
+}
+
+func namesWeistack(name string) bool {
+	return strings.Contains(strings.ToLower(name), "weistack")
+}
+
+// scanCoreDir fails when the user can read a file in coreDir that isOurs
+// says may hold a core of the service.
+func scanCoreDir(sys System, id, coreDir string, isOurs func(name string) bool) (Check, bool) {
 	entries, err := sys.OpenDir(coreDir)
 	if err != nil {
 		if isSymlinkPathError(err) {
@@ -614,7 +664,7 @@ func scanCoreDir(sys System, id, coreDir string) (Check, bool) {
 		return cannotRunCheck(id, fmt.Sprintf("listing core directory %s: %v", coreDir, err), ""), true
 	}
 	for _, name := range entries {
-		if !strings.Contains(strings.ToLower(name), "weistack") {
+		if !isOurs(name) {
 			continue
 		}
 		full := path.Join(coreDir, name)
