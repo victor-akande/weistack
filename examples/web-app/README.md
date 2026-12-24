@@ -74,21 +74,22 @@ The steps take about 30 minutes, most of it installing tools.
 
 ## 1. The cloud machine: WeiStack as a service
 
-Download the release, check it, and install it:
+Download the release, check it, and install it. This guide needs
+WeiStack v0.7.0 or later, the first with `service install`:
 
 ```bash
 cd /tmp
-curl -fsSLO https://github.com/victor-akande/weistack/releases/download/v0.6.0/weistack_0.6.0_linux_amd64.tar.gz
-curl -fsSLO https://github.com/victor-akande/weistack/releases/download/v0.6.0/checksums.txt
+curl -fsSLO https://github.com/victor-akande/weistack/releases/download/v0.7.0/weistack_0.7.0_linux_amd64.tar.gz
+curl -fsSLO https://github.com/victor-akande/weistack/releases/download/v0.7.0/checksums.txt
 sha256sum --check --ignore-missing checksums.txt
-tar -xzf weistack_0.6.0_linux_amd64.tar.gz weistack
+tar -xzf weistack_0.7.0_linux_amd64.tar.gz weistack
 sudo install -m 0755 weistack /usr/local/bin/weistack
 weistack version
 ```
 
 With the [GitHub CLI](https://cli.github.com/), also check that the
 archive was built by the project's release workflow:
-`gh attestation verify weistack_0.6.0_linux_amd64.tar.gz --repo victor-akande/weistack`.
+`gh attestation verify weistack_0.7.0_linux_amd64.tar.gz --repo victor-akande/weistack`.
 
 Install and start it as its own user, under systemd (preview first with `-print`,
 or see [Running as a service](../../docs/service.md)):

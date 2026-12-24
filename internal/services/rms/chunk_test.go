@@ -43,6 +43,9 @@ func (f *fakeObjects) chunkItems(t *testing.T, key string) []map[string]any {
 // layout [user-rms_06_0600, user-rms_06_0305], each announced with
 // NotificationArchiveCompleted.
 func TestChunksToOBS(t *testing.T) {
+	// The recorder stamps changes with the real clock, to the second in
+	// file names.
+	start := time.Now().UTC().Truncate(time.Second)
 	e := newSnapshotEnv(t)
 	e.enable(t)
 	e.vpc.set(vpcRes("web", nil), eipRes())
@@ -59,9 +62,20 @@ func TestChunksToOBS(t *testing.T) {
 	if len(keys) != 2 {
 		t.Fatalf("change files = %v, want one per type", keys)
 	}
-	wantDir := "config/RMSLogs/" + acctID + "/Notification/2026/12/19/NotificationChunk/" + acctID + "_Notification_"
+	end := time.Now().UTC()
 	var vpcKey string
 	for _, k := range keys {
+		// The folder is the date of the last change, which ends the name.
+		stamp := strings.TrimSuffix(k[strings.LastIndex(k, "_")+1:], ".json.gz")
+		last, err := time.Parse("2006-01-02T150405Z", stamp)
+		if err != nil {
+			t.Errorf("key %s: %v", k, err)
+			continue
+		}
+		if last.Before(start) || last.After(end) {
+			t.Errorf("key %s: last change %s, want between %s and %s", k, last, start, end)
+		}
+		wantDir := "config/RMSLogs/" + acctID + "/Notification/" + last.Format("2006/1/2") + "/NotificationChunk/" + acctID + "_Notification_"
 		if !strings.HasPrefix(k, wantDir) || !strings.HasSuffix(k, "Z.json.gz") {
 			t.Errorf("key %s, want under %s", k, wantDir)
 		}

@@ -14,7 +14,7 @@ scripted, so the guide runs the same way every time, in CI too. To point
 a real agent at the same account, with the same credentials and the same
 review, see [Run it with a real agent](#run-it-with-a-real-agent-optional).
 
-It needs WeiStack v0.5.0 or later, and uses these ways of reaching it:
+It needs WeiStack v0.7.0 or later, and uses these ways of reaching it:
 
 | Tool | Who uses it | What for |
 | --- | --- | --- |
@@ -73,7 +73,7 @@ with this release, or upgrade a running service as the
 shows:
 
 ```bash
-VERSION=0.6.0
+VERSION=0.7.0
 ```
 
 From v0.5.0, WeiStack records every request and every change it makes on
