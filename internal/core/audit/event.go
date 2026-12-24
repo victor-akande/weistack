@@ -54,6 +54,7 @@ const (
 	ByDataBudget       = "data_budget"
 	ByFault            = "fault"
 	ByRate             = "rate"              // an AI agent over -agent-rate
+	ByApproval         = "approval"          // a person must approve the call, or refused it
 	ByAuditUnavailable = "audit_unavailable" // the audit log cannot be written, so a change is refused
 )
 
@@ -84,6 +85,8 @@ type Event struct {
 	// absent for every other request. Added in v0.6: optional, so older
 	// events encode, hash and verify as they were written.
 	Agent *AgentContext `json:"agent,omitempty"`
+	// Approval is set on the approval.* system events. Added in v0.8.
+	Approval *ApprovalInfo `json:"approval,omitempty"`
 
 	// Request and Response are the JSON bodies with every secret replaced
 	// by HiddenValue, or "" when not kept. Never a raw body, query or
@@ -153,6 +156,9 @@ type Decision struct {
 	Policy    string `json:"policy,omitempty"`
 	Statement string `json:"statement,omitempty"`
 	Detail    string `json:"detail,omitempty"` // quota key, fault rule ID, refusal reason
+	// Approval is the approval a person gave for the call, or that it
+	// waits for. Added in v0.8.
+	Approval string `json:"approval,omitempty"`
 }
 
 // Links tie the event to others.
@@ -176,6 +182,41 @@ type AgentContext struct {
 	Reason string `json:"reason,omitempty"`
 	// Client is the MCP client's name and version, "name/version".
 	Client string `json:"client,omitempty"`
+}
+
+// ApprovalInfo is an approval as its events record it.
+type ApprovalInfo struct {
+	ID      string   `json:"id"`
+	State   string   `json:"state"`
+	Digest  string   `json:"digest"`
+	Rules   []string `json:"rules,omitempty"`
+	Service string   `json:"service,omitempty"`
+	Method  string   `json:"method,omitempty"`
+	Path    string   `json:"path,omitempty"` // never the query
+	// Targets are every resource shown to the person, dependents too.
+	Targets []ApprovalTarget `json:"targets,omitempty"`
+	// Asker sent the request that waits. RootKeyID is the permanent
+	// access key its credentials came from.
+	Asker        string `json:"asker,omitempty"`
+	AskerSession string `json:"asker_session,omitempty"`
+	AskerKeyID   string `json:"asker_key_id,omitempty"`
+	RootKeyID    string `json:"root_key_id,omitempty"`
+	How          string `json:"how,omitempty"`    // approved: "administrator"
+	Reason       string `json:"reason,omitempty"` // invalidated: why
+}
+
+// ApprovalTarget is one resource of an ApprovalInfo.
+type ApprovalTarget struct {
+	Action string `json:"action"`
+	URN    string `json:"urn,omitempty"`
+	ID     string `json:"id,omitempty"`
+	Name   string `json:"name,omitempty"`
+	// For and Of are set on what goes with a target: its action and URN.
+	For    string `json:"for,omitempty"`
+	Of     string `json:"of,omitempty"`
+	Effect string `json:"effect,omitempty"`
+	// Rules are the rules that name it.
+	Rules []string `json:"rules,omitempty"`
 }
 
 // Sink takes events. Record may block while the log's buffer is full,

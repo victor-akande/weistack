@@ -126,6 +126,7 @@ func (s *Server) handleSuspendAgent(w http.ResponseWriter, r *http.Request) erro
 	}
 	if changed {
 		s.recordAgent(r, "agent.suspended", a, fmt.Sprintf("by=%s cause=%q", a.SuspendedBy, a.Cause))
+		s.agentStopped(r.Context(), a)
 	}
 	return httpx.WriteJSON(w, http.StatusOK, a)
 }
@@ -150,6 +151,7 @@ func (s *Server) handleRevokeAgent(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return agentError(err)
 	}
+	s.agentStopped(r.Context(), a)
 	s.recordAgent(r, "agent.revoked", a, fmt.Sprintf("retire_at=%s", a.RetireAt.UTC().Format(time.RFC3339)))
 	if now {
 		s.recordAgent(r, "agent.retired", a, "")
@@ -206,6 +208,7 @@ func (s *Server) agentDenied(r *http.Request, e audit.Event) {
 	if changed {
 		s.log.WarnContext(ctx, "agent suspended: too many denials", "agent", name, "cause", a.Cause)
 		s.recordAgent(r, "agent.suspended", a, fmt.Sprintf("by=%s cause=%q", a.SuspendedBy, a.Cause))
+		s.agentStopped(r.Context(), a)
 	}
 }
 

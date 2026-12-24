@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/auth"
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/config"
@@ -132,7 +133,7 @@ func (s *Server) authenticate(m *mounted, w http.ResponseWriter, r *http.Request
 }
 
 // gate is the authorization gate for r's authenticated caller.
-func (s *Server) gate(r *http.Request) *authz.Gate {
+func (s *Server) gate(r *http.Request, call *approval.Call) *authz.Gate {
 	principal := auth.FromContext(r.Context()).Principal
 	account := principal.AccountID
 	if account == "" && s.dir != nil {
@@ -149,6 +150,9 @@ func (s *Server) gate(r *http.Request) *authz.Gate {
 	}
 	if s.accounts != nil {
 		o.ProjectOwner = s.accounts.ProjectOwner
+	}
+	if call != nil {
+		o.Approver = call
 	}
 	return authz.NewGate(o)
 }
@@ -181,6 +185,7 @@ func (s *Server) verifyToken(r *http.Request, id auth.Identity) (auth.Identity, 
 	case err != nil:
 		return id, err
 	}
+	p.RootKey, p.RootUser = identity.RootPassword, p.UserName
 	id.Known, id.Principal, id.Verified = true, p, true
 	return id, nil
 }
@@ -233,6 +238,7 @@ type credential struct {
 func (s *Server) credentials(r *http.Request, ak string) (credential, bool) {
 	if p, known := s.dir.Lookup(ak); known {
 		secret, has := s.dir.Secret(ak)
+		p.RootKey, p.RootUser = ak, p.UserName
 		return credential{s: s, ak: ak, principal: p, secret: secret}, has && !p.Disabled
 	}
 	token := auth.SecurityToken(r)
@@ -240,6 +246,9 @@ func (s *Server) credentials(r *http.Request, ak string) (credential, bool) {
 		return credential{}, false
 	}
 	p, secret, ok := s.temporary.Temporary(r.Context(), ak, token)
+	if p.RootKey == "" { // issued before v0.8: bound to itself
+		p.RootKey = ak
+	}
 	return credential{s: s, ak: ak, principal: p, secret: secret, temporary: true}, ok
 }
 

@@ -53,6 +53,7 @@ func TestLoadDefaults(t *testing.T) {
 		AgentTrip:                  DefaultAgentTrip,
 		AgentTripWindow:            DefaultAgentTripWindow,
 		AgentRate:                  DefaultAgentRate,
+		Approvals:                  ApprovalsAuto,
 		ConfigInterval:             DefaultConfigInterval,
 		ConfigSnapshotInterval:     DefaultConfigSnapshotInterval,
 		ConfigNotificationInterval: DefaultConfigNotificationInterval,

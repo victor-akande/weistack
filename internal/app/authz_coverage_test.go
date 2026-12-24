@@ -99,6 +99,7 @@ type probe struct {
 	service, version string
 	method, route    string
 	gate             *authz.Gate
+	approver         authz.Approver
 	info             *reqctx.Info
 	res              *httptest.ResponseRecorder
 }
@@ -116,7 +117,14 @@ func probeRoutes(t *testing.T, body string, visit func(probe)) {
 // answers.
 func probeRoutesAs(t *testing.T, body string, grants authz.Provider, visit func(probe)) {
 	t.Helper()
+	probeRoutesWith(t, body, grants, func() authz.Approver { return nil }, visit)
+}
+
+// probeRoutesWith is probeRoutesAs with an approver for each request.
+func probeRoutesWith(t *testing.T, body string, grants authz.Provider, approver func() authz.Approver, visit func(probe)) {
+	t.Helper()
 	b := newRouteBench(t, grants)
+	b.approver = approver
 	for _, mr := range b.routes {
 		if mr.service == "obs" && mr.method != http.MethodGet {
 			continue // one catch-all route
@@ -145,10 +153,12 @@ type routeBench struct {
 	// request, not only the authorization gate.
 	known  bool
 	grants authz.Provider
-	vault  *vault.Vault
-	log    *slog.Logger
-	region string
-	engine *lifecycle.Engine
+	// approver makes the approver of each request; nil makes none.
+	approver func() authz.Approver
+	vault    *vault.Vault
+	log      *slog.Logger
+	region   string
+	engine   *lifecycle.Engine
 	// routes are in order of service and path.
 	routes []benchRoute
 }
@@ -235,9 +245,13 @@ func (b *routeBench) declares(mr benchRoute) (operation string, body reflect.Typ
 // call sends one request to a route, at path, as a principal holding
 // what the bench's grants answer.
 func (b *routeBench) call(mr benchRoute, path string, body io.Reader) probe {
+	var ap authz.Approver
+	if b.approver != nil {
+		ap = b.approver()
+	}
 	gate := authz.NewGate(authz.GateOptions{
 		Principal: b.principal,
-		Account:   b.account.ID, Provider: b.grants, Sealer: b.vault, Log: b.log,
+		Account:   b.account.ID, Provider: b.grants, Sealer: b.vault, Log: b.log, Approver: ap,
 	})
 	req := httptest.NewRequest(mr.method, path, body)
 	req.Header.Set("Content-Type", "application/json")
@@ -245,7 +259,7 @@ func (b *routeBench) call(mr benchRoute, path string, body io.Reader) probe {
 	ctx := auth.WithIdentity(reqctx.With(req.Context(), info), auth.Identity{Scheme: auth.SchemeNone, Known: b.known, Principal: b.principal})
 	w := httptest.NewRecorder()
 	mr.router.ServeHTTP(w, req.WithContext(authz.WithGate(ctx, gate)))
-	return probe{service: mr.service, version: mr.version, method: mr.method, route: mr.route, gate: gate, info: info, res: w}
+	return probe{service: mr.service, version: mr.version, method: mr.method, route: mr.route, gate: gate, approver: ap, info: info, res: w}
 }
 
 func TestEveryRouteIsAuthorized(t *testing.T) {

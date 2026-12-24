@@ -67,6 +67,9 @@ func (s *Server) newAdmin() http.Handler {
 		if s.buckets != nil {
 			admin("AdoptBuckets").Post("/obs/adopt", s.adminOp(s.handleAdoptBuckets))
 		}
+		if s.approvals != nil {
+			s.adminApprovals(r, admin)
+		}
 		if s.faults != nil {
 			admin("ListFaults").Get("/faults", s.adminOp(s.handleListFaults))
 			admin("AddFault").Post("/faults", s.adminOp(s.handleAddFault))
@@ -106,6 +109,8 @@ type healthResponse struct {
 	// orchestration see why the instance is unhealthy.
 	Reason    string         `json:"reason,omitempty"`
 	Isolation *isolationInfo `json:"isolation,omitempty"`
+	// Approvals is absent until there are approval rules.
+	Approvals *approvalHealth `json:"approvals,omitempty"`
 }
 
 type isolationInfo struct {
@@ -129,6 +134,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) error {
 		Version:       version.Version,
 		UptimeSeconds: s.now().Sub(s.started).Round(time.Millisecond).Seconds(),
 		Isolation:     iso,
+		Approvals:     s.approvalHealth(r),
 	}
 	status := http.StatusOK
 	// When the audit log can no longer be written, WeiStack is failing
