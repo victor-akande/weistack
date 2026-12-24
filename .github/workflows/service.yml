@@ -11,6 +11,8 @@ on:
       - "internal/doctor/**"
       - "internal/app/doctor*"
       - ".github/scripts/doctor-check.sh"
+      - ".github/scripts/purge-check.sh"
+      - ".github/scripts/restore-pipe-check.sh"
       - ".github/workflows/service.yml"
   workflow_dispatch:
 
@@ -238,21 +240,14 @@ jobs:
 
           sudo /usr/local/bin/weistack agent revoke ci -now -service
 
+      - name: Restore from a live backup through a pipe
+        run: .github/scripts/restore-pipe-check.sh
+
       - name: weistack doctor as an agent user
         run: .github/scripts/doctor-check.sh
 
-      - name: Uninstall with -purge -yes
-        run: |
-          sudo /usr/local/bin/weistack service uninstall -purge -yes
-          if id weistack >/dev/null 2>&1; then
-            echo "user weistack still exists after purge"
-            exit 1
-          fi
-          test ! -e /var/lib/weistack
-          test ! -e /etc/systemd/system/weistack.service
-          test ! -e /etc/systemd/system/weistack.socket
-          test ! -e /etc/systemd/system/weistack-lan.socket
-          test ! -e /etc/weistack/service.json
+      - name: Uninstall with -purge -yes, and check nothing is left
+        run: .github/scripts/purge-check.sh
 
   linux-adopt:
     name: linux-adopt (ubuntu-22.04)
@@ -316,15 +311,8 @@ jobs:
           after=$(sudo /usr/local/bin/weistack admin GET services -service | jq -er .project_id)
           test "$before" = "$after"
 
-      - name: Uninstall with -purge -yes
-        run: |
-          sudo /usr/local/bin/weistack service uninstall -purge -yes
-          if id weistack >/dev/null 2>&1; then
-            echo "user weistack still exists after purge"
-            exit 1
-          fi
-          test ! -e /var/lib/weistack
-          test ! -e /etc/weistack/service.json
+      - name: Uninstall with -purge -yes, and check nothing is left
+        run: .github/scripts/purge-check.sh
 
   macos:
     name: macos
@@ -486,6 +474,11 @@ jobs:
           test "$after_rotate" = "$project_id"
 
           sudo "$bin" agent revoke ci -now -service
+
+      - name: Restore from a live backup through a pipe
+        env:
+          WEISTACK_BIN: /usr/local/libexec/weistack/weistack
+        run: .github/scripts/restore-pipe-check.sh
 
       - name: Verify WEISTACK_REQUIRE_LOOPBACK refuses partial loopback bind
         run: |
@@ -763,18 +756,7 @@ jobs:
           WEISTACK_BIN: /usr/local/libexec/weistack/weistack
         run: .github/scripts/doctor-check.sh
 
-      - name: Uninstall with -purge -yes
-        run: |
-          sudo /usr/local/libexec/weistack/weistack service uninstall -purge -yes
-          if dscl . -read /Users/_weistack >/dev/null 2>&1; then
-            echo "user _weistack still exists after purge"
-            exit 1
-          fi
-          if dscl . -read /Groups/_weistack >/dev/null 2>&1; then
-            echo "group _weistack still exists after purge"
-            exit 1
-          fi
-          test ! -e /Library/LaunchDaemons/com.weistack.weistack.plist
-          test ! -e "/Library/Application Support/WeiStack"
-          test ! -e /Library/Logs/WeiStack
-          test ! -e /etc/weistack/service.json
+      - name: Uninstall with -purge -yes, and check nothing is left
+        env:
+          WEISTACK_BIN: /usr/local/libexec/weistack/weistack
+        run: .github/scripts/purge-check.sh
