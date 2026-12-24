@@ -260,15 +260,15 @@ Every header can be read by pages in a browser (CORS).
 
 Under `-iam=enforce`, and always over `-lan`, every endpoint but `health`,
 `ca`, `operations`, `permissions` and `approvals/{id}` needs the
-administrator's credentials. `permissions` needs any valid signature, and answers about
-the signer only. `approvals/{id}` answers only
-the identity that made the call. The other approvals endpoints take only
-the administrator's own access key, not a token or temporary
-credentials, and only from the same machine; with `-iam=accept` they
-answer nobody. `weistack admin` signs the
-call with them, for example `weistack admin POST reset` (see
-[Checking credentials](enforce.md)). With `-iam=accept` the admin API is
-open to anyone who can reach the port: keep it to yourself.
+administrator's credentials. `permissions` needs any valid signature,
+and answers about the signer only. `approvals/{id}` answers only the
+identity that made the call. The other approvals endpoints take only the
+administrator's own access key, not a token or temporary credentials,
+and only from the same machine; with `-iam=accept` they answer nobody.
+`weistack admin` signs the call with them, for example `weistack admin
+POST reset` (see [Checking credentials](enforce.md)). With `-iam=accept`
+the admin API is open to anyone who can reach the port: keep it to
+yourself.
 
 ## Accounts and the administrator
 

@@ -30,7 +30,7 @@ well, of kind `system`:
 | `approval.approved`, `approval.denied` | A person decided. `approval.approved` is on disk before the approval counts |
 | `approval.used` | An approved call was let through. It is on disk before the call runs, and an approval is used once |
 | `approval.expired` | Nobody decided, or nobody sent the approved call again, in time |
-| `approval.invalidated` | An approval ended unused: the rules changed or cannot be read, or its agent was stopped; `approval.reason` says which |
+| `approval.invalidated` | An approval ended unused: the rules changed or cannot be read, what the call acts on changed, its agent was stopped, or the clock was set back; `approval.reason` says which |
 | `approval.unavailable` | The record of the approval rules is missing or damaged, so nothing can be approved until it is repaired; the detail names the file and what to do |
 | `approval.rules_changed` | New approval rules were applied; the detail has their number and SHA-256, and when. The command writes the rules, and the server records them here, at its next start if it was not running |
 | `approval.authority_reset` | Every approval rule was removed with `weistack approvals init -reset`; the detail says when |
