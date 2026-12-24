@@ -20,7 +20,8 @@ first; it takes ten minutes.
 
 **Not sure which?** For Terraform and a team, start with 2. For AI agents,
 start with 5: it needs few tools, no model, and has a variant that
-installs nothing. For a gentle first look in 15 minutes, start with 8.
+installs nothing. For a gentle first look in 15 minutes, start with 8: it
+stands on its own.
 
 The examples that CI runs have a `test.sh` (`test.ps1` for the PowerShell
 one) that does every step and checks it. Read it when a step does not do

@@ -16,6 +16,9 @@ room() {
 		jq -r '.subnet | "\(.name) has a room: \(.cidr)"'
 }
 
+# The topic of step 5. night.py fills in {project}.
+TOPIC='/v2/{project}/notifications/topics/urn:smn:ap-southeast-1:{project}:good-news'
+
 eval "$(ws credentials)"
 export WEISTACK="http://127.0.0.1:$PORT"
 export PROJECT ACCOUNT BETHLEHEM

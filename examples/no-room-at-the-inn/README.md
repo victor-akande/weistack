@@ -294,10 +294,9 @@ The shepherds keep watch by night.
 ```
 
 **Terminal 1.** Make a topic for the good news, and subscribe the
-shepherds to it:
+shepherds to it (`night.sh` keeps its address in `$TOPIC`):
 
 ```bash
-TOPIC='/v2/{project}/notifications/topics/urn:smn:ap-southeast-1:{project}:good-news'
 cloud POST smn '/v2/{project}/notifications/topics' '{"name": "good-news"}'
 cloud POST smn "$TOPIC/subscriptions" '{"protocol": "http", "endpoint": "http://127.0.0.1:9000/"}'
 ```
@@ -318,7 +317,7 @@ An angel of the Lord:
   in David's city, a Savior, who is Christ the Lord.
 ```
 
-One message to a topic reaches everyone subscribed, whether that is three
+Those are the words of *Luke 2:10-11*. One message to a topic reaches everyone subscribed, whether that is three
 shepherds or all the people.
 
 **It worked if** the shepherds heard it.
@@ -424,7 +423,8 @@ for name in caspar melchior balthasar; do
 done
 ```
 
-And who came to the manger that night? The audit log knows:
+And who came to the manger that night? The audit log knows (the times are
+in UTC):
 
 ```bash
 cloud who-came
@@ -484,18 +484,21 @@ It ends with `PASS`.
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| `night.sh` says it cannot connect, or `cloud.py: cannot reach` | WeiStack is not running | start it in terminal 2 (step 1), then `. ./night.sh` again |
-| `address already in use` in terminal 2 | another program uses port 8780, perhaps another WeiStack | stop it; or add `-port 8790`, run `export PORT=8790` before `. ./night.sh`, and use 8790 in step 5 |
-| `401` | the keys in this terminal are from an earlier start | `. ./night.sh` again |
-| `room` answers `404` or `400` | terminal 1 does not know the town | `. ./night.sh` again |
-| `room asher 1` says the quota is exceeded | the rooms are taken already: you ran step 2 before | go on with step 3 |
+| `connection refused`, `no administrator keys`, or `night.py: cannot reach` | WeiStack is not running | start it in terminal 2 (step 1), then `. ./night.sh` again |
+| `address already in use` in terminal 2 | another program uses port 8780, perhaps another WeiStack | stop it; or add `-port 8790`, run `export PORT=8790` before `. ./night.sh` in every new terminal 1, and use 8790 in step 5 |
+| `401`, or `403 WeiStack.0403` | WeiStack was restarted since this terminal loaded `night.sh` | `. ./night.sh` again |
+| `room` says `vpc_id` is invalid | terminal 1 does not know the town | found the town (step 1), then `. ./night.sh` again |
+| `room` says the CIDR block `conflicts with the existing subnet` | the room is taken already: you ran step 2 before | go on with step 3 |
+| `Address already in use` in terminal 3 | another program uses port 9000 | add `-port 9010` to `shepherds.py`, and use 9010 in the subscription |
 | The shepherds hear nothing | they started after the subscription was made, so they missed the confirmation | stop and start again from step 1 |
-| `agent ... already exists` | you made him before | go on |
+| `agent ... already exists`, or `agent file ... already exists` | you made him before | go on. If you restarted WeiStack since, run `rm state/agents/NAME.json` and create him again |
 
 ## What to try next
 
-- **Make room.** Stop WeiStack, start it with `-quotas vpc.subnet=4`, and
-  play it again: this time Joseph and Mary find a room.
+- **Make room.** Stop WeiStack, run `rm -r state` in terminal 1, start
+  WeiStack with `-quotas vpc.subnet=4`, and play it again from
+  `. ./night.sh` in step 1: this time Joseph and Mary find a room. (If you
+  have cleaned up, download WeiStack again first.)
   [Quotas](../../docs/quotas.md) lists every limit.
 - **Test your own policies** the way Herod tested his:
   [IAM](../../docs/services/iam.md).

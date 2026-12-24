@@ -54,7 +54,11 @@ class Server(http.server.ThreadingHTTPServer):
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("-port", type=int, default=9000)
-    server = Server(("127.0.0.1", p.parse_args().port), Shepherds)
+    port = p.parse_args().port
+    try:
+        server = Server(("127.0.0.1", port), Shepherds)
+    except OSError as e:
+        raise SystemExit(f"shepherds.py: port {port}: {e.strerror}") from e
     print("The shepherds keep watch by night.", flush=True)
     try:
         server.serve_forever()

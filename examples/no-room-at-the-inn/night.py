@@ -110,4 +110,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except urllib.error.URLError as e:
+        sys.exit(f"night.py: cannot reach {os.environ['WEISTACK']}: {e.reason}")

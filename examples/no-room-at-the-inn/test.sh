@@ -10,7 +10,7 @@ WEISTACK_BIN="${WEISTACK:-$PWD/weistack}"
 unset WEISTACK
 [ -x "$WEISTACK_BIN" ] || { echo "test.sh: set WEISTACK to the weistack to test" >&2; exit 2; }
 WEISTACK_BIN="$(cd "$(dirname "$WEISTACK_BIN")" && pwd)/$(basename "$WEISTACK_BIN")"
-[ ! -e state ] || { echo "test.sh: ./state exists; clean up first (README, step 8)" >&2; exit 2; }
+[ ! -e state ] || { echo "test.sh: ./state exists; clean up first (README, \"Clean up\")" >&2; exit 2; }
 
 step() { printf '\n== %s\n' "$*"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -65,7 +65,7 @@ step "2. The census"
 expect "asher has a room: 10.25.12.32/27" room asher 1
 expect "a room" room naomi 2
 expect "a room" room reuben 3
-[ "$(ws admin GET inventory | jq '[.resources[] | select(.region_id != "global" and .type == "networks")] | length')" = 3 ] || fail "the census is wrong"
+[ "$(ws admin GET inventory | jq -r '.resources[] | select(.type == "networks") | .name' | sort | xargs)" = "asher naomi reuben" ] || fail "the census is wrong"
 
 step "3. No room at the inn"
 refused "Quota exceeded for resources: ['subnet']" room joseph-and-mary 4
@@ -81,7 +81,6 @@ python3 shepherds.py -port "$port" >state/shepherds.log 2>&1 &
 shepherds=$!
 heard "keep watch by night"
 expect good-news cloud POST smn '/v2/{project}/notifications/topics' '{"name": "good-news"}'
-TOPIC="/v2/{project}/notifications/topics/urn:smn:ap-southeast-1:{project}:good-news"
 expect subscription_urn cloud POST smn "$TOPIC/subscriptions" "{\"protocol\": \"http\", \"endpoint\": \"http://127.0.0.1:$port/\"}"
 heard "are listening"
 expect message_id cloud POST smn "$TOPIC/publish" @messages/angel.json
