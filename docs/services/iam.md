@@ -121,10 +121,12 @@ returned only when the key is created. A user has at most 2 keys.
   last use, as documented; IAM 5.0 shows no time.
 - **Deleting a user deletes its keys.** Huawei documents a 409 for
   `DeleteUserV5` without saying when; WeiStack does not refuse.
-- **Temporary user credentials cannot create or update permanent access keys under
-  `-iam=enforce`.**
-  This is a WeiStack-specific restriction; it does not describe Huawei's
-  behavior. Agency sessions retain the existing access-key behavior.
+- **Temporary credentials cannot create or update permanent access keys
+  under `-iam=enforce`**, through either API, whether they act as a user,
+  the administrator or an assumed agency (`IAM.0002` or `PAP5.0001`,
+  403): the key would outlive the session. They may delete one if their
+  permissions allow it. This is a WeiStack-specific restriction; Huawei's
+  documentation does not say what the real service does.
 - The administrator's key (`weistack credentials`) is not an IAM access
   key and is not listed.
 
@@ -299,7 +301,12 @@ own. Another account assumes an agency for
 - **Trust agencies** hold a trust policy: an IAM 5.0 document whose every
   statement names a `Principal` or a `NotPrincipal`, of `IAM` (account
   IDs, or user URNs), `Service` (`service.<name>`) or
-  `Identity_provider`. Anything else is `PAP5.0011`.
+  `Identity_provider`. Anything else is `PAP5.0011`. Its conditions see
+  the caller's `g:UserId`, `g:UserName`, `g:DomainId` and `g:DomainName`,
+  and the request's `g:CurrentTime`, `g:SourceIp`, `g:MFAPresent`,
+  `g:RequestTag/<key>` and `g:TagKeys`. With `-iam=enforce`, a condition
+  on any other key never lets a caller in: a Deny with one applies, and
+  an Allow does not.
   `max_session_duration` is 3,600 to 43,200 seconds, 3,600 by default.
 - **Service-linked agencies** are named `ServiceLinkedAgencyFor<service>`
   under the path `service-linked-agency/service.<service>/`, and trust that
@@ -321,8 +328,9 @@ their user, or as an assumed agency, until they expire.
 | AssumeAgency (STS) | `POST /v5/agencies/assume` | Yes | They act as the agency `agency_urn` names |
 | AssumeAgencyWithSAML, AssumeAgencyWithOIDC (STS) | `POST /v5/agencies/assume-with-{saml,oidc}` | No | Federation |
 
-- **Classic.** `duration_seconds` is 900 to 86,400, 900 by default
-  (`IAM.0073` otherwise); the answer (201) is
+- **Classic.** `duration_seconds` is 900 to 86,400, or at most a trust
+  agency's `max_session_duration`, and 900 by default (`IAM.0073`
+  otherwise); the answer (201) is
   `{"credential": {"access", "secret", "securitytoken", "expires_at"}}`.
   Getting one's own needs no permission. Credentials requested by a
   temporary session, such as an agent's, never outlast it: a longer
@@ -385,6 +393,15 @@ account's domain. The catalog is empty. The roles are those the user holds
 in the token's scope, as [Permissions](#permissions) describes. Tokens are kept in memory, so a restart or a
 reset ends them. A token also ends when its user is deleted or disabled,
 or changes password. Users with `access_mode` `console` cannot get one.
+
+A token obtained with a token (`methods: ["token"]`) lasts a new 24 hours,
+whatever the first one had left, so a client that keeps asking stays
+signed in. Huawei's pages do not settle this for ordinary tokens: they
+give every token 24 hours, and their example of a token obtained with a
+token is for federated users. To end such a session, change the user's
+password or delete the user, which ends all its tokens. Disabling the user
+refuses them while it is disabled.
+
 With `-iam=enforce`, a valid token is accepted in place of a signature on
 every API, as on Huawei Cloud.
 

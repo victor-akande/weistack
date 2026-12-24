@@ -1,6 +1,7 @@
 package nat
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -147,22 +148,23 @@ func checkTagPathOnly(r *http.Request, resType, id, action string) error {
 	})
 }
 
-func checkNatCreate(r *http.Request, action, resType string, tags []authz.RequestTag) error {
+// checkNatCreate authorizes creating a resource of resType with tags, in
+// the VPC and subnets the body names.
+func checkNatCreate(r *http.Request, action, resType string, tags []authz.RequestTag, parents ...authz.Resource) error {
 	return authz.CheckRequest(r, action, authz.Request{
-		Resources: []authz.Resource{{Type: resType, Path: "*"}},
+		Resources: append(parents, authz.Resource{Type: resType, Path: "*"}),
 		Tags:      tags,
 	})
 }
 
-func vpcSubnetURN(r *http.Request, region, subnetID string) string {
+// vpcResource is the VPC's resource of the given type ("vpc" or
+// "subnet") in the caller's account; without an ID, every one of them.
+func vpcResource(r *http.Request, region, typ, id string) authz.Resource {
 	account := ""
 	if id := auth.FromContext(r.Context()); id.Known {
 		account = id.Principal.AccountID
 	}
-	if subnetID == "" {
-		subnetID = "*"
-	}
-	return "vpc:" + region + ":" + account + ":subnet:" + subnetID
+	return authz.Resource{URN: strings.Join([]string{"vpc", region, account, typ, cmp.Or(id, "*")}, ":")}
 }
 
 func parentResource[T any](ctx context.Context, col store.Collection[T], typ, id string, tags func(T) []tag) (authz.Resource, error) {

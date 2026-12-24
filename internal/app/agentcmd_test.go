@@ -312,6 +312,81 @@ func TestAgentOperator(t *testing.T) {
 	}
 }
 
+// TestAgentOperatorAssumesNoAgency: an operator agent keeps to its own
+// policy. It assumes no agency, not even one that trusts the account, in
+// either API, and neither does one made by an earlier release, whose
+// policy does not deny it.
+func TestAgentOperatorAssumesNoAgency(t *testing.T) {
+	t.Parallel()
+	e := newAgentEnv(t)
+	urn := e.openAgency(t, "manager", allowEverything)
+	assume := func(s session) map[string]int {
+		sts, _ := e.do(t, s.creds, s.token, http.MethodPost, "/sts/v5/agencies/assume", `{"agency_urn":"`+urn+`","agency_session_name":"s1"}`)
+		classic, _ := e.do(t, s.creds, s.token, http.MethodPost, "/iam/v3.0/OS-CREDENTIAL/securitytokens",
+			`{"auth":{"identity":{"methods":["assume_role"],"assume_role":{"agency_name":"manager","domain_id":"`+e.accountID(t)+`"}}}}`)
+		return map[string]int{"STS": sts, "classic IAM": classic}
+	}
+	refused := func(which string, s session) {
+		t.Helper()
+		for api, code := range assume(s) {
+			if code != http.StatusForbidden {
+				t.Errorf("%s assumes an agency through %s: %d, want 403", which, api, code)
+			}
+		}
+	}
+
+	e.mustRun(t, "create", "op", "-policy", "operator")
+	f := e.readAgentFile(t, "op")
+	s := e.mustAssume(t, f)
+	refused("an operator agent", s)
+
+	// The policy earlier releases gave it.
+	var list struct {
+		Policies []struct {
+			ID   string `json:"policy_id"`
+			Name string `json:"policy_name"`
+		}
+	}
+	if err := json.Unmarshal([]byte(e.call(t, http.StatusOK, e.admin, http.MethodGet, "/iam/v5/policies?policy_type=custom", "")), &list); err != nil {
+		t.Fatal(err)
+	}
+	const before = `{"Version":"5.0","Statement":[{"Effect":"Allow","NotAction":["iam:*:*"]}]}`
+	old := 0
+	for _, p := range list.Policies {
+		if p.Name == "weistack-agent-op-operator" {
+			doc, _ := json.Marshal(before)
+			e.call(t, http.StatusCreated, e.admin, http.MethodPost, "/iam/v5/policies/"+p.ID+"/versions", `{"policy_document":`+string(doc)+`,"set_as_default":true}`)
+			old++
+		}
+	}
+	if old != 1 {
+		t.Fatalf("%d operator policies in %+v", old, list)
+	}
+	s = e.mustAssume(t, f)
+	if status := e.createVPC(t, s, f.ProjectID, "made-by-agent"); status != http.StatusOK {
+		t.Fatalf("the earlier policy lets it create a VPC: %d", status)
+	}
+	refused("an earlier operator agent", s)
+
+	// Rights of the administrator's own choice may include assuming.
+	for name, c := range map[string]struct {
+		statement string
+		want      int
+	}{
+		"assumes": {`{"Effect":"Allow","Action":["sts:agencies:assume"]}`, http.StatusOK},
+		"stays":   {`{"Effect":"Allow","NotAction":["iam:*:*"]},{"Effect":"Deny","Action":["sts:agencies:assume","iam:tokens:assume"]}`, http.StatusForbidden},
+	} {
+		doc := filepath.Join(t.TempDir(), "policy.json")
+		if err := os.WriteFile(doc, []byte(`{"Version":"5.0","Statement":[`+c.statement+`]}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		e.mustRun(t, "create", name, "-policy-file", doc)
+		if got := assume(e.mustAssume(t, e.readAgentFile(t, name)))["STS"]; got != c.want {
+			t.Errorf("the custom agent %q assumes an agency: %d, want %d", name, got, c.want)
+		}
+	}
+}
+
 func TestAgentCustomPolicy(t *testing.T) {
 	t.Parallel()
 	e := newAgentEnv(t)

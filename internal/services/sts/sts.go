@@ -31,8 +31,9 @@ type Agencies interface {
 	// AgencyResource returns the canonical IAM resource name and agency name
 	// for an agency that can be assumed.
 	AgencyResource(ctx context.Context, accountID, agencyID string) (resourceName, agencyName string, ok bool)
-	// Trusts reports whether the agency's trust lets caller assume it.
-	Trusts(ctx context.Context, accountID, agencyID string, caller identity.Principal) bool
+	// Trusts reports whether the agency's trust lets caller assume it, with
+	// the request's condition keys.
+	Trusts(ctx context.Context, accountID, agencyID string, caller identity.Principal, keys map[string][]string) bool
 	// AgencyPrincipal is who a session of the agency acts as.
 	AgencyPrincipal(ctx context.Context, accountID, agencyID, session string) (identity.Principal, bool)
 	// SessionPolicies reports whether every ID names an identity policy

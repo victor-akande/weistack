@@ -8,6 +8,10 @@ Running under a separate OS user keeps WeiStack's state directory,
 administrator keys, vault key and CA private keys out of reach of local users
 and AI agents running as another account.
 
+To give an AI agent on this machine access to the service, follow
+[section 12](#12-set-up-an-ai-agent-on-the-same-machine) from start to
+finish.
+
 - **Requires root.** Both `service install` and `service uninstall` run with
   `sudo` (except with `-print`).
 - **Not for containers or Windows.** `service install` refuses inside
@@ -147,7 +151,9 @@ environment variables and classifies every server flag into three groups:
   `-tls-dir=<state>/tls`, `-proxy-passthrough=none`.
 - **Allowed:** `-lan`, `-lan-port`, `-lan-names`, `-lan-clients`, `-port`,
   `-region`, `-project-id`, `-services`, `-agent-rate`, `-agent-trip`,
-  `-audit-retention`, `-audit-sync`, `-quotas`, `-ecs-max-servers`,
+  `-audit-retention`, `-audit-sync`, `-config-interval`,
+  `-config-retention-max`, `-config-snapshot-interval`,
+  `-config-notification-interval`, `-quotas`, `-ecs-max-servers`,
   `-ecs-max-vcpus`, `-eip-max-per-project`, `-rds-max-instances`,
   `-smn-allow`, `-allowed-hosts`, `-proxy-domains`, `-proxy-bypass`,
   `-metrics`, `-log-level`, `-lifecycle-delay`, `-shutdown-timeout`,
@@ -474,3 +480,236 @@ To check these guarantees from an agent's OS user, run
 - **IPv6 enabled after Linux install:** if a Linux host gains IPv6 loopback
   after install, the service refuses to start until you re-run
   `sudo /usr/local/bin/weistack service install`.
+
+## 12. Set up an AI agent on the same machine
+
+This sets up one agent, `builder`, from start to finish. WeiStack runs as
+its own OS user, the agent runs as another, `agentuser`, and the agent
+reaches WeiStack only through the API, with its own rights. For more
+agents, repeat steps 2 to 6 with another agent name and another OS user:
+agents that share an OS user can read each other's files.
+
+Run steps 1 to 4 from your own account, which has `sudo`. Run steps 5 and
+6 as `agentuser`. The commands are for Linux; see
+[on macOS](#on-macos) for what differs.
+
+| The agent's client needs | Where it comes from |
+| --- | --- |
+| WeiStack's URL | `endpoint` in the agent file: `http://127.0.0.1:8780`, or the `-port` you installed with |
+| Credentials | A session, started with the bootstrap key in the agent file. `weistack mcp` starts and renews it for you; for an SDK or a CLI, step 6 starts it |
+| WeiStack's CA, for HTTPS through the proxy | `ca` in the agent file |
+
+### Step 1: install the service
+
+```bash
+sudo install -m 0755 weistack /usr/local/bin/weistack
+sudo /usr/local/bin/weistack service install
+```
+
+The service always runs with `-iam=enforce`, so the agent is held to its
+rights.
+
+### Step 2: create the agent's OS user
+
+```bash
+sudo useradd -m -s /bin/bash agentuser
+```
+
+Do not give it a password, `sudo` rules or membership of groups such as
+`sudo`, `wheel` or `docker`: doctor fails on each of them.
+
+### Step 3: create the agent and place its file
+
+Your account runs `agent create`; `agentuser` writes the file into its own
+home, readable only by itself:
+
+```bash
+sudo /usr/local/bin/weistack agent create builder -service -policy operator |
+  sudo -H -u agentuser sh -c 'umask 077; d="$HOME/.config/weistack/agents"; mkdir -p "$d"; f="$d/builder.json"; cat > "$f.tmp" && [ -s "$f.tmp" ] && python3 -m json.tool "$f.tmp" >/dev/null && mv -f "$f.tmp" "$f" || { rm -f "$f.tmp"; exit 1; }'
+```
+
+`operator` allows everything but IAM. Use `readonly`, or your own policy,
+for an agent that needs less: see [rights](agents.md#rights).
+
+### Step 4: check the separation, before the agent starts
+
+```bash
+(cd / && sudo -u agentuser -H /usr/local/bin/weistack doctor -require separated)
+```
+
+A good result says `level: Checked, separated`, shows `pass` on every line
+and exits `0`. On any `fail`, fix what the line names and run it again.
+[Isolation](isolation.md) explains each check.
+
+### Step 5: connect an MCP client
+
+Open a shell as the agent's user:
+
+```bash
+sudo -iu agentuser
+```
+
+First check that the agent can start a session:
+
+```bash
+/usr/local/bin/weistack mcp builder </dev/null
+```
+
+It prints nothing and exits `0`. If it cannot reach WeiStack, or the agent
+is suspended or revoked, it says so.
+
+Then give your MCP client that command. It needs no URL and no keys:
+`weistack mcp` finds both in `~/.config/weistack/agents/builder.json`. In
+Claude Code, for one:
+
+```bash
+claude mcp add --scope user weistack -- /usr/local/bin/weistack mcp builder
+```
+
+Other clients take the same thing as JSON:
+
+```json
+{"mcpServers": {"weistack": {"command": "/usr/local/bin/weistack", "args": ["mcp", "builder"]}}}
+```
+
+Install and start the client as `agentuser`, not from your own account.
+Ask it to call `weistack_whoami`: a good result names the agent `builder`,
+its policy `operator`, and when its session expires.
+
+### Step 6: or use an SDK or Terraform
+
+The keys in the agent file cannot call services: their only right is to
+start a session. This script starts one with Huawei's Python SDK and
+prints the environment that clients read. Still as `agentuser`, save it as
+`~/weistack-session.py`:
+
+```python
+import json, os, pathlib, shlex, sys
+
+from huaweicloudsdkcore.auth.credentials import BasicCredentials
+from huaweicloudsdkcore.http.http_config import HttpConfig
+from huaweicloudsdksts.v1 import AssumeAgencyReqBody, AssumeAgencyRequest, StsClient
+
+path = pathlib.Path(sys.argv[1]).resolve()
+agent = json.loads(path.read_text())
+ca = path.with_suffix(".ca.pem")
+ca.write_text(agent["ca"])
+
+proxy = agent["endpoint"]  # http://127.0.0.1:8780
+config = HttpConfig.get_default_config()
+config.proxy_protocol = "http"
+config.proxy_host, port = proxy.removeprefix("http://").rsplit(":", 1)
+config.proxy_port = int(port)
+config.ssl_ca_cert = str(ca)
+
+sts = (StsClient.new_builder()
+       .with_credentials(BasicCredentials(agent["access_key"], agent["secret_key"], agent["project_id"]))
+       .with_endpoint(f"https://sts.{agent['region']}.myhuaweicloud.com")
+       .with_http_config(config).build())
+session = sts.assume_agency(AssumeAgencyRequest(body=AssumeAgencyReqBody(
+    agency_urn=agent["agency_urn"], agency_session_name=agent["name"],
+    duration_seconds=agent["ttl_seconds"]))).credentials
+
+for name, value in {
+    # Every *.myhuaweicloud.com request goes to WeiStack, trusting its CA.
+    "HTTPS_PROXY": proxy, "https_proxy": proxy, "SSL_CERT_FILE": ca, "REQUESTS_CA_BUNDLE": ca,
+    # Huawei's SDKs.
+    "HUAWEICLOUD_SDK_AK": session.access_key_id,
+    "HUAWEICLOUD_SDK_SK": session.secret_access_key,
+    "HUAWEICLOUD_SDK_SECURITY_TOKEN": session.security_token,
+    "HUAWEICLOUD_SDK_PROJECT_ID": agent["project_id"],
+    # The Terraform provider.
+    "HW_ACCESS_KEY": session.access_key_id,
+    "HW_SECRET_KEY": session.secret_access_key,
+    "HW_SECURITY_TOKEN": session.security_token,
+    "HW_REGION_NAME": agent["region"],
+    "HW_PROJECT_ID": agent["project_id"],
+}.items():
+    print(f"export {name}={shlex.quote(str(value))}")
+```
+
+Install the SDK (on Debian and Ubuntu, `python3 -m venv` needs the
+`python3-venv` package), then load the session into the shell:
+
+```bash
+python3 -m venv ~/venv
+~/venv/bin/pip install huaweicloudsdksts huaweicloudsdkvpc
+eval "$(~/venv/bin/python ~/weistack-session.py ~/.config/weistack/agents/builder.json)"
+```
+
+Check it with a call that reads the environment and nothing else:
+
+```bash
+~/venv/bin/python -c '
+from huaweicloudsdkvpc.v2 import ListVpcsRequest, VpcClient
+from huaweicloudsdkvpc.v2.region.vpc_region import VpcRegion
+vpc = VpcClient.new_builder().with_region(VpcRegion.value_of("ap-southeast-1")).build()
+print(vpc.list_vpcs(ListVpcsRequest()))'
+```
+
+On a new service it prints `{"vpcs": []}`.
+
+Terraform's `huaweicloud` provider reads the same shell. Its provider
+block needs only the two `skip_check_...` lines from
+[getting started](getting-started.md#4-use-huaweis-terraform-provider). Run
+`terraform init` without the proxy, because the service passes no other
+hosts through:
+
+```bash
+env -u HTTPS_PROXY -u https_proxy -u SSL_CERT_FILE terraform init
+terraform plan
+```
+
+- The session lasts as long as the agent's `-ttl`, an hour by default. When
+  it ends, calls fail with `401`: run the `eval` line again.
+- Keep this shell for work with WeiStack. For anything else, open another:
+  here every HTTPS request goes to WeiStack and only its CA is trusted.
+- For other tools, see [connecting clients](clients.md), and use the
+  session's keys **and its security token** in place of the example keys.
+
+### What a good setup looks like
+
+From your own account, look at what the agent did:
+
+```bash
+sudo /usr/local/bin/weistack agent list -service
+sudo /usr/local/bin/weistack audit tail -n 20 -service
+```
+
+- `agent list` shows `builder` as `active`.
+- `audit tail` shows the agent's calls under
+  `assumed-agency:weistack-agent-builder`, not under the administrator.
+- `doctor`, run as in step 4, still exits `0`. Run it again whenever
+  `agentuser`'s groups, `sudo` rules or installed programs change.
+
+To remove the agent, revoke it, then delete its user and home:
+
+```bash
+sudo /usr/local/bin/weistack agent revoke builder -now -service
+sudo userdel -r agentuser
+```
+
+### On macOS
+
+- The binary is `/usr/local/libexec/weistack/weistack`
+  ([step 1](#1-place-the-binary)).
+- In step 3, use the macOS pipeline in
+  [section 7](#7-secret-outputs--out-file-and-pipelines), with `agentuser`
+  in place of `alice`. The agent file is then
+  `~/Library/Application Support/weistack/agents/builder.json`: quote that
+  path in step 6.
+- Create the user with `dscl`, with a `UniqueID` no other user has
+  (`dscl . -list /Users UniqueID` lists them):
+
+  ```bash
+  sudo dscl . -create /Users/agentuser
+  sudo dscl . -create /Users/agentuser UserShell /bin/bash
+  sudo dscl . -create /Users/agentuser UniqueID 5011
+  sudo dscl . -create /Users/agentuser PrimaryGroupID 20
+  sudo dscl . -create /Users/agentuser NFSHomeDirectory /Users/agentuser
+  sudo mkdir -p /Users/agentuser
+  sudo chown 5011:20 /Users/agentuser
+  ```
+
+  To delete it, run `sudo dscl . -delete /Users/agentuser` and
+  `sudo rm -rf /Users/agentuser`.
