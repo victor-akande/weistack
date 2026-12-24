@@ -641,6 +641,30 @@ func TestPanicOfTheRecorder(t *testing.T) {
 	}
 }
 
+// Recording that another approval has expired can panic too.
+func TestPanicWhileRecordingAnother(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, ck, j := journalStore(DefaultLimits)
+	s.Ask(ctx, want("/old", "1"))
+	ck.add(DefaultLimits.PendingFor - time.Second)
+	a, _ := s.Ask(ctx, want("/new", "2"))
+	ck.add(2 * time.Second)
+	j.seen = func(string, Approval) { panic("broken") }
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("the panic was swallowed")
+			}
+		}()
+		_, _ = s.Decide(ctx, a.ID, a.Set, true, HowAdministrator, Asker{})
+	}()
+	j.seen = nil
+	if got, err := s.Decide(ctx, a.ID, a.Set, true, HowAdministrator, Asker{}); err != nil || got.State != Approved {
+		t.Fatalf("answered again after the panic: %s, %v", got.State, err)
+	}
+}
+
 func TestEndedOnesGoOnEitherClock(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
