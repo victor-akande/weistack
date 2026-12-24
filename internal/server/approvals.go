@@ -85,6 +85,9 @@ func (s *Server) approvalRules(ctx context.Context) (*approval.Rules, string) {
 			}
 		}
 		s.approvals.Invalidate(ctx, reason, nil)
+		if rules != nil && s.cfg.IAM != config.IAMEnforce {
+			s.log.ErrorContext(ctx, "approval rules are in force, and they only work with -iam=enforce: start WeiStack with it")
+		}
 	}
 	switch {
 	case s.cfg.Approvals == config.ApprovalsDeny:
