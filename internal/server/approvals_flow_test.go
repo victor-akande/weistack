@@ -106,6 +106,7 @@ type buckets struct {
 	got  []byte
 	err  error
 	runs int
+	in   atomic.Bool // the handler was reached
 }
 
 func (*buckets) Name() string        { return "obs" }
@@ -115,6 +116,7 @@ func (*buckets) MaxBodyBytes() int64 { return 0 }
 func (b *buckets) Routes(r chi.Router) {
 	r.Use(authz.Service(authz.ServiceOptions{Name: "obs", Global: true, NoAccount: true, Style: apierr.StyleXML}))
 	r.With(reqctx.Op("PutBucketEncryption"), authz.Action("obs:bucket:putEncryptionConfiguration", authz.Param("bucket", "bucket"))).Put("/{bucket}", func(w http.ResponseWriter, r *http.Request) {
+		b.in.Store(true)
 		got, err := io.ReadAll(r.Body)
 		b.mu.Lock()
 		b.got, b.err = got, err
@@ -968,6 +970,29 @@ func TestApprovalEvents(t *testing.T) {
 	e.srv.approvalRules(t.Context())
 	if got, want := e.sink.named(approval.EventUnavailable), []audit.Event{audit.System(approval.EventUnavailable, "authority.json is damaged")}; !reflect.DeepEqual(got, want) {
 		t.Errorf("%s: %+v, want %+v", approval.EventUnavailable, got, want)
+	}
+}
+
+// readerFunc is a body that tells when it is read.
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(b []byte) (int, error) { return f(b) }
+
+// Without rules, also with a list of none, nobody reads a body before the
+// service does.
+func TestWithoutRulesNothingIsReadAhead(t *testing.T) {
+	t.Parallel()
+	for name, rules := range map[string]*approval.Rules{"none": nil, "an empty list": rulesOf(t, "")} {
+		e := newHookEnv(t, deleteRule)
+		e.src.rules = rules
+		early, body := false, strings.NewReader("<a/>")
+		code, out := e.put(t, readerFunc(func(b []byte) (int, error) {
+			early = early || !e.obs.in.Load()
+			return body.Read(b)
+		}))
+		if code != http.StatusOK || early || string(e.obs.got) != "<a/>" {
+			t.Errorf("%s: %d %s, read early: %v, the handler got %q", name, code, out, early, e.obs.got)
+		}
 	}
 }
 
