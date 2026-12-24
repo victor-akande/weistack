@@ -254,9 +254,9 @@ cloud ap-southeast-1 POST kms '/v1.0/{project}/kms/disable-key' "{\"key_id\": \"
 
 ## 5. The empty house
 
-Herod's men come to the house in Bethlehem. Suppose the worst: that they
-have the administrator's keys, the very ones this terminal uses, and may
-read every bucket. They try to open the record:
+Herod's men come to the house in Bethlehem, and find the old record. Suppose
+the worst: that they may read every bucket in the region, as the
+administrator may. Try what they would try, from this terminal:
 
 ```bash
 see bethlehem
@@ -267,8 +267,9 @@ see bethlehem
 <Error><Code>KMS.DisabledException</Code><Message>The specified KMS master key is disabled.</Message>...
 ```
 
-What is stored there is scrambled, and KMS will not unscramble it for
-anyone, whoever they are. And in Egypt?
+What is stored there is scrambled, and while its key is disabled, KMS will
+not unscramble it for anyone, not even for the administrator. And you, in
+Egypt?
 
 ```bash
 see egypt
@@ -281,7 +282,8 @@ An honest word about locks: a disabled key can be enabled again by whoever
 may manage keys, and an administrator may. To shut a door for good, delete
 the old copy, or schedule the key for deletion: KMS waits at least 7 days,
 in case it was a mistake, and after that nobody can ever open what it
-locked.
+locked. And if someone ever steals an administrator's keys, replace the keys
+at once: they open every house whose key still works, in Egypt too.
 
 ## 6. Home to Nazareth
 

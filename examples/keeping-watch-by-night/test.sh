@@ -3,7 +3,8 @@
 # step that does not do what the guide says. CI runs it.
 #
 # WEISTACK is the weistack to test (default: the one in this directory).
-# Needs curl, jq and python3 (to find a free port). Uses free ports, and leaves nothing behind.
+# Needs curl, jq and python3 (to find a free port). Uses a free port, and
+# leaves nothing behind.
 set -euo pipefail
 cd "$(dirname "$0")"
 # In a terminal that played a story, WEISTACK is the cloud's address instead.
