@@ -26,9 +26,10 @@ before you commit it.
   Huawei Cloud has it:
   - global services (IAM, OBS, Config) inside the cloud, outside the region.
     An OBS bucket still has a region: name it when there is more than one;
-  - services of one region (EIP, KMS, CSMS, SMN, CTS) inside the region,
-    outside the VPC;
-  - servers, load balancers, databases and NAT gateways inside the VPC.
+  - services of one region (EIP, KMS, KPS, CSMS, SMN, CTS) inside the
+    region, outside the VPC;
+  - servers, load balancers, databases, security groups and NAT gateways
+    inside the VPC.
   [Huawei's list](https://support.huaweicloud.com/intl/en-us/productdesc-iam/iam_01_0024.html)
   says which services are global.
 - Give each one a description in `draw.py`, and the same words as the
