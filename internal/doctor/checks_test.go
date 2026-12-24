@@ -554,6 +554,57 @@ func TestCheckCoreDumps(t *testing.T) {
 		}
 	})
 
+	// Apport puts the user ID of what crashed in every name, so a renamed
+	// program does not hide its report.
+	t.Run("linux fail with apport and readable report of a renamed service", func(t *testing.T) {
+		t.Parallel()
+		for _, name := range []string{"_opt_cloud_server.999.crash", "core._opt_cloud_server.999.1b4e28ba.4321.100"} {
+			sys := apport()
+			sys.fs.addFile("/var/crash/"+name, 0o644, 999, 0, []byte("core"))
+			m, _ := sys.ReadMarker()
+			c := checkCoreDumps(context.Background(), sys, m, nil)
+			if c.Status != StatusFail || !strings.Contains(c.Detail, name) {
+				t.Errorf("%s: got %+v", name, c)
+			}
+		}
+	})
+
+	t.Run("linux pass with apport and somebody else's report", func(t *testing.T) {
+		t.Parallel()
+		sys := apport()
+		sys.fs.addFile("/var/crash/_usr_bin_editor.1001.crash", 0o644, 1001, 0, []byte("core"))
+		m, _ := sys.ReadMarker()
+		if c := checkCoreDumps(context.Background(), sys, m, nil); c.Status != StatusPass {
+			t.Fatalf("got %+v", c)
+		}
+	})
+
+	t.Run("linux fail with apport for a member of the group that reads reports", func(t *testing.T) {
+		t.Parallel()
+		for name, prepare := range map[string]func(*fakeSystem){
+			"whoopsie":            func(sys *fakeSystem) { sys.ids.addGroup(109, "whoopsie") },
+			"the directory's own": func(sys *fakeSystem) { sys.fs.addDir("/var/crash", 0o3777, 0, 1001) },
+		} {
+			sys := apport()
+			sys.ids = newFakeIDs(1001, "alice", "/home/alice")
+			prepare(sys)
+			m, _ := sys.ReadMarker()
+			c := checkCoreDumps(context.Background(), sys, m, nil)
+			if c.Status != StatusFail || !strings.Contains(c.Detail, "group") {
+				t.Errorf("%s: got %+v", name, c)
+			}
+		}
+	})
+
+	t.Run("linux fail cannot run with apport and no service marker", func(t *testing.T) {
+		t.Parallel()
+		sys := apport()
+		c := checkCoreDumps(context.Background(), sys, service.Marker{}, errors.New("no marker"))
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "cannot run") {
+			t.Fatalf("got %+v", c)
+		}
+	})
+
 	t.Run("linux fail with apport and non-zero LimitCORE", func(t *testing.T) {
 		t.Parallel()
 		sys := apport()
