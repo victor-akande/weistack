@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -133,11 +134,7 @@ func (s *Server) authenticate(m *mounted, w http.ResponseWriter, r *http.Request
 
 // gate is the authorization gate for r's authenticated caller.
 func (s *Server) gate(r *http.Request, ask *approver) *authz.Gate {
-	principal := auth.FromContext(r.Context()).Principal
-	account := principal.AccountID
-	if account == "" && s.dir != nil {
-		account = s.dir.Account().ID
-	}
+	principal, account := auth.FromContext(r.Context()).Principal, s.accountOf(r.Context())
 	ip := r.RemoteAddr
 	if host, _, err := net.SplitHostPort(ip); err == nil {
 		ip = host
@@ -154,6 +151,14 @@ func (s *Server) gate(r *http.Request, ask *approver) *authz.Gate {
 		o.Approver = ask
 	}
 	return authz.NewGate(o)
+}
+
+// accountOf is the account ID of ctx's caller.
+func (s *Server) accountOf(ctx context.Context) string {
+	if id := auth.FromContext(ctx).Principal.AccountID; id != "" || s.dir == nil {
+		return id
+	}
+	return s.dir.Account().ID
 }
 
 // verify returns the identity r's credentials prove, or the error to

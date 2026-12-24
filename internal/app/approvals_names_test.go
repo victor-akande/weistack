@@ -436,3 +436,55 @@ func TestTwoUsersOfOneAgencyShareNoApproval(t *testing.T) {
 		target = newVPC()
 	}
 }
+
+// A rule does not tell who asks whether something exists in another
+// account: the answer is the same as for something that exists nowhere.
+func TestAnotherAccountsResourcesStayUnknown(t *testing.T) {
+	t.Parallel()
+	tls := t.TempDir()
+	applyRules(t, tls, `{"version":1,"rules":[{"id":"all","actions":["*:*:*"]}]}`)
+	r := startRuled(t, tls, t.TempDir()).populate(t)
+	account := r.admin.mustDo(t, http.MethodPost, "/_weistack/accounts", `{"name":"other"}`, http.StatusCreated)
+	other := &canaryClient{inst: r.inst, project: backupProject, observed: map[string]bool{},
+		creds: identity.Credentials{AccessKey: jsonField(t, account, "credentials", "access_key"), SecretKey: jsonField(t, account, "credentials", "secret_key")}}
+	otherID := jsonField(t, account, "account", "id")
+	// The other account's administrator is one more user to the rules.
+	must := func(method, path, body string, want int) string {
+		t.Helper()
+		code, out := other.do(t, method, path, body, false, nil)
+		if code == http.StatusForbidden {
+			r.approve(t, out)
+			code, out = other.do(t, method, path, body, false, nil)
+		}
+		if code != want {
+			t.Fatalf("%s %s: %d %s", method, path, code, out)
+		}
+		return out
+	}
+	group := jsonField(t, must(http.MethodPost, "/iam/v3/groups", `{"group":{"name":"theirs"}}`, http.StatusCreated), "group", "id")
+	user := jsonField(t, must(http.MethodPost, "/iam/v3/users", `{"user":{"name":"bob"}}`, http.StatusCreated), "user", "id")
+	agency := jsonField(t, must(http.MethodPost, "/iam/v3.0/OS-AGENCY/agencies",
+		`{"agency":{"name":"ops","domain_id":"`+otherID+`","trust_domain_name":"other"}}`, http.StatusCreated), "agency", "id")
+	mine := jsonField(t, r.admin.mustDo(t, http.MethodPost, "/iam/v3/groups", `{"group":{"name":"mine"}}`, http.StatusCreated), "group", "id")
+
+	same := regexp.MustCompile(`ap-[0-9a-z]+|"request_id":"[^"]*"|[0-9a-f]{32}`)
+	for name, tt := range map[string]struct{ method, path, body, theirs, nobody string }{
+		"a group":              {http.MethodPatch, "/iam/v3/groups/%s", `{"group":{"description":"x"}}`, group, strings.Repeat("0", 32)},
+		"a user":               {http.MethodDelete, "/iam/v3/users/%s", "", user, strings.Repeat("0", 32)},
+		"an agency":            {http.MethodDelete, "/iam/v3.0/OS-AGENCY/agencies/%s", "", agency, strings.Repeat("0", 32)},
+		"a user, for my group": {http.MethodPut, "/iam/v3/groups/" + mine + "/users/%s", "", user, strings.Repeat("0", 32)},
+		"an agency to assume": {http.MethodPost, "/sts/v5/agencies/assume",
+			`{"agency_urn":"iam::` + otherID + `:agency:%s","agency_session_name":"s-1"}`, "ops", "off"},
+	} {
+		ask := func(id string) (int, string) {
+			path, body := strings.Replace(tt.path, "%s", id, 1), strings.Replace(tt.body, "%s", id, 1)
+			code, out := r.user.do(t, tt.method, path, body, false, nil)
+			return code, same.ReplaceAllString(strings.ReplaceAll(out, id, "ID"), "")
+		}
+		code, theirs := ask(tt.theirs)
+		none, nobody := ask(tt.nobody)
+		if code != none || theirs != nobody {
+			t.Errorf("%s: another account's: %d %s\none that exists nowhere: %d %s", name, code, theirs, none, nobody)
+		}
+	}
+}

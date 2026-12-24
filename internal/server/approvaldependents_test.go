@@ -107,7 +107,7 @@ func TestCallsThatTakeOthersAlongAreRefused(t *testing.T) {
 				Request: approval.Request{Path: c.path, Body: []byte(c.body)}, Dependents: dependentsOf(whole),
 				Describe: func(ctx context.Context, ts []approval.Target) ([]approval.Target, error) {
 					along := slices.DeleteFunc(slices.Clone(ts), func(x approval.Target) bool { return x.For == "" })
-					out, err := pinTargets(ctx, inventory.Snapshot{}, along)
+					out, err := pinTargets(ctx, inventory.Snapshot{}, "a", along)
 					if !errors.Is(err, approval.ErrUnclear) {
 						t.Errorf("%s: a rule on %s: %+v can be approved: %v", action, on, along, err)
 					}

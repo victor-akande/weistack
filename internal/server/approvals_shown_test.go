@@ -214,7 +214,7 @@ func TestLookUpGoesByType(t *testing.T) {
 		"obs:::bucket:orders": 1, "kps:r:a:SSHKeyPair:orders": 2, "csms:r:a:secretName:orders": 3, "iam::a:agency:team/orders": 4,
 		"kms:r:a:KeyId:orders": 0, "iam::b:agency:orders": 0,
 	} {
-		got, err := pinTargets(context.Background(), snap, []approval.Target{{Action: "a:b:c", URN: urn}})
+		got, err := pinTargets(context.Background(), snap, "a", []approval.Target{{Action: "a:b:c", URN: urn}})
 		if want == 0 {
 			if !errors.Is(err, approval.ErrMissing) {
 				t.Errorf("%q: %+v %v, want missing", urn, got, err)
@@ -248,15 +248,15 @@ func TestMadeAgainIsAnotherTarget(t *testing.T) {
 			path = "holder/x" // as its routes have it: TestURNsThatNameTheirHolder
 		}
 		ts := []approval.Target{{Action: "a:b:c", URN: service + ":r:a:" + typ + ":" + path}}
-		one, err1 := pinTargets(context.Background(), at(k, 1), ts)
-		two, err2 := pinTargets(context.Background(), at(k, 2), ts)
+		one, err1 := pinTargets(context.Background(), at(k, 1), "a", ts)
+		two, err2 := pinTargets(context.Background(), at(k, 2), "a", ts)
 		if err1 != nil || err2 != nil || !one[0].Found {
 			t.Fatalf("%s: %+v %v %v", kind, one, err1, err2)
 		}
 		if reflect.DeepEqual(one, two) {
 			t.Errorf("%s: made again, and still the same target", kind)
 		}
-		if _, err := pinTargets(context.Background(), inventory.Snapshot{}, ts); !errors.Is(err, approval.ErrMissing) {
+		if _, err := pinTargets(context.Background(), inventory.Snapshot{}, "a", ts); !errors.Is(err, approval.ErrMissing) {
 			t.Errorf("%s: gone: %v", kind, err)
 		}
 	}
@@ -274,7 +274,7 @@ func TestMemberIsFoundInItsPool(t *testing.T) {
 		"p1/m1": nil, "p2/m1": approval.ErrMissing, "p1/m2": approval.ErrMissing, "/m1": approval.ErrMissing,
 		"m1": approval.ErrMissing, "p1/": approval.ErrMissing, "p1/m1/m1": approval.ErrMissing,
 	} {
-		got, err := pinTargets(context.Background(), snap, []approval.Target{{Action: "elb:members:delete", URN: "elb:r:a:member:" + path}})
+		got, err := pinTargets(context.Background(), snap, "a", []approval.Target{{Action: "elb:members:delete", URN: "elb:r:a:member:" + path}})
 		if !errors.Is(err, want) || err == nil && (len(got) != 1 || got[0].ID != "m1") {
 			t.Errorf("%q: %+v, %v, want %v", path, got, err, want)
 		}
@@ -289,7 +289,8 @@ func TestUnclearTargetFailsClosed(t *testing.T) {
 	}
 	snap := inventory.Snapshot{Resources: []inventory.Resource{
 		secret("s-1", "p1"), secret("s-2", "p2"),
-		{Type: inventory.IAMGroups, ID: "g-1", Name: "ops"}, {Type: inventory.IAMUsers, ID: "u-1", Name: "ann"},
+		{Type: inventory.IAMGroups, ID: "g-1", Name: "ops", AccountID: "a"}, {Type: inventory.IAMUsers, ID: "u-1", Name: "ann", AccountID: "a"},
+		{Type: inventory.IAMUsers, ID: "u-2", Name: "bob", AccountID: "b"}, {Type: inventory.IAMAgencies, ID: "g-2", Name: "ops", AccountID: "b"},
 		{Type: inventory.OBSBuckets, ID: "b", Name: "b", RegionID: "r"},
 	}}
 	object := approval.Target{Action: "obs:object:deleteObject", URN: "obs:::object:b/k"}
@@ -315,6 +316,11 @@ func TestUnclearTargetFailsClosed(t *testing.T) {
 		"an unknown parameter":     {routeOf("user_id", "u-1", "colour", "red"), []approval.Target{{Action: "iam:users:delete"}}, approval.ErrUnclear, ""},
 		"an ID in the route":       {routeOf("user_id", "u-1"), []approval.Target{{Action: "iam:users:delete"}}, nil, "u-1"},
 		"two IDs in the route":     {routeOf("group_id", "g-1", "user_id", "u-1"), []approval.Target{{Action: "iam:groups:addUser"}}, nil, "g-1,u-1"},
+		"another account's ID":     {routeOf("user_id", "u-2"), []approval.Target{{Action: "iam:users:delete"}}, approval.ErrMissing, ""},
+		"another account's too":    {routeOf("group_id", "g-1", "user_id", "u-2"), []approval.Target{{Action: "iam:groups:addUser"}}, approval.ErrMissing, ""},
+		"a foreign agency":         {routeOf(), []approval.Target{{Action: "sts:agencies:assume", URN: "iam::b:agency:ops"}}, nil, "g-2"},
+		"a foreign one of nothing": {routeOf(), []approval.Target{{Action: "sts:agencies:assume", URN: "iam::b:agency:off"}}, nil, ""},
+		"my own agency of nothing": {routeOf(), []approval.Target{{Action: "sts:agencies:assume", URN: "iam::a:agency:off"}}, approval.ErrMissing, ""},
 		"an ID of nothing":         {routeOf("group_id", "g-1", "user_id", "u-9"), []approval.Target{{Action: "iam:groups:addUser"}}, approval.ErrMissing, ""},
 		"something new":            {routeOf("project_id", "p1"), []approval.Target{{Action: "vpc:vpcs:create", URN: "vpc:r:a:vpc:*"}}, nil, ""},
 		"something new, by name":   {routeOf(), []approval.Target{{Action: "obs:bucket:createBucket", URN: "obs:::bucket:new"}}, nil, ""},
@@ -325,7 +331,7 @@ func TestUnclearTargetFailsClosed(t *testing.T) {
 		"a dependent, not pinned":  {routeOf(), []approval.Target{{For: "a:b:c", Hash: ""}}, approval.ErrUnclear, ""},
 		"a refused one":            {routeOf(), []approval.Target{{Action: object.Action, URN: object.URN, Refused: true}}, nil, ""},
 	} {
-		got, err := pinTargets(tt.ctx, snap, tt.ts)
+		got, err := pinTargets(tt.ctx, snap, "a", tt.ts)
 		var ids []string
 		for _, g := range got {
 			ids = append(ids, g.ID)

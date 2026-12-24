@@ -236,7 +236,7 @@ func (s *Server) describeTargets(ctx context.Context, ts []approval.Target) ([]a
 	if err != nil {
 		return nil, apierr.Internal(err)
 	}
-	return pinTargets(ctx, snap, ts)
+	return pinTargets(ctx, snap, s.accountOf(ctx), ts)
 }
 
 // pinTargets ties each target to one resource that exists now, by its ID,
@@ -244,7 +244,13 @@ func (s *Server) describeTargets(ctx context.Context, ts []approval.Target) ([]a
 // not taken for the one approved. If it cannot, the call cannot be
 // approved: that is the rule, and creates are its only exception. After
 // the targets come the other resources that the route names.
-func pinTargets(ctx context.Context, snap inventory.Snapshot, ts []approval.Target) ([]approval.Target, error) {
+//
+// What the caller learns must not tell whether something exists in an
+// account that is not its own. So what is looked up is the caller's
+// account's, or an agency of another account's, which looks the same
+// whether it exists or not. Bucket names are global, and OBS itself tells
+// a bucket of another account from none.
+func pinTargets(ctx context.Context, snap inventory.Snapshot, account string, ts []approval.Target) ([]approval.Target, error) {
 	// A lister pins what the inventory cannot, by a hash.
 	hashed, named := map[string]bool{}, map[string]bool{}
 	for _, t := range ts {
@@ -265,7 +271,7 @@ func pinTargets(ctx context.Context, snap inventory.Snapshot, ts []approval.Targ
 				out = append(out, t)
 				continue
 			}
-			also, err := pinTarget(ctx, snap, &t, hashed[t.Action+" "+t.URN])
+			also, err := pinTarget(ctx, snap, account, &t, hashed[t.Action+" "+t.URN])
 			if err != nil {
 				return nil, fmt.Errorf("%w: %s %q", err, t.Action, t.URN)
 			}
@@ -276,7 +282,7 @@ func pinTargets(ctx context.Context, snap inventory.Snapshot, ts []approval.Targ
 	return append(out, more...), nil
 }
 
-func pinTarget(ctx context.Context, snap inventory.Snapshot, t *approval.Target, hashed bool) (more []approval.Target, err error) {
+func pinTarget(ctx context.Context, snap inventory.Snapshot, account string, t *approval.Target, hashed bool) (more []approval.Target, err error) {
 	u, ok := authz.ParseURN(t.URN)
 	self := t.For != "" && t.Hash != "" // a dependent that its lister has pinned
 	if !ok || policy.NamesNone(t.URN) {
@@ -286,7 +292,7 @@ func pinTarget(ctx context.Context, snap inventory.Snapshot, t *approval.Target,
 		case t.For != "":
 			return nil, approval.ErrUnclear
 		}
-		return pinByRoute(ctx, snap, t)
+		return pinByRoute(ctx, snap, account, t)
 	}
 	if u.Service+":"+u.Type == "obs:object" {
 		// Its bucket is not enough: another object can take its key.
@@ -311,12 +317,18 @@ func pinTarget(ctx context.Context, snap inventory.Snapshot, t *approval.Target,
 		}
 		return nil, approval.ErrUnclear
 	}
+	if u.Account == "" && k.Type != inventory.OBSBuckets {
+		u.Account = account
+	}
 	found := lookUp(ctx, snap, k, u)
 	switch {
 	case len(found) == 1:
 		fill(t, found[0])
 	case len(found) > 1:
 		return nil, approval.ErrUnclear
+	case u.Account != account && t.For == "" && strings.HasPrefix(t.Action, "sts:"):
+		// Another account's agency. STS refuses one that does not exist
+		// as one that does not trust the caller, and so does this.
 	case !self && (t.For != "" || creates[t.Action] == ""):
 		return nil, approval.ErrMissing
 	}
@@ -327,9 +339,9 @@ func pinTarget(ctx context.Context, snap inventory.Snapshot, t *approval.Target,
 // the route. A rule still sees "no resource"; a person sees which. A
 // route without such an ID names its resource by a name in the query or
 // the body, or acts on whatever there is: it cannot be approved.
-func pinByRoute(ctx context.Context, snap inventory.Snapshot, t *approval.Target) (more []approval.Target, err error) {
+func pinByRoute(ctx context.Context, snap inventory.Snapshot, account string, t *approval.Target) (more []approval.Target, err error) {
 	rc := chi.RouteContext(ctx)
-	if rc == nil {
+	if rc == nil || account == "" { // without one, Select looks in all
 		return nil, approval.ErrUnclear
 	}
 	pinned := false
@@ -343,7 +355,7 @@ func pinByRoute(ctx context.Context, snap inventory.Snapshot, t *approval.Target
 		case !held:
 			pinned = true
 		default:
-			found := snap.Select(inventory.Filter{Type: typ, ID: id})
+			found := snap.Select(inventory.Filter{AccountID: account, Type: typ, ID: id})
 			if len(found) != 1 {
 				return nil, approval.ErrMissing
 			}
