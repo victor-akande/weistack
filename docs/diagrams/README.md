@@ -21,6 +21,16 @@ before you commit it.
 
 - Draw diagrams here, not with text characters in a page.
 - A picture says only what the page and the code say.
+- Draw the borders of a cloud diagram from the outside in: the cloud, the
+  region, the VPC and, where it helps, the subnet. Put each resource where
+  Huawei Cloud has it:
+  - global services (IAM, OBS, Config) inside the cloud, outside the region.
+    An OBS bucket still has a region: name it when there is more than one;
+  - services of one region (EIP, KMS, CSMS, SMN, CTS) inside the region,
+    outside the VPC;
+  - servers, load balancers, databases and NAT gateways inside the VPC.
+  [Huawei's list](https://support.huaweicloud.com/intl/en-us/productdesc-iam/iam_01_0024.html)
+  says which services are global.
 - Give each one a description in `draw.py`, and the same words as the
   alternative text where a page shows it, for people who cannot see it.
 - Colours help, but never carry meaning alone.

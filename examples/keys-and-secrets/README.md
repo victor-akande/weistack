@@ -55,7 +55,7 @@ and needs no cloud account.
 
 ## What you build
 
-![In the VPC 10.20.0.0/16, in the subnet 10.20.1.0/24, a bastion server (ECS) with a public IP (EIP), the key pair keys-bastion (KPS), an encrypted system disk (EVS), and a security group that allows SSH from 10.0.0.0/8 only. Outside the VPC: a KMS key encrypts the key pair's private key, the secret and the disk; the CSMS secret keys-api-token holds the app's API token, in versions; an OBS bucket holds the app's configuration, which names the secret.](../../docs/diagrams/keys-and-secrets.svg)
+![In Huawei Cloud, in the region ap-southeast-1, the VPC 10.20.0.0/16 has the subnet 10.20.1.0/24 with a bastion server (ECS). It has the key pair keys-bastion (KPS), an encrypted system disk (EVS), and a security group that allows SSH from 10.0.0.0/8 only. In the region but outside the VPC: the bastion's public IP (EIP); the CSMS secret keys-api-token, the app's API token, in versions; and a KMS key, which encrypts the key pair's private key, the secret and the disk. Outside the region, the global services: an OBS bucket with the app's configuration, which names the secret, and IAM with the example's users.](../../docs/diagrams/keys-and-secrets.svg)
 
 Three IAM users, each allowed only what its job needs:
 

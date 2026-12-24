@@ -11,6 +11,7 @@ import os
 HERE = os.path.dirname(os.path.abspath(__file__))
 INK = "#111418"
 BLUE, DEEP, PANEL = "#e6f1fd", "#cbe3fd", "#e4f0fe"
+SKY = "#f4f9ff"
 CREAM, LILAC, YELLOW, GREEN, GREY, WHITE = "#fef5e7", "#ebe3f8", "#fdf0c4", "#e6f4dc", "#f1f2f4", "#ffffff"
 
 
@@ -54,8 +55,8 @@ class Diagram:
     def add(self, s):
         self.o.append(s)
 
-    def box(self, x, y, w, h, fill=WHITE, r=14, sw=2.4, stroke=INK):
-        self.add(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{r}" fill="{fill}" stroke="{stroke}" stroke-width="{sw}"/>')
+    def box(self, x, y, w, h, fill=WHITE, r=14, sw=2.4, stroke=INK, dash=False):
+        self.add(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{r}" fill="{fill}" stroke="{stroke}" stroke-width="{sw}"' + (' stroke-dasharray="9 7"' if dash else "") + "/>")
 
     def text(self, x, y, s, size=20, bold=False, anchor="start", room=None, color=INK):
         f = FONTS[bold]
@@ -78,11 +79,20 @@ class Diagram:
         for i, s in enumerate(lines):
             self.text(x, y + i * size * 1.4, s, size, bold_first and i == 0, anchor, room)
 
-    def panel(self, x, y, w, h, title, fill=WHITE, size=20, right=False):
+    def panel(self, x, y, w, h, title, fill=WHITE, size=20, right=False, dash=False, tab=GREY):
         """A frame with its title on the top edge."""
-        self.box(x, y, w, h, fill, r=20)
+        self.box(x, y, w, h, fill, r=20, dash=dash)
         tw = FONTS[False].width(title, size) + 36
-        self.label(x + w - 26 - tw if right else x + 26, y - 21, tw, 42, title, size)
+        self.label(x + w - 26 - tw if right else x + 26, y - 21, tw, 42, title, size, tab)
+
+    def cloud(self, x, y, w, h, title="Huawei Cloud, emulated by WeiStack"):
+        """The cloud's outer border. Global services go directly inside it."""
+        self.panel(x, y, w, h, title, SKY, tab=DEEP)
+
+    def region(self, x, y, w, h, name, right=False, size=20):
+        """A region, dashed, inside the cloud. What belongs to one region but
+        to no VPC goes directly inside it."""
+        self.panel(x, y, w, h, "region " + name, WHITE, size, dash=True, right=right)
 
     def save(self, name):
         with open(os.path.join(HERE, name), "w", encoding="utf-8") as f:

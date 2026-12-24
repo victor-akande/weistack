@@ -41,7 +41,7 @@ afterwards, see [Run it with a real agent](#run-it-with-a-real-agent-optional).
 
 ## What happens
 
-![The administrator uses Terraform to create in IAM the user audit-agent (network only, a password, no keys) and the user audit-reviewer (CTS read-only, an access key), and in CTS the recording of VPC reads and a notification on deleteVpc. The launcher turns the password into a token, and the token into temporary credentials for 15 minutes, in secrets/session.json. The agent uses that session: it lists VPCs, creates a VPC, a subnet and a security group, is denied a public IP, and deletes all three. The reviewer calls CTS ListTraces with the session's access key ID and checks the timeline. The administrator reads the same events with weistack audit, follows a trace and verifies the log.](../../docs/diagrams/agent-audit.svg)
+![The administrator uses Terraform to create, in the global service IAM, the user audit-agent (network only, a password, no keys) and the user audit-reviewer (CTS read-only, an access key), and, in CTS in the region ap-southeast-1, the recording of VPC reads and a notification on deleteVpc. The launcher turns the password into a token, and the token into temporary credentials for 15 minutes, in secrets/session.json. The agent uses that session: it lists VPCs, creates a VPC, a subnet and a security group, is denied a public IP, and deletes all three. The reviewer calls CTS ListTraces with the session's access key ID and checks the timeline. The administrator reads the same events with weistack audit, follows a trace and verifies the log.](../../docs/diagrams/agent-audit.svg)
 
 You play every part, one after the other. Each has only the rights its
 job needs:

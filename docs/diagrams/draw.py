@@ -16,37 +16,39 @@ def fan(d, x0, y0, x1, ys, mid):
 
 
 def agents_on_the_record():
-    d = Diagram(1200, 610, "What you build: AI agents on the record",
+    d = Diagram(1200, 716, "What you build: AI agents on the record",
         "On your machine, two agents and you, the operator, call WeiStack over HTTPS, each request signed as its sender. "
         "The agents run as the OS users ws-builder and ws-reviewer, WeiStack as the OS user weistack. "
-        "WeiStack checks and audits each API request, and writes who, why, and allowed or denied to the audit log. "
-        "Config records what changed: files go to the OBS bucket staging-record, and messages to the SMN topic "
-        "staging-changes, which calls alert.py, which reports that port 22 is open.")
-    d.box(14, 46, 1172, 550, WHITE, r=22)
+        "WeiStack checks and audits each API request, and writes who, why, and allowed or denied to its audit log. "
+        "Inside the Huawei Cloud it emulates, the global service Config records what changed: files go to an OBS bucket, staging-record, "
+        "and messages to the SMN topic staging-changes in the region ap-southeast-1. The topic calls alert.py on your machine, "
+        "which reports that port 22 is open.")
+    d.box(14, 46, 1172, 656, WHITE, r=22)
     d.label(40, 16, 262, 60, "Your machine")
-    for y, i, l in ((124, "robot", ["OS user", "ws-builder"]), (226, "robot", ["OS user", "ws-reviewer"]), (328, "operator", ["You,", "the operator"])):
-        d.card(36, y, 244, 82, BLUE, i, l)
-    d.line([(280, 165), (312, 165), (312, 267), (334, 267)])
-    d.line([(280, 369), (312, 369), (312, 267), (334, 267)])
-    d.line([(280, 267), (334, 267)])
-    d.line([(400, 267), (432, 267)], arrow=True)
-    d.label(326, 248, 78, 38, "HTTPS", 19, WHITE)
-    d.lines(368, 312, ["each", "signed", "as itself"], 16, "middle")
-    d.box(432, 140, 322, 254, DEEP, r=16)
-    d.text(593, 180, "OS user weistack", 20, anchor="middle")
-    d.box(448, 198, 290, 112, PANEL, r=14, sw=0, stroke="none")
-    d.icon("servers", 502, 254)
-    d.text(558, 264, "WeiStack", 32, True, room=175)
-    d.lines(593, 344, ["checks and audits", "each API request"], 19, "middle")
-    d.line([(593, 394), (593, 470)], arrow=True)
-    d.card(420, 470, 346, 100, GREEN, "document", ["Audit log: who, why,", "allowed or denied"])
-    d.box(780, 112, 386, 458, CREAM, r=18)
-    d.text(973, 150, "Config records what changed", 20, True, "middle", room=350)
-    fan(d, 754, 267, 844, (227, 353), 808)
-    d.card(844, 174, 306, 106, LILAC, "bucket", ["OBS bucket", "staging-record", "(files)"])
-    d.card(844, 308, 306, 90, LILAC, "topic", ["SMN topic", "staging-changes"])
-    d.line([(997, 398), (997, 452)], arrow=True)
-    d.card(844, 452, 306, 94, YELLOW, "bell", ["alert.py:", "“port 22 is open”"])
+    for y, i, l in ((150, "robot", ["OS user", "ws-builder"]), (252, "robot", ["OS user", "ws-reviewer"]), (354, "operator", ["You,", "the operator"])):
+        d.card(30, y, 246, 82, BLUE, i, l)
+    d.line([(276, 191), (300, 191), (300, 293), (318, 293)])
+    d.line([(276, 395), (300, 395), (300, 293), (318, 293)])
+    d.line([(276, 293), (318, 293)])
+    d.line([(386, 293), (418, 293)], arrow=True)
+    d.label(312, 274, 76, 38, "HTTPS", 19, WHITE)
+    d.lines(350, 338, ["each", "signed", "as itself"], 16, "middle")
+    d.box(418, 96, 748, 460, DEEP, r=18)
+    d.icon("servers", 474, 152, 0.86)
+    d.text(524, 163, "WeiStack", 32, True)
+    d.lines(716, 143, ["OS user weistack; checks and", "audits each API request"], 19)
+    d.cloud(436, 238, 712, 300, "Huawei Cloud, emulated")
+    d.text(456, 316, "global services", 17)
+    d.card(456, 332, 270, 90, CREAM, "document", ["Config records", "what changed"], 19)
+    d.card(810, 256, 318, 82, LILAC, "bucket", ["OBS bucket", "staging-record: files"], 17, tx=80)
+    d.region(792, 386, 338, 134, "ap-southeast-1")
+    fan(d, 726, 377, 810, (297,), 768)
+    fan(d, 726, 377, 810, (463,), 768)
+    d.card(810, 422, 302, 82, LILAC, "topic", ["SMN topic", "staging-changes"], 19)
+    d.line([(600, 556), (600, 602)], arrow=True)
+    d.card(427, 602, 346, 84, GREEN, "document", ["Audit log: who, why,", "allowed or denied"])
+    d.line([(961, 504), (961, 602)], arrow=True)
+    d.card(810, 602, 302, 84, YELLOW, "bell", ["alert.py:", "“port 22 is open”"], 19)
     d.save("agents-on-the-record.svg")
 
 
@@ -121,38 +123,40 @@ def rows(d, y, items, h=88, gap=16, w=1128, x=36):
 
 
 def agent_audit():
-    d = Diagram(1200, 748, "What you build: an AI agent, audited",
-        "The administrator uses Terraform to create in IAM the user audit-agent (network only, a password, no keys) and the user "
-        "audit-reviewer (CTS read-only, an access key), and in CTS the recording of VPC reads and a notification on deleteVpc. "
+    d = Diagram(1200, 822, "What you build: an AI agent, audited",
+        "The administrator uses Terraform to create, in the global service IAM, the user audit-agent (network only, a password, no keys) and the user "
+        "audit-reviewer (CTS read-only, an access key), and, in CTS in the region ap-southeast-1, the recording of VPC reads and a notification on deleteVpc. "
         "The launcher turns the password into a token, and the token into temporary credentials for 15 minutes, in secrets/session.json. "
         "The agent uses that session: it lists VPCs, creates a VPC, a subnet and a security group, is denied a public IP, and deletes all three. "
         "The reviewer calls CTS ListTraces with the session's access key ID and checks the timeline. "
         "The administrator reads the same events with weistack audit, follows a trace and verifies the log.")
-    d.panel(18, 40, 1164, 196, "Set up", CREAM)
-    d.card(36, 92, 250, 100, BLUE, "operator", ["administrator"], 18, tx=78)
-    d.line([(286, 142), (342, 142)], arrow=True)
-    d.box(342, 119, 126, 46, WHITE, r=10)
-    d.text(405, 148, "Terraform", 18, anchor="middle")
-    d.line([(468, 142), (524, 142)], arrow=True)
-    d.box(524, 72, 380, 148, LILAC)
-    d.lines(542, 104, ["IAM users", "audit-agent: network only,", "password, no keys", "audit-reviewer: an access", "key, CTS read-only"], 17, bold_first=True, room=350)
-    d.box(920, 72, 244, 148, LILAC)
-    d.lines(938, 116, ["CTS", "records VPC reads;", "notifies on", "deleteVpc"], 17, bold_first=True, room=216)
-    d.panel(18, 268, 1164, 254, "The agent's session", WHITE)
-    d.card(36, 306, 250, 84, BLUE, "terminal", ["launcher"], 19, tx=78)
+    d.panel(18, 40, 1164, 268, "Set up", CREAM)
+    d.card(36, 142, 236, 100, BLUE, "operator", ["administrator"], 18, tx=76)
+    d.line([(272, 192), (312, 192)], arrow=True)
+    d.box(312, 169, 122, 46, WHITE, r=10)
+    d.text(373, 198, "Terraform", 18, anchor="middle")
+    d.line([(434, 192), (474, 192)], arrow=True)
+    d.cloud(474, 84, 690, 204)
+    d.box(490, 122, 338, 150, LILAC)
+    d.lines(506, 155, ["IAM users (global)", "audit-agent: network only,", "password, no keys", "audit-reviewer: an access", "key, CTS read-only"], 17, bold_first=True, room=316)
+    d.region(844, 144, 304, 128, "ap-southeast-1", right=True, size=16)
+    d.box(860, 174, 272, 84, LILAC)
+    d.lines(874, 198, ["CTS", "records VPC reads;", "notifies on deleteVpc"], 17, bold_first=True, room=244)
+    d.panel(18, 342, 1164, 254, "The agent's session", WHITE)
+    d.card(36, 380, 250, 84, BLUE, "terminal", ["launcher"], 19, tx=78)
     x = 286
     for t, w in ((["password"], 130), (["token"], 100), (["temporary", "credentials (15 min)"], 246), (["secrets/", "session.json"], 176)):
-        d.line([(x, 348), (x + 48, 348)], arrow=True)
-        d.box(x + 48, 306, w, 84, YELLOW)
-        d.lines(x + 48 + w / 2, 354 if len(t) == 1 else 341, t, 18, "middle")
+        d.line([(x, 422), (x + 48, 422)], arrow=True)
+        d.box(x + 48, 380, w, 84, YELLOW)
+        d.lines(x + 48 + w / 2, 428 if len(t) == 1 else 415, t, 18, "middle")
         x += 48 + w
-    d.card(36, 414, 250, 88, BLUE, "robot", ["agent"], 19, tx=78)
-    d.line([(1050, 390), (1050, 414)], arrow=True)
-    d.line([(286, 458), (342, 458)], arrow=True)
-    d.box(342, 414, 822, 88, GREEN)
-    d.lines(362, 451, ["lists VPCs; creates a VPC, a subnet and a security group;", "asks for a public IP (denied); deletes all three"], 19, room=790)
-    d.panel(18, 560, 1164, 172, "The check", WHITE)
-    rows(d, 592, ((None, "person", ["reviewer"], GREEN, ["CTS ListTraces by the session's access key ID: timeline, checked"]),
+    d.card(36, 488, 250, 88, BLUE, "robot", ["agent"], 19, tx=78)
+    d.line([(1050, 464), (1050, 488)], arrow=True)
+    d.line([(286, 532), (342, 532)], arrow=True)
+    d.box(342, 488, 822, 88, GREEN)
+    d.lines(362, 525, ["lists VPCs; creates a VPC, a subnet and a security group;", "asks for a public IP (denied); deletes all three"], 19, room=790)
+    d.panel(18, 634, 1164, 172, "The check", WHITE)
+    rows(d, 666, ((None, "person", ["reviewer"], GREEN, ["CTS ListTraces by the session's access key ID: timeline, checked"]),
                   (None, "operator", ["administrator"], GREEN, ["weistack audit: same events, a trace followed, the log verified"])), h=56, gap=12)
     d.save("agent-audit.svg")
 
@@ -213,103 +217,112 @@ def codex():
 
 
 def keys_and_secrets():
-    d = Diagram(1200, 640, "What you build: keys and secrets",
-        "In the VPC 10.20.0.0/16, in the subnet 10.20.1.0/24, a bastion server (ECS) with a public IP (EIP), the key pair keys-bastion (KPS), "
-        "an encrypted system disk (EVS), and a security group that allows SSH from 10.0.0.0/8 only. "
-        "Outside the VPC: a KMS key encrypts the key pair's private key, the secret and the disk; the CSMS secret keys-api-token holds the app's API token, "
-        "in versions; an OBS bucket holds the app's configuration, which names the secret.")
-    d.panel(18, 44, 700, 578, "VPC 10.20.0.0/16", WHITE)
-    d.panel(44, 116, 648, 486, "subnet 10.20.1.0/24", BLUE)
-    d.card(70, 160, 270, 84, DEEP, "server", ["bastion", "(ECS)"], 20, True)
-    d.line([(340, 202), (412, 202)])
-    d.card(412, 160, 256, 84, WHITE, "globe", ["public IP", "(EIP)"], 20)
-    d.line([(110, 244), (110, 536)])
-    for y, i, l in ((270, "key", ["key pair keys-bastion", "(KPS)"]), (380, "database", ["system disk (EVS),", "encrypted"]), (490, "shield", ["security group: SSH from", "10.0.0.0/8 only"])):
-        d.line([(110, y + 46), (166, y + 46)], arrow=True)
-        d.card(166, y, 424, 92, WHITE, i, l, 20)
-    d.card(790, 150, 392, 92, YELLOW, "secret", ["CSMS secret", "keys-api-token: the app's", "API token, in versions"], 18, True)
-    d.card(790, 334, 392, 92, CREAM, "key", ["KMS key: encrypts the", "private key, secret, disk"], 19)
-    d.card(790, 510, 392, 92, LILAC, "bucket", ["OBS bucket: the app's", "configuration, which", "names the secret"], 18)
-    d.line([(986, 334), (986, 242)], arrow=True)
-    d.text(1002, 294, "encrypts", 17)
-    d.line([(790, 362), (752, 362), (752, 316), (590, 316)], arrow=True)
-    d.line([(790, 398), (752, 398), (752, 426), (590, 426)], arrow=True)
+    d = Diagram(1200, 978, "What you build: keys and secrets",
+        "In Huawei Cloud, in the region ap-southeast-1, the VPC 10.20.0.0/16 has the subnet 10.20.1.0/24 with a bastion server (ECS). It has the key pair keys-bastion (KPS), "
+        "an encrypted system disk (EVS), and a security group that allows SSH from 10.0.0.0/8 only. In the region but outside the VPC: the bastion's public IP (EIP); "
+        "the CSMS secret keys-api-token, the app's API token, in versions; and a KMS key, which encrypts the key pair's private key, the secret and the disk. "
+        "Outside the region, the global services: an OBS bucket with the app's configuration, which names the secret, and IAM with the example's users.")
+    d.cloud(18, 40, 1164, 920)
+    d.region(38, 104, 1124, 692, "ap-southeast-1", right=True)
+    d.card(104, 142, 290, 78, YELLOW, "globe", ["EIP", "(the public IP)"], 20)
+    d.panel(58, 262, 660, 514, "VPC 10.20.0.0/16", WHITE, right=True)
+    d.panel(84, 324, 608, 432, "subnet 10.20.1.0/24", BLUE, right=True)
+    d.line([(249, 220), (249, 354)])
+    d.card(104, 354, 290, 78, DEEP, "server", ["bastion", "(ECS)"], 20, True)
+    d.line([(144, 432), (144, 702)])
+    for y, i, l in ((456, "key", ["key pair keys-bastion", "(KPS)"]), (558, "database", ["system disk (EVS),", "encrypted"]), (660, "shield", ["security group: SSH from", "10.0.0.0/8 only"])):
+        d.line([(144, y + 42), (200, y + 42)], arrow=True)
+        d.card(200, y, 430, 84, WHITE, i, l, 20)
+    d.card(772, 340, 370, 100, YELLOW, "secret", ["CSMS secret", "keys-api-token: the app's", "API token, in versions"], 18, True)
+    d.card(772, 554, 370, 92, CREAM, "key", ["KMS key: encrypts", "key, secret and disk"], 19)
+    d.line([(957, 554), (957, 440)], arrow=True)
+    d.text(973, 504, "encrypts", 17)
+    d.line([(772, 576), (744, 576), (744, 498), (630, 498)], arrow=True)
+    d.line([(772, 600), (630, 600)], arrow=True)
+    d.text(38, 832, "global services", 19)
+    d.card(38, 846, 552, 96, LILAC, "bucket", ["OBS bucket: the app's config,", "which names the secret"], 19)
+    d.card(610, 846, 552, 96, LILAC, "person", ["IAM: the deployer and", "the operator"], 19)
     d.save("keys-and-secrets.svg")
 
 
+def web_stack(name, title, desc, vpc, web, lb, servers, group, db, dbname, dbnote, natnote, regional, global_):
+    """A web stack in one region: the cloud, the region, the VPC and its subnets."""
+    more = 40 if group else 0
+    rowsn = (len(regional) + 1) // 2
+    end = 780 + more + rowsn * 96
+    d = Diagram(1200, end + 186, title, desc)
+    d.card(400, 18, 240, 70, GREY, "globe", ["internet"], 21)
+    d.cloud(18, 130, 1164, end + 38)
+    d.region(38, 194, 1124, end - 194 + 4, "ap-southeast-1")
+    d.line([(520, 88), (520, 240)], arrow=True)
+    d.card(380, 240, 280, 72, YELLOW, "globe", ["EIP", "(load balancer)"], 19)
+    d.card(850, 240, 286, 72, YELLOW, "globe", ["EIP", "(NAT, outbound)"], 19)
+    d.line([(993, 240), (993, 53), (640, 53)], arrow=True)
+    size = 20 if len(vpc) < 20 else 17
+    d.panel(58, 364, 1084, 400 + more, vpc, WHITE, size)
+    wide = FONTS[False].width(vpc, size) + 36 + 84
+    down = max(345, wide + 14)
+    d.panel(78, 424, 746, 200 + more, web, BLUE, right=True)
+    d.line([(520, 312), (520, 336), (down, 336), (down, 454)], arrow=True)
+    d.card(94, 454, 322, 158, DEEP, "balancer", lb, 19, True)
+    fan(d, 416, 533, 470, (491, 575), 440)
+    for y, s in zip((454, 538), servers):
+        d.card(470, y, 338, 74, WHITE, "server", s, 17)
+    if group:
+        d.icon("shield", 116, 638, 0.62)
+        d.text(140, 645, group, 18)
+    y = 664 + more
+    d.panel(78, y, 746, 88, db, GREEN)
+    d.line([(620, 624 + more), (620, y)], arrow=True)
+    d.icon("database", 116, y + 54, 0.8)
+    d.text(152, y + 50, dbname, 18, True, room=660)
+    d.text(152, y + 74, dbnote, 17, room=660)
+    d.card(862, 500, 262, 104, CREAM, "nat", natnote, 18, True, tx=80)
+    d.line([(824, 552), (862, 552)], arrow=True)
+    if "both" in natnote[1]:
+        d.line([(824, y + 44), (993, y + 44), (993, 604)], arrow=True)
+    d.line([(993, 500), (993, 312)], arrow=True)
+    for i, (f, icon, l) in enumerate(regional):
+        alone = len(regional) == 1
+        d.card(58 + (i % 2) * 552, 780 + more + i // 2 * 94, 1084 if alone else 532, 82, f, icon, l, 17, True)
+    d.text(38, end + 36, "global services", 19)
+    for i, (f, icon, l) in enumerate(global_):
+        d.card(38 + i * 572, end + 50, 1124 if len(global_) == 1 else 552, 90, f, icon, l, 18, True)
+    d.save(name)
+
+
 def web_app():
-    d = Diagram(1200, 800, "What you build: a web application",
-        "Visitors reach the load balancer's public IP (EIP) from the internet. In the VPC 10.0.0.0/16, the web subnet 10.0.1.0/24 has the load balancer "
+    web_stack("web-app.svg", "What you build: a web application",
+        "Visitors reach the load balancer's public IP (EIP) from the internet. In Huawei Cloud, in the region ap-southeast-1, the VPC 10.0.0.0/16 has two subnets. "
+        "The web subnet 10.0.1.0/24 has the load balancer "
         "(ELB, HTTP port 80, health check /healthz) in front of the servers web-1 in zone a and web-2 in zone b, each with an encrypted data disk. "
-        "The db subnet 10.0.2.0/24 has an encrypted RDS MySQL 8.0 database whose port 3306 is open to the web tier only. A NAT gateway with its own public IP "
-        "gives both subnets outbound access (SNAT). An encrypted OBS bucket holds the site and backups. "
-        "A KMS key encrypts the disks, the database and the bucket.")
-    d.card(470, 22, 260, 76, GREY, "globe", ["internet"], 21)
-    d.line([(470, 60), (320, 60), (320, 124)], arrow=True)
-    d.card(170, 124, 300, 76, YELLOW, "balancer", ["EIP", "(load balancer)"], 19)
-    d.card(866, 124, 300, 76, YELLOW, "nat", ["EIP", "(NAT, outbound)"], 19)
-    d.line([(1016, 124), (1016, 60), (730, 60)], arrow=True)
-    d.panel(18, 250, 1164, 420, "VPC 10.0.0.0/16", WHITE)
-    d.panel(44, 312, 800, 210, "web subnet 10.0.1.0/24", BLUE, right=True)
-    d.line([(320, 200), (320, 364)], arrow=True)
-    d.card(64, 364, 316, 124, DEEP, "balancer", ["ELB", "HTTP :80", "health check", "/healthz"], 19, True)
-    fan(d, 380, 426, 452, (386, 472), 414)
-    d.card(452, 346, 374, 78, WHITE, "server", ["web-1 (zone a)", "+ encrypted data disk"], 19)
-    d.card(452, 434, 374, 78, WHITE, "server", ["web-2 (zone b)", "+ encrypted data disk"], 19)
-    d.panel(44, 562, 800, 94, "db subnet 10.0.2.0/24", GREEN)
-    d.icon("database", 96, 620, 0.85)
-    d.text(134, 616, "RDS MySQL 8.0 (encrypted)", 19, True)
-    d.text(134, 642, "port 3306 from the web tier only", 18)
-    d.line([(639, 522), (639, 562)], arrow=True)
-    d.card(890, 420, 270, 100, CREAM, "nat", ["NAT gateway", "SNAT for both", "subnets"], 18, True)
-    d.line([(844, 470), (890, 470)], arrow=True)
-    d.line([(844, 620), (1025, 620), (1025, 520)], arrow=True)
-    d.line([(1016, 420), (1016, 200)], arrow=True)
-    d.card(18, 694, 520, 88, LILAC, "bucket", ["OBS bucket: the site and", "backups, encrypted"], 19)
-    d.card(562, 694, 620, 88, CREAM, "key", ["KMS key: encrypts the disks,", "the database and the bucket"], 19)
-    d.save("web-app.svg")
+        "The db subnet 10.0.2.0/24 has an encrypted RDS MySQL 8.0 database whose port 3306 is open to the web tier only. A NAT gateway with its own EIP "
+        "gives both subnets outbound access (SNAT). In the region but outside the VPC, a KMS key encrypts the disks, the database and the bucket. "
+        "Outside the region, the global services: an encrypted OBS bucket for the site and backups, and IAM with the deployer and the operator.",
+        "VPC 10.0.0.0/16", "web subnet 10.0.1.0/24", ["ELB", "HTTP :80", "health check", "/healthz"],
+        (["web-1 (zone a)", "+ encrypted data disk"], ["web-2 (zone b)", "+ encrypted data disk"]), None,
+        "db subnet 10.0.2.0/24", "RDS MySQL 8.0 (encrypted)", "port 3306 from the web tier only",
+        ["NAT gateway", "SNAT for both", "subnets"],
+        ((CREAM, "key", ["KMS key", "encrypts the disks, the database and the bucket"]),),
+        ((LILAC, "bucket", ["OBS bucket", "the site and backups, encrypted"]), (LILAC, "person", ["IAM", "the deployer and the operator"])))
 
 
 def windows():
-    d = Diagram(1200, 936, "What you build: the Larkspur bookshop's staging environment",
-        "Visitors reach the load balancer's public IP (EIP) from the internet. In the VPC larkspur 10.10.0.0/16, the subnet web 10.10.1.0/24 has a load balancer "
+    web_stack("windows-powershell.svg", "What you build: the Larkspur bookshop's staging environment",
+        "Visitors reach the load balancer's public IP (EIP) from the internet. In Huawei Cloud, in the region ap-southeast-1, the VPC larkspur 10.10.0.0/16 has two subnets. "
+        "The subnet web 10.10.1.0/24 has a load balancer "
         "on port 80 in front of the servers larkspur-web-0001 and larkspur-web-0002; the security group larkspur-web allows HTTP from anywhere. "
-        "A NAT gateway's public IP gives outbound access only. The subnet db 10.10.2.0/24 has PostgreSQL 16 (RDS), its disk encrypted with the shop's KMS key; "
-        "the security group larkspur-db allows port 5432 from larkspur-web only. The KMS key larkspur/data encrypts the database disk and its password. "
-        "The CSMS secret holds the database password, never on disk. The OBS bucket holds book covers. The SMN topic carries alerts for the on-call engineer. "
-        "CTS is the audit trail of everything above.")
-    d.card(470, 22, 260, 76, GREY, "globe", ["internet"], 21)
-    d.line([(470, 60), (430, 60), (430, 124)], arrow=True)
-    d.card(280, 124, 300, 76, YELLOW, "balancer", ["EIP", "(load balancer)"], 19)
-    d.card(810, 124, 356, 76, YELLOW, "nat", ["EIP", "(NAT, outbound only)"], 19)
-    d.line([(988, 124), (988, 60), (730, 60)], arrow=True)
-    d.panel(18, 250, 1164, 424, "VPC larkspur 10.10.0.0/16", WHITE)
-    d.panel(44, 318, 1112, 194, "subnet web 10.10.1.0/24", BLUE)
-    d.line([(988, 318), (988, 200)], arrow=True)
-    d.line([(430, 200), (430, 360)], arrow=True)
-    d.card(72, 360, 398, 80, DEEP, "balancer", ["load balancer", "port 80"], 19, True)
-    d.line([(470, 400), (520, 400)], arrow=True)
-    d.box(520, 352, 618, 96, WHITE)
-    d.icon("server", 558, 400, 0.9)
-    d.text(594, 407, "larkspur-web-0001", 19)
-    d.line([(829, 366), (829, 434)])
-    d.icon("server", 868, 400, 0.9)
-    d.text(904, 407, "larkspur-web-0002", 19)
-    d.icon("shield", 96, 478, 0.62)
-    d.text(122, 485, "security group larkspur-web: HTTP from anywhere", 18)
-    d.panel(44, 556, 1112, 100, "subnet db 10.10.2.0/24", GREEN)
-    d.line([(829, 448), (829, 556)], arrow=True)
-    d.icon("database", 96, 616, 0.85)
-    d.text(134, 612, "PostgreSQL 16 (RDS), disk encrypted with the shop's KMS key", 19, True)
-    d.text(134, 640, "security group larkspur-db: 5432 from larkspur-web only", 18)
-    cards = ((18, 700, 572, CREAM, "key", ["KMS key larkspur/data", "encrypts the database disk", "and its password"]),
-        (610, 700, 572, YELLOW, "secret", ["CSMS secret", "the database password,", "never on disk"]),
-        (18, 818, 336, LILAC, "bucket", ["OBS bucket", "book covers"]),
-        (374, 818, 396, LILAC, "topic", ["SMN topic", "alerts for the on-call", "engineer"]),
-        (790, 818, 392, GREY, "document", ["CTS", "the audit trail of", "everything above"]))
-    for x, y, w, f, i, l in cards:
-        d.card(x, y, w, 100, f, i, l, 18, True)
-    d.save("windows-powershell.svg")
+        "A NAT gateway with its own EIP gives the servers outbound access only. The subnet db 10.10.2.0/24 has PostgreSQL 16 (RDS), its disk encrypted with the shop's KMS key; "
+        "the security group larkspur-db allows port 5432 from larkspur-web only. In the region but outside the VPC: the KMS key larkspur/data encrypts the database disk "
+        "and its password; the CSMS secret holds the database password, never on disk; the SMN topic carries alerts for the on-call engineer; "
+        "CTS is the audit trail. Outside the region, the global service OBS has a bucket for the book covers.",
+        "VPC larkspur 10.10.0.0/16", "subnet web 10.10.1.0/24", ["load balancer", "port 80"],
+        (["larkspur-web-0001"], ["larkspur-web-0002"]), "security group larkspur-web: HTTP from anywhere",
+        "subnet db 10.10.2.0/24", "PostgreSQL 16 (RDS), disk encrypted with the KMS key", "security group larkspur-db: 5432 from larkspur-web only",
+        ["NAT gateway", "outbound only"],
+        ((CREAM, "key", ["KMS key larkspur/data", "encrypts the database disk and", "its password"]), (YELLOW, "secret", ["CSMS secret", "the database password, never", "on disk"]),
+         (LILAC, "topic", ["SMN topic", "alerts for the on-call engineer"]), (GREY, "document", ["CTS", "the audit trail of it all"])),
+        ((LILAC, "bucket", ["OBS bucket", "book covers"]),))
 
 
 if __name__ == "__main__":
