@@ -1,0 +1,135 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/victor-akande/weistack/internal/core/approval"
+	"github.com/victor-akande/weistack/internal/core/authority"
+)
+
+const testApprovalRules = `{"version":1,"rules":[{"id":"databases","actions":["rds:instance:deleteInstance"]}]}`
+
+// approvals runs weistack approvals on a TLS directory, as Main does.
+func approvals(t *testing.T, tls, stdin string, args ...string) (code int, stdout, stderr string) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	code = Main(context.Background(), Env{
+		Args:   append([]string{"approvals"}, args...),
+		Getenv: func(k string) string { return map[string]string{"WEISTACK_TLS_DIR": tls}[k] },
+		Stdout: &out, Stderr: &errOut, stdin: strings.NewReader(stdin),
+	})
+	return code, out.String(), errOut.String()
+}
+
+// approvalRules is what a start on tls has in force.
+func approvalRules(t *testing.T, tls string) *approval.Rules {
+	t.Helper()
+	a, err := authority.Open(authority.Options{TLSDir: tls})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules, _, err := a.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rules
+}
+
+func applyApprovalRules(t *testing.T, tls string) {
+	t.Helper()
+	if _, err := authority.Apply(authority.Options{TLSDir: tls}, []byte(testApprovalRules)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestApprovalsInitCommand(t *testing.T) {
+	t.Parallel()
+	const (
+		ready     = "The approvals record is ready.\n"
+		question  = "This removes every approval rule. Calls will not wait for a person until you apply rules again.\nType yes to go on:\n"
+		unchanged = "Nothing was changed.\n"
+	)
+	tls := filepath.Join(t.TempDir(), "tls")
+	record := filepath.Join(tls, authority.DirName, "authority.json")
+	for _, run := range []string{"first", "second"} {
+		if code, out, errOut := approvals(t, tls, "", "init"); code != exitOK || out != ready || errOut != "" {
+			t.Fatalf("%s run: exit %d, %q, %q", run, code, out, errOut)
+		}
+	}
+	applyApprovalRules(t, tls)
+	if code, _, _ := approvals(t, tls, "", "init"); code != exitOK || approvalRules(t, tls) == nil {
+		t.Fatalf("init on rules: exit %d, rules %v", code, approvalRules(t, tls))
+	}
+
+	before, err := os.ReadFile(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, answer := range []string{"", "no\n", "Yes\n", "yes please\n", "\nyes\n", "y\n"} {
+		code, out, errOut := approvals(t, tls, answer, "init", "-reset")
+		if code != exitInternal || out != question+unchanged || errOut != "" {
+			t.Errorf("answer %q: exit %d, %q, %q", answer, code, out, errOut)
+		}
+		if after, _ := os.ReadFile(record); !bytes.Equal(before, after) || approvalRules(t, tls) == nil {
+			t.Fatalf("answer %q changed the record", answer)
+		}
+	}
+	code, out, errOut := approvals(t, tls, "no\n", "init", "-reset", "-output", "json")
+	var e jsonErrorEnvelope
+	if json.Unmarshal([]byte(strings.TrimPrefix(errOut, question)), &e) != nil || code != exitInternal || out != "" || e.Error.Message != "Nothing was changed." {
+		t.Errorf("no, as JSON: exit %d, %q, %q", code, out, errOut)
+	}
+	if code, out, _ := approvals(t, tls, "yes\n", "init", "-reset=false"); code != exitOK || out != ready || approvalRules(t, tls) == nil {
+		t.Errorf("-reset=false: exit %d, %q", code, out)
+	}
+
+	if code, out, errOut := approvals(t, tls, "yes\n", "init", "-reset"); code != exitOK || out != question+ready || errOut != "" || approvalRules(t, tls) != nil {
+		t.Fatalf("yes: exit %d, %q, %q", code, out, errOut)
+	}
+
+	// A damaged record: the message names the way out, which works.
+	if err := os.WriteFile(record, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut = approvals(t, tls, "", "init")
+	if want := "weistack: " + record + ": the approvals record is damaged; put the file back, or run "; code != exitData || out != "" || !strings.HasPrefix(errOut, want) {
+		t.Fatalf("damaged: exit %d, %q, %q", code, out, errOut)
+	}
+	if code, out, _ := approvals(t, tls, "yes", "init", "--reset"); code != exitOK || out != question+ready || approvalRules(t, tls) != nil {
+		t.Fatalf("reset of a damaged record: exit %d, %q", code, out)
+	}
+
+	for _, args := range [][]string{{}, {"nothing"}, {"init", "file"}, {"init", "-reset=x"}, {"init", "-nothing"}, {"check", "x"}} {
+		if code, _, _ := approvals(t, tls, "yes\n", args...); code != exitUsage {
+			t.Errorf("%v: exit %d, want %d", args, code, exitUsage)
+		}
+	}
+}
+
+// TestApprovalsCheckCommand: it says nothing, reads nothing and makes
+// nothing, whatever the settings are.
+func TestApprovalsCheckCommand(t *testing.T) {
+	t.Parallel()
+	tls := filepath.Join(t.TempDir(), "tls")
+	var out bytes.Buffer
+	code := Main(context.Background(), Env{
+		Args:   []string{"approvals", "check"},
+		Getenv: func(k string) string { return map[string]string{"WEISTACK_TLS_DIR": tls, "WEISTACK_PORT": "none"}[k] },
+		Stdout: &out, Stderr: &out,
+	})
+	if code != exitOK || out.Len() != 0 {
+		t.Fatalf("exit %d, %q", code, &out)
+	}
+	if _, err := os.Lstat(tls); !os.IsNotExist(err) {
+		t.Fatalf("it made %s: %v", tls, err)
+	}
+	if _, _, errOut := approvals(t, tls, "", "-h"); strings.Contains(errOut, "check") || !strings.Contains(errOut, "init") {
+		t.Fatalf("the usage is %q", errOut)
+	}
+}
