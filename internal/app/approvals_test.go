@@ -85,10 +85,21 @@ func (r *ruled) approve(t *testing.T, out string) {
 	r.admin.mustDo(t, http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"set":"`+set+`"}`, http.StatusOK)
 }
 
-func applyRules(t *testing.T, tls, rules string) {
+func applyRules(t *testing.T, tls, rules string) (epoch string) {
 	t.Helper()
-	if _, err := authority.Apply(authority.Options{TLSDir: tls}, []byte(rules)); err != nil {
+	epoch, err := authority.Apply(authority.Options{TLSDir: tls}, []byte(rules))
+	if err != nil {
 		t.Fatal(err)
+	}
+	return epoch
+}
+
+// wantEpoch checks that the administrator's list says which rules are in
+// force: a command that changed them asks for it.
+func (r *ruled) wantEpoch(t *testing.T, want string) {
+	t.Helper()
+	if got := jsonField(t, r.admin.mustDo(t, http.MethodGet, "/_weistack/approvals", "", http.StatusOK), "epoch"); got != want {
+		t.Errorf("the server's epoch is %q, want %q", got, want)
 	}
 }
 
@@ -170,16 +181,18 @@ func TestRulesOnDisk(t *testing.T) {
 	}
 
 	// Other rules while it runs: the approval ends, and the call is free.
-	applyRules(t, tls, diskRule)
+	r.wantEpoch(t, applyRules(t, tls, diskRule))
 	if status, out := r.remove(t); status != http.StatusNoContent {
 		t.Fatalf("a call that no rule names now: %d %s", status, out)
 	}
 	if got := r.awaitChanges(t, 2); len(got) != 2 || !strings.Contains(got[1], " rules=2 ") {
 		t.Fatalf("changes = %q", got)
 	}
-	if _, err := authority.Reset(authority.Options{TLSDir: tls}); err != nil {
+	epoch, err := authority.Reset(authority.Options{TLSDir: tls})
+	if err != nil {
 		t.Fatal(err)
 	}
+	r.wantEpoch(t, epoch)
 	if got := r.awaitChanges(t, 3); !strings.HasPrefix(got[2], "approval.authority_reset ") || !strings.HasSuffix(got[2], "rules_removed=2") {
 		t.Fatalf("changes = %q", got)
 	}
