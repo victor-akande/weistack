@@ -159,8 +159,17 @@ func TestMCPActsAsTheAgent(t *testing.T) {
 
 			var who mcp.WhoamiOut
 			callTool(t, cs, mcp.ToolWhoami, nil, &who)
-			if who.Agent != "bot" || who.Policy != "readonly" || who.SessionExpires == "" {
+			if who.Agent != "bot" || who.Policy != "readonly" || who.SessionExpires == "" ||
+				who.AccountID == "" || who.AccountID != e.readAgentFile(t, "bot").AccountID {
 				t.Errorf("whoami = %+v", who)
+			}
+
+			// Config's operations need the account in their path: it
+			// defaults to the agent's.
+			var resources mcp.CallOut
+			callTool(t, cs, mcp.ToolCall, map[string]any{"service": "rms", "operation": "ListAllResources"}, &resources)
+			if resources.Status != 200 {
+				t.Errorf("ListAllResources without path_params = %+v", resources)
 			}
 
 			var found mcp.SearchOut
