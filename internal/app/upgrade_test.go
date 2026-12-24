@@ -257,6 +257,9 @@ func TestUpgradeFromReleasedData(t *testing.T) {
 			if res.StatusCode != http.StatusOK {
 				t.Fatalf("creating a VPC after the upgrade: %d", res.StatusCode)
 			}
+			// Its activation is asynchronous even with no delay. One still
+			// pending at the stop would run, and be audited, at the next start.
+			waitProjectVPCStatus(t, inst, p, "after-upgrade", "OK")
 
 			if err := inst.stop(t); err != nil {
 				t.Fatalf("stopping: %v", err)
