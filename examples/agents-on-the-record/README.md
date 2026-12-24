@@ -650,11 +650,11 @@ start the new version with the same `-data-dir` and `-tls-dir`.
 
 You can follow the whole story from a terminal, with nothing installed and
 no `sudo`. What you lose is the first promise: everything runs as you, so
-1. Do [Before you start](#before-you-start). If a tool is missing and you may
-   not use `sudo`, ask whoever looks after the machine to install it.
+nothing keeps an agent from reading WeiStack's files. Do not run real
 agents this way.
 
-1. Do [Before you start](#before-you-start).
+1. Do [Before you start](#before-you-start). If a tool is missing and you may
+   not use `sudo`, ask whoever looks after the machine to install it.
 2. **Terminal 1.** Do only the first part of [step 1](#1-install-weistack-as-a-service):
    download WeiStack, and check that it says `OK`.
 3. **Terminal 3.** This is one more than the guide says. Start WeiStack in
