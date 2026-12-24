@@ -207,7 +207,7 @@ func TestDeadlines(t *testing.T) {
 		}
 	}
 	// Each limit differs, so that one taken for another shows.
-	l := Limits{PendingFor: 7 * time.Minute, ApprovedFor: 5 * time.Minute, DeniedFor: 3 * time.Minute, KeepFor: time.Hour, PerIdentity: 2, Total: 2, Targets: 2}
+	l := Limits{PendingFor: 7 * time.Minute, ApprovedFor: 5 * time.Minute, DeniedFor: 3 * time.Minute, KeepFor: time.Hour, PerIdentity: 2, Total: 2, Targets: 2, Ended: 2, EndedTotal: 2}
 	for name, tt := range map[string]struct {
 		prepare func(*testing.T, *Store, Approval)
 		after   time.Duration
@@ -533,7 +533,148 @@ func TestTargetsMustBeTheSame(t *testing.T) {
 	}
 	// A first check asks for a part of what a later one completed.
 	other := Target{Action: "rds:instance:restart", URN: "w"}
-	if have := append(base(), other); !covers(have, base()) || !covers(have, []Target{other}) || covers(base(), have) {
+	if have := append(base(), other); !indexOf(have).covers(indexOf(base())) || !indexOf(have).covers(indexOf([]Target{other})) || indexOf(base()).covers(indexOf(have)) {
 		t.Error("covers: a part must pass, and more must not")
+	}
+}
+
+// Asking with other targets ends the approval before, each time. What is
+// kept of it is bounded, and nobody pays for it but the caller.
+func TestEndedApprovalsAreBounded(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	l := DefaultLimits
+	l.Ended, l.EndedTotal = 3, 5
+	s, _, j := journalStore(l)
+	by := func(root, path, target string) Approval {
+		a := want(path, target)
+		a.Request.Identity.RootKey, a.Request.RawQuery = root, "q=1"
+		a.Digest = a.Request.Digest()
+		return a
+	}
+	pending, _ := s.Ask(ctx, by("OTHER", "/1", "1"))
+	ready, _ := s.Ask(ctx, by("OTHER", "/2", "1"))
+	approveAll(t, s, ready.ID)
+	denied, _ := s.Ask(ctx, by("LOUD", "/no", "1"))
+	if _, err := s.Decide(ctx, denied.ID, denied.Set, false, HowAdministrator, Asker{}); err != nil {
+		t.Fatal(err)
+	}
+	history, _ := s.Ask(ctx, by("OTHER", "/3", "1"))
+	s.Invalidate(ctx, "x", func(a Approval) bool { return a.ID == history.ID })
+	var told int
+	j.seen = func(event string, a Approval) {
+		if event == EventInvalidated && len(a.Targets) == 1 && a.Request.RawQuery != "" {
+			told++
+		}
+	}
+	const rounds = 50
+	count := func(root string) (n int) {
+		for _, a := range s.List() {
+			if a.Request.Identity.RootKey == root && a.State == Invalidated {
+				n++
+				if a.Targets != nil || a.Request.RawQuery != "" || a.Request.Body != nil || a.Headers != nil {
+					t.Fatalf("kept of an ended one: %+v", a)
+				}
+			}
+		}
+		return n
+	}
+	for i := range rounds {
+		s.Ask(ctx, by("LOUD", "/x", fmt.Sprint(i%2)))
+		if n := count("LOUD"); n > l.Ended {
+			t.Fatalf("%d ended ones are kept", n)
+		}
+	}
+	if told != rounds-1 {
+		t.Errorf("the audit log heard of the targets of %d, want %d", told, rounds-1)
+	}
+	if count("OTHER") != 1 {
+		t.Error("another caller's history is gone, below the limit of all")
+	}
+	for i := range rounds { // many callers
+		s.Ask(ctx, by(fmt.Sprint("K", i%7), "/x", fmt.Sprint(i)))
+	}
+	ended := 0
+	for _, a := range s.List() {
+		if a.State == Invalidated {
+			ended++
+		}
+	}
+	if ended != l.EndedTotal {
+		t.Errorf("%d ended ones are kept, want %d", ended, l.EndedTotal)
+	}
+	s.mustGet(t, denied.ID) // it still answers, so it is not one of them
+	if s.mustGet(t, pending.ID).State != Pending || s.mustGet(t, ready.ID).State != Approved {
+		t.Error("another caller's approvals changed")
+	}
+	if _, out := s.Ask(ctx, by("LOUD", "/no", "1")); out != OutcomeDenied {
+		t.Errorf("a denied request, afterwards: %d", out)
+	}
+	if _, out := s.Ask(ctx, by("OTHER", "/2", "1")); out != OutcomeUsed {
+		t.Errorf("an approved one, afterwards: %d", out)
+	}
+}
+
+func TestPanicOfTheRecorder(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, ck, j := journalStore(DefaultLimits)
+	a, _ := s.Ask(ctx, want("/1", "1"))
+	j.seen = func(string, Approval) { panic("broken") }
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("the panic was swallowed")
+			}
+		}()
+		_, _ = s.Decide(ctx, a.ID, a.Set, true, HowAdministrator, Asker{})
+	}()
+	j.seen = nil
+	if got := s.mustGet(t, a.ID); got.State != Pending {
+		t.Fatalf("after the panic: %s", got.State)
+	}
+	ck.add(DefaultLimits.PendingFor)
+	s.Sweep(ctx)
+	if got := s.mustGet(t, a.ID); got.State != Expired {
+		t.Errorf("after its time: %s", got.State)
+	}
+}
+
+func TestEndedOnesGoOnEitherClock(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, ck, _ := journalStore(DefaultLimits)
+	var awake time.Duration
+	s.awake = func(time.Time) time.Duration { return awake }
+	a, _ := s.Ask(ctx, want("/1", "1"))
+	s.Invalidate(ctx, "x", nil)
+	ck.add(-24 * time.Hour)
+	awake += DefaultLimits.KeepFor - 1
+	s.Sweep(ctx)
+	s.mustGet(t, a.ID)
+	awake++
+	s.Sweep(ctx)
+	if _, kept := s.Get(a.ID); kept {
+		t.Error("kept beyond its time, after the clock went back")
+	}
+}
+
+// The comparison runs under the lock that every call needs. Not in
+// parallel: it counts allocations.
+func TestComparingTargetsIsCheap(t *testing.T) {
+	var ts []Target
+	for i := range DefaultLimits.Targets {
+		x := Target{Action: "a", URN: fmt.Sprint(i)}
+		if i%2 == 1 {
+			x.For, x.Of = "a", fmt.Sprint(i-1)
+		}
+		ts = append(ts, x)
+	}
+	have, again := indexOf(ts), indexOf(ts)
+	if !have.covers(again) {
+		t.Fatal("a set does not cover itself")
+	}
+	if n := testing.AllocsPerRun(10, func() { have.covers(again) }); n != 0 {
+		t.Errorf("%v allocations: the keys are made again", n)
 	}
 }

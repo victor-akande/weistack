@@ -20,7 +20,7 @@ import (
 func fullRequest() Request {
 	return Request{
 		Identity: Identity{
-			AccountID: "acct", AgencyID: "agency", UserID: "user", RootKey: "KEY1",
+			AccountID: "acct", AgencyID: "agency", UserID: "user", RootKey: "KEY1", RootUserID: "root",
 			Lineage: []string{"acct/one/", "acct//two"}, Session: [32]byte{1},
 		},
 		Service: "obs", Region: "r", Method: "PUT", Path: "/a", Bucket: "b", RawQuery: "x=1&y=2",
@@ -50,11 +50,12 @@ func TestEveryBoundFieldChangesTheDigest(t *testing.T) {
 		"ByToken": {"value": func(r *Request) { r.ByToken = true }}, // the token is then left out
 	}
 	identities := map[string]map[string]func(*Identity){
-		"AccountID": {"value": func(i *Identity) { i.AccountID = "other" }},
-		"AgencyID":  {"value": func(i *Identity) { i.AgencyID = "other" }},
-		"UserID":    {"value": func(i *Identity) { i.UserID = "other" }},
-		"RootKey":   {"value": func(i *Identity) { i.RootKey = "KEY2" }},
-		"Session":   {"value": func(i *Identity) { i.Session[31] = 1 }},
+		"AccountID":  {"value": func(i *Identity) { i.AccountID = "other" }},
+		"AgencyID":   {"value": func(i *Identity) { i.AgencyID = "other" }},
+		"UserID":     {"value": func(i *Identity) { i.UserID = "other" }},
+		"RootKey":    {"value": func(i *Identity) { i.RootKey = "KEY2" }},
+		"RootUserID": {"value": func(i *Identity) { i.RootUserID = "other" }, "none": func(i *Identity) { i.RootUserID = "" }},
+		"Session":    {"value": func(i *Identity) { i.Session[31] = 1 }},
 		"Lineage": {
 			"value": func(i *Identity) { i.Lineage[1] = "acct//three" },
 			"order": func(i *Identity) { slices.Reverse(i.Lineage) },
@@ -139,7 +140,7 @@ func TestDigestFormat(t *testing.T) {
 	r := fullRequest()
 	add("weistack-approval-v1", "acct", "agency", "user")
 	count(2)
-	add("acct/one/", "acct//two", "KEY1", string(r.Identity.Session[:]))
+	add("acct/one/", "acct//two", "KEY1", "root", string(r.Identity.Session[:]))
 	add("obs", "r", "PUT", "/a", "b", "x=1&y=2")
 	count(3)
 	add("Content-Type")
@@ -232,9 +233,16 @@ func TestHeadersAreShownInFull(t *testing.T) {
 	if got := r.ShownSize(); got != size {
 		t.Errorf("size %d, want %d", got, size)
 	}
-	for _, name := range []string{"X-Auth-Token", "X-Secret", "X-Password", "Cookie", "X-Authorization", "X-Credential", "X-Api-Key"} {
+	for _, name := range []string{"X-Auth-Token", "X-Secret", "X-Password", "Cookie", "X-Authorization", "X-Credential", "X-Api-Key",
+		"X-Auth-Key", "X-Access-Key", "X-Passwd", "X-Apikey", "X-Api_key", "X-Pass-Phrase", "X-Pwd", "X-Signature", "X-Session-Id", "X-Password-Md5"} {
 		if !secretHeader(name) {
 			t.Errorf("%s is shown in the clear", name)
+		}
+	}
+	// What a person has to read, and holds no secret.
+	for _, name := range append(slices.Collect(maps.Keys(visibleHeaders)), "Content-Type", "X-Obs-Acl", "X-Obs-Copy-Source", "X-Smn-Resourceid-Type", "Range", "X-Project-Id") {
+		if textproto.CanonicalMIMEHeaderKey(name) != name || secretHeader(name) {
+			t.Errorf("%s is hidden", name)
 		}
 	}
 }
@@ -300,7 +308,8 @@ func TestLimitKey(t *testing.T) {
 		t.Error("two keys share a limit")
 	}
 	one, two := base, base
-	one.RootKey, two.RootKey, two.UserID = identity.RootPassword, identity.RootPassword, "v"
+	one.RootKey, two.RootKey = identity.RootPassword, identity.RootPassword
+	one.RootUserID, two.RootUserID = "u", "v"
 	if one.LimitKey() == two.LimitKey() {
 		t.Error("two users with passwords share a limit")
 	}
