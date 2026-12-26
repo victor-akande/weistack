@@ -164,6 +164,8 @@ runs:
         INPUT_PORT: ${{ inputs.port }}
         INPUT_DELAY: ${{ inputs.lifecycle-delay }}
         INPUT_ARGS: ${{ inputs.args }}
+        # CI has no person to approve calls; a user's -approvals in args still wins.
+        WEISTACK_APPROVALS: deny
       run: |
         set -euo pipefail
         flags=(-host 127.0.0.1 -port "$INPUT_PORT" -region "$INPUT_REGION" -project-id "$PROJECT_ID"
@@ -188,6 +190,8 @@ runs:
         INPUT_PORT: ${{ inputs.port }}
         INPUT_DELAY: ${{ inputs.lifecycle-delay }}
         INPUT_ARGS: ${{ inputs.args }}
+        # CI has no person to approve calls; a user's -approvals in args still wins.
+        WEISTACK_APPROVALS: deny
       run: |
         $flags = @('-host', '127.0.0.1', '-port', $env:INPUT_PORT, '-region', $env:INPUT_REGION,
           '-project-id', $env:PROJECT_ID, '-iam', $env:INPUT_IAM, '-tls-dir', "$env:HOME_DIR/tls", '-log-format', 'json')
@@ -198,10 +202,12 @@ runs:
         # so Windows starts WeiStack instead, through WMI: it then belongs
         # to no step. GitHub-hosted runners are discarded after the job; on
         # a self-hosted runner, stop it with the PID in weistack.pid.
+        # Win32_Process.Create does not inherit this step's environment, so
+        # WEISTACK_APPROVALS is forwarded explicitly; -approvals in args still wins.
         $bin = (Resolve-Path $env:BIN).Path
         $quoted = ($flags | ForEach-Object { '"' + ($_ -replace '"', '\"') + '"' }) -join ' '
         $log = "$env:HOME_DIR\weistack.log"
-        $cmd = "cmd.exe /d /c `"`"$bin`" $quoted > `"$log`" 2>&1`""
+        $cmd = "cmd.exe /d /c `"set `"WEISTACK_APPROVALS=$env:WEISTACK_APPROVALS`" && `"$bin`" $quoted > `"$log`" 2>&1`""
         $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create `
           -Arguments @{ CommandLine = $cmd; CurrentDirectory = (Get-Location).Path }
         if ($r.ReturnValue -ne 0) { throw "starting WeiStack failed: $($r.ReturnValue)" }

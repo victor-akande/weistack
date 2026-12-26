@@ -272,9 +272,10 @@ type CallIn struct {
 type CallOut struct {
 	Status int `json:"status"`
 	// Body is the response's JSON, or its text when it is not JSON.
-	Body      any    `json:"body,omitempty"`
-	Truncated bool   `json:"truncated,omitempty"`
-	RequestID string `json:"request_id,omitempty"`
+	Body      any       `json:"body,omitempty"`
+	Truncated bool      `json:"truncated,omitempty"`
+	RequestID string    `json:"request_id,omitempty"`
+	Approval  *Approval `json:"approval,omitempty"`
 	// Hint says what to do next, when there is something to do.
 	Hint string `json:"hint,omitempty"`
 }
@@ -358,6 +359,14 @@ func (s *Server) send(ctx context.Context, req *mcp.CallToolRequest, op Operatio
 			out.Body = v
 		} else {
 			out.Body = string(got)
+		}
+	}
+	if !out.Truncated {
+		if ap, hint := parseApproval(status, header, got); ap != nil {
+			out.Approval = ap
+			if hint != "" {
+				out.Hint = hint
+			}
 		}
 	}
 	return out, nil
