@@ -134,6 +134,34 @@ jobs:
         run: |
           WEISTACK_PROJECT_ID="$HW_PROJECT_ID" WEISTACK_SDK_AK="$HW_ACCESS_KEY" WEISTACK_SDK_SK="$HW_SECRET_KEY" \
             go test -count=1 ./...
+      - name: Approvals deny matching calls in CI
+        shell: bash
+        env:
+          LOG_FILE: ${{ steps.weistack.outputs.log-file }}
+        run: |
+          set -euo pipefail
+          home="$(dirname "$LOG_FILE")"
+          tls="$home/tls"
+          agents="$home/agents"
+          # Apply a rule on an approvable write; without WEISTACK_APPROVALS=deny
+          # the call below would wait with WeiStack.0901 instead of WeiStack.0904.
+          bin/weistack approvals rules apply - -tls-dir "$tls" <<'EOF'
+          {"version":1,"rules":[{"id":"ci-deny","actions":["vpc:vpcs:create"]}]}
+          EOF
+          bin/weistack agent create ci-bot -policy operator -tls-dir "$tls" -agents-dir "$agents"
+          coproc MCP { bin/weistack mcp ci-bot -agents-dir "$agents"; }
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}' >&"${MCP[1]}"
+          IFS= read -r _ <&"${MCP[0]}"
+          printf '%s\n%s\n' \
+            '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"weistack_call_operation","arguments":{"service":"vpc","operation":"CreateVpc","body":{"vpc":{"name":"ci","cidr":"10.0.0.0/16"}},"reason":"verify approvals=deny in CI"}}}' >&"${MCP[1]}"
+          IFS= read -r out <&"${MCP[0]}"
+          exec {MCP[1]}>&-
+          wait "$MCP_PID" || true
+          echo "$out"
+          grep -q 'WeiStack\.0904' <<<"$out"
+          grep -q 'approvals are off on this server (-approvals=deny)' <<<"$out"
+          grep -q '\\"state\\":\\"unavailable\\"' <<<"$out"
       - name: WeiStack's log
         if: failure()
         run: tail -n 100 "${{ steps.weistack.outputs.log-file }}"

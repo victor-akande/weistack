@@ -206,6 +206,16 @@ which needs no credentials (it is what [coverage](coverage.md) lists) and
 names the IAM mode. Every route is in it except OBS's, which takes its
 own signatures: an agent reaches OBS with an SDK, not through `weistack mcp`.
 
+When a call matches an [approval rule](approvals.md), WeiStack answers `403`
+with `WeiStack.0901` to `WeiStack.0905`. `weistack_call_operation` keeps
+`isError` true and returns the server's response body as data, alongside an
+`approval` object (`state`, the approval `id` for `0901` to `0903`, and the
+`sudo weistack approve <id> -service` `command` for `0901` and `0902`) and a
+`hint` telling the agent that a person must approve the call and that it
+cannot approve it itself. No MCP tool approves requests or waits for
+approval; once a person approves the call, the agent sends the same call
+again.
+
 ### Request bodies
 
 `weistack_describe_operation` lists the fields of an operation's JSON
