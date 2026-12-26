@@ -8,10 +8,10 @@ import (
 	"runtime/debug"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/printable"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 )
 
@@ -88,8 +88,8 @@ func (s *Server) observe(next http.Handler) http.Handler {
 // split, hide or reorder a line are percent-encoded again, as the client
 // sent them (/a%0Ab): control characters, format characters (Unicode Cf,
 // the bidirectional overrides among them), the line and paragraph
-// separators, and bytes that are not UTF-8. Printable Unicode stays
-// readable. The two ReplaceAll calls are the form CodeQL's
+// separators, what is drawn as nothing or as a space (printable.Hidden),
+// and bytes that are not UTF-8. Printable Unicode stays readable. The two ReplaceAll calls are the form CodeQL's
 // go/log-injection query recognises.
 func logPath(p string) string {
 	p = strings.ReplaceAll(p, "\n", "%0A")
@@ -98,7 +98,7 @@ func logPath(p string) string {
 	b.Grow(len(p))
 	for i := 0; i < len(p); {
 		r, size := utf8.DecodeRuneInString(p[i:])
-		if (r == utf8.RuneError && size == 1) || unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) {
+		if (r == utf8.RuneError && size == 1) || printable.Hidden(r) {
 			b.WriteString(url.PathEscape(p[i : i+size]))
 		} else {
 			b.WriteString(p[i : i+size])

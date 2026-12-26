@@ -52,6 +52,7 @@ func TestApprovalsInitCommand(t *testing.T) {
 	t.Parallel()
 	const (
 		ready     = "The approvals record is ready.\n"
+		saved     = "Saved. The rules take effect when the server starts.\n"
 		question  = "This removes every approval rule. Calls will not wait for a person until you apply rules again.\nType yes to go on:\n"
 		unchanged = "Nothing was changed.\n"
 	)
@@ -89,7 +90,7 @@ func TestApprovalsInitCommand(t *testing.T) {
 		t.Errorf("-reset=false: exit %d, %q", code, out)
 	}
 
-	if code, out, errOut := approvals(t, tls, "yes\n", "init", "-reset"); code != exitOK || out != question+ready || errOut != "" || approvalRules(t, tls) != nil {
+	if code, out, errOut := approvals(t, tls, "yes\n", "init", "-reset"); code != exitOK || out != question+saved || errOut != "" || approvalRules(t, tls) != nil {
 		t.Fatalf("yes: exit %d, %q, %q", code, out, errOut)
 	}
 
@@ -101,7 +102,7 @@ func TestApprovalsInitCommand(t *testing.T) {
 	if want := "weistack: " + record + ": the approvals record is damaged; put the file back, or run "; code != exitData || out != "" || !strings.HasPrefix(errOut, want) {
 		t.Fatalf("damaged: exit %d, %q, %q", code, out, errOut)
 	}
-	if code, out, _ := approvals(t, tls, "yes", "init", "--reset"); code != exitOK || out != question+ready || approvalRules(t, tls) != nil {
+	if code, out, _ := approvals(t, tls, "yes", "init", "--reset"); code != exitOK || out != question+saved || approvalRules(t, tls) != nil {
 		t.Fatalf("reset of a damaged record: exit %d, %q", code, out)
 	}
 

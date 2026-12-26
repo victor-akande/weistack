@@ -14,7 +14,8 @@ cloud.
 - **The local CA's key** (`-tls-dir`, `ca-key.pem`): clients that trust
   the CA accept the certificates it signs.
 - **The administrator's keys** (`admin-credentials.json` beside the CA,
-  or `-admin-access-key`).
+  or `-admin-access-key`) and the **approval rules** (`authority/` beside
+  them; see [approvals](approvals.md)).
 - **AI agents' files** (`agents/NAME.json` beside the CA): each holds the
   agent's bootstrap key, which starts sessions as the agent.
 - **The machine and the network** around WeiStack: its disk and memory,
@@ -78,6 +79,8 @@ with their own credentials.
   `weistack agent revoke -now` stop it at once.
 - The audit log records each of its calls under the agent's name and
   session.
+- Optional [approval rules](approvals.md) can hold back selected allowed
+  calls until the administrator approves them with `weistack approve`.
 
 **Files you are handed.**
 

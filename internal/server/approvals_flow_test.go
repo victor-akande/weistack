@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -115,7 +117,23 @@ func (*buckets) MaxBodyBytes() int64 { return 0 }
 
 func (b *buckets) Routes(r chi.Router) {
 	r.Use(authz.Service(authz.ServiceOptions{Name: "obs", Global: true, NoAccount: true, Style: apierr.StyleXML}))
-	r.With(reqctx.Op("PutBucketEncryption"), authz.Action("obs:bucket:putEncryptionConfiguration", authz.Param("bucket", "bucket"))).Put("/{bucket}", func(w http.ResponseWriter, r *http.Request) {
+	r.With(authz.Defer()).Handle("/*", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bucket := sigcheck.HostBucket(r.Host)
+		path := strings.TrimPrefix(r.URL.EscapedPath(), "/")
+		if bucket == "" {
+			bucket, path, _ = strings.Cut(path, "/")
+		}
+		action := "obs:bucket:putEncryptionConfiguration"
+		if r.Method == http.MethodPost && r.URL.Query().Has("delete") {
+			action = "obs:object:deleteObject"
+		} else if r.Method == http.MethodPut && path != "" && r.URL.RawQuery == "" && !r.URL.ForceQuery &&
+			r.Header.Get("X-Obs-Copy-Source") == "" && r.Header.Get("X-Amz-Copy-Source") == "" {
+			action = "obs:object:putObject"
+		}
+		if err := authz.Check(r, action, authz.Resource{Type: "bucket", Path: bucket}); err != nil {
+			apierr.Write(w, r, apierr.StyleXML, err)
+			return
+		}
 		b.in.Store(true)
 		got, err := io.ReadAll(r.Body)
 		b.mu.Lock()
@@ -123,7 +141,7 @@ func (b *buckets) Routes(r chi.Router) {
 		b.runs++
 		b.mu.Unlock()
 		w.WriteHeader(http.StatusOK)
-	})
+	}))
 }
 
 func (*buckets) ReportResources(_ context.Context, emit func(inventory.Resource) error) error {
@@ -470,6 +488,34 @@ func (e *hookEnv) putAs(t *testing.T, payload string, body io.Reader, header ...
 	return w.Code, w.Body.String()
 }
 
+func (e *hookEnv) obsCall(t *testing.T, method, host, target string, body io.Reader, header ...string) (int, string) {
+	t.Helper()
+	r := httptest.NewRequest(method, target, body)
+	r.Host = host
+	scheme := ""
+	for i := 0; i < len(header); i += 2 {
+		r.Header.Set(header[i], header[i+1])
+		lower := strings.ToLower(header[i])
+		if strings.HasPrefix(lower, "x-obs-") {
+			scheme = sigcheck.SchemeOBS
+		} else if strings.HasPrefix(lower, "x-amz-") && scheme == "" {
+			scheme = sigcheck.SchemeAWS
+		}
+	}
+	if scheme != "" {
+		res := r.URL.EscapedPath()
+		if b := sigcheck.HostBucketAsSent(host); b != "" {
+			res = "/" + b + res
+		}
+		sigcheck.SignV2(r, scheme, userKey, userSecret, res, e.now())
+	} else {
+		sigcheck.SignV4(r, userKey, userSecret, "ap-southeast-1", r.URL.EscapedPath(), "UNSIGNED-PAYLOAD", e.now())
+	}
+	w := httptest.NewRecorder()
+	e.srv.Handler().ServeHTTP(w, r)
+	return w.Code, w.Body.String()
+}
+
 const encryptionRule = `{"id":"encryption","actions":["obs:bucket:putEncryptionConfiguration"]}`
 
 // No signature covers this body, so only the approval can.
@@ -486,6 +532,73 @@ func TestBodyIsBoundAsReceived(t *testing.T) {
 	}
 	if code, body := e.put(t, strings.NewReader(shown)); code != http.StatusOK || string(e.obs.got) != shown {
 		t.Fatalf("the body that was approved: %d %s, the handler got %q", code, body, e.obs.got)
+	}
+}
+
+// An OBS object upload's body is data, not an instruction: plain text and
+// binary uploads can be approved, arrive unchanged, and keep kind "other"
+// without text in the approval details.
+func TestOBSObjectUploadCanBeApproved(t *testing.T) {
+	t.Parallel()
+	const rule = `{"id":"objects","actions":["obs:object:putObject"]}`
+	for name, tt := range map[string]struct {
+		host        string
+		target      string
+		contentType string
+		body        string
+	}{
+		"plain text upload, path":          {"localhost", "/obs/orders/notes.txt", "text/plain", "hello world\nsecond line\n"},
+		"binary upload, path":              {"localhost", "/obs/orders/report.pdf", "application/pdf", "%PDF-1.7\x00\xff\xfe\x01\x02"},
+		"binary upload, host":              {"orders.obs.localhost", "/report.pdf", "application/octet-stream", "\x89PNG\r\n\x1a\n\x00\xff"},
+		"object named encryption, path":    {"localhost", "/obs/orders/encryption", "text/plain", "not xml <"},
+		"object named policy, path":        {"localhost", "/obs/orders/policy", "application/octet-stream", "%PDF\x00"},
+		"object named encryption, host":    {"orders.obs.localhost", "/encryption", "text/plain", "plain text about encryption"},
+		"object named acl, host":           {"orders.obs.localhost", "/acl", "application/octet-stream", "\x00\x01\x02\x03"},
+		"object with stray XML byte, path": {"localhost", "/obs/orders/raw.xml", "application/xml", "<doc/>extra<"},
+		"object with duplicate JSON, host": {"orders.obs.localhost", "/raw.json", "application/json", `{"a":1,"A":2}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newHookEnv(t, rule)
+			call := func(body string) (int, string) {
+				return e.obsCall(t, http.MethodPut, tt.host, tt.target, strings.NewReader(body), "Content-Type", tt.contentType)
+			}
+			code, resp := call(tt.body)
+			if code != http.StatusForbidden || !strings.Contains(resp, approval.CodeNeeded) {
+				t.Fatalf("first upload: %d %s, want 403 %s", code, resp, approval.CodeNeeded)
+			}
+			list := e.srv.approvals.List()
+			if len(list) != 1 {
+				t.Fatalf("waiting approvals = %d, want 1", len(list))
+			}
+			id := list[0].ID
+
+			// Details keep kind: "other" with no text and the full SHA-256.
+			dCode, dBody := e.do(rootCaller, http.MethodGet, "/_weistack/approvals/"+id+"/details", "")
+			if dCode != http.StatusOK {
+				t.Fatalf("details: %d %s", dCode, dBody)
+			}
+			var details approvalDetails
+			if err := json.Unmarshal([]byte(dBody), &details); err != nil {
+				t.Fatalf("decode details: %v", err)
+			}
+			wantSum := sha256.Sum256([]byte(tt.body))
+			if details.Body.Kind != "other" || details.Body.Text != "" ||
+				details.Body.Bytes != len(tt.body) || details.Body.SHA256 != hex.EncodeToString(wantSum[:]) {
+				t.Fatalf("details.Body = %+v, want kind=other, no text, bytes=%d, sha256=%x", details.Body, len(tt.body), wantSum)
+			}
+
+			e.approve(t, id)
+
+			// A different body does not reuse the approval.
+			if code, resp := call(tt.body + "!"); code != http.StatusForbidden || !strings.Contains(resp, approval.CodeNeeded) || e.obs.runs != 0 {
+				t.Fatalf("modified body: %d %s, runs=%d", code, resp, e.obs.runs)
+			}
+			// The approved body arrives unchanged.
+			if code, resp := call(tt.body); code != http.StatusOK || string(e.obs.got) != tt.body || e.obs.runs != 1 {
+				t.Fatalf("approved retry: %d %s, got=%q want=%q, runs=%d", code, resp, e.obs.got, tt.body, e.obs.runs)
+			}
+		})
 	}
 }
 
@@ -531,6 +644,9 @@ func TestUnapprovable(t *testing.T) {
 	post := func(path, body string, header ...string) func(*hookEnv) (int, string) {
 		return func(e *hookEnv) (int, string) { return e.do(alice, http.MethodPost, path, body, header...) }
 	}
+	putBody := func(body string) func(*hookEnv) (int, string) {
+		return func(e *hookEnv) (int, string) { return e.put(t, strings.NewReader(body)) }
+	}
 	for name, tt := range map[string]struct {
 		reason string
 		call   func(*hookEnv) (int, string)
@@ -551,6 +667,61 @@ func TestUnapprovable(t *testing.T) {
 		}},
 		"a body that breaks off": {approval.ReasonUnreadable, func(e *hookEnv) (int, string) {
 			return e.put(t, brokenAfter{strings.NewReader("<a/>")})
+		}},
+		"XML with more after it":  {approval.ReasonUnreadable, putBody(`<Encryption>on</Encryption><`)},
+		"XML that is not UTF-8":   {approval.ReasonUnreadable, putBody("<Encryption>\xff</Encryption>")},
+		"a repeated field in OBS": {approval.ReasonUnreadable, putBody(`{"Policy":"a","policy":"b"}`)},
+		"a binary bucket body":    {approval.ReasonUnreadable, putBody("%PDF\x00")},
+		"XML config stray byte, path": {approval.ReasonUnreadable, func(e *hookEnv) (int, string) {
+			return e.obsCall(t, http.MethodPut, "localhost", "/obs/orders?encryption", strings.NewReader(`<Encryption>on</Encryption><`))
+		}},
+		"XML config stray byte, host": {approval.ReasonUnreadable, func(e *hookEnv) (int, string) {
+			return e.obsCall(t, http.MethodPut, "orders.obs.localhost", "/?encryption", strings.NewReader(`<Encryption>on</Encryption><`))
+		}},
+		"bucket policy repeated, host": {approval.ReasonUnreadable, func(e *hookEnv) (int, string) {
+			return e.obsCall(t, http.MethodPut, "orders.obs.localhost", "/?policy", strings.NewReader(`{"Statement":[],"statement":[]}`))
+		}},
+		"bucket ACL stray byte, host": {approval.ReasonUnreadable, func(e *hookEnv) (int, string) {
+			return e.obsCall(t, http.MethodPut, "orders.obs.localhost", "/?acl", strings.NewReader(`<AccessControlPolicy/><`))
+		}},
+		"create bucket binary, host": {approval.ReasonUnreadable, func(e *hookEnv) (int, string) {
+			return e.obsCall(t, http.MethodPut, "orders.obs.localhost", "/", strings.NewReader("%PDF\x00"))
+		}},
+		"create bucket trailing slash": {approval.ReasonUnreadable, func(e *hookEnv) (int, string) {
+			return e.obsCall(t, http.MethodPut, "localhost", "/obs/orders/", strings.NewReader("%PDF\x00"))
+		}},
+		"batch delete stray byte, path": {approval.ReasonUnreadable, func(e *hookEnv) (int, string) {
+			return e.obsCall(t, http.MethodPost, "localhost", "/obs/orders?delete", strings.NewReader(`<Delete/><`))
+		}},
+		"batch delete stray byte, host": {approval.ReasonUnreadable, func(e *hookEnv) (int, string) {
+			return e.obsCall(t, http.MethodPost, "orders.obs.localhost", "/?delete", strings.NewReader(`<Delete/><`))
+		}},
+		"object with query": {approval.ReasonUnreadable, func(e *hookEnv) (int, string) {
+			return e.obsCall(t, http.MethodPut, "localhost", "/obs/orders/notes.txt?acl", strings.NewReader("plain text"))
+		}},
+		"object with empty query": {approval.ReasonUnreadable, func(e *hookEnv) (int, string) {
+			return e.obsCall(t, http.MethodPut, "localhost", "/obs/orders/notes.txt?", strings.NewReader("plain text"))
+		}},
+		"object with query, host": {approval.ReasonUnreadable, func(e *hookEnv) (int, string) {
+			return e.obsCall(t, http.MethodPut, "orders.obs.localhost", "/notes.txt?tagging", strings.NewReader("plain text"))
+		}},
+		"object copy x-obs": {approval.ReasonUnreadable, func(e *hookEnv) (int, string) {
+			return e.obsCall(t, http.MethodPut, "localhost", "/obs/orders/notes.txt", strings.NewReader("plain text"), "X-Obs-Copy-Source", "/orders/src")
+		}},
+		"object copy x-amz": {approval.ReasonUnreadable, func(e *hookEnv) (int, string) {
+			return e.obsCall(t, http.MethodPut, "localhost", "/obs/orders/notes.txt", strings.NewReader("plain text"), "X-Amz-Copy-Source", "/orders/src")
+		}},
+		"object copy x-obs, host": {approval.ReasonUnreadable, func(e *hookEnv) (int, string) {
+			return e.obsCall(t, http.MethodPut, "orders.obs.localhost", "/notes.txt", strings.NewReader("plain text"), "X-Obs-Copy-Source", "/orders/src")
+		}},
+		"unclear path, empty bucket": {approval.ReasonUnreadable, func(e *hookEnv) (int, string) {
+			return e.obsCall(t, http.MethodPut, "localhost", "/obs//notes.txt", strings.NewReader("%PDF\x00"))
+		}},
+		"unclear path, encoded slash": {approval.ReasonUnreadable, func(e *hookEnv) (int, string) {
+			return e.obsCall(t, http.MethodPut, "localhost", "/obs/orders%2Fnotes.txt", strings.NewReader("%PDF\x00"))
+		}},
+		"object upload over body limit": {approval.ReasonTooLarge, func(e *hookEnv) (int, string) {
+			return e.obsCall(t, http.MethodPut, "localhost", "/obs/orders/big.bin", strings.NewReader(long+"x"))
 		}},
 		"a pre-signed URL": {approval.ReasonPresigned, func(e *hookEnv) (int, string) {
 			exp := fmt.Sprint(e.now().Add(time.Hour).Unix())
@@ -941,6 +1112,12 @@ func TestApprovalEvents(t *testing.T) {
 
 	id := e.ask(t, asker, "db1")
 	check(approval.EventRequested, one, true, approval.Pending, "", "", id)
+	if _, body := e.do(rootCaller, http.MethodGet, "/_weistack/approvals/"+id+"/details", ""); !strings.Contains(strings.Join(strings.Fields(body), ""), `"root_user_id":"u1","root_user_name":"alice"`) {
+		t.Errorf("the details do not name the user behind the call: %s", body)
+	}
+	e.sink.mu.Lock()
+	e.sink.events = nil
+	e.sink.mu.Unlock()
 	e.approve(t, id)
 	check(approval.EventApproved, root, true, approval.Approved, approval.HowAdministrator, "", id)
 	if code, body := e.del(user, "db1"); code != http.StatusAccepted {

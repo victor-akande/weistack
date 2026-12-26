@@ -20,6 +20,10 @@
 //	                              give an AI agent its own limited identity
 //	weistack agent list|suspend|resume|revoke [NAME] [flags]
 //	                              list agents, stop or restart one, or remove it
+//	weistack approve ID [-deny] [flags]
+//	                              approve or deny a request waiting for a person
+//	weistack approvals init|status|rules ... [flags]
+//	                              manage approval rules and view waiting requests
 //	weistack mcp NAME [flags]     serve MCP on stdio as the agent NAME
 //	weistack service install [-force] [-print] [flags] [-- SERVER FLAGS]
 //	                              install or upgrade WeiStack as a system service
@@ -27,8 +31,8 @@
 //	                              stop and remove the WeiStack system service
 //	weistack doctor [-url URL] [-output text|json] [-require checked|separated]
 //	                              check isolation of a running emulator for the invoking OS user
-//	weistack <command> -service   run ca, credentials, admin, backup, restore,
-//	                              audit or agent against the installed service
+//	weistack <command> -service   run ca, credentials, admin, approve, approvals,
+//	                              backup, restore, audit or agent against the installed service
 //	weistack -h                   list flags
 //
 // Every subcommand accepts -output json (or WEISTACK_OUTPUT=json) for

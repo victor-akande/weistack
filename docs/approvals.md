@@ -1,0 +1,264 @@
+# Approvals
+
+Approval rules hold back selected calls until a person approves them.
+When IAM policy allows a request and a rule matches it, WeiStack refuses
+the call with `403 WeiStack.0901` and keeps the request in memory. The
+administrator inspects the exact request and targets and approves it with
+`weistack approve` (or `sudo weistack approve ID -service` with the
+system service). The caller then sends the exact same request again, and
+WeiStack lets it through once.
+
+Rules require `-iam=enforce`. A server with rules in force refuses to
+start under `-iam=accept`.
+
+## What approvals guarantee, and what they do not
+
+### What holds
+
+- **Policy runs first.** A request denied by IAM policy never creates an
+  approval. Approval rules can only add a hold; they never grant
+  permissions.
+- **Exact request binding.** An approval is bound to the caller's
+  identity, root access key (or password user), lineage, session
+  policies, service, region, method, path, OBS bucket, raw query in the
+  order sent, every bound header, the raw request body bytes, and the
+  pinned target resources. Changing any of them requires a new approval.
+- **Single use and short lifetimes.** A waiting approval expires after
+  30 minutes; an approved request works once within 10 minutes; a denied
+  request is refused (`WeiStack.0903`) for 10 minutes. Everything lives
+  in memory, so stopping or restarting WeiStack ends every waiting and
+  approved request.
+- **Escaped display.** `weistack approve` escapes control characters,
+  bidirectional marks, zero-width and other invisible characters, unusual
+  spaces, line and paragraph separators, and invalid UTF-8 bytes in values
+  from the request, so a caller cannot hide or fake lines before you
+  answer. A value too long for your terminal goes on in lines that begin
+  with `|>`, and a body stands behind `|`. What you typed before the
+  question does not count as an answer.
+- **Nothing unseen is approved.** A request whose body cannot be shown is
+  refused, except OBS object content uploads (which show size, content
+  type, and SHA-256). Values that hold secrets are replaced in what you
+  see, and the prompt says so.
+- **Tamper-evident rules storage.** Rules live in `<tls-dir>/authority/`,
+  outside the data directory and unreachable through any HTTP API. A
+  witness file beside the directory records that rules were used; a
+  missing or damaged record stops the server from starting until it is
+  restored or explicitly reset.
+- **Audit trail.** Every request, approval, denial, use, expiration,
+  invalidation, rule change, and reset is recorded in the
+  [audit log](audit.md). Approvals and uses are flushed to disk before
+  they take effect.
+
+### What approvals do not cover
+
+- **Not OS-level separation by itself.** With the
+  [system service](service.md) and an agent running as its own OS user
+  without `sudo`, the agent cannot read the administrator's keys, edit
+  the authority directory, or run `weistack approve`. Without the
+  service, or when the agent runs as your own OS user, approvals are
+  advisory: any process running as you can read the administrator's keys,
+  change the files, or run `weistack approve` (and pipe `yes` into it).
+- **The bootstrap administrator is exempt**, just as it is exempt from
+  IAM policy. Any other user or agency, including members of `admin`, is
+  subject to rules.
+- **Settings under a resource are not pinned.** An approval binds the
+  resource and the request, not the present value of a setting under it:
+  a tag, a topic's attribute, a bucket's configuration, a secret's stage,
+  or a policy's version. For example, an approved
+  `csms:secret:deleteStage` removes the stage even if it moved to another
+  version since approval.
+- **Some calls cannot be approved (`WeiStack.0904`).** Reads and lists
+  that name no resource, requests whose body or headers exceed 16 KiB,
+  bodies that cannot be shown (anything but JSON, or XML for OBS
+  configuration and control requests; OBS object content uploads up to
+  16 KiB show size, content type, and SHA-256), pre-signed URLs,
+  signed-chunk uploads, calls with more than 100 targets, and calls whose
+  targets or dependent resources cannot be pinned are refused immediately
+  when a rule names them. Only the administrator can make those calls.
+  [Service notes](#service-notes) has the actions;
+  `weistack approvals rules test` does not name them.
+- **Only the `standard` tier is available.** Rules with `"tier": "high"`
+  are refused.
+- **Accepted asynchronous work is not undone** by changing rules or
+  resetting the authority. For scheduled deletions in KMS and CSMS,
+  cancel the deletion directly.
+- **Owner and mode checks on Windows.** On Windows, WeiStack skips owner
+  and permission checks on the authority directory.
+- **Standard input need not be a terminal.** `weistack approve` reads a
+  line from stdin so scripts and CI tests can pipe `yes` into it. Whoever
+  can run the command can also pipe `yes` into it.
+
+## Rules file
+
+A rules file is a JSON document (at most 256 KiB) with strict validation:
+unknown fields, repeated fields (ignoring case), and patterns that match
+no action in the catalogue are refused.
+
+```json
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "databases",
+      "actions": ["rds:instance:deleteInstance", "rds:backup:delete"]
+    },
+    {
+      "id": "prod-buckets",
+      "actions": ["obs:bucket:deleteBucket"],
+      "resources": ["obs:*:*:bucket:prod-*"],
+      "principals": ["agent:*"]
+    }
+  ]
+}
+```
+
+| Field | Required | Rules |
+| --- | --- | --- |
+| `version` | yes | `1` |
+| `rules` | yes | List of up to 200 rules (an empty list `[]` is valid) |
+| `rules[].id` | yes | Unique, 1 to 64 characters matching `^[a-z0-9][a-z0-9-]{0,63}$` |
+| `rules[].tier` | no | Absent or `"standard"` |
+| `rules[].actions` | yes | 1 to 200 action globs, matched without case against action names and classic aliases |
+| `rules[].resources` | no | Absent for all resources; otherwise 1 to 200 patterns (`*` or `service:region:account:type:path` with `*` and `?`, no wildcard in the service). Checks that name no resource also match |
+| `rules[].principals` | no | Absent for everyone except the bootstrap administrator; otherwise 1 to 200 patterns: `agent:NAME`, `agency:NAME`, or `user:NAME` with globs in `NAME`. Matches the caller and its session lineage |
+
+### Starter rules and Terraform notes
+
+`weistack approvals rules starter` prints a starting rules file (15
+destructive and trust-changing actions) to stdout and a note to stderr.
+It is not applied by default.
+
+Two Terraform behaviours to keep in mind when writing rules:
+
+- **OBS bucket deletion:** Terraform's Huawei Cloud provider treats a
+  refused `obs:bucket:deleteBucket` as already deleted and drops the
+  bucket from state. The bucket is still safe in WeiStack; bring it back
+  into state with `terraform import`, or protect buckets with Terraform's
+  `prevent_destroy`.
+- **Actions run during `terraform apply` create steps:** Gating tag
+  actions, agency role grants or policy attachments, or security group
+  rule deletes can cause Terraform to taint and recreate resources in a
+  loop. `weistack approvals rules test` warns when a rule matches these.
+
+## Commands
+
+All commands accept standard flags (such as `-tls-dir`, `-port`, and
+`-output json`). With the [system service](service.md), pass `-service`
+under `sudo`.
+
+| Command | Purpose | `-service` |
+| --- | --- | --- |
+| `weistack approvals rules starter` | Print the starter rules JSON to stdout and notes to stderr (offline) | no |
+| `weistack approvals rules test -f FILE [-uncovered] [-baseline FILE\|starter] [-strict]` | Validate a rules file, show warnings, gaps, coverage and baseline diff (offline; `-f -` reads stdin) | no |
+| `weistack approvals rules apply FILE` | Validate, show analysis and rule diff, save to the authority directory, and wait for a running server to adopt the new epoch (`-` reads stdin) | yes (`-` only) |
+| `weistack approvals rules show` | Print the active `rules.json` byte for byte, or `No rules.` on stderr | yes |
+| `weistack approvals status` | Show mode, availability, rule count, epoch, and waiting approvals | yes |
+| `weistack approvals init [-reset]` | Create the authority record, or with `-reset` remove all rules after typing `yes` | yes |
+| `weistack approve ID [-deny]` | Inspect a waiting request and type `yes` to approve it, or `-deny` to deny it immediately | yes |
+
+Typical workflow with the system service:
+
+```bash
+# 1. Generate and test a rules file offline
+weistack approvals rules starter > rules.json
+weistack approvals rules test -f rules.json
+
+# 2. Apply it to the installed service (stdin only under -service)
+sudo /usr/local/bin/weistack approvals rules apply - -service < rules.json
+
+# 3. Inspect waiting approvals and approve one
+sudo /usr/local/bin/weistack approvals status -service
+sudo /usr/local/bin/weistack approve ap-7k2m9qxw4tzb6c3d -service
+```
+
+Without the service, drop `sudo` and `-service`, and pass the same
+`-tls-dir` and `-port` flags the server uses.
+
+With `-approvals=deny` (or `WEISTACK_APPROVALS=deny`), every call that
+matches a rule is answered immediately with `403 WeiStack.0904` and no
+pending approval is kept. This is useful in CI where no person is present
+to approve calls.
+
+## Going back to v0.7
+
+WeiStack v0.7 and older do not know approval rules.
+
+If you go back to one, as a service or not, it runs without them and does
+not say so: calls that waited for a person go through. Your rules stay in
+`<tls-dir>/authority/`, and count again once you return to a version that
+knows them.
+
+## Errors
+
+All approval refusals return HTTP `403` in the service's own error
+envelope, with `X-WeiStack-Hint`.
+
+| Code | Meaning |
+| --- | --- |
+| `WeiStack.0901` | Approval needed; the message includes the approval ID and the `approve` command. Retry the exact same request once approved |
+| `WeiStack.0902` | Approval is still waiting for a person |
+| `WeiStack.0903` | A person denied this request; the same request is refused for 10 minutes |
+| `WeiStack.0904` | Approval cannot be given here (see reasons below); only the administrator can make the call |
+| `WeiStack.0905` | Too many requests waiting for approval (20 per caller identity, 100 server-wide) |
+
+Closed list of `WeiStack.0904` reasons:
+
+- `approvals are off on this server (-approvals=deny)`
+- `approvals are not available on this server now`
+- `the request is too large to show`
+- `the request cannot be shown`
+- `it is a pre-signed URL`
+- `WeiStack cannot tell exactly which resource it acts on`
+- `it names a resource that does not exist`
+- `it acts on more than 100 resources; send smaller batches`
+
+## Service notes
+
+### Servers, disks, EIPs and users
+
+Calls that delete or attach dependent resources (such as deleting a
+server with its disks, snapshots, EIPs and bandwidths, deleting a volume
+with its snapshots, attaching a disk or EIP, or deleting a user with its
+access keys) are refused with `WeiStack.0904` when a rule names the call
+or what goes along. Only the administrator can make those calls.
+
+### Objects (OBS)
+
+A rule on `obs:object:deleteObject` does not stop `obs:object:putObject`
+from overwriting an object; name both to hold back overwrites as well.
+Requests on OBS objects that match a rule are refused with
+`WeiStack.0904`. So is any other OBS request whose body is not one JSON
+or XML document of at most 16 KiB (such as a bucket configuration or
+batch delete).
+
+### Publishing and topics (SMN)
+
+Publishing messages (`smn:topic:publish`) and deleting topics with
+subscriptions (`smn:topic:delete` under a subscription rule) are
+refused with `WeiStack.0904` when matched by a rule.
+
+### Trackers and notifications (CTS)
+
+Creating, updating, and deleting CTS trackers and notifications are
+refused with `WeiStack.0904` when matched by a rule.
+
+### Key pairs and server creation (KPS and ECS)
+
+Binding a key pair (`kps:SSHKeyPair:bind`), creating a server
+(`ecs:cloudServers:createServers`), and creating a key pair on the Nova
+route (`ecs:serverKeypairs:create`) are refused with
+`WeiStack.0904` when matched by a rule.
+
+### Load balancers (ELB)
+
+Forced cascade deletes on load balancers, listeners and pools, updating
+or deleting L7 policies with rules, and creating a load balancer on an
+existing EIP are refused with `WeiStack.0904` when a rule names
+the call or any resource taken along.
+
+### Security groups and NAT (VPC and NAT)
+
+Deleting a security group when a rule names security group rules, and
+creating or updating NAT SNAT/DNAT rules when a rule names EIP attachment
+or the SNAT rule update itself, are refused with
+`WeiStack.0904`.
