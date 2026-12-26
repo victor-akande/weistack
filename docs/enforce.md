@@ -228,7 +228,9 @@ user's or the administrator's. STS's session policies apply to every
 service; classic IAM's, as Huawei documents, to OBS only.
 
 Evaluation follows Huawei's documented rules: a request is denied unless a
-statement allows it, and a `Deny` anywhere wins. Statements may name
+statement allows it, and a `Deny` anywhere wins. Once policy allows a
+request, optional [approval rules](approvals.md) can hold it back until
+the administrator approves that exact call. Statements may name
 resources (`vpc:*:*:vpc:<id>`, `obs:*:*:object:my-bucket/logs/*`) and use
 conditions with the global keys `g:UserId`, `g:UserName`, `g:DomainId`,
 `g:DomainName`, `g:ProjectId`, `g:ProjectName`, `g:CurrentTime`,
@@ -394,7 +396,7 @@ denial at the `info` level, with the action, resources, user and reason.
 
 ### Approvals
 
-A call that policy allows and an [approval rule](configuration.md) names
+A call that policy allows and an [approval rule](approvals.md) names
 needs a person's approval too. Until it has one, it is refused with 403
 and one of these codes, in the service's envelope:
 

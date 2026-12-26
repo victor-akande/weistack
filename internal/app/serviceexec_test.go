@@ -352,7 +352,37 @@ func TestServiceRefusalsBothRoles(t *testing.T) {
 		{
 			name:    "unsupported-command",
 			args:    []string{"version", "-service"},
-			wantSub: "-service applies to ca, credentials, admin, backup, restore, audit, agent and obs",
+			wantSub: "-service applies to ca, credentials, admin, approve, approvals, backup, restore, audit, agent and obs",
+		},
+		{
+			name:    "approvals-rules-apply-path",
+			args:    []string{"approvals", "rules", "apply", "/tmp/rules.json", "-service"},
+			wantSub: "approvals rules apply -service requires - as FILE (read the rules from stdin)",
+		},
+		{
+			name:    "approvals-rules-apply-missing-file",
+			args:    []string{"approvals", "rules", "apply", "-service"},
+			wantSub: "approvals rules apply -service requires - as FILE (read the rules from stdin)",
+		},
+		{
+			name:    "approvals-rules-test-offline",
+			args:    []string{"approvals", "rules", "test", "-f", "/tmp/r.json", "-service"},
+			wantSub: "-service applies to approvals rules apply and rules show",
+		},
+		{
+			name:    "approvals-rules-starter-offline",
+			args:    []string{"approvals", "rules", "starter", "-service"},
+			wantSub: "-service applies to approvals rules apply and rules show",
+		},
+		{
+			name:    "approvals-server-flag",
+			args:    []string{"approvals", "status", "-port", "9999", "-service"},
+			wantSub: "drop -port",
+		},
+		{
+			name:    "approve-server-flag",
+			args:    []string{"approve", "ap-1234", "-tls-dir", "/tmp/x", "-service"},
+			wantSub: "drop -tls-dir",
 		},
 		{
 			name:    "server-flag-port",
@@ -1177,4 +1207,48 @@ func TestOutFlagExclusiveModeAndSymlinkRefusal(t *testing.T) {
 			t.Errorf("direct agent mode = %v, err=%v; want 0600", info, err)
 		}
 	})
+}
+
+func TestServiceApprovalsStdinForwarding(t *testing.T) {
+	h := newServiceTestHarness(t, 8780, false)
+	serviceGetUID = func() int { return 0 }
+
+	cases := []struct {
+		name      string
+		args      []string
+		wantStdin bool
+	}{
+		{"approve", []string{"approve", "ap-1234", "-service"}, true},
+		{"approve-deny", []string{"approve", "ap-1234", "-deny", "-service"}, false},
+		{"approve-deny-false", []string{"approve", "ap-1234", "-deny=false", "-service"}, true},
+		{"approvals-init", []string{"approvals", "init", "-service"}, false},
+		{"approvals-init-reset", []string{"approvals", "init", "-reset", "-service"}, true},
+		{"approvals-status", []string{"approvals", "status", "-service"}, false},
+		{"approvals-rules-show", []string{"approvals", "rules", "show", "-service"}, false},
+		{"approvals-rules-apply-stdin", []string{"approvals", "rules", "apply", "-", "-service"}, true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotStdin bool
+			serviceRunChild = func(_ context.Context, _ string, _ []string, _, _ uint32, stdin io.Reader, _, _ io.Writer) (int, error) {
+				gotStdin = stdin != nil
+				return exitOK, nil
+			}
+			var out, errBuf bytes.Buffer
+			code := Main(context.Background(), Env{
+				Args:   tc.args,
+				Stdout: &out,
+				Stderr: &errBuf,
+				stdin:  strings.NewReader("yes\n"),
+			})
+			if code != exitOK {
+				t.Fatalf("code = %d, want 0 (stderr=%q)", code, errBuf.String())
+			}
+			if gotStdin != tc.wantStdin {
+				t.Errorf("stdin forwarded = %v, want %v", gotStdin, tc.wantStdin)
+			}
+		})
+	}
+	_ = h
 }

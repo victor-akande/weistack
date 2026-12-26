@@ -228,6 +228,8 @@ func Run(ctx context.Context, env Env) error {
 			return auditCommand(ctx, env)
 		case "agent":
 			return agentCommand(ctx, env)
+		case "approve":
+			return approveCommand(ctx, env)
 		case "approvals":
 			return approvalsCommand(ctx, env)
 		case "obs":

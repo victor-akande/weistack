@@ -43,6 +43,7 @@ type Asker struct {
 	Name        string // the user or agency
 	SessionName string
 	AccessKeyID string
+	RootUser    string // the name of the user the root access key belongs to
 	RequestID   string
 	TraceID     string
 }

@@ -217,15 +217,17 @@ func isServerFlag(name string) bool {
 	return serverFlagSet[name]
 }
 
+const serviceSupportedMsg = "-service applies to ca, credentials, admin, approve, approvals, backup, restore, audit, agent and obs"
+
 func parseServiceArgs(stripped []string, isChild bool, m service.Marker) (parsedServiceArgs, error) {
 	if len(stripped) == 0 {
-		return parsedServiceArgs{}, usageError(errors.New("-service applies to ca, credentials, admin, backup, restore, audit, agent and obs"))
+		return parsedServiceArgs{}, usageError(errors.New(serviceSupportedMsg))
 	}
 	cmd := stripped[0]
 	switch cmd {
-	case "ca", "credentials", "admin", "backup", "restore", "audit", "agent", "obs":
+	case "ca", "credentials", "admin", "approve", "approvals", "backup", "restore", "audit", "agent", "obs":
 	default:
-		return parsedServiceArgs{}, usageError(errors.New("-service applies to ca, credentials, admin, backup, restore, audit, agent and obs"))
+		return parsedServiceArgs{}, usageError(errors.New(serviceSupportedMsg))
 	}
 
 	res := parsedServiceArgs{
@@ -238,6 +240,8 @@ func parseServiceArgs(stripped []string, isChild bool, m service.Marker) (parsed
 	var (
 		positionals []string
 		afterDash   bool
+		hasDeny     bool
+		hasReset    bool
 	)
 
 	// Command-specific flags that take a separate value argument when no '=' is present.
@@ -250,6 +254,11 @@ func parseServiceArgs(stripped []string, isChild bool, m service.Marker) (parsed
 		case "agent":
 			switch name {
 			case "policy", "policy-file", "ttl", "reason":
+				return true
+			}
+		case "approvals":
+			switch name {
+			case "f", "baseline":
 				return true
 			}
 		case "audit":
@@ -419,6 +428,31 @@ func parseServiceArgs(stripped []string, isChild bool, m service.Marker) (parsed
 			}
 		}
 
+		// Track -deny for approve and -reset for approvals init so parent
+		// knows whether stdin must be forwarded to the service child.
+		if cmd == "approve" && name == "deny" {
+			on := true
+			if hasValue {
+				b, err := strconv.ParseBool(value)
+				if err != nil {
+					return parsedServiceArgs{}, usageError(fmt.Errorf("invalid value %q for -deny", value))
+				}
+				on = b
+			}
+			hasDeny = on
+		}
+		if cmd == "approvals" && name == "reset" {
+			on := true
+			if hasValue {
+				b, err := strconv.ParseBool(value)
+				if err != nil {
+					return parsedServiceArgs{}, usageError(fmt.Errorf("invalid value %q for -reset", value))
+				}
+				on = b
+			}
+			hasReset = on
+		}
+
 		// Other command-specific flags.
 		res.cleanedArgs = append(res.cleanedArgs, a)
 		if !hasValue && takesValue(name) && i+1 < len(rest) {
@@ -458,6 +492,37 @@ func parseServiceArgs(stripped []string, isChild bool, m service.Marker) (parsed
 		}
 		if res.subcmd == "create" && res.outputMode == config.OutputJSON {
 			return parsedServiceArgs{}, usageError(errors.New("agent create -service cannot be used with -output json: stdout carries the agent file"))
+		}
+	case "approve":
+		res.needsStdin = !hasDeny
+	case "approvals":
+		if len(positionals) == 0 {
+			return parsedServiceArgs{}, usageError(errors.New("-service applies to approvals init, status, rules apply and rules show"))
+		}
+		switch positionals[0] {
+		case "init":
+			res.subcmd = "init"
+			res.needsStdin = hasReset
+		case "status":
+			res.subcmd = "status"
+		case "rules":
+			if len(positionals) < 2 {
+				return parsedServiceArgs{}, usageError(errors.New("-service applies to approvals rules apply and rules show"))
+			}
+			switch positionals[1] {
+			case "show":
+				res.subcmd = "rules show"
+			case "apply":
+				res.subcmd = "rules apply"
+				if len(positionals) != 3 || positionals[2] != "-" {
+					return parsedServiceArgs{}, usageError(errors.New("approvals rules apply -service requires - as FILE (read the rules from stdin)"))
+				}
+				res.needsStdin = true
+			default:
+				return parsedServiceArgs{}, usageError(errors.New("-service applies to approvals rules apply and rules show"))
+			}
+		default:
+			return parsedServiceArgs{}, usageError(errors.New("-service applies to approvals init, status, rules apply and rules show"))
 		}
 	case "backup":
 		if res.outFile != "" {
@@ -547,12 +612,12 @@ func runServiceMode(ctx context.Context, env Env, stripped []string) error {
 	// Check supported command before reading marker so obvious usage mistakes
 	// like "weistack version -service" give exit 2 immediately.
 	if len(stripped) == 0 {
-		return usageError(errors.New("-service applies to ca, credentials, admin, backup, restore, audit, agent and obs"))
+		return usageError(errors.New(serviceSupportedMsg))
 	}
 	switch stripped[0] {
-	case "ca", "credentials", "admin", "backup", "restore", "audit", "agent", "obs":
+	case "ca", "credentials", "admin", "approve", "approvals", "backup", "restore", "audit", "agent", "obs":
 	default:
-		return usageError(errors.New("-service applies to ca, credentials, admin, backup, restore, audit, agent and obs"))
+		return usageError(errors.New(serviceSupportedMsg))
 	}
 
 	sys := newServiceSystem()
@@ -911,6 +976,22 @@ func checkDroppedRoot(gid uint32) error {
 	return nil
 }
 
+// stopGently lets a child that a terminal's Ctrl-C reached too say what it
+// did not do, and end by itself. One that was not reached gets SIGTERM, and
+// one that stays is killed.
+func stopGently(cmd *exec.Cmd) {
+	cmd.Cancel = func() error {
+		for range 20 {
+			time.Sleep(50 * time.Millisecond)
+			if err := cmd.Process.Signal(syscall.Signal(0)); err != nil {
+				return err
+			}
+		}
+		return cmd.Process.Signal(syscall.SIGTERM)
+	}
+	cmd.WaitDelay = 5 * time.Second
+}
+
 func buildServiceChildCmd(ctx context.Context, binary string, args []string, uid, gid uint32, stdin io.Reader, stdout, stderr io.Writer) (*exec.Cmd, func(), error) {
 	var cleanup func()
 	if stdin == nil {
@@ -924,6 +1005,7 @@ func buildServiceChildCmd(ctx context.Context, binary string, args []string, uid
 		cleanup = func() {}
 	}
 	cmd := exec.CommandContext(ctx, binary, args...) //nolint:gosec // binary is verified against the root-owned marker
+	stopGently(cmd)
 	cmd.Env = []string{}
 	cmd.Dir = "/"
 	cmd.Stdin = stdin

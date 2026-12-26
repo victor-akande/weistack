@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -129,7 +130,7 @@ func askerOf(id auth.Identity, info *reqctx.Info) approval.Asker {
 		name = id.Principal.AgencyName
 	}
 	return approval.Asker{
-		Name: name, SessionName: id.Principal.SessionName, AccessKeyID: id.AccessKey,
+		Name: name, SessionName: id.Principal.SessionName, AccessKeyID: id.AccessKey, RootUser: id.Principal.RootUser,
 		RequestID: info.RequestID, TraceID: info.TraceID,
 	}
 }
@@ -165,13 +166,51 @@ func captureBody(r *http.Request, obs bool) (out *http.Request, body []byte, uns
 		return out, nil, approval.ReasonTooLarge
 	case err != nil, len(r.Trailer) > 0, strings.HasPrefix(r.Header.Get("X-Amz-Content-Sha256"), "STREAMING-"):
 		return out, nil, approval.ReasonUnreadable
-	case len(body) == 0, obs:
+	case len(body) == 0:
 		return out, body, ""
 	}
-	if dup, ok := approval.DuplicateKeys(body); dup || !ok {
+	// An OBS object upload's body is data, not an instruction: a person
+	// decides from its size, content type and SHA-256. Any other body must
+	// be one whole document that can be shown, because a handler may ignore
+	// what follows it.
+	if obs && obsObjectContent(r) {
+		return out, body, ""
+	}
+	if kind := showBody(body).Kind; kind != "json" && (!obs || kind != "xml") {
 		return out, nil, approval.ReasonUnreadable
 	}
 	return out, body, ""
+}
+
+// obsObjectContent reports whether an OBS request's body only becomes an
+// object's content: a PUT of an object with no query and no copy source.
+// When anything is unclear it returns false so the body must be a whole
+// JSON or XML document.
+func obsObjectContent(r *http.Request) bool {
+	if r.URL == nil || r.Method != http.MethodPut || r.URL.RawQuery != "" || r.URL.ForceQuery {
+		return false
+	}
+	if len(r.Header.Values("X-Obs-Copy-Source")) > 0 || len(r.Header.Values("X-Amz-Copy-Source")) > 0 {
+		return false
+	}
+	if r.URL.RawPath != "" {
+		if unescaped, err := url.PathUnescape(r.URL.RawPath); err != nil || unescaped != r.URL.Path {
+			return false
+		}
+	}
+	bucket := sigcheck.HostBucket(r.Host)
+	path := strings.TrimPrefix(r.URL.EscapedPath(), "/")
+	if bucket == "" {
+		var rest string
+		bucket, rest, _ = strings.Cut(path, "/")
+		path = rest
+		var err error
+		if bucket, err = url.PathUnescape(bucket); err != nil {
+			return false
+		}
+	}
+	key, err := url.PathUnescape(path)
+	return err == nil && bucket != "" && key != ""
 }
 
 type failingReader struct{ err error }
@@ -347,7 +386,8 @@ type shownBody struct {
 	Bytes  int    `json:"bytes"`
 	SHA256 string `json:"sha256,omitempty"`
 	// Kind is none, json (Text has its secrets hidden), xml (Text is the
-	// body) or other (no Text).
+	// body) or other (no Text: captureBody allows this only for OBS object
+	// content uploads).
 	Kind string `json:"kind"`
 	Text string `json:"text,omitempty"`
 }
@@ -362,6 +402,7 @@ type shownAsker struct {
 	Lineage       []string `json:"lineage,omitempty"` // account/agency/user, oldest first
 	RootKeyID     string   `json:"root_key_id"`
 	RootUserID    string   `json:"root_user_id,omitempty"`
+	RootUserName  string   `json:"root_user_name,omitempty"`
 	SessionPolicy string   `json:"session_policy_sha256"`
 }
 
@@ -383,7 +424,7 @@ func detailsOf(a approval.Approval) approvalDetails {
 		Asker: shownAsker{
 			Name: a.Asked.Name, Session: a.Asked.SessionName, AccessKeyID: a.Asked.AccessKeyID,
 			AccountID: id.AccountID, AgencyID: id.AgencyID, UserID: id.UserID, Lineage: id.Lineage,
-			RootKeyID: id.RootKey, RootUserID: id.RootUserID, SessionPolicy: hex.EncodeToString(id.Session[:]),
+			RootKeyID: id.RootKey, RootUserID: id.RootUserID, RootUserName: a.Asked.RootUser, SessionPolicy: hex.EncodeToString(id.Session[:]),
 		},
 		How: a.How, Reason: a.Reason, Targets: a.Targets,
 	}
