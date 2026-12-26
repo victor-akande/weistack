@@ -316,6 +316,22 @@ one needs.
   operator fails over by hand, measures the downtime and the lost orders,
   reads in the audit log who did what, and fails back. It needs v0.8.0.
   CI runs the whole guide on Linux and macOS.
+- **[No room at the inn](examples/no-room-at-the-inn/README.md):**
+  the Christmas story, played on a cloud in 15 minutes. The inn is a
+  network whose quota is full, the manger a bucket, and the angel's news a
+  message to a topic. Wise men with passes that expire bring gifts to the
+  child Jesus, a Deny keeps Herod out, and the audit log tells who came.
+  A good first example. CI runs the whole guide on Linux and macOS.
+- **[Keeping watch by night](examples/keeping-watch-by-night/README.md):**
+  the shepherds' Christmas, in 10 minutes. The flock is three servers
+  behind a load balancer. One goes missing, the search fails until you try
+  again, and then the shepherds find the child in the manger. It needs only
+  `curl` and `jq`. CI runs the whole guide on Linux and macOS.
+- **[The road to Egypt](examples/the-road-to-egypt/README.md):**
+  Joseph's Christmas, in 10 minutes. A record of the child is encrypted with
+  a KMS key, carried by night to another region with a key of its own, and
+  the old key is disabled, so that the copy left behind stays closed. CI
+  runs the whole guide on Linux and macOS.
 - **[Three Antigravity agents, one change, one revoked](examples/antigravity-agent/README.md):**
   a builder, a reviewer and a fixer, each a WeiStack agent in the
   Antigravity CLI, take a change from build to approval. Tags carry the
