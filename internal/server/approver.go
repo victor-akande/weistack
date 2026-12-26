@@ -32,6 +32,7 @@ import (
 type approver struct {
 	s       *Server
 	r       *http.Request
+	ctx     context.Context // of the last check: it knows the route
 	body    []byte
 	unshown string // why the body cannot be shown, or ""
 
@@ -75,6 +76,7 @@ func (s *Server) beginApproval(r *http.Request) (*http.Request, *approver) {
 func (a *approver) Allow(ctx context.Context, checks ...approval.Check) (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.ctx = ctx
 	return a.allow(ctx, checks)
 }
 
@@ -144,7 +146,7 @@ func (a *approver) newCall(rules *approval.Rules, blocked string) *approval.Call
 	}
 	return approval.NewCall(approval.CallOptions{
 		Store: a.s.approvals, Rules: rules, Principal: id.Principal, Request: req, Asked: askerOf(id, info),
-		Blocked: blocked, Describe: a.s.describeTargets, Dependents: dependentsOf(a.unshown == ""),
+		Blocked: blocked, Describe: a.s.describeTargets, Dependents: a.s.dependents(a.unshown == ""),
 	})
 }
 
@@ -198,7 +200,7 @@ func (a *approver) recheck() error {
 	if !a.decided || time.Since(a.at) < recheckAfter {
 		return nil // what is not checked yet is checked later
 	}
-	_, err := a.allow(a.r.Context(), nil)
+	_, err := a.allow(a.ctx, nil)
 	return err
 }
 

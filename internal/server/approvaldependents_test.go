@@ -18,93 +18,39 @@ import (
 	"github.com/victor-akande/weistack/internal/core/inventory"
 )
 
+// alongCase is a call that takes others along. Each group of rows has its
+// cases in a file of its own.
+type alongCase struct {
+	takes alongCall
+	not   []alongCall // calls that take nothing along
+	also  []alongCall // the other names of the condition, one each
+}
+
+type alongCall struct{ urn, path, body string }
+
 // A rule on what a call takes along refuses the call, also when the rule
 // is limited to another resource, as WeiStack cannot say which
 // resources go. So does a rule on the call itself.
 func TestCallsThatTakeOthersAlongAreRefused(t *testing.T) {
 	t.Parallel()
-	type call struct{ urn, path, body string }
 	untested := maps.Clone(takesAlong)
-	const lb, lsn, pool = "elb:r:a:loadbalancer:x", "elb:r:a:listener:x", "elb:r:a:pool:x"
-	for action, c := range map[string]struct {
-		takes call
-		not   []call // calls that take nothing along
-		also  []call // the other names of the condition, one each
-	}{
-		"ecs:cloudServers:createServers": {
-			takes: call{"", "/v1/p/cloudservers", `{"server":{"publicip":{"id":"e"}}}`},
-			not:   []call{{"", "/v1/p/cloudservers", `{"server":{"name":"n"}}`}},
-		},
-		"ecs:cloudServers:deleteServers": {takes: call{"ecs:r:a:instance:x", "/v1/p/cloudservers/delete", `{"servers":[{"id":"x"}]}`}},
-		"evs:volumes:create": {
-			takes: call{"", "/v2.1/p/cloudvolumes", `{"volume":{"size":1},"SERVER\u005fid":"s"}`},
-			not:   []call{{"", "/v2.1/p/cloudvolumes", `{"volume":{"size":1}}`}},
-		},
-		"evs:volumes:delete":             {takes: call{"evs:r:a:volume:x", "/v2/p/cloudvolumes/x", ""}},
-		"eip:bandwidths:insertPublicIps": {takes: call{"vpc:r:a:bandwidth:x", "/v2.0/p/bandwidths/x/insert", `{}`}},
-		"eip:publicIps:create": {
-			takes: call{"", "/v1/p/publicips", `{"publicip":{"port_id":"p"}}`},
-			not:   []call{{"", "/v1/p/publicips", `{"publicip":{"type":"5_bgp"}}`}},
-		},
-		"eip:publicIps:delete": {takes: call{"vpc:r:a:publicip:x", "/v1/p/publicips/x", ""}},
-		"eip:publicIps:update": {
-			takes: call{"vpc:r:a:publicip:x", "/v1/p/publicips/x", `{"publicip":{"port_id":"p"}}`},
-			not:   []call{{"vpc:r:a:publicip:x", "/v1/p/publicips/x", `{"publicip":{"alias":"a"}}`}},
-			also: []call{
-				{"vpc:r:a:publicip:x", "/v3/p/eip/publicips/x", `{"publicip":{"associate_instance_type":"PORT"}}`},
-				{"vpc:r:a:publicip:x", "/v3/p/eip/publicips/x", `{"publicip":{"associate_instance_id":"p"}}`},
-			},
-		},
-		"elb:l7policies:delete": {takes: call{"elb:r:a:l7policy:x", "/v3/p/elb/l7policies/x", ""}},
-		"elb:l7policies:update": {
-			takes: call{"elb:r:a:l7policy:x", "/v3/p/elb/l7policies/x", `{"l7policy":{"rules":[]}}`},
-			not:   []call{{"elb:r:a:l7policy:x", "/v3/p/elb/l7policies/x", `{"l7policy":{"name":"n"}}`}},
-		},
-		"elb:listeners:delete": {
-			takes: call{lsn, "/v3/p/elb/listeners/x/force", ""},
-			not:   []call{{lsn, "/v3/p/elb/listeners/x", ""}, {lsn, "/v3/p/elb/listeners/%78", ""}},
-		},
-		"elb:loadbalancers:create": {
-			takes: call{"", "/v3/p/elb/loadbalancers", `{"loadbalancer":{"publicip_ids":["e"]}}`},
-			not:   []call{{"", "/v3/p/elb/loadbalancers", `{"loadbalancer":{"name":"n"}}`}},
-		},
-		"elb:loadbalancers:delete": {
-			takes: call{lb, "/v3/p/elb/loadbalancers/x/force%2Delb", ""},
-			not:   []call{{lb, "/v3/p/elb/loadbalancers/x", ""}},
-		},
-		"elb:pools:delete": {
-			takes: call{pool, "/v3/p/elb/pools/x/delete-cascade", ""},
-			not:   []call{{pool, "/v3/p/elb/pools/x", ""}},
-		},
-		"iam:users:delete":       {takes: call{"", "/v3/users/x", ""}},
-		"iam:users:deleteUserV5": {takes: call{"iam::a:user:x", "/v5/users/x", ""}},
-		"nat:dnatRules:create":   {takes: call{"", "/v2/p/dnat_rules", `{}`}},
-		"nat:dnatRules:update": {
-			takes: call{"nat:r:a:dnatRule:x", "/v2/p/dnat_rules/x", `{"dnat_rule":{"floating_ip_id":"e"}}`},
-			not:   []call{{"nat:r:a:dnatRule:x", "/v2/p/dnat_rules/x", `{"dnat_rule":{"description":"d"}}`}},
-			also:  []call{{"nat:r:a:dnatRule:x", "/v2/p/dnat_rules/x", `{"dnat_rule":{"global_eip_id":"e"}}`}},
-		},
-		"nat:snatRules:create": {takes: call{"", "/v2/p/snat_rules", `{}`}},
-		"nat:snatRules:update": {
-			takes: call{"nat:r:a:snatRule:x", "/v2/p/snat_rules/x", `{"snat_rule":{"public_ip_address":"1.2.3.4"}}`},
-			not:   []call{{"nat:r:a:snatRule:x", "/v2/p/snat_rules/x", `{"snat_rule":{"description":"d"}}`}},
-			also:  []call{{"nat:r:a:snatRule:x", "/v2/p/snat_rules/x", `{"snat_rule":{"global_eip_id":"e"}}`}},
-		},
-		"smn:topic:delete":          {takes: call{"smn:r:a:topic:x", "/v2/p/notifications/topics/x", ""}},
-		"vpc:securityGroups:delete": {takes: call{"vpc:r:a:securityGroup:x", "/v1/p/security-groups/x", ""}},
-	} {
+	cases := map[string]alongCase{}
+	for _, group := range []map[string]alongCase{coreAlong, smnAlong, ctsAlong, kpsAlong, elbAlong, netAlong} {
+		maps.Copy(cases, group)
+	}
+	for action, c := range cases {
 		if _, ok := takesAlong[action]; !ok {
 			t.Errorf("%s: not in takesAlong", action)
 			continue
 		}
-		do := func(on string, whole bool, c call) error {
+		do := func(on string, whole bool, c alongCall) error {
 			rules, err := approval.ParseRules([]byte(`{"version":1,"rules":[{"id":"r","actions":["` + on + `"],"resources":["evs:*:*:volume:other"]}]}`))
 			if err != nil {
 				t.Fatal(err)
 			}
 			_, err = approval.NewCall(approval.CallOptions{
 				Store: approval.NewStore(time.Now, approval.DefaultLimits, nil), Rules: rules,
-				Request: approval.Request{Path: c.path, Body: []byte(c.body)}, Dependents: dependentsOf(whole),
+				Request: approval.Request{Path: c.path, Body: []byte(c.body)}, Dependents: (&Server{}).dependents(whole),
 				Describe: func(ctx context.Context, ts []approval.Target) ([]approval.Target, error) {
 					along := slices.DeleteFunc(slices.Clone(ts), func(x approval.Target) bool { return x.For == "" })
 					out, err := pinTargets(ctx, inventory.Snapshot{}, "a", along)
@@ -133,7 +79,7 @@ func TestCallsThatTakeOthersAlongAreRefused(t *testing.T) {
 		}
 		row := takesAlong[action]
 		for _, name := range row.inBody {
-			if !slices.ContainsFunc(append(c.also, c.takes), func(y call) bool {
+			if !slices.ContainsFunc(append(c.also, c.takes), func(y alongCall) bool {
 				others := slices.DeleteFunc(slices.Clone(row.inBody), func(n string) bool { return n == name })
 				return bodyNames([]byte(y.body), []string{name}) && !bodyNames([]byte(y.body), others)
 			}) {

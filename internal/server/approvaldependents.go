@@ -5,12 +5,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/go-chi/chi/v5"
+
+	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/approval"
+	"github.com/victor-akande/weistack/internal/core/policy"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 )
 
 // taken is what a call destroys, releases or attaches besides its own
@@ -22,76 +29,85 @@ type taken struct {
 	// names. Every version of the API counts: one that is forgotten is a
 	// way round a rule.
 	inBody []string
+	// orWhen meets inBody too, for what a name in the body cannot say. It
+	// must answer true when it cannot tell.
+	orWhen func(approval.Request) bool
 	// when is another condition; nil means none. It must answer true when
 	// it cannot tell.
 	when func(approval.Request, approval.Target) bool
 }
 
-// takesAlong is the closed table of actions that take other resources
-// along. Without it a rule on deleting volumes would not stop a server's
-// delete from destroying one, and a disk attached after a person approved
-// the server's delete would go too, unseen.
+// dependents lists what else a target's action destroys, releases,
+// attaches or uses. whole says that the request's body was read to its
+// end: otherwise it may name anything.
 //
-// Nothing here says which resources they are. So a rule on any of the
-// actions refuses the call, and so does a rule on the call itself: it
-// cannot be approved before something lists them.
-var takesAlong = map[string]taken{
-	// Its publicip can name an EIP that exists.
-	"ecs:cloudServers:createServers": {actions: []string{"eip:publicIps:associateInstance"}, inBody: []string{"publicip"}},
-	"ecs:cloudServers:deleteServers": {actions: []string{"evs:volumes:delete", "evs:snapshots:delete", "eip:publicIps:delete", "eip:bandwidths:delete"}},
-
-	"evs:volumes:create": {actions: []string{"ecs:cloudServers:attach"}, inBody: []string{"server_id"}},
-	"evs:volumes:delete": {actions: []string{"evs:snapshots:delete"}},
-
-	"eip:bandwidths:insertPublicIps": {actions: []string{"eip:bandwidths:delete"}},
-	"eip:publicIps:create":           {actions: []string{"eip:publicIps:associateInstance"}, inBody: []string{"port_id"}},
-	"eip:publicIps:delete":           {actions: []string{"eip:bandwidths:delete"}},
-	"eip:publicIps:update": {
-		actions: []string{"eip:publicIps:associateInstance", "eip:publicIps:disassociateInstance"},
-		inBody:  []string{"port_id", "associate_instance_type", "associate_instance_id"},
-	},
-
-	"elb:l7policies:delete": {actions: []string{"elb:l7rules:delete"}},
-	"elb:l7policies:update": {actions: []string{"elb:l7rules:delete"}, inBody: []string{"rules"}},
-	"elb:listeners:delete":  {actions: []string{"elb:l7policies:delete", "elb:l7rules:delete"}, when: forced},
-	"elb:loadbalancers:create": {
-		actions: []string{"eip:publicIps:associateInstance"}, inBody: []string{"publicip_ids"},
-	},
-	"elb:loadbalancers:delete": {actions: []string{
-		"elb:listeners:delete", "elb:l7policies:delete", "elb:l7rules:delete",
-		"elb:pools:delete", "elb:members:delete", "elb:healthmonitors:delete",
-	}, when: forced},
-	"elb:pools:delete": {actions: []string{"elb:members:delete", "elb:healthmonitors:delete"}, when: forced},
-
-	"iam:users:delete":       {actions: []string{"iam::deleteAccessKey"}},
-	"iam:users:deleteUserV5": {actions: []string{"iam:credentials:deleteCredentialV5"}},
-
-	"nat:dnatRules:create": {actions: []string{"eip:publicIps:associateInstance"}},
-	"nat:dnatRules:update": {actions: []string{"eip:publicIps:associateInstance"}, inBody: []string{"floating_ip_id", "global_eip_id"}},
-	"nat:snatRules:create": {actions: []string{"eip:publicIps:associateInstance"}},
-	"nat:snatRules:update": {actions: []string{"eip:publicIps:associateInstance"}, inBody: []string{"public_ip_address", "global_eip_id"}},
-
-	"smn:topic:delete": {actions: []string{"smn:topic:deleteSubscription"}},
-
-	"vpc:securityGroups:delete": {actions: []string{"vpc:securityGroupRules:delete"}},
-}
-
-// dependentsOf gives the actions that takesAlong has for t. They have no
-// URN: a rule then matches them whatever resources it is limited to, and
-// pinTargets refuses them. whole says that the request's body was read to
-// its end: otherwise it may name anything.
-func dependentsOf(whole bool) func(context.Context, approval.Request, approval.Target) ([]approval.Target, error) {
-	return func(_ context.Context, r approval.Request, t approval.Target) ([]approval.Target, error) {
-		along, ok := takesAlong[t.Action]
-		if !ok || whole && !along.applies(r, t) {
-			return nil, nil
+// An action's lister is asked first. For one without, takesAlong gives the
+// actions alone. They have no URN: a rule then matches them whatever
+// resources it is limited to, and pinTargets refuses them. The same is
+// said for a lister that has no whole body to read.
+func (s *Server) dependents(whole bool) func(context.Context, approval.Request, approval.Target) ([]approval.Target, error) {
+	return func(ctx context.Context, r approval.Request, t approval.Target) ([]approval.Target, error) {
+		if s.listers[t.Action] == nil {
+			return unlisted(takesAlong, whole, r, t), nil
 		}
-		out := make([]approval.Target, len(along.actions))
-		for i, a := range along.actions {
-			out[i] = approval.Target{Action: a, Of: t.URN}
+		if !whole {
+			return unlisted(alsoHolds, whole, r, t), nil
+		}
+		w := approval.Where{AccountID: s.accountOf(ctx), Region: reqctx.From(ctx).Region, ProjectID: chi.URLParamFromCtx(ctx, "project_id")}
+		out, err := approval.Dependents(w, s.listers)(ctx, r, t)
+		if err == nil && len(out) == 0 {
+			var gone bool
+			if gone, err = s.gone(ctx, t); gone {
+				return nil, nil // the service says so better
+			}
+			if err == nil {
+				err = apierr.Internal(fmt.Errorf("approval: the lister of %s gave nothing, and did not say that nothing goes along", t.Action))
+			}
+			err = &approval.UnlistedError{Err: err}
+		}
+		if err != nil {
+			s.log.ErrorContext(ctx, "listing what goes with a call", "action", t.Action, "error", err)
+			if un := (*approval.UnlistedError)(nil); errors.As(err, &un) {
+				// Its row has all that it may give, as another action is
+				// an error below. A lister that mixed up its targets could
+				// mean anything, and its error refuses the call.
+				un.Actions = alsoHolds[t.Action].actions
+			}
+			return nil, err
+		}
+		for _, d := range out {
+			if d.Action != "" && !slices.Contains(alsoHolds[t.Action].actions, d.Action) {
+				return nil, apierr.Internal(fmt.Errorf("approval: the lister of %s gave %s, which its row in holds does not have", t.Action, d.Action))
+			}
 		}
 		return out, nil
 	}
+}
+
+// gone reports whether t is sure not to exist, so that there is nothing to
+// list. It is false for something that the call makes, and when nobody can
+// tell.
+func (s *Server) gone(ctx context.Context, t approval.Target) (bool, error) {
+	snap, err := s.inventory.Collect(ctx)
+	if err != nil {
+		return false, apierr.Internal(err)
+	}
+	// Only whether it is there matters, and not whether it is pinned.
+	_, err = pinTarget(ctx, snap, s.accountOf(ctx), &t, !policy.NamesNone(t.URN))
+	return errors.Is(err, approval.ErrMissing), nil
+}
+
+// unlisted gives the actions that table has for t.
+func unlisted(table map[string]taken, whole bool, r approval.Request, t approval.Target) []approval.Target {
+	along, ok := table[t.Action]
+	if !ok || whole && !along.applies(r, t) {
+		return nil
+	}
+	out := make([]approval.Target, len(along.actions))
+	for i, a := range along.actions {
+		out[i] = approval.Target{Action: a, Of: t.URN}
+	}
+	return out
 }
 
 // forced reports whether a delete's path goes on after the resource's ID,
@@ -104,7 +120,36 @@ func forced(r approval.Request, t approval.Target) bool {
 }
 
 func (k taken) applies(r approval.Request, t approval.Target) bool {
-	return (k.inBody == nil || bodyNames(r.Body, k.inBody)) && (k.when == nil || k.when(r, t))
+	return (k.inBody == nil || bodyNames(r.Body, k.inBody) || k.orWhen != nil && k.orWhen(r)) && (k.when == nil || k.when(r, t))
+}
+
+// v3EIP is the path of an EIP in v3, below its service's name if any.
+var v3EIP = regexp.MustCompile(`/v3/[^/]+/eip/publicips/[^/]+/?$`)
+
+// setsNothing reports whether an update of an EIP names no port and still
+// lets go of the one it has: v1 takes a body that sets neither alias nor
+// ip_version for that. The body is decoded as the service does it, so that
+// a null or a name given twice has the same meaning here.
+func setsNothing(r approval.Request) bool {
+	if v3EIP.MatchString(r.Path) {
+		return false
+	}
+	var b struct {
+		PublicIP struct {
+			Alias     *string `json:"alias"`
+			IPVersion *int    `json:"ip_version"`
+		} `json:"publicip"`
+	}
+	return json.Unmarshal(r.Body, &b) != nil || b.PublicIP.Alias == nil && b.PublicIP.IPVersion == nil
+}
+
+// setsDefault reports whether a new version of a policy becomes the one
+// that applies.
+func setsDefault(r approval.Request, _ approval.Target) bool {
+	var b struct {
+		SetAsDefault *bool `json:"set_as_default"`
+	}
+	return json.Unmarshal(r.Body, &b) != nil || b.SetAsDefault != nil && *b.SetAsDefault
 }
 
 // bodyNames reports whether a JSON body has one of these names. It looks

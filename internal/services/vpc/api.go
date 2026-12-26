@@ -27,7 +27,7 @@ func (s *Service) Routes(r chi.Router) {
 		authz.Param("securityGroup", "security_group_id"), authz.Param("securityGroupRule", "security_group_rule_id"),
 		authz.Param("port", "port_id")
 	r.Route("/v2.0/{project_id}", func(r chi.Router) {
-		r.Use(authz.Service(authz.ServiceOptions{Name: "vpc", Style: apierr.StyleCodeMessage}))
+		r.Use(authz.Service(serviceOptions))
 		r.Use(reqbody.Use(requestBodies))
 		r.Use(PathResource)
 		vpcID, subnetID, groupID := authz.Param("vpc", "id"), authz.Param("subnet", "id"), authz.Param("securityGroup", "id")
@@ -58,7 +58,7 @@ func (s *Service) Routes(r chi.Router) {
 		}
 	})
 	r.Route("/v1/{project_id}", func(r chi.Router) {
-		r.Use(authz.Service(authz.ServiceOptions{Name: "vpc", Style: apierr.StyleCodeMessage}))
+		r.Use(authz.Service(serviceOptions))
 		r.Use(reqbody.Use(requestBodies))
 		r.Use(PathResource)
 		r.With(reqctx.Op("CreateVpc"), authz.DeferAction("vpc:vpcs:create")).Post("/vpcs", s.v1(s.handleCreateVPC))
@@ -93,7 +93,7 @@ func (s *Service) Routes(r chi.Router) {
 		}
 	})
 	r.Route("/v3/{project_id}/vpc", func(r chi.Router) {
-		r.Use(authz.Service(authz.ServiceOptions{Name: "vpc", Style: apierr.StyleFlatRequestID}))
+		r.Use(authz.Service(serviceOptionsV3))
 		r.Use(reqbody.Use(requestBodies))
 		r.Use(PathResource)
 		r.With(reqctx.Op("CreateSecurityGroup"), authz.DeferAction("vpc:securityGroups:create")).Post("/security-groups", s.v3(s.handleCreateSecurityGroup))

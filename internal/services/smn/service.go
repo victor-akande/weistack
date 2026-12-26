@@ -129,11 +129,7 @@ func (s *Service) Routes(r chi.Router) {
 	anyTopic := authz.Fixed("topic", "*")
 	anyTemplate := authz.Fixed("template", "*")
 	tmplRes := authz.Param("template", "message_template_id")
-	svcOpt := authz.Service(authz.ServiceOptions{
-		Name:  "smn",
-		Style: apierr.StyleRequestIDCodeMessage,
-		Deny:  denied,
-	})
+	svcOpt := authz.Service(serviceOptions)
 
 	// Public subscription link and signing certificate routes (not under a project).
 	r.Group(func(r chi.Router) {

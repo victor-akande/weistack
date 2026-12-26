@@ -4,9 +4,13 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,10 +29,33 @@ import (
 
 const approvalProject = "0123456789abcdef0123456789abcdef"
 
-// fixedRules is an ApprovalSource whose rules never change.
-type fixedRules struct{ rules *approval.Rules }
+// testRules is an ApprovalSource whose rules a test can change.
+type testRules struct {
+	mu    sync.Mutex
+	rules *approval.Rules
+	epoch int
+}
 
-func (f fixedRules) Current() (*approval.Rules, string, error) { return f.rules, "1", nil }
+func (r *testRules) Current() (*approval.Rules, string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.rules, strconv.Itoa(r.epoch), nil
+}
+
+// use puts rules in force, or none.
+func (r *testRules) use(t *testing.T, rules string) {
+	t.Helper()
+	var parsed *approval.Rules
+	if rules != "" {
+		var err error
+		if parsed, err = approval.ParseRules([]byte(`{"version":1,"rules":[` + rules + `]}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.rules, r.epoch = parsed, r.epoch+1
+}
 
 // approvalEnv is every service under -iam=enforce with approval rules, an
 // administrator, and a user who may do everything.
@@ -38,14 +65,50 @@ type approvalEnv struct {
 	account     identity.Account
 	services    []server.Service
 	hosted      map[string][]inventory.Reporter
+	listers     map[string]approval.Lister
+	asked       *askedListers
+	rules       *testRules
+	engine      *lifecycle.Engine
+	clock       *lifecycle.FakeClock // nil: the system's
+	// restart stops this server and starts another on the same data.
+	restart func(*testing.T) approvalEnv
+}
+
+// envOptions change what newApprovalEnvWith makes.
+type envOptions struct {
+	// held makes what comes after a request wait for e.finish.
+	held bool
+	// plant are listers that no service has.
+	plant map[string]approval.Lister
+	// serve takes the place of the service of the same name.
+	serve server.Service
+}
+
+// heldFor is how long the engine waits in a held env.
+const heldFor = time.Minute
+
+// finish runs everything that is due after a request, and waits for it.
+func (e approvalEnv) finish(t *testing.T) {
+	t.Helper()
+	if e.clock != nil {
+		e.clock.Advance(heldFor)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if err := e.engine.WaitIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func newApprovalEnv(t *testing.T, rules string) approvalEnv {
 	t.Helper()
-	parsed, err := approval.ParseRules([]byte(`{"version":1,"rules":[` + rules + `]}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	return newApprovalEnvWith(t, rules, envOptions{})
+}
+
+func newApprovalEnvWith(t *testing.T, rules string, o envOptions) approvalEnv {
+	t.Helper()
+	source := &testRules{}
+	source.use(t, rules)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	acct, err := identity.NewAccount()
 	if err != nil {
@@ -66,27 +129,53 @@ func newApprovalEnv(t *testing.T, rules string) approvalEnv {
 	cfg := config.Config{Region: "ap-southeast-1", SeedDir: t.TempDir(), IAM: config.IAMEnforce}
 	st := store.NewMemory()
 	t.Cleanup(func() { _ = st.Close() })
-	engine, gen, dir := lifecycle.New(lifecycle.Options{Logger: log}), ids.New(), identity.NewDirectory(acct, admin)
-	services, hosted, err := buildServices(t.Context(), cfg, approvalProject, t.TempDir(), st, nil,
-		engine, gen, log, dir, vlt, audit.DirReader(t.TempDir()), audit.Discard)
-	if err != nil {
-		t.Fatal(err)
+	gen, dir, objects := ids.New(), identity.NewDirectory(acct, admin), t.TempDir()
+	e := approvalEnv{admin: admin, account: acct, rules: source}
+	if o.held {
+		e.clock = lifecycle.NewFakeClock(time.Now())
 	}
-	ctx, stop := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { defer close(done); engine.Run(ctx) }()
-	t.Cleanup(func() { stop(); <-done })
-	srv, err := server.New(server.Options{
-		Config: cfg, ProjectID: approvalProject, Logger: log, Store: st, Engine: engine, IDs: gen,
-		Services: services, HostedReporters: hosted, Directory: dir, Tokens: tokenChecker(services),
-		Permissions: permissions(services), Accounts: accounts(services), Sealer: vlt, Audit: audit.Discard,
-		Temporary: temporary(services), Agents: agentsOf(services),
-		Approvals: fixedRules{parsed},
-	})
-	if err != nil {
-		t.Fatal(err)
+	var start func(t *testing.T, e approvalEnv) approvalEnv
+	start = func(t *testing.T, e approvalEnv) approvalEnv {
+		t.Helper()
+		opts := lifecycle.Options{Logger: log}
+		if e.clock != nil {
+			opts.Clock, opts.Delay = e.clock, heldFor
+		}
+		e.engine = lifecycle.New(opts)
+		if e.services, e.hosted, err = buildServices(t.Context(), cfg, approvalProject, objects, st, nil,
+			e.engine, gen, log, dir, vlt, audit.DirReader(t.TempDir()), audit.Discard); err != nil {
+			t.Fatal(err)
+		}
+		if o.serve != nil {
+			e.services[slices.IndexFunc(e.services, func(s server.Service) bool { return s.Name() == o.serve.Name() })] = o.serve
+		}
+		if e.listers, err = approvalListers(e.services, e.hosted); err != nil {
+			t.Fatal(err)
+		}
+		e.asked = &askedListers{last: map[string]func() ([]approval.Target, error){}, gave: map[string]map[string]bool{}}
+		maps.Copy(e.listers, o.plant)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { defer close(done); e.engine.Run(ctx) }()
+		stop := func() { cancel(); <-done }
+		t.Cleanup(stop)
+		if e.srv, err = server.New(server.Options{
+			Config: cfg, ProjectID: approvalProject, Logger: log, Store: st, Engine: e.engine, IDs: gen,
+			Services: e.services, HostedReporters: e.hosted, Directory: dir, Tokens: tokenChecker(e.services),
+			Permissions: permissions(e.services), Accounts: accounts(e.services), Sealer: vlt, Audit: audit.Discard,
+			Temporary: temporary(e.services), Agents: agentsOf(e.services),
+			Approvals: source, Dependents: e.asked.note(e.listers),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		e.restart = func(t *testing.T) approvalEnv {
+			t.Helper()
+			stop()
+			return start(t, e)
+		}
+		return e
 	}
-	e := approvalEnv{srv: srv, admin: admin, account: acct, services: services, hosted: hosted}
+	e = start(t, e)
 	id := jsonField(t, e.must(t, http.StatusCreated, http.MethodPost, "/iam/v3/users", `{"user":{"name":"ann"}}`), "user", "id")
 	k := e.must(t, http.StatusCreated, http.MethodPost, "/iam/v3.0/OS-CREDENTIAL/credentials", `{"credential":{"user_id":"`+id+`"}}`)
 	e.user = identity.Credentials{AccessKey: jsonField(t, k, "credential", "access"), SecretKey: jsonField(t, k, "credential", "secret")}
@@ -94,6 +183,55 @@ func newApprovalEnv(t *testing.T, rules string) approvalEnv {
 		`{"policy_name":"all","policy_document":"{\"Version\":\"5.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"*:*:*\"]}]}"}`)
 	e.must(t, http.StatusOK, http.MethodPost, "/iam/v5/policies/"+jsonField(t, policy, "policy", "policy_id")+"/attach-user", `{"user_id":"`+id+`"}`)
 	return e
+}
+
+// askedListers notes what a server's listers are asked and give.
+type askedListers struct {
+	mu   sync.Mutex
+	last map[string]func() ([]approval.Target, error) // the last question, to ask again
+	gave map[string]map[string]bool                   // by the action checked
+	hide string                                       // the action of which the gate is told less
+	hid  bool                                         // it was
+}
+
+// less is got with one thing changed that a person would have seen: a hash,
+// or an entry that is left out.
+func less(got []approval.Target, x approval.Target) ([]approval.Target, bool) {
+	got = slices.Clone(got)
+	if i := slices.IndexFunc(got, func(d approval.Target) bool { return d.Hash != "" }); i >= 0 {
+		got[i].Hash = approval.HashOf("what it was before")
+		return got, true
+	}
+	i := slices.IndexFunc(got, func(d approval.Target) bool { return d.URN != "" })
+	if i < 0 {
+		return got, false
+	}
+	return append(slices.Delete(got, i, i+1), approval.Nothing(x)...), true
+}
+
+func (a *askedListers) note(listers map[string]approval.Lister) map[string]approval.Lister {
+	out := make(map[string]approval.Lister, len(listers))
+	for action, list := range listers {
+		out[action] = func(ctx context.Context, w approval.Where, r approval.Request, x approval.Target) ([]approval.Target, error) {
+			got, err := list(ctx, w, r, x)
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			a.last[action] = func() ([]approval.Target, error) { return list(context.WithoutCancel(ctx), w, r, x) }
+			if a.gave[action] == nil {
+				a.gave[action] = map[string]bool{}
+			}
+			for _, d := range got {
+				if d.Action != "" {
+					a.gave[action][d.Action] = true
+				}
+			}
+			if err == nil && a.hide == action {
+				got, a.hid = less(got, x)
+			}
+			return got, err
+		}
+	}
+	return out
 }
 
 func (e approvalEnv) do(c identity.Credentials, method, path, body string) (int, string) {
@@ -143,6 +281,10 @@ func (e approvalEnv) await(t *testing.T, path, want string) {
 	for range 500 {
 		if _, out = e.do(e.admin, http.MethodGet, path, ""); strings.Contains(out, want) {
 			return
+		}
+		if e.clock != nil {
+			e.finish(t)
+			continue
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

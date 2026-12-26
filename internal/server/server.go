@@ -129,6 +129,10 @@ type Options struct {
 	LANCA *tlsca.Authority
 	// Approvals gives the approval rules in force. Nil: there are none.
 	Approvals ApprovalSource
+	// Dependents list what goes with a call, by its action, so that a
+	// person sees it. Without one, a call that takes something along
+	// cannot be approved.
+	Dependents map[string]approval.Lister
 	// Isolation is the server's start-up isolation view, reported in
 	// GET /_weistack/health. When nil, ServerView is derived from Config.IAM
 	// and SeparatedUser is false.
@@ -221,6 +225,7 @@ type Server struct {
 	// ApprovalSource.
 	approvals      *approval.Store
 	approvalSource ApprovalSource
+	listers        map[string]approval.Lister
 	approvalMu     sync.Mutex
 	approvalEpoch  string // of the rules the approvals were asked under
 	// pid is the server process ID, included in health only for loopback requests.
@@ -310,7 +315,7 @@ func New(opts Options) (*Server, error) {
 		s.now = time.Now
 	}
 	s.started = s.now()
-	if err := s.newApprovals(opts.Approvals); err != nil {
+	if err := s.newApprovals(opts.Approvals, opts.Dependents); err != nil {
 		return nil, err
 	}
 	if opts.Isolation != nil {

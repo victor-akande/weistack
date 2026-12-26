@@ -16,6 +16,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/authority"
 	"github.com/victor-akande/weistack/internal/core/config"
+	"github.com/victor-akande/weistack/internal/server"
 )
 
 const approvalsRulesUsage = "usage: weistack approvals rules starter\n" +
@@ -23,15 +24,24 @@ const approvalsRulesUsage = "usage: weistack approvals rules starter\n" +
 	"       weistack approvals rules test -f FILE [-uncovered] [-baseline FILE|starter] [-strict] [flags]\n" +
 	"       weistack approvals rules apply FILE [flags]"
 
-// rulesOptions is the one place that gives Analyze what the server knows:
-// set WhyNotApprovable, TakesAlong and AlsoHolds here, from
-// server.WhyNotApprovable, server.TakesAlong and server.AlsoHolds, and
-// remove rulesNotChecked, which says that they are missing.
+// rulesOptions gives Analyze what the server knows about each action.
 func rulesOptions(base *approval.Rules, name string) approval.AnalyzeOptions {
-	return approval.AnalyzeOptions{Baseline: base, BaselineName: name}
+	return approval.AnalyzeOptions{
+		Baseline:         base,
+		BaselineName:     name,
+		WhyNotApprovable: server.WhyNotApprovable,
+		TakesAlong:       takenFromServer(server.TakesAlong()),
+		AlsoHolds:        takenFromServer(server.AlsoHolds()),
+	}
 }
 
-const rulesNotChecked = "This does not say which of these calls cannot be approved. Such a call is refused with WeiStack.0904, and only the administrator can make it.\n"
+func takenFromServer(rows []server.Taken) []approval.Taken {
+	out := make([]approval.Taken, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, approval.Taken(r))
+	}
+	return out
+}
 
 func approvalsRules(ctx context.Context, env Env, args []string) error {
 	if len(args) == 0 {
@@ -178,9 +188,6 @@ func approvalsRulesTest(env Env, args []string) error {
 		analysis.Coverage.Uncovered = nil
 	}
 	if cfg.Output == config.OutputJSON {
-		if env.Stderr != nil {
-			_, _ = io.WriteString(env.Stderr, rulesNotChecked)
-		}
 		if err := writeJSON(env.Stdout, analysis); err != nil {
 			return err
 		}
@@ -271,9 +278,6 @@ func approvalsRulesApply(ctx context.Context, env Env, args []string) error {
 	}
 
 	if jsonOut {
-		if env.Stderr != nil {
-			_, _ = io.WriteString(env.Stderr, rulesNotChecked)
-		}
 		if added == nil {
 			added = []string{}
 		}
@@ -377,7 +381,6 @@ func formatRulesAnalysis(a approval.Analysis, uncovered bool) string {
 		writeRuleRow(&b, "against "+a.Baseline.Name, formatBaselineValue(*a.Baseline))
 	}
 	b.WriteString("This does not say your rules are complete. It says what they leave out.\n")
-	b.WriteString(rulesNotChecked)
 	return b.String()
 }
 

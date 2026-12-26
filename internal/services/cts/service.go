@@ -136,7 +136,7 @@ func (s *Service) Version() string { return "v3 (traces, trackers, notifications
 // no permission.
 func (s *Service) Routes(r chi.Router) {
 	act := authz.Action
-	r.Use(authz.Service(authz.ServiceOptions{Name: "cts", Style: apierr.StyleFlat, Deny: denied}))
+	r.Use(authz.Service(serviceOptions))
 	r.Use(reqbody.Use(requestBodies))
 
 	r.With(reqctx.Op("ListTraces"), act("cts:trace:list")).Get("/v3/{project_id}/traces", s.handle(s.handleListTraces))

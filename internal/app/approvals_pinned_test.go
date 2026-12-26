@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -159,4 +160,55 @@ func TestPoolMemberCanBeApproved(t *testing.T) {
 			t.Errorf("%s, approved: %d %s", c[0], code, out)
 		}
 	}
+}
+
+// resolvedReads are reads that find their resource before the check, by an
+// ID in the path, as those of resolvedFirst do.
+var resolvedReads = map[string]bool{
+	"csms:secret:listTags": true, "iam:credentials:showAccessKeyLastUsedV5": true, "iam:policies:getVersionV5": true,
+	"nat:dnatRules:get": true, "nat:privateNatDnatRules:get": true, "nat:privateNatSnatRules:get": true, "nat:snatRules:get": true,
+	"smn:tag:list": true, "smn:topic:get": true, "smn:topic:listAttributes": true, "smn:topic:listSubscriptionsByTopic": true,
+}
+
+// A rule's author is told that a read which names no resource, on any of
+// its routes, can never be approved. This finds those reads.
+func TestReadsThatNameNothingAreKnown(t *testing.T) {
+	unpinned, pinned := map[string]bool{}, map[string]bool{}
+	probeRoutesWith(t, "{}", everything{}, func() authz.Approver { return &allChecks{} }, func(p probe) {
+		var params []string
+		for _, m := range paramNameRE.FindAllStringSubmatch(p.route, -1) {
+			params = append(params, m[1])
+		}
+		for _, c := range p.approver.(*allChecks).checks {
+			if c.Action.Level != actions.List && c.Action.Level != actions.Read {
+				continue
+			}
+			none := slices.ContainsFunc(c.URNs, policy.NamesNone) || len(c.URNs) == 0
+			if ok, _ := server.ApprovableByRoute(c.Action.Name, params); none && !ok {
+				unpinned[c.Action.Name] = true
+			} else {
+				pinned[c.Action.Name] = true
+			}
+		}
+	})
+	for name := range resolvedReads {
+		if !unpinned[name] {
+			t.Errorf("resolvedReads: %s is not needed", name)
+		}
+	}
+	const why = "it reads whatever there is"
+	for _, a := range actions.All() {
+		want := unpinned[a.Name] && !pinned[a.Name] && !resolvedReads[a.Name]
+		if got := server.WhyNotApprovable(a.Name) == why; got != want {
+			t.Errorf("%s: readsWhatever has it: %t, want %t", a.Name, got, want)
+		}
+	}
+}
+
+// allChecks notes every check.
+type allChecks struct{ checks []approval.Check }
+
+func (a *allChecks) Allow(_ context.Context, checks ...approval.Check) (string, error) {
+	a.checks = append(a.checks, checks...)
+	return "", nil
 }

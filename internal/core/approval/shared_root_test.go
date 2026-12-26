@@ -2,10 +2,12 @@ package approval
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/identity"
 )
 
@@ -144,7 +146,12 @@ func TestReplacedResourceIsNotApproved(t *testing.T) {
 	for name, second := range map[string]func(context.Context, *Call) error{
 		"the same check": func(ctx context.Context, c *Call) error { _, err := c.Allow(ctx, del("1", "2")); return err },
 		"a part of it":   func(ctx context.Context, c *Call) error { _, err := c.Allow(ctx, del("2")); return err },
-		"Confirm":        func(ctx context.Context, c *Call) error { return Confirm(With(ctx, c), delAction, []Target{disk}) },
+		"Confirm": func(ctx context.Context, c *Call) error {
+			return Confirm(With(ctx, c), delAction, del("2").URNs, []Target{disk})
+		},
+		"Confirm, with nothing that goes along": func(ctx context.Context, c *Call) error {
+			return Confirm(With(ctx, c), delAction, del("2").URNs, nil)
+		},
 	} {
 		for change, at := range map[string]func(*Target){
 			"nothing": nil, "created": func(x *Target) { x.Created = made.Add(1) }, "id": func(x *Target) { x.ID = "new" },
@@ -245,6 +252,120 @@ func TestLaterTargetInContext(t *testing.T) {
 	for _, x := range []string{"1", "*"} {
 		if _, err := c.Allow(t.Context(), del(x)); err != nil {
 			t.Fatalf("%s: %v", x, err)
+		}
+	}
+}
+
+// A handler confirms the targets it acts on now, one after the other or
+// together, and never one that no check named.
+func TestConfirmNamesItsTargets(t *testing.T) {
+	t.Parallel()
+	s, _ := testStore(DefaultLimits, nil)
+	gone := map[string]bool{}
+	var extra string // a disk that joined the target it is named after
+	disks := func(urn string) []Target {
+		out := []Target{{Action: "evs:volumes:delete", URN: urn + ":disk", Of: urn, Effect: EffectDeleted}}
+		if urn == extra {
+			out = append(out, Target{Action: "evs:volumes:delete", URN: urn + ":other", Of: urn, Effect: EffectDeleted})
+		}
+		return out
+	}
+	call := func() *Call {
+		c := testCall(t, s, "/1")
+		c.o.Dependents = func(_ context.Context, _ Request, x Target) ([]Target, error) { return disks(x.URN), nil }
+		c.o.Describe = func(_ context.Context, ts []Target) ([]Target, error) {
+			for _, x := range ts {
+				if gone[x.URN] {
+					return nil, ErrMissing
+				}
+			}
+			return ts, nil
+		}
+		return c
+	}
+	batch := del("a", "b", "c")
+	id, _ := call().Allow(t.Context(), batch)
+	approveAll(t, s, id)
+	c := call()
+	if _, err := c.Allow(t.Context(), batch); err != nil {
+		t.Fatal(err)
+	}
+	ctx := With(t.Context(), c)
+	for _, urn := range batch.URNs {
+		if err := Confirm(ctx, delAction, []string{urn}, disks(urn)); err != nil {
+			t.Fatalf("%s: %v", urn, err)
+		}
+		gone[urn], gone[urn+":disk"] = true, true
+	}
+	if err := Confirm(ctx, delAction, batch.URNs[:1], nil); code(err) != CodeUnavailable {
+		t.Errorf("one that has gone: %v", err)
+	}
+
+	clear(gone)
+	for name, tt := range map[string]struct {
+		on   []string
+		deps []Target
+		want string
+	}{
+		"all of them":                {batch.URNs, slices.Concat(disks(batch.URNs[0]), disks(batch.URNs[1])), ""},
+		"none":                       {nil, nil, apierr.CodeInternal},
+		"what goes with another one": {batch.URNs[:1], disks(batch.URNs[1]), apierr.CodeInternal},
+		"one that no check named":    {del("9").URNs, nil, CodeNeeded},
+	} {
+		s, _ = testStore(DefaultLimits, nil)
+		id, _ := call().Allow(t.Context(), batch)
+		approveAll(t, s, id)
+		c := call()
+		if _, err := c.Allow(t.Context(), batch); err != nil {
+			t.Fatal(err)
+		}
+		if err := Confirm(With(t.Context(), c), delAction, tt.on, tt.deps); code(err) != tt.want {
+			t.Errorf("%s: %v, want %q", name, err, tt.want)
+		}
+	}
+	// One that policy refused was shown as such: acting on it is new.
+	s, _ = testStore(DefaultLimits, nil)
+	refused := del("a")
+	refused.Refused = true
+	id, _ = call().Allow(t.Context(), refused, del("b"))
+	approveAll(t, s, id)
+	c = call()
+	if _, err := c.Allow(t.Context(), refused, del("b")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Confirm(With(t.Context(), c), delAction, refused.URNs, nil); code(err) != CodeNeeded {
+		t.Errorf("a target that policy refused: %v", err)
+	}
+	// Without an approval, a target that no check named meets the rules.
+	c = testCall(t, s, "/2")
+	if _, err := c.Allow(t.Context(), restart("1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Confirm(With(t.Context(), c), delAction, one, nil); code(err) != CodeNeeded {
+		t.Errorf("a target that was not checked: %v", err)
+	}
+
+	// A lister can say that nothing goes along, also to Confirm.
+	c, _ = approved(t, s, del("1"))
+	if err := Confirm(With(t.Context(), c), delAction, one, Nothing(Target{URN: one[0]})); err != nil {
+		t.Errorf("nothing goes along: %v", err)
+	}
+
+	// What joined the second is shown with the others.
+	s, _ = testStore(DefaultLimits, nil)
+	id, _ = call().Allow(t.Context(), batch)
+	approveAll(t, s, id)
+	c = call()
+	if _, err := c.Allow(t.Context(), batch); err != nil {
+		t.Fatal(err)
+	}
+	extra = batch.URNs[1]
+	if err := Confirm(With(t.Context(), c), delAction, []string{extra}, disks(extra)); code(err) != CodeNeeded {
+		t.Fatalf("a disk that joined: %v", err)
+	}
+	for _, a := range s.List() {
+		if a.State == Pending && len(a.Targets) != 7 {
+			t.Errorf("shown: %v, want all three and four disks", urns(a.Targets))
 		}
 	}
 }

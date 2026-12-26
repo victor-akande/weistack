@@ -7,7 +7,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/reqbody"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
@@ -29,10 +28,7 @@ func (s *Service) Routes(r chi.Router) {
 	flv := authz.Param("flavor", "flavor_id")
 
 	r.Group(func(r chi.Router) {
-		r.Use(authz.Service(authz.ServiceOptions{
-			Name:  "elb",
-			Style: apierr.StyleFlatRequestID,
-		}))
+		r.Use(authz.Service(serviceOptions))
 		r.Use(reqbody.Use(requestBodies))
 
 		r.Route("/v3/{project_id}/elb", func(r chi.Router) {

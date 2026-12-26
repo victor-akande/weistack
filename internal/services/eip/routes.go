@@ -3,7 +3,6 @@ package eip
 import (
 	"github.com/go-chi/chi/v5"
 
-	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/reqbody"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
@@ -17,7 +16,7 @@ func (s *Service) RoutesV1(r chi.Router) {
 	bw := authz.Param("bandwidth", "bandwidth_id")
 
 	r.Group(func(r chi.Router) {
-		r.Use(authz.Service(authz.ServiceOptions{Name: "vpc", Style: apierr.StyleCodeMessage}))
+		r.Use(authz.Service(serviceOptions))
 		r.Use(reqbody.Use(requestBodies))
 		r.Use(vpc.PathResource)
 
@@ -40,7 +39,7 @@ func (s *Service) RoutesV20(r chi.Router) {
 	bw := authz.Param("bandwidth", "bandwidth_id")
 
 	r.Group(func(r chi.Router) {
-		r.Use(authz.Service(authz.ServiceOptions{Name: "vpc", Style: apierr.StyleCodeMessage}))
+		r.Use(authz.Service(serviceOptions))
 		r.Use(reqbody.Use(requestBodies))
 		r.Use(vpc.PathResource)
 
@@ -66,7 +65,7 @@ func (s *Service) Routes(r chi.Router) {
 
 	r.Route("/v3/{project_id}/eip", func(r chi.Router) {
 		r.Group(func(r chi.Router) {
-			r.Use(authz.Service(authz.ServiceOptions{Name: "vpc", Style: apierr.StyleFlatRequestID}))
+			r.Use(authz.Service(serviceOptionsV3))
 			r.Use(reqbody.Use(requestBodies))
 			r.Use(vpc.PathResource)
 

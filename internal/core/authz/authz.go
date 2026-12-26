@@ -815,20 +815,26 @@ func (g *Gate) grantsFor(ctx context.Context, s Scope) (Grants, error) {
 	return gr, nil
 }
 
-// urn is a resource's name: service:region:account:type:path, with the
-// region left out for global services and the account for OBS.
+// urn is a resource's name.
 func (g *Gate) urn(o *ServiceOptions, s Scope, x Resource) string {
 	if x.URN != "" {
 		return x.URN
 	}
-	region, account := s.Region, g.account
+	return BuildURN(*o, s.Region, g.account, x.Type, x.Path)
+}
+
+// BuildURN names a resource: service:region:account:type:path. The region
+// is empty for a global service, and the account for one with NoAccount.
+// The gate names what it checks with it. Whatever else names a resource
+// for a rule must do so too, or a rule limited to that resource misses it.
+func BuildURN(o ServiceOptions, region, account, typ, path string) string {
 	if o.Global {
 		region = ""
 	}
 	if o.NoAccount {
 		account = ""
 	}
-	return strings.Join([]string{o.Name, region, account, x.Type, x.Path}, ":")
+	return strings.Join([]string{o.Name, region, account, typ, path}, ":")
 }
 
 // keys adds the request's own condition keys to the principal's.

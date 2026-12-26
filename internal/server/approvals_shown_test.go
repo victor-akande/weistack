@@ -331,6 +331,8 @@ func TestUnclearTargetFailsClosed(t *testing.T) {
 		"a NAT rule by address":    {routeOf(), []approval.Target{{Action: "nat:snatRules:update", URN: "nat:r:a:snatRule:s"}}, approval.ErrUnclear, ""},
 		"a dependent, by hash":     {routeOf(), []approval.Target{{For: "a:b:c", URN: "new:r:a:thing:x", Hash: "1"}}, nil, ""},
 		"a dependent, not pinned":  {routeOf(), []approval.Target{{For: "a:b:c", Hash: ""}}, approval.ErrUnclear, ""},
+		"a dependent":              {routeOf(), []approval.Target{{For: "a:b:c", URN: "iam::a:user:ann"}}, nil, "u-1"},
+		"a dependent of nothing":   {routeOf(), []approval.Target{{For: "a:b:c", URN: "iam::a:user:bob"}}, approval.ErrMissing, ""},
 		"a refused one":            {routeOf(), []approval.Target{{Action: object.Action, URN: object.URN, Refused: true}}, nil, ""},
 	} {
 		got, err := pinTargets(tt.ctx, snap, "a", tt.ts)

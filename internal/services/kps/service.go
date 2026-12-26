@@ -128,7 +128,7 @@ func (s *Service) routes(r chi.Router) {
 	kp := authz.Param("SSHKeyPair", "keypair_name")
 
 	r.Route("/v3/{project_id}", func(r chi.Router) {
-		r.Use(authz.Service(authz.ServiceOptions{Name: "kps", Style: apierr.StyleFlat, Deny: denied}))
+		r.Use(authz.Service(serviceOptions))
 		r.Use(reqbody.Use(requestBodies))
 
 		r.With(reqctx.Op("CreateKeypair"), authz.DeferAction("kps:SSHKeyPair:create")).Post("/keypairs", s.handle(s.handleCreateKeypair))

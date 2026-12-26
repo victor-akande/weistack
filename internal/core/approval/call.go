@@ -10,6 +10,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/actions"
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/identity"
+	"github.com/victor-akande/weistack/internal/core/policy"
 )
 
 // Call is one request on its way through its checks. The server makes
@@ -22,6 +23,7 @@ type Call struct {
 	seen    []Target        // everything checked so far, and what goes with it
 	known   map[string]bool // Target.named of each
 	matched bool            // a rule names one of them
+	partial error           // why seen lacks what goes with one of them
 	used    *Approval       // the approval this request has spent
 	fail    error           // the answer, once it is no
 }
@@ -41,7 +43,8 @@ type CallOptions struct {
 	Describe func(context.Context, []Target) ([]Target, error)
 	// Dependents lists what else a target's action destroys, releases,
 	// attaches or reaches: Action, URN, Of, Effect and Hash of each. It
-	// runs for every check while there are rules. Nil has none.
+	// runs for every check while there are rules. Nil has none. An error
+	// refuses the call, but see UnlistedError.
 	Dependents func(context.Context, Request, Target) ([]Target, error)
 }
 
@@ -85,6 +88,12 @@ func (c *Call) Allow(ctx context.Context, checks ...Check) (string, error) {
 				continue
 			}
 			more, err := c.o.Dependents(ctx, c.o.Request, t)
+			if un := (*UnlistedError)(nil); errors.As(err, &un) && !c.mayName(t, un.Actions) {
+				// As without rules. But nothing that this request does
+				// can be approved any more, as a person would not see all.
+				c.partial = err
+				continue
+			}
 			if err == nil {
 				more, err = c.withRules(t.Action, more)
 			}
@@ -97,9 +106,19 @@ func (c *Call) Allow(ctx context.Context, checks ...Check) (string, error) {
 	return c.decide(ctx, targets)
 }
 
+// mayName reports whether a rule names t, or could name something that one
+// of names is done to. What that is nobody knows, so a rule's resources do
+// not matter. An unknown action could be anything.
+func (c *Call) mayName(t Target, names []string) bool {
+	return len(t.Rules) > 0 || slices.ContainsFunc(names, func(name string) bool {
+		a, ok := actions.Lookup(name)
+		return !ok || len(c.o.Rules.Match(c.o.Principal, a, "")) > 0
+	})
+}
+
 // withRules sets the rules that name each dependent of a target of action.
 func (c *Call) withRules(action string, deps []Target) ([]Target, error) {
-	deps = slices.Clone(deps)
+	deps = slices.DeleteFunc(slices.Clone(deps), func(d Target) bool { return d.Effect == effectNothing })
 	for i := range deps {
 		deps[i].For = action
 		if deps[i].Action == "" {
@@ -127,6 +146,8 @@ func (c *Call) decide(ctx context.Context, targets []Target) (string, error) {
 		return "", c.refuse(errUnavailable(ReasonUnavailable))
 	case c.o.Blocked != "":
 		return "", c.refuse(errUnavailable(c.o.Blocked))
+	case c.partial != nil:
+		return "", c.refuse(c.partial)
 	}
 	if c.used != nil {
 		// Only what is checked now: the handler may have deleted what it
@@ -200,9 +221,17 @@ func (c *Call) Refused() error {
 // lock and before its first write, with what the gate saw for action. If
 // they differ, and the call was approved or a rule names something new,
 // it returns the error to answer: a new approval, for the set as it is
-// now. Without rules it does nothing. dependents come from the same
-// function that lists them for the gate.
-func Confirm(ctx context.Context, action string, dependents []Target) error {
+// now. Without rules it does nothing.
+//
+// on are the URNs of the targets that the handler acts on now, as its
+// checks named them; "" is the one of a check that named no resource. Each
+// is looked at again, as it can have been replaced since the check. Targets
+// that are not in on are left out: a handler that works through a batch may
+// have deleted them. A target that no check named counts as new.
+//
+// dependents are all that goes with these targets, from the same function
+// that lists them for the gate. Each is Of one of them.
+func Confirm(ctx context.Context, action string, on []string, dependents []Target) error {
 	c, _ := ctx.Value(callKey{}).(*Call)
 	if c == nil {
 		return nil
@@ -212,29 +241,58 @@ func Confirm(ctx context.Context, action string, dependents []Target) error {
 	if c.fail != nil {
 		return c.fail
 	}
+	if len(on) == 0 {
+		return c.refuse(apierr.Internal(fmt.Errorf("approval: confirming %s without its target", action)))
+	}
 	now, err := c.withRules(action, dependents)
 	if err != nil {
 		return c.refuse(err)
 	}
-	if c.used == nil && !slices.ContainsFunc(now, func(t Target) bool { return !c.known[t.named()] }) {
-		return nil // nothing more that a rule could name
+	mains, err := c.mainTargets(action, on)
+	if err != nil {
+		return c.refuse(err)
 	}
-	// With the targets they go with, which can have been replaced too.
-	var with []Target
-	for _, t := range c.seen {
-		if !t.dependent() && t.Action == action && slices.ContainsFunc(now, func(d Target) bool { return d.Of == t.URN }) {
-			with = append(with, t)
+	for i, d := range now {
+		at := slices.Index(on, d.Of)
+		if at < 0 {
+			return c.refuse(apierr.Internal(fmt.Errorf("approval: %s takes along something of %q, which is not confirmed", action, d.Of)))
 		}
+		now[i].Of = mains[at].URN
+	}
+	targets := slices.Concat(mains, now)
+	if c.used == nil && !slices.ContainsFunc(targets, func(t Target) bool { return !c.known[t.named()] }) {
+		return nil // nothing more that a rule could name
 	}
 	before := c.seen
 	c.seen, c.known = nil, nil
 	for _, t := range before {
-		if t.For != action {
+		if t.For != action || !slices.ContainsFunc(mains, func(m Target) bool { return m.URN == t.Of }) {
 			c.see(t)
 		}
 	}
-	_, err = c.decide(ctx, append(with, now...))
+	_, err = c.decide(ctx, targets)
 	return err
+}
+
+// mainTargets returns the target of action that each of urns names, as
+// the gate saw it. One that it did not see is made now.
+func (c *Call) mainTargets(action string, urns []string) ([]Target, error) {
+	out := make([]Target, 0, len(urns))
+	for _, urn := range urns {
+		i := slices.IndexFunc(c.seen, func(t Target) bool {
+			return !t.dependent() && !t.Refused && t.Action == action && (t.URN == urn || urn == "" && policy.NamesNone(t.URN))
+		})
+		if i >= 0 {
+			out = append(out, c.seen[i])
+			continue
+		}
+		a, ok := actions.Lookup(action)
+		if !ok {
+			return nil, apierr.Internal(fmt.Errorf("approval: confirming the unknown action %q", action))
+		}
+		out = append(out, Target{Action: action, URN: urn, Rules: c.o.Rules.Match(c.o.Principal, a, urn)})
+	}
+	return out, nil
 }
 
 // see adds t to what the request has checked, once.

@@ -613,14 +613,14 @@ func TestNoServerAnswered(t *testing.T) {
 	}
 }
 
-// The command says that it does not know everything, or that a call cannot
-// be approved, and is not silent.
+// Both commands name a call that cannot be approved, and why, in text and
+// in JSON.
 func TestRulesTestSaysWhatCannotBeApproved(t *testing.T) {
 	t.Parallel()
 	const rules = `{"version":1,"rules":[{"id":"objects","actions":["obs:object:deleteObject"]}]}`
 	tls := filepath.Join(t.TempDir(), "tls")
 	for _, args := range [][]string{{"rules", "test", "-f", "-"}, {"rules", "test", "-f", "-", "-output", "json"}, {"rules", "apply", "-"}, {"rules", "apply", "-", "-output", "json"}} {
-		if code, out, errOut := approvals(t, tls, rules, args...); code != exitOK || !strings.Contains(out+errOut, "cannot be approved") {
+		if code, out, errOut := approvals(t, tls, rules, args...); code != exitOK || !strings.Contains(out, "obs:object:deleteObject, because WeiStack cannot tell whether it is still the same object") {
 			t.Errorf("%v: exit %d, %q, %q", args, code, out, errOut)
 		}
 	}

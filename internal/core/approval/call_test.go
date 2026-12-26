@@ -121,7 +121,7 @@ func TestSeveralChecksOfOneRequest(t *testing.T) {
 				t.Errorf("%v: %v", ch.URNs, err)
 			}
 		}
-		if err := Confirm(With(t.Context(), c), delAction, nil); err != refusal { //nolint:errorlint // the same one
+		if err := Confirm(With(t.Context(), c), delAction, one, nil); err != refusal { //nolint:errorlint // the same one
 			t.Errorf("Confirm: %v", err)
 		}
 		if len(s.List()) != 1 || len(j.take()) != 0 {
@@ -322,7 +322,7 @@ func TestConfirmComparesWhatIsThere(t *testing.T) {
 			if _, err := c.Allow(t.Context(), checks...); err != nil {
 				t.Fatal(err)
 			}
-			err := Confirm(With(t.Context(), c), delAction, tt.now)
+			err := Confirm(With(t.Context(), c), delAction, one, tt.now)
 			if tt.want == nil {
 				if err != nil || len(s.List()) != 1 {
 					t.Errorf("%v, %d approvals", err, len(s.List()))
@@ -343,14 +343,14 @@ func TestConfirmComparesWhatIsThere(t *testing.T) {
 			if _, err := c.Allow(t.Context(), checks...); err != nil {
 				t.Errorf("the retry: %v", err)
 			}
-			if err := Confirm(With(t.Context(), c), delAction, tt.now); err != nil {
+			if err := Confirm(With(t.Context(), c), delAction, one, tt.now); err != nil {
 				t.Errorf("the retry's Confirm: %v", err)
 			}
 		})
 	}
 
 	s, _, _ := journalStore(DefaultLimits)
-	if err := Confirm(t.Context(), delAction, []Target{disk("a")}); err != nil {
+	if err := Confirm(t.Context(), delAction, one, []Target{disk("a")}); err != nil {
 		t.Errorf("without rules: %v", err)
 	}
 	// No rule names the call or what joined it.
@@ -358,17 +358,20 @@ func TestConfirmComparesWhatIsThere(t *testing.T) {
 	if _, err := c.Allow(t.Context(), restart("1")); err != nil {
 		t.Fatal(err)
 	}
-	if err := Confirm(With(t.Context(), c), "rds:instance:restart", []Target{disk("a")}); err != nil || len(s.List()) != 0 {
+	if err := Confirm(With(t.Context(), c), "rds:instance:restart", one, []Target{disk("a")}); err != nil || len(s.List()) != 0 {
 		t.Errorf("no rule: %v", err)
 	}
 	// What joins can be unapprovable as well.
 	c, _ = approved(t, s, del("1"))
 	c.o.Blocked = ReasonUnavailable
-	if err := Confirm(With(t.Context(), c), delAction, []Target{disk("a")}); code(err) != CodeUnavailable {
+	if err := Confirm(With(t.Context(), c), delAction, one, []Target{disk("a")}); code(err) != CodeUnavailable {
 		t.Errorf("blocked: %v", err)
 	}
 	c, _ = approved(t, s, del("1"))
-	if err := Confirm(With(t.Context(), c), delAction, []Target{{Action: "a:b:c"}}); code(err) != apierr.CodeInternal {
+	if err := Confirm(With(t.Context(), c), delAction, one, []Target{{Action: "a:b:c"}}); code(err) != apierr.CodeInternal {
 		t.Errorf("an unknown action: %v", err)
 	}
 }
+
+// one is the target that del("1") checks.
+var one = del("1").URNs

@@ -43,7 +43,7 @@ func TestRulesArriveBetweenChecks(t *testing.T) {
 		if id, err := a.Allow(r.Context(), del); id != "" || err != nil {
 			t.Fatalf("without rules: %q %v", id, err)
 		}
-		if err := approval.Confirm(r.Context(), "rds:instance:restart", []approval.Target{{Action: del.Action.Name, Of: db1}}); err != nil {
+		if err := approval.Confirm(r.Context(), "rds:instance:restart", []string{db1}, []approval.Target{{Action: del.Action.Name, Of: db1}}); err != nil {
 			t.Fatalf("confirming without rules: %v", err)
 		}
 		return e, r, a
@@ -73,7 +73,7 @@ func TestRulesArriveBetweenChecks(t *testing.T) {
 	if id, err := a.Allow(r.Context(), restart); id != "" || err != nil {
 		t.Fatalf("no rule names it: %q %v", id, err)
 	}
-	refused := approval.Confirm(r.Context(), "rds:instance:restart", []approval.Target{{Action: "evs:volumes:delete", Of: db1}})
+	refused := approval.Confirm(r.Context(), "rds:instance:restart", []string{db1}, []approval.Target{{Action: "evs:volumes:delete", Of: db1}})
 	if refused == nil {
 		t.Fatal("Confirm did not meet the rules that arrived")
 	}
@@ -101,7 +101,7 @@ func TestWhatConfirmRefusedStays(t *testing.T) {
 	}
 
 	_, held, r, _ := begin()
-	refused := approval.Confirm(held, "rds:instance:restart", other)
+	refused := approval.Confirm(held, "rds:instance:restart", []string{db1}, other)
 	if refused == nil {
 		t.Fatal("Confirm let a rule's target pass")
 	}
@@ -115,7 +115,7 @@ func TestWhatConfirmRefusedStays(t *testing.T) {
 		for next, ask := range map[string]func(context.Context, *approver) error{
 			"check": func(ctx context.Context, a *approver) error { _, err := a.Allow(ctx, restart); return err },
 			"Confirm": func(ctx context.Context, _ *approver) error {
-				return approval.Confirm(ctx, "rds:instance:restart", nil)
+				return approval.Confirm(ctx, "rds:instance:restart", []string{db1}, nil)
 			},
 		} {
 			e, held, r, a := begin()
@@ -123,7 +123,7 @@ func TestWhatConfirmRefusedStays(t *testing.T) {
 			if _, err := a.Allow(r.Context(), restart); err != nil {
 				t.Fatal(err)
 			}
-			refused := approval.Confirm(held, "rds:instance:restart", other)
+			refused := approval.Confirm(held, "rds:instance:restart", []string{db1}, other)
 			if err := ask(r.Context(), a); refused == nil || !errors.Is(err, refused) {
 				t.Errorf("%s: the replaced Call refused with %v, and the next %s answers %v", name, refused, next, err)
 			}

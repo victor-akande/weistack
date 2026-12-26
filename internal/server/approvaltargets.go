@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -153,33 +154,7 @@ var creates = map[string]string{
 	"vpc:vpcs:create":               namesNothing,
 }
 
-// notApprovable are the actions, besides reads, whose check names no
-// resource and whose route has no ID either, and why. Such a call is
-// refused without this table; it is for telling a rule's author, and
-// TestEveryRouteIsPinnedOrRefused keeps it complete.
-var notApprovable = map[string]string{
-	"cts:notification:create": "it names a topic and an agency by name",
-	"cts:notification:delete": "its query names the notifications",
-	"cts:notification:update": "its body names the notification",
-	"cts:tracker:create":      "it names a bucket and an agency by name",
-	"cts:tracker:delete":      "it names trackers by name, or all of them",
-	"cts:tracker:update":      "it names a tracker, a bucket and an agency by name",
-
-	"ecs:cloudServers:createServers": "it names a key pair by name",
-	"ecs:serverKeypairs:create":      "its body can name another resource, and not by an ID",
-
-	"iam:agencies:grantRoleOnEnterpriseProject":  "its body names the agencies",
-	"iam:agencies:revokeRoleOnEnterpriseProject": "its body names the agencies",
-
-	"kms::generateRandom": "it acts on no resource",
-
-	"kps::deleteFailedTask": "without a task ID it deletes every failed task",
-
-	"rms:trackerConfig:delete": "there is one recorder, and it can be set again",
-	"rms:trackerConfig:put":    "it names a bucket, a topic and an agency by name",
-
-	"sts::decodeAuthorizationMessage": "it acts on no resource",
-}
+const whyRead = "it reads whatever there is"
 
 // ApprovableByRoute reports whether a check of action that names no
 // resource can be approved, on a route with these parameters. If not, why
@@ -203,18 +178,9 @@ func ApprovableByRoute(action string, params []string) (ok bool, why string) {
 		return true, ""
 	}
 	if a, found := actions.Lookup(action); found && (a.Level == actions.List || a.Level == actions.Read) {
-		return false, "it reads whatever there is"
+		return false, whyRead
 	}
 	return false, notApprovable[action]
-}
-
-// listed are actions that name a resource, and that still need a lister's
-// hash of what they act on: without one they cannot be approved. Every
-// check on an object is one too, as another object can take its key.
-var listed = map[string]string{
-	"kps:SSHKeyPair:bind":  "it binds the key pair later, by its name",
-	"nat:snatRules:update": "it can name an EIP by its address, which another EIP can take",
-	"smn:topic:publish":    "it can name a template by name, and its recipients change",
 }
 
 // paramKinds are the route parameters that hold a resource's ID, for the
@@ -304,7 +270,7 @@ func pinTarget(ctx context.Context, snap inventory.Snapshot, account string, t *
 		if len(found) != 1 {
 			return nil, approval.ErrMissing
 		}
-		t.Name = key
+		t.Name = cmp.Or(t.Name, key)
 		return []approval.Target{seen(found[0], t)}, nil
 	}
 	if listed[t.Action] != "" && t.For == "" && !hashed {
@@ -373,8 +339,15 @@ func pinByRoute(ctx context.Context, snap inventory.Snapshot, account string, t 
 	return more, nil
 }
 
+// fill adds what the inventory says of t. What a lister has said of a
+// dependent stays: a topic's subscriptions have the topic's URN, and are
+// not to be shown as ten times the topic.
 func fill(t *approval.Target, r inventory.Resource) {
-	t.Found, t.ID, t.Name, t.Created = true, r.ID, r.Name, r.Created
+	t.Found = true
+	t.ID, t.Name = cmp.Or(t.ID, r.ID), cmp.Or(t.Name, r.Name)
+	if t.Created.IsZero() {
+		t.Created = r.Created
+	}
 }
 
 // seen is a resource that a call on t also names.

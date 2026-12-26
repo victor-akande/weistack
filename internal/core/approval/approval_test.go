@@ -195,13 +195,13 @@ func TestConfirm(t *testing.T) {
 	if _, err := c.Allow(ctx, del("1")); err != nil {
 		t.Fatal(err)
 	}
-	if err := Confirm(ctx, delAction, deps); err != nil {
+	if err := Confirm(ctx, delAction, one, deps); err != nil {
 		t.Fatal(err)
 	}
-	if err := Confirm(ctx, delAction, nil); err != nil {
+	if err := Confirm(ctx, delAction, one, nil); err != nil {
 		t.Fatalf("a disk has gone: %v", err)
 	}
-	if err := Confirm(ctx, delAction, []Target{dep("a"), dep("b")}); code(err) != CodeNeeded {
+	if err := Confirm(ctx, delAction, one, []Target{dep("a"), dep("b")}); code(err) != CodeNeeded {
 		t.Fatalf("a disk joined: %v", err)
 	}
 }
@@ -385,7 +385,7 @@ func TestRuleSeesWhatGoesWithATarget(t *testing.T) {
 	if _, err := c.Allow(ctx, server); err != nil {
 		t.Fatalf("a server without: %v", err)
 	}
-	if err := Confirm(cctx, server.Action.Name, disks); code(err) == "" {
+	if err := Confirm(cctx, server.Action.Name, server.URNs, disks); code(err) == "" {
 		t.Fatal("a disk that joined after the gate went unseen")
 	}
 }
@@ -414,10 +414,10 @@ func TestConfirmWithoutAResource(t *testing.T) {
 	if _, err := c.Allow(ctx, bind); err != nil {
 		t.Fatal(err)
 	}
-	if err := Confirm(ctx, bind.Action.Name, pin("one")); err != nil {
+	if err := Confirm(ctx, bind.Action.Name, []string{""}, pin("one")); err != nil {
 		t.Fatalf("the same key: %v", err)
 	}
-	if err := Confirm(ctx, bind.Action.Name, pin("two")); code(err) != CodeNeeded {
+	if err := Confirm(ctx, bind.Action.Name, []string{""}, pin("two")); code(err) != CodeNeeded {
 		t.Fatalf("another key: %v", err)
 	}
 }

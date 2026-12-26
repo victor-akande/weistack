@@ -49,9 +49,12 @@ type ApprovalSource interface {
 // ErrApprovalsNeedEnforce is New's error for rules in another mode.
 var ErrApprovalsNeedEnforce = errors.New("approval rules are in force, and they only work with -iam=enforce: start with it; or give this server a directory of its own with -tls-dir; or, to remove every rule for every server that uses this directory, run weistack approvals init -reset")
 
-func (s *Server) newApprovals(src ApprovalSource) error {
+func (s *Server) newApprovals(src ApprovalSource, listers map[string]approval.Lister) error {
 	if src == nil {
 		return nil
+	}
+	if err := checkListers(allRows, listers); err != nil {
+		return err
 	}
 	rules, epoch, _ := src.Current()
 	if rules != nil && s.cfg.IAM != config.IAMEnforce {
@@ -60,7 +63,7 @@ func (s *Server) newApprovals(src ApprovalSource) error {
 	if _, ok := s.audit.(flusher); !ok && s.audit != audit.Discard {
 		return errors.New("server: approvals need an audit log that can flush")
 	}
-	s.approvalSource, s.approvalEpoch = src, epoch
+	s.approvalSource, s.approvalEpoch, s.listers = src, epoch, listers
 	s.approvals = approval.NewStore(s.now, approval.DefaultLimits, s.recordApproval)
 	return nil
 }
