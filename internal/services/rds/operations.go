@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"unicode/utf8"
 
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
@@ -134,8 +135,10 @@ func (s *Service) CreateBackup(ctx context.Context, t Tenant, opt CreateBackupOp
 	}
 	if _, err := s.begin(ctx, t, inst.ID, jobBackup, StatusBackingUp,
 		Pending{Kind: taskBackup, Backup: b.ID, Final: StatusActive}, nil, StatusActive); err != nil {
-		if derr := s.backups(t).Delete(ctx, b.ID); derr != nil {
-			s.log.ErrorContext(ctx, "removing a refused backup failed", "backup_id", b.ID, "error", derr)
+		rctx, cancel := reqctx.Rollback(ctx)
+		defer cancel()
+		if derr := s.backups(t).Delete(rctx, b.ID); derr != nil && !errors.Is(derr, store.ErrNotFound) {
+			s.log.ErrorContext(rctx, "removing a refused backup failed", "backup_id", b.ID, "error", derr)
 		}
 		return Backup{}, err
 	}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/pagination"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
@@ -121,7 +122,7 @@ func (s *Service) createDnatRule(ctx context.Context, t Tenant, opt createDnatRu
 
 	rule.CreatedAt = s.nowUTC()
 	if err := s.dnatRules(t).Create(ctx, rule.ID, rule); err != nil {
-		_ = s.releaseUnusedEIPsLocked(ctx, t, gw.ID, []string{rule.FloatingIPID})
+		s.rollbackReleaseEIPsLocked(ctx, t, gw.ID, []string{rule.FloatingIPID})
 		return dnatRule{}, "", err
 	}
 
@@ -206,7 +207,7 @@ func (s *Service) batchCreateDnatRules(ctx context.Context, t Tenant, opts []cre
 	heldByGW := make(map[string][]string)
 	rollbackHolds := func() {
 		for gwID, ids := range heldByGW {
-			_ = s.releaseUnusedEIPsLocked(ctx, t, gwID, ids)
+			s.rollbackReleaseEIPsLocked(ctx, t, gwID, ids)
 		}
 	}
 
@@ -225,9 +226,13 @@ func (s *Service) batchCreateDnatRules(ctx context.Context, t Tenant, opts []cre
 	for i := range rules {
 		rules[i].CreatedAt = now
 		if err := s.dnatRules(t).Create(ctx, rules[i].ID, rules[i]); err != nil {
+			rctx, cancel := reqctx.Rollback(ctx)
 			for _, id := range stored {
-				_ = s.dnatRules(t).Delete(ctx, id)
+				if derr := s.dnatRules(t).Delete(rctx, id); derr != nil && !errors.Is(derr, store.ErrNotFound) {
+					s.log.ErrorContext(rctx, "rolling back DNAT rule failed", "rule_id", id, "error", derr)
+				}
 			}
+			cancel()
 			rollbackHolds()
 			return nil, nil, err
 		}
@@ -408,13 +413,13 @@ func (s *Service) updateDnatRule(ctx context.Context, t Tenant, id string, opt u
 
 	if err := s.dnatRules(t).Put(ctx, merged.ID, merged); err != nil {
 		if newEIP != oldEIP {
-			_ = s.releaseUnusedEIPsLocked(ctx, t, cur.GatewayID, []string{newEIP})
+			s.rollbackReleaseEIPsLocked(ctx, t, cur.GatewayID, []string{newEIP})
 		}
 		return dnatRule{}, "", err
 	}
 
 	if newEIP != oldEIP {
-		if err := s.releaseUnusedEIPsLocked(ctx, t, cur.GatewayID, []string{oldEIP}); err != nil {
+		if err := s.finishReleaseEIPsLocked(ctx, t, cur.GatewayID, []string{oldEIP}); err != nil {
 			return dnatRule{}, "", err
 		}
 		return merged, addr, nil
@@ -442,7 +447,7 @@ func (s *Service) deleteDnatRule(ctx context.Context, t Tenant, gatewayID, ruleI
 		return err
 	}
 	s.engine.Cancel(ruleID)
-	return s.releaseUnusedEIPsLocked(ctx, t, r.GatewayID, []string{r.FloatingIPID})
+	return s.finishReleaseEIPsLocked(ctx, t, r.GatewayID, []string{r.FloatingIPID})
 }
 
 func (s *Service) requireActiveGatewayLocked(ctx context.Context, t Tenant, gwID string) (gateway, error) {

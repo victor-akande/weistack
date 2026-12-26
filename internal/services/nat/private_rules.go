@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/victor-akande/weistack/internal/core/pagination"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/services/vpc"
 )
@@ -200,7 +201,7 @@ func (s *Service) createTransitIP(ctx context.Context, t Tenant, in createTransi
 		UpdatedAt:           now,
 	}
 	if err := s.transitIPs(t).Create(ctx, ti.ID, ti); err != nil {
-		_ = s.vpc.ReleaseIP(ctx, t, ti.SubnetID, ti.Address)
+		s.rollbackReleaseIP(ctx, t, "transit_ip", ti.ID, ti.SubnetID, ti.Address)
 		return transitIP{}, err
 	}
 	return ti, nil
@@ -313,7 +314,7 @@ func (s *Service) deleteTransitIP(ctx context.Context, t Tenant, id string) erro
 	if err := s.transitIPs(t).Delete(ctx, id); err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
-	return s.vpc.ReleaseIP(ctx, t, ti.SubnetID, ti.Address)
+	return s.finishReleaseIP(ctx, t, ti.SubnetID, ti.Address)
 }
 
 // --- §3.8 Private SNAT rules ---
@@ -411,7 +412,7 @@ func (s *Service) createPrivateSnat(ctx context.Context, t Tenant, in createPriv
 		return privateSnatView{}, err
 	}
 	if err := s.privateSnats(t).Create(ctx, rule.ID, rule); err != nil {
-		_ = s.unlinkTransitIPsByIDLocked(ctx, t, gw.ID, linked, now)
+		s.rollbackUnlinkTransitIPsLocked(ctx, t, gw.ID, linked, now)
 		return privateSnatView{}, err
 	}
 
@@ -566,13 +567,13 @@ func (s *Service) updatePrivateSnat(ctx context.Context, t Tenant, id string, in
 
 	if err := s.privateSnats(t).Put(ctx, cur.ID, cur); err != nil {
 		if len(linked) > 0 {
-			_ = s.unlinkTransitIPsByIDLocked(ctx, t, gw.ID, linked, now)
+			s.rollbackUnlinkTransitIPsLocked(ctx, t, gw.ID, linked, now)
 		}
 		return privateSnatView{}, err
 	}
 
 	if in.TransitIPIDs != nil {
-		if err := s.unlinkUnusedTransitIPsLocked(ctx, t, gw.ID, oldTransitIPIDs, now); err != nil {
+		if err := s.finishUnlinkTransitIPsLocked(ctx, t, gw.ID, oldTransitIPIDs, now); err != nil {
 			return privateSnatView{}, err
 		}
 		return privateSnatView{
@@ -607,7 +608,7 @@ func (s *Service) deletePrivateSnat(ctx context.Context, t Tenant, id string) er
 	if err := s.privateSnats(t).Delete(ctx, id); err != nil {
 		return err
 	}
-	return s.unlinkUnusedTransitIPsLocked(ctx, t, r.GatewayID, r.TransitIPIDs, s.nowUTC())
+	return s.finishUnlinkTransitIPsLocked(ctx, t, r.GatewayID, r.TransitIPIDs, s.nowUTC())
 }
 
 // --- §3.9 Private DNAT rules ---
@@ -710,7 +711,7 @@ func (s *Service) createPrivateDnat(ctx context.Context, t Tenant, in createPriv
 		return privateDnatView{}, err
 	}
 	if err := s.privateDnats(t).Create(ctx, cand.ID, cand); err != nil {
-		_ = s.unlinkTransitIPsByIDLocked(ctx, t, gw.ID, linked, now)
+		s.rollbackUnlinkTransitIPsLocked(ctx, t, gw.ID, linked, now)
 		return privateDnatView{}, err
 	}
 
@@ -886,13 +887,13 @@ func (s *Service) updatePrivateDnat(ctx context.Context, t Tenant, id string, in
 
 	if err := s.privateDnats(t).Put(ctx, merged.ID, merged); err != nil {
 		if len(linked) > 0 {
-			_ = s.unlinkTransitIPsByIDLocked(ctx, t, gw.ID, linked, now)
+			s.rollbackUnlinkTransitIPsLocked(ctx, t, gw.ID, linked, now)
 		}
 		return privateDnatView{}, err
 	}
 
 	if newTransitIPID != oldTransitIPID {
-		if err := s.unlinkUnusedTransitIPsLocked(ctx, t, gw.ID, []string{oldTransitIPID}, now); err != nil {
+		if err := s.finishUnlinkTransitIPsLocked(ctx, t, gw.ID, []string{oldTransitIPID}, now); err != nil {
 			return privateDnatView{}, err
 		}
 	}
@@ -917,7 +918,7 @@ func (s *Service) deletePrivateDnat(ctx context.Context, t Tenant, id string) er
 	if err := s.privateDnats(t).Delete(ctx, id); err != nil {
 		return err
 	}
-	return s.unlinkUnusedTransitIPsLocked(ctx, t, r.GatewayID, []string{r.TransitIPID}, s.nowUTC())
+	return s.finishUnlinkTransitIPsLocked(ctx, t, r.GatewayID, []string{r.TransitIPID}, s.nowUTC())
 }
 
 // --- Shared private rule helpers ---
@@ -1050,12 +1051,31 @@ func (s *Service) linkTransitIPsLocked(ctx context.Context, t Tenant, gatewayID 
 		ti.GatewayID = gatewayID
 		ti.UpdatedAt = now
 		if err := s.transitIPs(t).Put(ctx, ti.ID, ti); err != nil {
-			_ = s.unlinkTransitIPsByIDLocked(ctx, t, gatewayID, linked, now)
+			s.rollbackUnlinkTransitIPsLocked(ctx, t, gatewayID, linked, now)
 			return nil, err
 		}
 		linked = append(linked, ti.ID)
 	}
 	return linked, nil
+}
+
+func (s *Service) rollbackUnlinkTransitIPsLocked(ctx context.Context, t Tenant, gatewayID string, ids []string, now time.Time) {
+	if len(ids) == 0 {
+		return
+	}
+	rctx, cancel := reqctx.Rollback(ctx)
+	defer cancel()
+	if err := s.unlinkTransitIPsByIDLocked(rctx, t, gatewayID, ids, now); err != nil {
+		s.log.ErrorContext(rctx, "rolling back transit IP links failed", "gateway_id", gatewayID, "error", err)
+	}
+}
+
+// finishUnlinkTransitIPsLocked is unlinkUnusedTransitIPsLocked once the rule
+// itself is stored: it goes on after the caller is gone.
+func (s *Service) finishUnlinkTransitIPsLocked(ctx context.Context, t Tenant, gatewayID string, ids []string, now time.Time) error {
+	rctx, cancel := reqctx.Rollback(ctx)
+	defer cancel()
+	return s.unlinkUnusedTransitIPsLocked(rctx, t, gatewayID, ids, now)
 }
 
 func (s *Service) unlinkTransitIPsByIDLocked(ctx context.Context, t Tenant, gatewayID string, ids []string, now time.Time) error {

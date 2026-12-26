@@ -207,7 +207,7 @@ func (s *Service) createPrivateGateway(ctx context.Context, t Tenant, in createP
 		UpdatedAt:           now,
 	}
 	if err := s.privateGateways(t).Create(ctx, g.ID, g); err != nil {
-		_ = s.vpc.ReleaseIP(ctx, t, g.SubnetID, g.NgportIP)
+		s.rollbackReleaseIP(ctx, t, "private_gateway", g.ID, g.SubnetID, g.NgportIP)
 		return privateGateway{}, err
 	}
 	return g, nil
@@ -350,7 +350,7 @@ func (s *Service) deletePrivateGateway(ctx context.Context, t Tenant, id string)
 	if err := s.privateGateways(t).Delete(ctx, id); err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
-	return s.vpc.ReleaseIP(ctx, t, g.SubnetID, g.NgportIP)
+	return s.finishReleaseIP(ctx, t, g.SubnetID, g.NgportIP)
 }
 
 func (s *Service) createTransitSubnet(ctx context.Context, t Tenant, in createTransitSubnetInput) (transitSubnet, int, error) {

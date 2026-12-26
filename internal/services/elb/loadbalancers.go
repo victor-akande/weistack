@@ -10,6 +10,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/pagination"
 	"github.com/victor-akande/weistack/internal/core/quota"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/core/zones"
 	"github.com/victor-akande/weistack/internal/services/eip"
@@ -500,18 +501,14 @@ func (s *Service) createLoadBalancer(ctx context.Context, t Tenant, in createLoa
 	eipIDs := []string{}
 	if hasPublicIPIDs {
 		if _, err := s.eips.BindToELB(ctx, t, bindEIPID, lbID, vipPortID, vipAddress); err != nil {
-			if vipAddress != "" {
-				_ = s.vpc.ReleaseIP(ctx, t, vipSubnet.ID, vipAddress)
-			}
+			s.rollbackVIP(ctx, t, lbID, vipSubnet.ID, vipAddress)
 			return loadBalancer{}, mapEIPError(err, bindEIPID, "")
 		}
 		eipIDs = []string{bindEIPID}
 	} else if hasPublicIP {
 		newEIPID, _, err := s.eips.CreateForELB(ctx, t, lbID, vipPortID, vipAddress, serverIP)
 		if err != nil {
-			if vipAddress != "" {
-				_ = s.vpc.ReleaseIP(ctx, t, vipSubnet.ID, vipAddress)
-			}
+			s.rollbackVIP(ctx, t, lbID, vipSubnet.ID, vipAddress)
 			return loadBalancer{}, mapEIPError(err, "", wholeBWID)
 		}
 		eipIDs = []string{newEIPID}
@@ -562,15 +559,49 @@ func (s *Service) createLoadBalancer(ctx context.Context, t Tenant, in createLoa
 		UpdatedAt:                now,
 	}
 	if err := s.loadBalancers(t).Create(ctx, lb.ID, lb); err != nil {
-		for _, eid := range eipIDs {
-			_ = s.eips.UnbindFromELB(ctx, t, eid, lbID)
-		}
-		if vipAddress != "" {
-			_ = s.vpc.ReleaseIP(ctx, t, vipSubnet.ID, vipAddress)
-		}
+		s.rollbackLoadBalancerCreate(ctx, t, lbID, vipSubnet.ID, vipAddress, eipIDs, hasPublicIP)
 		return loadBalancer{}, err
 	}
 	return lb, nil
+}
+
+// elbEIPReleaser is optionally implemented by PublicIPs (*eip.Service) to
+// delete a brand-new EIP created during a failed load balancer create.
+type elbEIPReleaser interface {
+	ReleaseForELB(ctx context.Context, t vpc.Tenant, eipID, lbID string) error
+}
+
+func (s *Service) rollbackVIP(ctx context.Context, t Tenant, lbID, subnetID, ip string) {
+	if ip == "" {
+		return
+	}
+	rctx, cancel := reqctx.Rollback(ctx)
+	defer cancel()
+	if err := s.vpc.ReleaseIP(rctx, t, subnetID, ip); err != nil {
+		s.log.ErrorContext(rctx, "rolling back ELB VIP address failed", "loadbalancer_id", lbID, "ip", ip, "error", err)
+	}
+}
+
+func (s *Service) rollbackLoadBalancerCreate(ctx context.Context, t Tenant, lbID, subnetID, vipAddress string, eipIDs []string, createdEIP bool) {
+	rctx, cancel := reqctx.Rollback(ctx)
+	defer cancel()
+	releaser, canRelease := s.eips.(elbEIPReleaser)
+	for _, eid := range eipIDs {
+		var err error
+		if createdEIP && canRelease {
+			err = releaser.ReleaseForELB(rctx, t, eid, lbID)
+		} else {
+			err = s.eips.UnbindFromELB(rctx, t, eid, lbID)
+		}
+		if err != nil {
+			s.log.ErrorContext(rctx, "rolling back ELB public IP failed", "loadbalancer_id", lbID, "eip_id", eid, "error", err)
+		}
+	}
+	if vipAddress != "" {
+		if err := s.vpc.ReleaseIP(rctx, t, subnetID, vipAddress); err != nil {
+			s.log.ErrorContext(rctx, "rolling back ELB VIP address failed", "loadbalancer_id", lbID, "ip", vipAddress, "error", err)
+		}
+	}
 }
 
 func (s *Service) getLoadBalancer(ctx context.Context, t Tenant, id string) (loadBalancer, error) {

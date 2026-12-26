@@ -13,6 +13,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/pagination"
 	"github.com/victor-akande/weistack/internal/core/quota"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
@@ -542,7 +543,11 @@ func (s *Service) createPool(ctx context.Context, t Tenant, in createPoolInput) 
 			return nil
 		})
 		if err != nil {
-			_ = s.pools(t).Delete(ctx, p.ID)
+			rctx, cancel := reqctx.Rollback(ctx)
+			defer cancel()
+			if derr := s.pools(t).Delete(rctx, p.ID); derr != nil && !errors.Is(derr, store.ErrNotFound) {
+				s.log.ErrorContext(rctx, "rolling back ELB pool failed", "pool_id", p.ID, "error", derr)
+			}
 			return poolDetail{}, err
 		}
 	}

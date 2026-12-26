@@ -7,7 +7,19 @@ import (
 	"context"
 	"reflect"
 	"sync"
+	"time"
 )
+
+// RollbackTimeout bounds cleanup work that undoes a failed or cancelled
+// request so it survives the caller's cancellation without blocking forever.
+const RollbackTimeout = 5 * time.Second
+
+// Rollback returns a context detached from ctx's cancellation with its own
+// RollbackTimeout, for undoing partial writes when a request fails or is
+// cancelled. Values on ctx (such as request metadata) are preserved.
+func Rollback(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), RollbackTimeout)
+}
 
 // Info describes one in-flight request. The routing fields are written
 // once by the server before the handler runs; Operation may be set later
