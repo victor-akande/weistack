@@ -1,7 +1,9 @@
 package server
 
 import (
+	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -78,6 +80,43 @@ func TestRulesArriveBetweenChecks(t *testing.T) {
 	e.src.use(nil, "3")
 	if _, err := a.Allow(r.Context(), del); !errors.Is(err, refused) {
 		t.Errorf("newer rules lifted what Confirm refused: %v", err)
+	}
+}
+
+// What Confirm refused stays refused: for the body, which looks at the
+// rules only now and then, and when other rules replaced the Call that a
+// handler holds before it answered.
+func TestWhatConfirmRefusedStays(t *testing.T) {
+	t.Parallel()
+	restart := checkOf("rds:instance:restart", db1)
+	other := []approval.Target{{Action: "evs:volumes:delete", Of: db1}}
+	begin := func() (*hookEnv, context.Context, *http.Request, *approver) {
+		e := newHookEnv(t, `{"id":"other","actions":["evs:volumes:delete"]}`)
+		r, a := e.approver(t, httptest.NewRequest(http.MethodPost, dbPath+"db1/x", strings.NewReader("{}")), "rds")
+		if _, err := a.Allow(r.Context(), restart); err != nil {
+			t.Fatal(err)
+		}
+		// The Call as a handler has it, whatever comes after.
+		return e, approval.With(context.Background(), a.call), r, a
+	}
+
+	_, held, r, _ := begin()
+	refused := approval.Confirm(held, "rds:instance:restart", other)
+	if refused == nil {
+		t.Fatal("Confirm let a rule's target pass")
+	}
+	if b, err := io.ReadAll(r.Body); !errors.Is(err, refused) {
+		t.Errorf("the body came through: %q, %v", b, err)
+	}
+
+	e, held, r, a := begin()
+	e.src.use(nil, "2")
+	if _, err := a.Allow(r.Context(), restart); err != nil {
+		t.Fatal(err)
+	}
+	refused = approval.Confirm(held, "rds:instance:restart", other)
+	if _, err := a.Allow(r.Context(), restart); refused == nil || !errors.Is(err, refused) {
+		t.Errorf("the replaced Call refused with %v, and the next check answers %v", refused, err)
 	}
 }
 

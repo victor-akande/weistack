@@ -40,9 +40,10 @@ type approver struct {
 	decided bool             // epoch, blocked and call are set
 	epoch   string
 	blocked string
-	call    *approval.Call // nil without rules
-	at      time.Time      // of the last look at the rules
-	fail    error          // the answer, once it is no
+	call    *approval.Call   // nil without rules
+	calls   []*approval.Call // call, and those it replaced: a handler may hold one
+	at      time.Time        // of the last look at the rules
+	fail    error            // the answer, once it is no
 }
 
 // recheckAfter is how old a decision may be when more of a body arrives.
@@ -78,11 +79,8 @@ func (a *approver) Allow(ctx context.Context, checks ...approval.Check) (string,
 }
 
 func (a *approver) allow(ctx context.Context, checks []approval.Check) (string, error) {
-	if a.fail == nil && a.call != nil {
-		a.fail = a.call.Refused() // by Confirm: newer rules do not lift it
-	}
-	if a.fail != nil {
-		return "", a.fail
+	if err := a.refused(); err != nil {
+		return "", err
 	}
 	a.checks = append(a.checks, checks...)
 	if a.look(ctx) {
@@ -94,6 +92,17 @@ func (a *approver) allow(ctx context.Context, checks []approval.Check) (string, 
 	id, err := a.call.Allow(ctx, slices.Clone(checks)...)
 	a.fail = err
 	return id, err
+}
+
+// refused returns the answer once it is no. Confirm gives its own to the
+// Call that the handler had, and newer rules do not lift it.
+func (a *approver) refused() error {
+	for _, c := range a.calls {
+		if a.fail == nil {
+			a.fail = c.Refused()
+		}
+	}
+	return a.fail
 }
 
 // look reads the rules, and reports whether they, or why nothing can be
@@ -108,6 +117,7 @@ func (a *approver) look(ctx context.Context) (changed bool) {
 	a.decided, a.epoch, a.blocked, a.call = true, epoch, blocked, nil
 	if rules != nil && len(rules.Rules) > 0 {
 		a.call = a.newCall(rules, blocked)
+		a.calls = append(a.calls, a.call)
 	}
 	return changed
 }
@@ -177,8 +187,8 @@ func (b *heldBody) Read(p []byte) (int, error) {
 func (a *approver) recheck() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.fail != nil {
-		return a.fail
+	if err := a.refused(); err != nil {
+		return err
 	}
 	if !a.decided || time.Since(a.at) < recheckAfter {
 		return nil // what is not checked yet is checked later
