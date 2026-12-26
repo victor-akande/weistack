@@ -60,3 +60,28 @@ func TestDraftActionsAndResource(t *testing.T) {
 		t.Error("Draft shares its actions")
 	}
 }
+
+// The approval a request used stays beside its decision, whichever is
+// recorded first, and a refusal keeps the approval that it names.
+func TestDraftKeepsTheApproval(t *testing.T) {
+	t.Parallel()
+	allowed := audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.ByPolicy}
+	want := allowed
+	want.Approval = "ap-1"
+	var before, after Info
+	before.SetApproval("ap-1")
+	before.SetDecision(allowed)
+	after.SetDecision(allowed)
+	after.SetApproval("ap-1")
+	after.SetDecision(allowed) // a second check of the same request
+	for name, info := range map[string]*Info{"before": &before, "after": &after} {
+		if got := info.Draft().Decision; got != want {
+			t.Errorf("SetApproval %s SetDecision: %+v, want %+v", name, got, want)
+		}
+	}
+	refused := audit.Decision{Outcome: audit.OutcomeRefused, By: audit.ByApproval, Approval: "ap-2"}
+	after.SetDecision(refused)
+	if got := after.Draft().Decision; got != refused {
+		t.Errorf("a refusal: %+v, want %+v", got, refused)
+	}
+}

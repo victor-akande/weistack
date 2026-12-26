@@ -462,5 +462,10 @@ func (s *Service) CheckToken(ctx context.Context, id string) (identity.Principal
 	case !u.Enabled || u.PasswordChangedAt.After(tok.IssuedAt):
 		return identity.Principal{}, auth.ErrTokenUnknown
 	}
-	return identity.Principal{AccountID: acct.ID, UserID: u.ID, UserName: u.Name}, nil
+	// The password is the root of whatever is made from this token, also
+	// when the token is in a request's body and not its credential.
+	return identity.Principal{
+		AccountID: acct.ID, UserID: u.ID, UserName: u.Name,
+		RootKey: identity.RootPassword, RootUser: u.Name, RootUserID: u.ID,
+	}, nil
 }

@@ -31,6 +31,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/actions"
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/identity"
 	"github.com/victor-akande/weistack/internal/core/policy"
@@ -93,6 +94,7 @@ type Gate struct {
 	projectOwner func(projectID, region string) (string, bool)
 	tagLookups   map[TagSource]TagLookup
 	projectOf    func(accountID, region string) string
+	approver     Approver
 
 	mu        sync.Mutex
 	grants    map[Scope]Grants
@@ -122,6 +124,16 @@ type GateOptions struct {
 	// ProjectOf returns the project an account uses in a region, for
 	// tag lookups.
 	ProjectOf func(accountID, region string) string
+	// Approver holds back an allowed check until a person approved it.
+	// Nil when no approval rules are in force.
+	Approver Approver
+}
+
+// Approver decides checks that policy has allowed: approval.Call.
+type Approver interface {
+	// Allow returns the ID of the approval the checks used, "" when they
+	// need none, or the error to answer.
+	Allow(ctx context.Context, checks ...approval.Check) (string, error)
 }
 
 // NewGate returns a gate for one request.
@@ -132,7 +144,7 @@ func NewGate(o GateOptions) *Gate {
 	return &Gate{
 		principal: o.Principal, account: o.Account, provider: o.Provider, sealer: o.Sealer,
 		log: o.Log, now: o.Now, sourceIP: o.SourceIP, projectOwner: o.ProjectOwner,
-		tagLookups: o.ResourceTags, projectOf: o.ProjectOf,
+		tagLookups: o.ResourceTags, projectOf: o.ProjectOf, approver: o.Approver,
 	}
 }
 
@@ -514,9 +526,43 @@ func write(w http.ResponseWriter, r *http.Request, err error) {
 	apierr.Write(w, r, style, err)
 }
 
-// checkIn authorizes a in scope, or, when scope is nil, in the scope of
-// the request's own service, with the request's tags.
+// checkIn authorizes a, and then asks for a person's approval if a rule
+// says so: always in this order, so that a call the policy refuses never
+// waits for a person.
 func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope, tags []RequestTag, keys map[string][]string) error {
+	c, err := evaluate(r, a, res, in, tags, keys)
+	if err != nil || c == nil {
+		return err
+	}
+	return approve(r, *c)
+}
+
+// approve asks for approval of checks that evaluate allowed.
+func approve(r *http.Request, checks ...approval.Check) error {
+	g := GateFrom(r.Context())
+	if g.approver == nil {
+		return nil
+	}
+	id, err := g.approver.Allow(r.Context(), checks...)
+	if err == nil {
+		if id != "" {
+			reqctx.From(r.Context()).SetApproval(id)
+		}
+		return nil
+	}
+	d := audit.Decision{Outcome: audit.OutcomeRefused, By: audit.ByApproval, Approval: id}
+	var e *apierr.Error
+	if errors.As(err, &e) {
+		d.Detail = e.Code
+	}
+	decide(r, d)
+	return err
+}
+
+// evaluate authorizes a in scope, or, when scope is nil, in the scope of
+// the request's own service, with the request's tags. It returns the
+// check for approve, or nil for the administrator, whom no rule names.
+func evaluate(r *http.Request, a actions.Action, res []Resource, in *Scope, tags []RequestTag, keys map[string][]string) (*approval.Check, error) {
 	ctx := r.Context()
 	g := GateFrom(ctx)
 	g.markChecked(a.Name)
@@ -524,7 +570,7 @@ func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope, tags 
 	o := serviceFrom(ctx)
 	if o == nil {
 		// A route outside any declared service: refuse rather than guess.
-		return apierr.Internal(fmt.Errorf("authz: action %s checked outside a service", a.Name))
+		return nil, apierr.Internal(fmt.Errorf("authz: action %s checked outside a service", a.Name))
 	}
 	scope := Scope{Service: o.Name, Region: reqctx.From(ctx).Region, Global: o.Global}
 	if !o.Global {
@@ -534,19 +580,15 @@ func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope, tags 
 		scope = *in
 	}
 	if g.foreignProject(scope) {
-		return g.deny(ctx, o, a, nil, audit.ByForeignProject, "the project belongs to another account")
+		return nil, g.deny(ctx, o, a, nil, audit.ByForeignProject, "the project belongs to another account")
 	}
 	if g.principal.Admin && g.principal.Session == nil {
 		decide(r, audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.ByAdministrator})
-		return nil
+		return nil, nil
 	}
 	grants, err := g.grantsFor(ctx, scope)
 	if err != nil {
-		return err
-	}
-	if grants.All && len(grants.Session) == 0 {
-		decide(r, audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.ByAllPermissions})
-		return nil
+		return nil, err
 	}
 
 	if len(res) == 0 {
@@ -560,6 +602,11 @@ func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope, tags 
 			continue
 		}
 		urns = append(urns, g.urn(o, scope, x))
+	}
+	check := &approval.Check{Action: a, URNs: slices.Concat(urns, uris)}
+	if grants.All && len(grants.Session) == 0 {
+		decide(r, audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.ByAllPermissions})
+		return check, nil
 	}
 	req := policy.Request{Action: a.Name, Aliases: a.Aliases, Resources: urns, URIs: uris, Keys: g.keys(grants.Keys)}
 	var seen *SeenRequestTags
@@ -587,7 +634,7 @@ func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope, tags 
 				}
 			}
 			if err := g.resourceTags(ctx, o, a, tk, named, urns, scope, &req); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
@@ -598,7 +645,7 @@ func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope, tags 
 	if !grants.All {
 		d := policy.Evaluate(req, grants.Sources)
 		if !d.Allowed {
-			return g.denyTags(ctx, o, a, urns, d, audit.ByPolicy, d.Failure(), seen)
+			return nil, g.denyTags(ctx, o, a, urns, d, audit.ByPolicy, d.Failure(), seen)
 		}
 		allowed = audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.ByPolicy, Policy: d.Policy, Statement: d.Sid}
 	}
@@ -607,14 +654,14 @@ func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope, tags 
 		// policies they were issued with allow.
 		d := policy.Evaluate(req, grants.Session)
 		if !d.Allowed {
-			return g.denyTags(ctx, o, a, urns, d, audit.BySessionPolicy, "the session policy does not allow it: "+d.Failure(), seen)
+			return nil, g.denyTags(ctx, o, a, urns, d, audit.BySessionPolicy, "the session policy does not allow it: "+d.Failure(), seen)
 		}
 		if grants.All {
 			allowed = audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.BySessionPolicy, Policy: d.Policy, Statement: d.Sid}
 		}
 	}
 	decide(r, allowed)
-	return nil
+	return check, nil
 }
 
 // everyResource is what an action is checked on when its request names no

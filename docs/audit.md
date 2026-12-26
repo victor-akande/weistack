@@ -8,7 +8,7 @@ show. `weistack audit` and `GET /_weistack/audit` read it.
 
 One event per request, whatever its outcome: allowed, denied by IAM,
 refused (a quota, the data limit, an injected fault, an agent's rate
-limit, the host guard), or
+limit, the host guard, a call that waits for a person's approval), or
 failed. Requests to the admin API (`/_weistack/...`) are recorded too,
 reading the audit log included. WeiStack records events of its own as
 well, of kind `system`:
@@ -26,6 +26,14 @@ well, of kind `system`:
 | `agent.revoked` | An agent was revoked: its user and key are gone, and its sessions run until `retire_at` |
 | `agent.retired` | A revoked agent's agency, and the policies made for it, were deleted, once its last session expired (or at once with `--now`) |
 | `bucket.adopting` | The administrator is about to adopt an OBS bucket made without a known key (`weistack obs adopt`); the detail names the bucket and the account. It is written before anything changes. The `AdoptBuckets` request it links to says who asked, and status 200 that the bucket was adopted |
+| `approval.requested` | A call that an approval rule names was held back, and waits for a person |
+| `approval.approved`, `approval.denied` | A person decided. `approval.approved` is on disk before the approval counts |
+| `approval.used` | An approved call was let through. It is on disk before the call runs, and an approval is used once |
+| `approval.expired` | Nobody decided, or nobody sent the approved call again, in time |
+| `approval.invalidated` | An approval ended unused: the rules changed or cannot be read, what the call acts on changed, its agent was stopped, or the clock was set back; `approval.reason` says which |
+| `approval.unavailable` | The record of the approval rules is missing or damaged, so nothing can be approved until it is repaired; the detail names the file and what to do |
+| `approval.rules_changed` | New approval rules were applied; the detail has their number and SHA-256, and when. The command writes the rules, and the server records them here, at its next start if it was not running |
+| `approval.authority_reset` | Every approval rule was removed with `weistack approvals init -reset`; the detail says when |
 | `admin.reset` | `POST /_weistack/reset`; the detail names the reset's backup and the transitions it cancelled |
 
 An event holds:
@@ -50,7 +58,8 @@ An event holds:
   no authorization ran for (no route, an operation WeiStack does not
   emulate, `/_weistack/health`) is `not_checked`; v0.5.0 recorded such
   requests with an empty decision, which means the same. What decided is
-  in `by` (see [Decision sources](#decision-sources));
+  in `by` (see [Decision sources](#decision-sources)). `approval` is the
+  ID of the approval a call waits for, or was let through by;
 - `links`: the request ID (`X-Request-Id`) and the W3C trace and span
   IDs, which tie the event to WeiStack's own log and to your traces;
 - `agent`, only for a call made through [`weistack mcp`](agents.md#connect-an-mcp-client):
@@ -62,6 +71,11 @@ An event holds:
   characters) is replaced by `HIDDEN_DUE_TO_SECURITY_REASONS`. CTS does
   not show them: Huawei's traces have no such fields. Events written
   before v0.6 have none;
+- `approval`, only on the `approval.*` events: its `id`, `state` and
+  `digest` (the SHA-256 of what was approved: the request, who sent it
+  and the resources), the `rules` that named the call, its service,
+  method and path, the resources (`targets`), who asked, and the reason
+  it ended;
 - `request` and `response`: the JSON bodies with every secret field
   replaced by `HIDDEN_DUE_TO_SECURITY_REASONS`, when they are kept;
 - `prev_hash` and `hash`: the chain.
@@ -90,6 +104,7 @@ keys, secret values or object data.
 | `data_budget` | The data limit |
 | `fault` | An injected fault; the detail names the rule |
 | `rate` | An [AI agent](agents.md) over its rate limit (`-agent-rate`) |
+| `approval` | An approval rule: a person has to approve the call, or refused it, or it cannot be approved now; the detail is the error code |
 
 ## Where it is kept
 
@@ -200,7 +215,9 @@ event still records the status and the number of bytes sent.
 
 Keeping a body costs at most 16 KiB of memory for each side of a
 request in flight, and never delays it: nothing is read ahead of the
-service.
+service. The exception is a server with approval rules in force: it reads
+up to 16 KiB of a request's body before the service does, since a person
+approves that exact body.
 
 ## Secrets
 

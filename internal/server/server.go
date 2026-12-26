@@ -15,12 +15,14 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/victor-akande/weistack/internal/core/actions"
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/auth"
 	"github.com/victor-akande/weistack/internal/core/authz"
@@ -125,6 +127,8 @@ type Options struct {
 	// LANCA is the CA of -lan's listener, served at /_weistack/lan-ca;
 	// nil without -lan.
 	LANCA *tlsca.Authority
+	// Approvals gives the approval rules in force. Nil: there are none.
+	Approvals ApprovalSource
 	// Isolation is the server's start-up isolation view, reported in
 	// GET /_weistack/health. When nil, ServerView is derived from Config.IAM
 	// and SeparatedUser is false.
@@ -212,6 +216,13 @@ type Server struct {
 	catalogue catalogue
 	// isolation is the start-up isolation view reported by /_weistack/health.
 	isolation IsolationView
+
+	// approvals holds the calls that wait for a person; nil without an
+	// ApprovalSource.
+	approvals      *approval.Store
+	approvalSource ApprovalSource
+	approvalMu     sync.Mutex
+	approvalEpoch  string // of the rules the approvals were asked under
 	// pid is the server process ID, included in health only for loopback requests.
 	pid int
 }
@@ -299,6 +310,9 @@ func New(opts Options) (*Server, error) {
 		s.now = time.Now
 	}
 	s.started = s.now()
+	if err := s.newApprovals(opts.Approvals); err != nil {
+		return nil, err
+	}
 	if opts.Isolation != nil {
 		s.isolation = *opts.Isolation
 	}

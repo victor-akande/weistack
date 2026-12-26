@@ -149,7 +149,9 @@ func (s *Server) dispatch(m *mounted, w http.ResponseWriter, r *http.Request, re
 			s.nameRoute(m, r)
 			return
 		}
-		r = r.WithContext(authz.WithGate(r.Context(), s.gate(r)))
+		r, ask := s.beginApproval(r)
+		m.handler.ServeHTTP(w, r.WithContext(authz.WithGate(r.Context(), s.gate(r, ask))))
+		return
 	}
 	m.handler.ServeHTTP(w, r)
 }
