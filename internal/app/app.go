@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -19,13 +20,16 @@ import (
 	"regexp"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/victor-akande/weistack/internal/core/actions"
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/auth"
 	"github.com/victor-akande/weistack/internal/core/authority"
@@ -354,6 +358,11 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		return err
 	}
 
+	dependents, err := approvalListers(services, hosted)
+	if err != nil {
+		return err
+	}
+
 	ca, err := loadCA(cfg, log)
 	if err != nil {
 		return err
@@ -403,6 +412,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		LANCA:           lanCA,
 		Isolation:       &iso,
 		Approvals:       approvals,
+		Dependents:      dependents,
 		Proxy: server.ProxyOptions{
 			CA: ca, Domains: cfg.ProxyDomains, Bypass: bypass, Passthrough: cfg.ProxyPassthrough,
 		},
@@ -932,6 +942,37 @@ func buildServices(
 		"kms": {kpsSvc, csmsSvc},
 	}
 	return []server.Service{vpcSvc, natSvc, elbSvc, imsSvc, ecsSvc, evsSvc, obsSvc, rdsSvc, iamSvc, stsSvc, epsSvc, kmsSvc, ctsSvc, smnSvc, rmsSvc}, hosted, nil
+}
+
+// approvalListers asks every service what goes with its calls, those too
+// that are served under another one's name. An action has one lister.
+func approvalListers(services []server.Service, hosted map[string][]inventory.Reporter) (map[string]approval.Lister, error) {
+	all := make([]any, 0, len(services)+len(hosted))
+	for _, svc := range services {
+		all = append(all, svc)
+	}
+	for _, name := range slices.Sorted(maps.Keys(hosted)) {
+		for _, svc := range hosted[name] {
+			all = append(all, svc)
+		}
+	}
+	out := map[string]approval.Lister{}
+	for _, svc := range all {
+		l, ok := svc.(approval.DependentLister)
+		if !ok {
+			continue
+		}
+		for action, list := range l.ApprovalListers() {
+			if _, known := actions.Lookup(action); !known || list == nil {
+				return nil, fmt.Errorf("%T lists what goes with %q, which is no action or has no lister", svc, action)
+			}
+			if out[action] != nil {
+				return nil, fmt.Errorf("two services list what goes with %s: %T is the second", action, svc)
+			}
+			out[action] = list
+		}
+	}
+	return out, nil
 }
 
 // ctsBuckets is OBS as CTS's trackers use it.

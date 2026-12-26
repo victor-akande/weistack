@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/auth"
 	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/core/identity"
@@ -55,6 +57,19 @@ type enforceEnv struct {
 	dir *identity.Directory
 }
 
+// withAllListers adds a lister that finds nothing for each row of holds
+// without one: a server does not start without them.
+func withAllListers(listers map[string]approval.Lister) map[string]approval.Lister {
+	out := map[string]approval.Lister{}
+	for action := range alsoHolds {
+		out[action] = func(_ context.Context, _ approval.Where, _ approval.Request, x approval.Target) ([]approval.Target, error) {
+			return approval.Nothing(x), nil
+		}
+	}
+	maps.Copy(out, listers)
+	return out
+}
+
 func newEnforceEnv(t *testing.T, mode string, with ...func(*Options)) *enforceEnv {
 	t.Helper()
 	cfg, err := config.Load([]string{"-iam", mode}, func(string) string { return "" }, io.Discard)
@@ -79,6 +94,7 @@ func newEnforceEnv(t *testing.T, mode string, with ...func(*Options)) *enforceEn
 	for _, w := range with {
 		w(&opts)
 	}
+	opts.Dependents = withAllListers(opts.Dependents)
 	srv, err := New(opts)
 	if err != nil {
 		t.Fatal(err)

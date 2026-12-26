@@ -399,10 +399,14 @@ func (t Target) dependent() bool { return t.For != "" }
 // The effects on a dependent.
 const (
 	EffectDeleted  = "deleted"
+	EffectReplaced = "replaced"
+	EffectCreated  = "created"
 	EffectReleased = "released"
 	EffectSentTo   = "sent_to"
 	EffectAttached = "attached"
 	EffectUses     = "uses"
+
+	effectNothing = "nothing" // of Nothing, and never shown
 )
 
 // key compares targets with what the inventory says of them. Times are

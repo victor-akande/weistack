@@ -75,8 +75,8 @@ start under `-iam=accept`.
   signed-chunk uploads, calls with more than 100 targets, and calls whose
   targets or dependent resources cannot be pinned are refused immediately
   when a rule names them. Only the administrator can make those calls.
-  [Service notes](#service-notes) has the actions;
-  `weistack approvals rules test` does not name them.
+  `weistack approvals rules test` names them for your rules, and
+  [Service notes](#service-notes) has the actions.
 - **Only the `standard` tier is available.** Rules with `"tier": "high"`
   are refused.
 - **Accepted asynchronous work is not undone** by changing rules or
@@ -139,6 +139,23 @@ Two Terraform behaviours to keep in mind when writing rules:
   actions, agency role grants or policy attachments, or security group
   rule deletes can cause Terraform to taint and recreate resources in a
   loop. `weistack approvals rules test` warns when a rule matches these.
+
+### What a rule does not hold back
+
+Some calls also let go of something, or change a setting, on their way. What is let go still exists afterwards and can be attached again. A rule on the action in the second column does not hold back the call in the first; add a rule on the call itself.
+
+| Call | What it also does, and the action that would do it alone |
+|---|---|
+| Delete a server (`ecs:cloudServers:deleteServers`) | lets go of EIPs it does not delete (`eip:publicIps:disassociateInstance`) and detaches data disks it does not delete (`ecs:cloudServers:detachVolume`) |
+| Delete a load balancer (`elb:loadbalancers:delete`) | lets go of its EIPs (`eip:publicIps:disassociateInstance`) |
+| Delete an SNAT or DNAT rule, or change its EIP (`nat:snatRules:delete`, `nat:snatRules:update`, `nat:dnatRules:delete`, `nat:dnatRules:update`) | lets go of an EIP that no other rule uses (`eip:publicIps:disassociateInstance`) |
+| Add or delete tags of a load balancer or a listener in a batch (`elb:loadbalancerTags:create`, `elb:listenerTags:create`) | deletes tags (`elb:loadbalancerTags:delete`, `elb:listenerTags:delete`): Huawei Cloud has one action for the batch call |
+| Delete a pool (`elb:pools:delete`) | listeners and L7 policies that send traffic to it lose their target |
+| Delete a user, a group, an agency or a custom role (IAM) | ends its memberships, grants and policy attachments |
+| Make a version of a secret (`csms:secret:createVersion`) | removes the oldest version when there are too many, and moves the version stages |
+| Upload or copy an object (`obs:object:putObject`) | replaces the object of that name; a rule on `obs:object:deleteObject` alone does not hold it back |
+
+The same effect can have more than one action, one for each API: `kps:SSHKeyPair:delete` and `ecs:serverKeypairs:delete`, or the classic and the 5.0 actions of IAM. Name both in a rule.
 
 ## Commands
 

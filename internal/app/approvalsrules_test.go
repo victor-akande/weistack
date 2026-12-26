@@ -18,6 +18,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/identity"
 	"github.com/victor-akande/weistack/internal/core/sigcheck"
+	"github.com/victor-akande/weistack/internal/server"
 )
 
 func TestRulesTestText(t *testing.T) {
@@ -53,12 +54,28 @@ func TestRulesTestText(t *testing.T) {
 			"  also holds back: ecs:cloudServers:deleteServers, always, because a server's system disk goes with it (evs:volumes:delete)\n"+
 			"changing actions            %d: 2 covered, 0 partly, %d not\n"+
 			"against the starter         missing: %s\n"+
-			"This does not say your rules are complete. It says what they leave out.\n"+
-			rulesNotChecked,
+			"This does not say your rules are complete. It says what they leave out.\n",
 		a.Coverage.Total, a.Coverage.Not, missing,
 	)
 	if got != want {
 		t.Fatalf("formatRulesAnalysis:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// The commands must say what the server would do, not only what a caller of
+// Analyze passes in.
+func TestRulesOptionsKnowTheServer(t *testing.T) {
+	t.Parallel()
+
+	opt := rulesOptions(approval.Starter(), "the starter")
+	if opt.WhyNotApprovable == nil || opt.WhyNotApprovable("obs:object:deleteObject") == "" {
+		t.Error("rules test does not say that obs:object:deleteObject cannot be approved")
+	}
+	if got, want := len(opt.TakesAlong), len(server.TakesAlong()); got != want || want == 0 {
+		t.Errorf("TakesAlong has %d rows, want the server's %d", got, want)
+	}
+	if got, want := len(opt.AlsoHolds), len(server.AlsoHolds()); got != want {
+		t.Errorf("AlsoHolds has %d rows, want the server's %d", got, want)
 	}
 }
 

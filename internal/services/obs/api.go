@@ -22,7 +22,7 @@ import (
 // Each operation's IAM action is checked once the operation is known
 // (authz.go).
 func (s *Service) Routes(r chi.Router) {
-	r.Use(authz.Service(authz.ServiceOptions{Name: "obs", Global: true, NoAccount: true, Style: apierr.StyleXML, Deny: denied}))
+	r.Use(authz.Service(serviceOptions))
 	r.With(authz.Defer()).Handle("/*", http.HandlerFunc(s.serve))
 }
 

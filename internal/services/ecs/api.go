@@ -26,7 +26,7 @@ import (
 // body is read.
 func (s *Service) Routes(r chi.Router) {
 	act, server, keypair := authz.Action, authz.Param("instance", "server_id"), authz.Param("keypair", "keypair_name")
-	r.Use(authz.Service(authz.ServiceOptions{Name: "ecs", Style: apierr.StyleNested}))
+	r.Use(authz.Service(serviceOptions))
 	r.Use(reqbody.Use(requestBodies))
 	r.Use(auditResource("server_id", "keypair_name", "job_id"))
 	r.With(reqctx.Op("ListFlavors"), act("ecs:cloudServerFlavors:get")).Get("/v1/{project_id}/cloudservers/flavors", s.handle(s.handleListFlavors))

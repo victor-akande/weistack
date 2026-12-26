@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"reflect"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/inventory"
 )
 
@@ -20,36 +22,15 @@ var notHeld = map[string]string{
 
 // An approval may ask what a call takes along while the call's service
 // holds its lock, in the check a handler makes. So nothing that reads the
-// inventory may take a service's lock: it would wait for itself.
+// inventory, or lists what goes along, may take a service's lock: it would
+// wait for itself.
 func TestListersAndReportersTakeNoLock(t *testing.T) {
 	t.Parallel()
 	e := newApprovalEnv(t, `{"id":"r","actions":["*:*:*"]}`)
 	e.populate(t)
 
-	var reporters []inventory.Reporter
-	visited := map[string]bool{}
-	found := map[string]sync.Locker{}
-	visit := func(v any) {
-		name := strings.TrimPrefix(reflect.TypeOf(v).String(), "*")
-		name, _, _ = strings.Cut(name, ".")
-		visited[name] = true
-		mutexes(name, reflect.ValueOf(v).Elem(), found)
-		if r, ok := v.(inventory.Reporter); ok {
-			reporters = append(reporters, r)
-		}
-	}
-	for _, svc := range e.services {
-		visit(svc)
-	}
-	for _, reps := range e.hosted {
-		for _, rep := range reps {
-			visit(rep)
-		}
-	}
+	reporters, found := e.locks(t)
 	for _, name := range []string{"csms", "cts", "ecs", "eip", "elb", "evs", "iam", "ims", "kms", "kps", "nat", "obs", "rds", "smn", "vpc"} {
-		if !visited[name] {
-			t.Errorf("%s was not visited: its locks are not checked", name)
-		}
 		if found[name+".mu"] == nil {
 			t.Errorf("%s: no mutex %q was found", name, "mu")
 		}
@@ -77,33 +58,129 @@ func TestListersAndReportersTakeNoLock(t *testing.T) {
 		}
 	}
 
+	defer lockAll(found)()
+	for _, rep := range reporters {
+		if err := noLock(func() error {
+			_, err := inventory.New(inventory.Options{Reporters: []inventory.Reporter{rep}}).Collect(t.Context())
+			return err
+		}); err != nil {
+			t.Errorf("%T: %v", rep, err)
+		}
+	}
+	for name, entry := range e.entries(t) {
+		if err := noLock(func() error { _, _, err := entry.of(entry.name); return err }); err != nil {
+			t.Errorf("the entry of %s: %v", name, err)
+		}
+	}
+}
+
+// Each lister of the app is asked again, as it was in a case of its row,
+// while every service holds its lock.
+func TestListersTakeNoLock(t *testing.T) {
+	t.Parallel()
+	for action := range newApprovalEnv(t, "").listers {
+		tried := false
+		for _, cases := range alongGroups {
+			for name, c := range cases {
+				if c.checked != action {
+					continue
+				}
+				tried = true
+				e := newApprovalEnv(t, "")
+				method, path, body, _ := c.prepare(t, e)
+				e.finish(t)
+				if err := e.listsWithoutLock(t, action, method, path, body); err != nil {
+					t.Errorf("%s, %s: %v", action, name, err)
+				}
+			}
+		}
+		if !tried {
+			t.Errorf("%s has a lister and no case", action)
+		}
+	}
+	// A lister that does take one is seen.
+	var e approvalEnv
+	e = newApprovalEnvWith(t, "", envOptions{plant: map[string]approval.Lister{
+		"rds:instance:deleteInstance": func(context.Context, approval.Where, approval.Request, approval.Target) ([]approval.Target, error) {
+			_, found := e.locks(t)
+			found["rds.mu"].Lock()
+			defer found["rds.mu"].Unlock()
+			return nil, nil
+		},
+	}})
+	if err := e.listsWithoutLock(t, "rds:instance:deleteInstance", http.MethodDelete, rdsPath+"/instances/none", ""); err == nil {
+		t.Error("a lister that takes RDS's lock is not noticed")
+	}
+}
+
+// listsWithoutLock has the lister of action asked by a call, and then
+// again with every lock taken.
+func (e approvalEnv) listsWithoutLock(t *testing.T, action, method, path, body string) error {
+	t.Helper()
+	e.rules.use(t, `{"id":"r","actions":["`+action+`"]}`)
+	_, _ = e.call(method, path, body)
+	e.asked.mu.Lock()
+	again := e.asked.last[action]
+	e.asked.mu.Unlock()
+	if again == nil {
+		t.Fatalf("the lister of %s was not asked", action)
+	}
+	_, found := e.locks(t)
+	defer lockAll(found)()
+	return noLock(func() error { _, err := again(); return err })
+}
+
+// locks finds the mutexes of every service, and its reporters.
+func (e approvalEnv) locks(t *testing.T) (reporters []inventory.Reporter, found map[string]sync.Locker) {
+	t.Helper()
+	found = map[string]sync.Locker{}
+	visit := func(v any) {
+		mutexes(serviceName(v), reflect.ValueOf(v).Elem(), found)
+		if r, ok := v.(inventory.Reporter); ok {
+			reporters = append(reporters, r)
+		}
+	}
+	for _, svc := range e.services {
+		visit(svc)
+	}
+	for _, reps := range e.hosted {
+		for _, rep := range reps {
+			visit(rep)
+		}
+	}
+	return reporters, found
+}
+
+// lockAll takes them all, and returns what gives them back.
+func lockAll(found map[string]sync.Locker) (unlock func()) {
+	var held []sync.Locker
 	for name, mu := range found {
 		if notHeld[name] == "" {
 			mu.Lock()
-			defer mu.Unlock()
+			held = append(held, mu)
 		}
 	}
-	for _, rep := range reporters {
-		ctx, cancel := context.WithTimeout(t.Context(), lockLimit)
-		done := make(chan error, 1)
-		go func() {
-			_, err := inventory.New(inventory.Options{Reporters: []inventory.Reporter{rep}}).Collect(ctx)
-			done <- err
-		}()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Errorf("%T: %v", rep, err)
-			}
-		case <-ctx.Done():
-			t.Errorf("%T waits for a service's lock", rep)
+	return func() {
+		for _, mu := range held {
+			mu.Unlock()
 		}
-		cancel()
+	}
+}
+
+// noLock runs f, which must not wait for a lock.
+func noLock(f func() error) error {
+	done := make(chan error, 1)
+	go func() { done <- f() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(lockLimit):
+		return errors.New("it waits for a service's lock")
 	}
 }
 
 // lockLimit is how long a read of the inventory may take here.
-var lockLimit = 5 * time.Second
+const lockLimit = 3 * time.Second
 
 // mutexes finds the mutexes of a service, and of the structs of its own
 // package in it, by name.

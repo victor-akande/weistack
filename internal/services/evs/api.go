@@ -20,7 +20,7 @@ import (
 // Routes implements server.Service. Paths are those of the real API.
 func (s *Service) Routes(r chi.Router) {
 	act, vol, snap := authz.Action, authz.Param("volume", "volume_id"), authz.Param("snapshot", "snapshot_id")
-	r.Use(authz.Service(authz.ServiceOptions{Name: "evs", Style: apierr.StyleNested}))
+	r.Use(authz.Service(serviceOptions))
 	r.Use(reqbody.Use(requestBodies))
 	r.Use(auditResource("volume_id", "snapshot_id", "job_id", "target_project_id"))
 

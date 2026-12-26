@@ -35,7 +35,7 @@ func v5Denied(d *authz.Denial) *apierr.Error {
 // Routes implements server.Service.
 func (s *Service) Routes(r chi.Router) {
 	r.Group(func(r chi.Router) {
-		r.Use(authz.Service(authz.ServiceOptions{Name: "iam", Global: true, Style: apierr.StyleFlat, Deny: classicDenied}))
+		r.Use(authz.Service(serviceOptions))
 		r.Use(reqbody.Use(requestBodies))
 		r.Use(recordPathResource)
 		s.classicRoutes(r)
@@ -43,7 +43,7 @@ func (s *Service) Routes(r chi.Router) {
 		s.classicAgencyRoutes(r)
 	})
 	r.Group(func(r chi.Router) {
-		r.Use(authz.Service(authz.ServiceOptions{Name: "iam", Global: true, Style: apierr.StyleFlat, Deny: v5Denied}))
+		r.Use(authz.Service(serviceOptionsV5))
 		r.Use(reqbody.Use(requestBodies))
 		r.Use(recordPathResource)
 		s.v5Routes(r)
