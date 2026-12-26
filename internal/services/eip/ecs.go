@@ -134,7 +134,7 @@ func (s *Service) AttachToServer(ctx context.Context, t vpc.Tenant, portID, serv
 			UpdatedAt:           now,
 		}
 		if err := s.bandwidths(t).Create(ctx, bw.ID, bw); err != nil {
-			_ = s.releaseAddress(ctx, t.Region, addr)
+			s.rollbackPublicIPCreate(ctx, t, addr, bwID, pipID, ip.ShareType, false, now)
 			return "", err
 		}
 	} else {
@@ -143,7 +143,7 @@ func (s *Service) AttachToServer(ctx context.Context, t vpc.Tenant, portID, serv
 			b.UpdatedAt = now
 			return nil
 		}); err != nil {
-			_ = s.releaseAddress(ctx, t.Region, addr)
+			s.rollbackPublicIPCreate(ctx, t, addr, bwID, pipID, ip.ShareType, false, now)
 			return "", err
 		}
 	}
@@ -163,16 +163,7 @@ func (s *Service) AttachToServer(ctx context.Context, t vpc.Tenant, portID, serv
 		ReleaseWithPort:     ip.ReleaseWithServer,
 	}
 	if err := s.publicips(t).Create(ctx, pip.ID, pip); err != nil {
-		_ = s.releaseAddress(ctx, t.Region, addr)
-		if ip.ShareType == ShareTypePer {
-			_ = s.bandwidths(t).Delete(ctx, bwID)
-		} else {
-			_, _ = s.bandwidths(t).Update(ctx, bwID, func(b *bandwidth) error {
-				b.PublicIPIDs = removePublicIPID(b.PublicIPIDs, pipID)
-				b.UpdatedAt = now
-				return nil
-			})
-		}
+		s.rollbackPublicIPCreate(ctx, t, addr, bwID, pipID, ip.ShareType, true, now)
 		return "", err
 	}
 

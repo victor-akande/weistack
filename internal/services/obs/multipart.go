@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
@@ -279,13 +280,15 @@ func (s *Service) handleCompleteUpload(c *call) error {
 		return err
 	}
 	release := func() {
+		rctx, cancel := reqctx.Rollback(ctx)
+		defer cancel()
 		s.uploadMu.Lock()
 		defer s.uploadMu.Unlock()
-		if _, err := s.uploads(c.target.Bucket).Update(ctx, id, func(rec *Upload) error {
+		if _, err := s.uploads(c.target.Bucket).Update(rctx, id, func(rec *Upload) error {
 			rec.Completing = false
 			return nil
 		}); err != nil && !errors.Is(err, store.ErrNotFound) {
-			s.log.ErrorContext(ctx, "releasing a multipart upload failed", "upload_id", id, "error", err)
+			s.log.ErrorContext(rctx, "releasing a multipart upload failed", "upload_id", id, "error", err)
 		}
 	}
 
@@ -331,12 +334,14 @@ func (s *Service) handleCompleteUpload(c *call) error {
 
 	// The upload is done: remove its record and every part body, chosen
 	// or not.
+	rctx, cancel := reqctx.Rollback(ctx)
 	s.uploadMu.Lock()
-	err = s.uploads(c.target.Bucket).Delete(ctx, id)
+	err = s.uploads(c.target.Bucket).Delete(rctx, id)
 	s.uploadMu.Unlock()
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		s.log.ErrorContext(ctx, "removing a completed upload failed", "upload_id", id, "error", err)
+		s.log.ErrorContext(rctx, "removing a completed upload failed", "upload_id", id, "error", err)
 	}
+	cancel()
 	for _, p := range u.Parts {
 		s.discard(ctx, p.Blob)
 	}

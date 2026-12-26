@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"sort"
 
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
@@ -99,8 +100,12 @@ func (s *Service) CreateForServer(ctx context.Context, t Tenant, d ServerDisks) 
 	var created []string
 	for _, v := range vols {
 		if err := s.volumes(t).Create(ctx, v.ID, v); err != nil {
+			rctx, cancel := reqctx.Rollback(ctx)
+			defer cancel()
 			for _, id := range created {
-				_ = s.volumes(t).Delete(ctx, id)
+				if derr := s.volumes(t).Delete(rctx, id); derr != nil && !errors.Is(derr, store.ErrNotFound) {
+					s.log.ErrorContext(rctx, "rolling back server volume failed", "server_id", d.ServerID, "volume_id", id, "error", derr)
+				}
 			}
 			return err
 		}

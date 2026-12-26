@@ -12,6 +12,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/cmk"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
 	"github.com/victor-akande/weistack/internal/core/quota"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/core/zones"
 	"github.com/victor-akande/weistack/internal/services/vpc"
@@ -326,10 +327,18 @@ func (s *Service) CreateInstance(ctx context.Context, t Tenant, opt CreateInstan
 	}}
 	inst.Pending = &Pending{Kind: taskCreate, JobID: job.ID, Final: StatusActive}
 	if err := s.instances(t).Create(ctx, inst.ID, inst); err != nil {
-		s.releaseIP(ctx, t, inst)
+		rctx, cancel := reqctx.Rollback(ctx)
+		defer cancel()
+		s.releaseIP(rctx, t, inst)
 		return Instance{}, Job{}, err
 	}
 	if err := s.jobs(t).Create(ctx, job.ID, job); err != nil {
+		rctx, cancel := reqctx.Rollback(ctx)
+		defer cancel()
+		if derr := s.instances(t).Delete(rctx, inst.ID); derr != nil && !errors.Is(derr, store.ErrNotFound) {
+			s.log.ErrorContext(rctx, "rolling back RDS instance record failed", "instance_id", inst.ID, "error", derr)
+		}
+		s.releaseIP(rctx, t, inst)
 		return Instance{}, Job{}, err
 	}
 	s.schedule(ctx, t, inst.ID, *inst.Pending)
@@ -516,6 +525,11 @@ func (s *Service) begin(ctx context.Context, t Tenant, id, jobName, during strin
 		}
 		return nil
 	}); err != nil {
+		rctx, cancel := reqctx.Rollback(ctx)
+		defer cancel()
+		if derr := s.jobs(t).Delete(rctx, job.ID); derr != nil && !errors.Is(derr, store.ErrNotFound) {
+			s.log.ErrorContext(rctx, "rolling back RDS job failed", "instance_id", id, "job_id", job.ID, "error", derr)
+		}
 		return Job{}, err
 	}
 	s.schedule(ctx, t, id, op)

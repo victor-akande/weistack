@@ -248,6 +248,7 @@ func (s *Service) handleCreateVolume(w http.ResponseWriter, r *http.Request, t T
 		return err
 	}
 
+	var created []string
 	for i := range vols {
 		vols[i].Pending = &pending{
 			Op:       "create",
@@ -255,9 +256,20 @@ func (s *Service) handleCreateVolume(w http.ResponseWriter, r *http.Request, t T
 			AttachTo: body.ServerID,
 		}
 		if err := s.volumes(t).Create(r.Context(), vols[i].ID, vols[i]); err != nil {
+			rctx, cancel := reqctx.Rollback(r.Context())
+			for _, id := range created {
+				if derr := s.volumes(t).Delete(rctx, id); derr != nil && !errors.Is(derr, store.ErrNotFound) {
+					s.log.ErrorContext(rctx, "rolling back created volume failed", "volume_id", id, "error", derr)
+				}
+			}
+			if derr := s.jobs(t).Delete(rctx, j.JobID); derr != nil && !errors.Is(derr, store.ErrNotFound) {
+				s.log.ErrorContext(rctx, "rolling back create volume job failed", "job_id", j.JobID, "error", derr)
+			}
+			cancel()
 			s.mu.Unlock()
 			return err
 		}
+		created = append(created, vols[i].ID)
 	}
 	s.mu.Unlock()
 
@@ -344,10 +356,16 @@ func (s *Service) handleDeleteVolume(w http.ResponseWriter, r *http.Request, t T
 		cur.UpdatedAt = now
 		return nil
 	})
-	s.mu.Unlock()
 	if err != nil {
+		rctx, cancel := reqctx.Rollback(r.Context())
+		if derr := s.jobs(t).Delete(rctx, j.JobID); derr != nil && !errors.Is(derr, store.ErrNotFound) {
+			s.log.ErrorContext(rctx, "rolling back delete volume job failed", "volume_id", id, "job_id", j.JobID, "error", derr)
+		}
+		cancel()
+		s.mu.Unlock()
 		return err
 	}
+	s.mu.Unlock()
 
 	s.scheduleDelete(r.Context(), t, id, j.JobID)
 	reqctx.From(r.Context()).SetJob(j.JobID)

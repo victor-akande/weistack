@@ -9,6 +9,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/pagination"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/services/vpc"
 )
@@ -212,11 +213,24 @@ func (s *Service) createGateway(ctx context.Context, t Tenant, in createGatewayI
 		CreatedAt:           s.nowUTC(),
 	}
 	if err := s.gateways(t).Create(ctx, g.ID, g); err != nil {
-		_ = s.vpc.ReleaseIP(ctx, t, g.InternalNetworkID, g.NgportIP)
+		s.rollbackReleaseIP(ctx, t, "gateway", g.ID, g.InternalNetworkID, g.NgportIP)
 		return gateway{}, err
 	}
 	s.scheduleGatewayActivation(ctx, t, g.ID)
 	return g, nil
+}
+
+func (s *Service) rollbackReleaseIP(ctx context.Context, t Tenant, resource, id, subnetID, ip string) {
+	if err := s.finishReleaseIP(ctx, t, subnetID, ip); err != nil {
+		s.log.ErrorContext(ctx, "rolling back NAT private IP failed", "resource", resource, "id", id, "ip", ip, "error", err)
+	}
+}
+
+// finishReleaseIP releases a private address, also after the caller is gone.
+func (s *Service) finishReleaseIP(ctx context.Context, t Tenant, subnetID, ip string) error {
+	rctx, cancel := reqctx.Rollback(ctx)
+	defer cancel()
+	return s.vpc.ReleaseIP(rctx, t, subnetID, ip)
 }
 
 func (s *Service) getGateway(ctx context.Context, t Tenant, id string) (gateway, error) {
@@ -408,5 +422,5 @@ func (s *Service) deleteGateway(ctx context.Context, t Tenant, id string) error 
 		return err
 	}
 	s.engine.Cancel(id)
-	return s.vpc.ReleaseIP(ctx, t, g.InternalNetworkID, g.NgportIP)
+	return s.finishReleaseIP(ctx, t, g.InternalNetworkID, g.NgportIP)
 }

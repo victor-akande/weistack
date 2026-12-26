@@ -332,7 +332,7 @@ func (s *Service) handleCopyObject(c *call, source string) error {
 		return err
 	}
 	if err := s.putObject(ctx, c.target.Bucket, dst); err != nil {
-		_ = s.blobs.remove(dst.Blob)
+		s.discard(ctx, dst.Blob)
 		return err
 	}
 	c.writeSSEHeaders(enc)

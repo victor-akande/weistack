@@ -102,7 +102,9 @@ func (s *Service) attachVolume(ctx context.Context, t Tenant, serverID, volumeID
 	}
 
 	if err := s.newVolumeJob(ctx, t, jobID, jobAttachVolume, serverID); err != nil {
-		s.volumes.FinishAttach(ctx, t.evs(), volumeID, jobID, err)
+		rctx, cancel := reqctx.Rollback(ctx)
+		defer cancel()
+		s.volumes.FinishAttach(rctx, t.evs(), volumeID, jobID, err)
 		return "", err
 	}
 	s.scheduleAttach(ctx, t, volumeID, serverID, jobID)
@@ -153,7 +155,9 @@ func (s *Service) detachVolume(ctx context.Context, t Tenant, serverID, volumeID
 		}
 	}
 	if err := s.newVolumeJob(ctx, t, jobID, jobDetachVolume, serverID); err != nil {
-		s.volumes.FinishDetach(ctx, t.evs(), volumeID, jobID, err)
+		rctx, cancel := reqctx.Rollback(ctx)
+		defer cancel()
+		s.volumes.FinishDetach(rctx, t.evs(), volumeID, jobID, err)
 		return "", err
 	}
 	s.scheduleDetach(ctx, t, volumeID, serverID, jobID)

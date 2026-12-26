@@ -15,6 +15,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/cmk"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
 	"github.com/victor-akande/weistack/internal/core/quota"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/core/zones"
 	"github.com/victor-akande/weistack/internal/services/eip"
@@ -420,20 +421,33 @@ func (s *Service) CreateServers(ctx context.Context, t Tenant, opt CreateServerO
 	var (
 		savedIDs      []string
 		attachedPorts []string
+		jobID         string
 	)
 	releaseEIPOnRollback := p.publicIP != nil && p.publicIP.ID == ""
 
-	// On any failure, give back every EIP, volume, server record and private address taken so far.
+	// On any failure, give back every job, EIP, volume, server record and
+	// private address taken so far on a detached, bounded context.
 	rollback := func() {
+		rctx, cancel := reqctx.Rollback(ctx)
+		defer cancel()
+		if jobID != "" {
+			if err := s.jobs(t).Delete(rctx, jobID); err != nil && !errors.Is(err, store.ErrNotFound) {
+				s.log.ErrorContext(rctx, "rolling back server create job failed", "job_id", jobID, "error", err)
+			}
+		}
 		if s.eips != nil && len(attachedPorts) > 0 {
-			s.eips.PortsRemoved(ctx, t.vpc(), attachedPorts, releaseEIPOnRollback)
+			s.eips.PortsRemoved(rctx, t.vpc(), attachedPorts, releaseEIPOnRollback)
 		}
 		for _, id := range savedIDs {
-			_ = s.volumes.ReleaseForServer(ctx, t.evs(), id)
-			_ = s.servers(t).Delete(ctx, id)
+			if err := s.volumes.ReleaseForServer(rctx, t.evs(), id); err != nil {
+				s.log.ErrorContext(rctx, "rolling back server volumes failed", "server_id", id, "error", err)
+			}
+			if err := s.servers(t).Delete(rctx, id); err != nil && !errors.Is(err, store.ErrNotFound) {
+				s.log.ErrorContext(rctx, "rolling back server record failed", "server_id", id, "error", err)
+			}
 		}
 		for _, srv := range servers {
-			s.releaseAddresses(ctx, t, srv)
+			s.releaseAddresses(rctx, t, srv)
 		}
 	}
 
@@ -543,6 +557,11 @@ func (s *Service) CreateServers(ctx context.Context, t Tenant, opt CreateServerO
 	}
 	job, err := s.newJob(ctx, t, jobCreateServer, jobCreateSingleServer, ids)
 	if err != nil {
+		rollback()
+		return Job{}, nil, err
+	}
+	jobID = job.JobID
+	if err := ctx.Err(); err != nil {
 		rollback()
 		return Job{}, nil, err
 	}
