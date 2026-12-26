@@ -109,14 +109,25 @@ func TestWhatConfirmRefusedStays(t *testing.T) {
 		t.Errorf("the body came through: %q, %v", b, err)
 	}
 
-	e, held, r, a := begin()
-	e.src.use(nil, "2")
-	if _, err := a.Allow(r.Context(), restart); err != nil {
-		t.Fatal(err)
-	}
-	refused = approval.Confirm(held, "rds:instance:restart", other)
-	if _, err := a.Allow(r.Context(), restart); refused == nil || !errors.Is(err, refused) {
-		t.Errorf("the replaced Call refused with %v, and the next check answers %v", refused, err)
+	for name, rules := range map[string]*approval.Rules{
+		"no rules": nil, "other rules": rulesOf(t, `{"id":"new","actions":["rds:instance:delete"]}`),
+	} {
+		for next, ask := range map[string]func(context.Context, *approver) error{
+			"check": func(ctx context.Context, a *approver) error { _, err := a.Allow(ctx, restart); return err },
+			"Confirm": func(ctx context.Context, _ *approver) error {
+				return approval.Confirm(ctx, "rds:instance:restart", nil)
+			},
+		} {
+			e, held, r, a := begin()
+			e.src.use(rules, "2")
+			if _, err := a.Allow(r.Context(), restart); err != nil {
+				t.Fatal(err)
+			}
+			refused := approval.Confirm(held, "rds:instance:restart", other)
+			if err := ask(r.Context(), a); refused == nil || !errors.Is(err, refused) {
+				t.Errorf("%s: the replaced Call refused with %v, and the next %s answers %v", name, refused, next, err)
+			}
+		}
 	}
 }
 

@@ -149,7 +149,7 @@ func (a *approver) newCall(rules *approval.Rules, blocked string) *approval.Call
 }
 
 // approverCtx gives approval.Confirm the Call of the rules in force at the
-// last check, which another one can replace.
+// last check, which another one can replace, or one that has refused.
 type approverCtx struct {
 	context.Context
 	a *approver
@@ -160,6 +160,11 @@ func (c *approverCtx) Value(key any) any {
 	if _, ok := v.(*approval.Call); ok {
 		c.a.mu.Lock()
 		defer c.a.mu.Unlock()
+		for _, call := range c.a.calls {
+			if call.Refused() != nil {
+				return call
+			}
+		}
 		return c.a.call
 	}
 	return v
