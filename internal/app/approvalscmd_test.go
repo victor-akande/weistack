@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,13 +16,43 @@ import (
 
 const testApprovalRules = `{"version":1,"rules":[{"id":"databases","actions":["rds:instance:deleteInstance"]}]}`
 
-// approvals runs weistack approvals on a TLS directory, as Main does.
+// noServerPort returns a port on which no WeiStack answers: it hangs up at
+// once, until the test ends. On the default port, a test could reach a
+// WeiStack that the developer runs; on a closed one, that of another test.
+func noServerPort(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	_, port, err := net.SplitHostPort(l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return port
+}
+
+// approvals runs weistack approvals on a TLS directory, as Main does, with
+// no server running.
 func approvals(t *testing.T, tls, stdin string, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
+	port := noServerPort(t)
 	var out, errOut bytes.Buffer
 	code = Main(context.Background(), Env{
-		Args:   append([]string{"approvals"}, args...),
-		Getenv: func(k string) string { return map[string]string{"WEISTACK_TLS_DIR": tls}[k] },
+		Args: append([]string{"approvals"}, args...),
+		Getenv: func(k string) string {
+			return map[string]string{"WEISTACK_TLS_DIR": tls, "WEISTACK_PORT": port}[k]
+		},
 		Stdout: &out, Stderr: &errOut, stdin: strings.NewReader(stdin),
 	})
 	return code, out.String(), errOut.String()
