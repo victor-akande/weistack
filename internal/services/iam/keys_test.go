@@ -2,11 +2,26 @@ package iam
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/victor-akande/weistack/internal/core/approval"
+	"github.com/victor-akande/weistack/internal/core/audit"
+	"github.com/victor-akande/weistack/internal/core/config"
+	"github.com/victor-akande/weistack/internal/core/identity"
+	"github.com/victor-akande/weistack/internal/core/ids"
+	"github.com/victor-akande/weistack/internal/core/lifecycle"
+	"github.com/victor-akande/weistack/internal/core/sigcheck"
 	"github.com/victor-akande/weistack/internal/core/store"
+	"github.com/victor-akande/weistack/internal/core/vault"
+	"github.com/victor-akande/weistack/internal/server"
 )
 
 // newUser creates a user through classic IAM and returns its ID.
@@ -254,5 +269,330 @@ func TestNewKeyFollowsItsUserNow(t *testing.T) {
 	e.want(t, http.StatusNoContent, http.MethodDelete, "/v3/users/"+uid, "")
 	if k, _, err := e.svc.createKey(t.Context(), read, ""); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("a key for a deleted user = %q, %v", k.ID, err)
+	}
+}
+
+type fixedApprovalRules struct{ rules *approval.Rules }
+
+func (f fixedApprovalRules) Current() (*approval.Rules, string, error) { return f.rules, "1", nil }
+
+func TestOwnAccessKeyNeedsApproval(t *testing.T) {
+	t.Parallel()
+	rules, err := approval.ParseRules([]byte(`{"version":1,"rules":[{"id":"own-keys","actions":["iam::createAccessKey","iam::updateAccessKey","iam::deleteAccessKey","iam:users:get"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	st := store.NewMemory()
+	t.Cleanup(func() { _ = st.Close() })
+	admin := identity.Credentials{AccessKey: "ADMINKEY000000000000", SecretKey: "AdminSecret000000000"}
+	dir := identity.NewDirectory(testAccount, admin)
+	key, err := vault.NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	vlt, err := vault.New(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := New(Deps{Store: st, Logger: log, Directory: dir, IDs: ids.NewSeeded(2), Vault: vlt, DefaultRegion: testRegion, DefaultProjectID: testProject})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Resume(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{Region: testRegion, IAM: config.IAMEnforce}
+	srv, err := server.New(server.Options{
+		Config: cfg, ProjectID: testProject, Logger: log, Store: st, Engine: lifecycle.New(lifecycle.Options{}),
+		IDs: ids.New(), Services: []server.Service{svc}, Directory: dir, Accounts: svc, Temporary: svc,
+		Permissions: svc, Sealer: vlt, Audit: audit.Discard, Approvals: fixedApprovalRules{rules},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	do := func(c identity.Credentials, method, path, body string) (int, string) {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Host = "localhost"
+		if body != "" {
+			r.Header.Set("Content-Type", "application/json")
+		}
+		sigcheck.SignSDKHMAC(r, c.AccessKey, c.SecretKey, r.URL.Path, []byte(body), time.Now())
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, r)
+		return w.Code, w.Body.String()
+	}
+	field := func(t *testing.T, body string, path ...string) string {
+		t.Helper()
+		var v any
+		if err := json.Unmarshal([]byte(body), &v); err != nil {
+			t.Fatalf("%v: %s", err, body)
+		}
+		for _, k := range path {
+			v = v.(map[string]any)[k]
+		}
+		return v.(string)
+	}
+	approve := func(t *testing.T, out string) {
+		t.Helper()
+		_, id, _ := strings.Cut(out, "waiting as ")
+		id, _, _ = strings.Cut(id, ":")
+		code, details := do(admin, http.MethodGet, "/_weistack/approvals/"+id+"/details", "")
+		if code != http.StatusOK {
+			t.Fatalf("details %s = %d %s", id, code, details)
+		}
+		set := field(t, details, "set")
+		if code, resp := do(admin, http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"set":"`+set+`"}`); code != http.StatusOK {
+			t.Fatalf("approve %s = %d %s", id, code, resp)
+		}
+	}
+
+	// Admin creates a user with no IAM policies and gives them one permanent key.
+	code, out := do(admin, http.MethodPost, "/iam/v3/users", `{"user":{"name":"alice"}}`)
+	if code != http.StatusCreated {
+		t.Fatalf("create user = %d %s", code, out)
+	}
+	uid := field(t, out, "user", "id")
+	code, out = do(admin, http.MethodPost, "/iam/v3.0/OS-CREDENTIAL/credentials", `{"credential":{"user_id":"`+uid+`"}}`)
+	if code != http.StatusCreated {
+		t.Fatalf("create key = %d %s", code, out)
+	}
+	alice := identity.Credentials{AccessKey: field(t, out, "credential", "access"), SecretKey: field(t, out, "credential", "secret")}
+
+	// Reading oneself (SelfOr) waits for approval.
+	if code, out = do(alice, http.MethodGet, "/iam/v3/users/"+uid, ""); code != http.StatusForbidden || !strings.Contains(out, approval.CodeNeeded) {
+		t.Fatalf("show self = %d %s, want 403 %s", code, out, approval.CodeNeeded)
+	}
+	approve(t, out)
+	if code, out = do(alice, http.MethodGet, "/iam/v3/users/"+uid, ""); code != http.StatusOK {
+		t.Fatalf("show self after approval = %d %s", code, out)
+	}
+
+	// Creating one's own access key waits for approval.
+	createBody := `{"credential":{"user_id":"` + uid + `","description":"second"}}`
+	if code, out = do(alice, http.MethodPost, "/iam/v3.0/OS-CREDENTIAL/credentials", createBody); code != http.StatusForbidden || !strings.Contains(out, approval.CodeNeeded) {
+		t.Fatalf("create own key = %d %s, want 403 %s", code, out, approval.CodeNeeded)
+	}
+	approve(t, out)
+	if code, out = do(alice, http.MethodPost, "/iam/v3.0/OS-CREDENTIAL/credentials", createBody); code != http.StatusCreated {
+		t.Fatalf("create own key after approval = %d %s", code, out)
+	}
+	secondAK := field(t, out, "credential", "access")
+
+	// Updating one's own access key waits for approval.
+	updatePath := "/iam/v3.0/OS-CREDENTIAL/credentials/" + secondAK
+	updateBody := `{"credential":{"description":"updated"}}`
+	if code, out = do(alice, http.MethodPut, updatePath, updateBody); code != http.StatusForbidden || !strings.Contains(out, approval.CodeNeeded) {
+		t.Fatalf("update own key = %d %s, want 403 %s", code, out, approval.CodeNeeded)
+	}
+	approve(t, out)
+	if code, out = do(alice, http.MethodPut, updatePath, updateBody); code != http.StatusOK {
+		t.Fatalf("update own key after approval = %d %s", code, out)
+	}
+
+	// Deleting one's own access key waits for approval.
+	if code, out = do(alice, http.MethodDelete, updatePath, ""); code != http.StatusForbidden || !strings.Contains(out, approval.CodeNeeded) {
+		t.Fatalf("delete own key = %d %s, want 403 %s", code, out, approval.CodeNeeded)
+	}
+	approve(t, out)
+	if code, out = do(alice, http.MethodDelete, updatePath, ""); code != http.StatusNoContent {
+		t.Fatalf("delete own key after approval = %d %s", code, out)
+	}
+}
+
+func TestOwnUserInfoNeedsApproval(t *testing.T) {
+	t.Parallel()
+	newSrv := func(t *testing.T, rules *approval.Rules) (http.Handler, identity.Credentials, identity.Credentials, string, string) {
+		t.Helper()
+		log := slog.New(slog.NewTextHandler(io.Discard, nil))
+		st := store.NewMemory()
+		t.Cleanup(func() { _ = st.Close() })
+		admin := identity.Credentials{AccessKey: "ADMINKEY000000000000", SecretKey: "AdminSecret000000000"}
+		dir := identity.NewDirectory(testAccount, admin)
+		key, err := vault.NewKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		vlt, err := vault.New(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc, err := New(Deps{Store: st, Logger: log, Directory: dir, IDs: ids.NewSeeded(3), Vault: vlt, DefaultRegion: testRegion, DefaultProjectID: testProject})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.Resume(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		opts := server.Options{
+			Config: config.Config{Region: testRegion, IAM: config.IAMEnforce}, ProjectID: testProject,
+			Logger: log, Store: st, Engine: lifecycle.New(lifecycle.Options{}), IDs: ids.New(),
+			Services: []server.Service{svc}, Directory: dir, Accounts: svc, Temporary: svc,
+			Permissions: svc, Sealer: vlt, Audit: audit.Discard,
+		}
+		if rules != nil {
+			opts.Approvals = fixedApprovalRules{rules}
+		}
+		srv, err := server.New(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		do := func(c identity.Credentials, method, path, body string) (int, string) {
+			r := httptest.NewRequest(method, path, strings.NewReader(body))
+			r.Host = "localhost"
+			if body != "" {
+				r.Header.Set("Content-Type", "application/json")
+			}
+			sigcheck.SignSDKHMAC(r, c.AccessKey, c.SecretKey, r.URL.Path, []byte(body), time.Now())
+			w := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(w, r)
+			return w.Code, w.Body.String()
+		}
+		field := func(body string, path ...string) string {
+			var v any
+			if err := json.Unmarshal([]byte(body), &v); err != nil {
+				t.Fatalf("%v: %s", err, body)
+			}
+			for _, k := range path {
+				v = v.(map[string]any)[k]
+			}
+			return v.(string)
+		}
+		code, out := do(admin, http.MethodPost, "/iam/v3/users", `{"user":{"name":"alice"}}`)
+		if code != http.StatusCreated {
+			t.Fatalf("create alice = %d %s", code, out)
+		}
+		aliceID := field(out, "user", "id")
+		code, out = do(admin, http.MethodPost, "/iam/v3/users", `{"user":{"name":"bob"}}`)
+		if code != http.StatusCreated {
+			t.Fatalf("create bob = %d %s", code, out)
+		}
+		bobID := field(out, "user", "id")
+		code, out = do(admin, http.MethodPost, "/iam/v3.0/OS-CREDENTIAL/credentials", `{"credential":{"user_id":"`+aliceID+`"}}`)
+		if code != http.StatusCreated {
+			t.Fatalf("create alice key = %d %s", code, out)
+		}
+		alice := identity.Credentials{AccessKey: field(out, "credential", "access"), SecretKey: field(out, "credential", "secret")}
+		return srv.Handler(), admin, alice, aliceID, bobID
+	}
+
+	call := func(h http.Handler, c identity.Credentials, method, path, body string) (int, string) {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Host = "localhost"
+		if body != "" {
+			r.Header.Set("Content-Type", "application/json")
+		}
+		sigcheck.SignSDKHMAC(r, c.AccessKey, c.SecretKey, r.URL.Path, []byte(body), time.Now())
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code, w.Body.String()
+	}
+
+	// Without rules: updating own info succeeds (204); updating another user's info is forbidden as before.
+	hNoRules, _, aliceNoRules, aliceIDNoRules, bobIDNoRules := newSrv(t, nil)
+	if code, out := call(hNoRules, aliceNoRules, http.MethodPut, "/iam/v3.0/OS-USER/users/"+aliceIDNoRules+"/info", `{"user":{"email":"a@example.com","mobile":"44-7000000000"}}`); code != http.StatusNoContent {
+		t.Fatalf("own info without rules = %d %s, want 204", code, out)
+	}
+	if code, out := call(hNoRules, aliceNoRules, http.MethodPut, "/iam/v3.0/OS-USER/users/"+bobIDNoRules+"/info", `{"user":{"email":"b@example.com"}}`); code != http.StatusForbidden || strings.Contains(out, "encoded_authorization_message") {
+		t.Fatalf("other user info without rules = %d %s, want 403 without encoded_authorization_message", code, out)
+	}
+
+	// With rule on iam:users:update: updating own info waits for approval and succeeds once approved.
+	rules, err := approval.ParseRules([]byte(`{"version":1,"rules":[{"id":"user-update","actions":["iam:users:update"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, admin, alice, aliceID, _ := newSrv(t, rules)
+	infoPath := "/iam/v3.0/OS-USER/users/" + aliceID + "/info"
+	infoBody := `{"user":{"email":"new@example.com","mobile":"44-7111111111"}}`
+	code, out := call(h, alice, http.MethodPut, infoPath, infoBody)
+	if code != http.StatusForbidden || !strings.Contains(out, approval.CodeNeeded) {
+		t.Fatalf("own info under rule = %d %s, want 403 %s", code, out, approval.CodeNeeded)
+	}
+	_, id, _ := strings.Cut(out, "waiting as ")
+	id, _, _ = strings.Cut(id, ":")
+	code, details := call(h, admin, http.MethodGet, "/_weistack/approvals/"+id+"/details", "")
+	if code != http.StatusOK {
+		t.Fatalf("details %s = %d %s", id, code, details)
+	}
+	var dv map[string]any
+	if err := json.Unmarshal([]byte(details), &dv); err != nil {
+		t.Fatal(err)
+	}
+	if code, resp := call(h, admin, http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"set":"`+dv["set"].(string)+`"}`); code != http.StatusOK {
+		t.Fatalf("approve %s = %d %s", id, code, resp)
+	}
+	if code, out = call(h, alice, http.MethodPut, infoPath, infoBody); code != http.StatusNoContent {
+		t.Fatalf("own info after approval = %d %s, want 204", code, out)
+	}
+}
+
+func TestUpdateUserV5DeniedMessageUnchanged(t *testing.T) {
+	t.Parallel()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	st := store.NewMemory()
+	t.Cleanup(func() { _ = st.Close() })
+	admin := identity.Credentials{AccessKey: "ADMINKEY000000000000", SecretKey: "AdminSecret000000000"}
+	dir := identity.NewDirectory(testAccount, admin)
+	key, err := vault.NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	vlt, err := vault.New(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := New(Deps{Store: st, Logger: log, Directory: dir, IDs: ids.NewSeeded(4), Vault: vlt, DefaultRegion: testRegion, DefaultProjectID: testProject})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Resume(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := server.New(server.Options{
+		Config: config.Config{Region: testRegion, IAM: config.IAMEnforce}, ProjectID: testProject,
+		Logger: log, Store: st, Engine: lifecycle.New(lifecycle.Options{}), IDs: ids.New(),
+		Services: []server.Service{svc}, Directory: dir, Accounts: svc, Temporary: svc,
+		Permissions: svc, Sealer: vlt, Audit: audit.Discard,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	do := func(c identity.Credentials, method, path, body string) (int, string) {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Host = "localhost"
+		if body != "" {
+			r.Header.Set("Content-Type", "application/json")
+		}
+		sigcheck.SignSDKHMAC(r, c.AccessKey, c.SecretKey, r.URL.Path, []byte(body), time.Now())
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, r)
+		return w.Code, w.Body.String()
+	}
+	field := func(body string, path ...string) string {
+		var v any
+		if err := json.Unmarshal([]byte(body), &v); err != nil {
+			t.Fatalf("%v: %s", err, body)
+		}
+		for _, k := range path {
+			v = v.(map[string]any)[k]
+		}
+		return v.(string)
+	}
+	code, out := do(admin, http.MethodPost, "/iam/v3/users", `{"user":{"name":"alice"}}`)
+	if code != http.StatusCreated {
+		t.Fatalf("create alice = %d %s", code, out)
+	}
+	uid := field(out, "user", "id")
+	code, out = do(admin, http.MethodPost, "/iam/v3.0/OS-CREDENTIAL/credentials", `{"credential":{"user_id":"`+uid+`"}}`)
+	if code != http.StatusCreated {
+		t.Fatalf("create key = %d %s", code, out)
+	}
+	alice := identity.Credentials{AccessKey: field(out, "credential", "access"), SecretKey: field(out, "credential", "secret")}
+
+	// Without rules, a policy denial on UpdateUserV5 keeps the original error text.
+	code, out = do(alice, http.MethodPut, "/iam/v5/users/"+uid, `{"new_description":"x"}`)
+	if code != http.StatusForbidden || !strings.Contains(out, "the root user cannot be renamed or disabled") {
+		t.Fatalf("UpdateUserV5 denied without rules = %d %s, want 403 with original text", code, out)
 	}
 }

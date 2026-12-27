@@ -345,3 +345,138 @@ func TestUnclearTargetFailsClosed(t *testing.T) {
 		}
 	}
 }
+
+// An unnamed read-only check stays part of a call only next to at least one
+// pinned target of the same call. Any other unnamed check stays ErrUnclear.
+func TestReadOnlyUnnamedTargetLimits(t *testing.T) {
+	t.Parallel()
+	snap := inventory.Snapshot{Resources: []inventory.Resource{
+		{Type: inventory.KMSKeys, ID: "k-1", Name: "key1", AccountID: "a", RegionID: "r", Created: time.Unix(1, 0)},
+		{Type: inventory.KPSKeypairs, ID: "kp-1", Name: "kp-1", AccountID: "a", RegionID: "r", Created: time.Unix(2, 0)},
+		{Type: inventory.OBSBuckets, ID: "b", Name: "b", RegionID: "r", Created: time.Unix(3, 0)},
+	}}
+	pinnedKey := approval.Target{Action: "kms:cmk:createDataKey", URN: "kms:r:a:KeyId:k-1"}
+	listKMS := approval.Target{Action: "kms:cmk:list", URN: "kms:r:a:KeyId:*"}
+	readKMS := approval.Target{Action: "kms:cmk:get", URN: "kms:r:a:KeyId:*"}
+	createKP := approval.Target{Action: "kps:SSHKeyPair:create", URN: "kps:r:a:SSHKeyPair:kp-new"}
+
+	for name, tt := range map[string]struct {
+		ts        []approval.Target
+		want      error
+		wantCount int
+	}{
+		"list next to create and pinned key": {
+			ts: []approval.Target{createKP, pinnedKey, listKMS}, wantCount: 3,
+		},
+		"list before pinned key": {
+			ts: []approval.Target{listKMS, pinnedKey}, wantCount: 2,
+		},
+		"read next to pinned key": {
+			ts: []approval.Target{pinnedKey, readKMS}, wantCount: 2,
+		},
+		"list empty urn next to pinned key": {
+			ts: []approval.Target{pinnedKey, {Action: "kms:cmk:list"}}, wantCount: 2,
+		},
+		"list alone": {
+			ts: []approval.Target{listKMS}, want: approval.ErrUnclear,
+		},
+		"two lists with no pinned target": {
+			ts: []approval.Target{listKMS, {Action: "vpc:vpcs:list", URN: "vpc:r:a:vpc:*"}}, want: approval.ErrUnclear,
+		},
+		"list next to create only": {
+			ts: []approval.Target{createKP, listKMS}, want: approval.ErrUnclear,
+		},
+		"list next to wildcard create only": {
+			ts: []approval.Target{{Action: "vpc:vpcs:create", URN: "vpc:r:a:vpc:*"}, listKMS}, want: approval.ErrUnclear,
+		},
+		"list next to refused target only": {
+			ts: []approval.Target{{Action: "kms:cmk:createDataKey", URN: "kms:r:a:KeyId:k-1", Refused: true}, listKMS}, want: approval.ErrUnclear,
+		},
+		"write unnamed next to pinned key": {
+			ts: []approval.Target{pinnedKey, {Action: "kps:SSHKeyPair:delete", URN: "kps:r:a:SSHKeyPair:*"}}, want: approval.ErrUnclear,
+		},
+		"tagging unnamed next to pinned key": {
+			ts: []approval.Target{pinnedKey, {Action: "kms:cmk:createTags", URN: "kms:r:a:KeyId:*"}}, want: approval.ErrUnclear,
+		},
+		"permission unnamed next to pinned key": {
+			ts: []approval.Target{pinnedKey, {Action: "iam:policies:attachUserPolicyV5"}}, want: approval.ErrUnclear,
+		},
+		"unknown unnamed action next to pinned key": {
+			ts: []approval.Target{pinnedKey, {Action: "unknown:thing:list", URN: "unknown:r:a:thing:*"}}, want: approval.ErrUnclear,
+		},
+		"dependent read-only unnamed without hash": {
+			ts: []approval.Target{pinnedKey, {For: "kps:SSHKeyPair:create", Action: "kms:cmk:list", URN: "kms:r:a:KeyId:*"}}, want: approval.ErrUnclear,
+		},
+		"read naming missing key next to pinned key": {
+			ts: []approval.Target{pinnedKey, {Action: "kms:cmk:get", URN: "kms:r:a:KeyId:missing"}}, want: approval.ErrMissing,
+		},
+		"read unpinned obs object next to pinned key": {
+			ts: []approval.Target{pinnedKey, {Action: "obs:object:getObject", URN: "obs:::object:b/k"}}, want: approval.ErrUnclear,
+		},
+	} {
+		got, err := pinTargets(routeOf("project_id", "p1"), snap, "a", tt.ts)
+		if !errors.Is(err, tt.want) {
+			t.Errorf("%s: err = %v, want %v (got %+v)", name, err, tt.want, got)
+			continue
+		}
+		if err == nil {
+			if len(got) != tt.wantCount {
+				t.Errorf("%s: len(got) = %d, want %d (%+v)", name, len(got), tt.wantCount, got)
+			}
+		}
+	}
+}
+
+// obs:bucket:putEncryptionConfiguration on a bucket that does not exist yet is
+// approvable only alongside obs:bucket:createBucket of the exact same URN.
+func TestOBSCreateBucketEncryptionCoTarget(t *testing.T) {
+	t.Parallel()
+	snap := inventory.Snapshot{Resources: []inventory.Resource{
+		{Type: inventory.OBSBuckets, ID: "existing", Name: "existing", RegionID: "r", Created: time.Unix(1, 0)},
+	}}
+	createNew := approval.Target{Action: "obs:bucket:createBucket", URN: "obs:::bucket:new-bkt"}
+	putEncNew := approval.Target{Action: "obs:bucket:putEncryptionConfiguration", URN: "obs:::bucket:new-bkt"}
+
+	for name, tt := range map[string]struct {
+		ts        []approval.Target
+		want      error
+		wantCount int
+	}{
+		"create and putEncryption same URN": {
+			ts: []approval.Target{createNew, putEncNew}, wantCount: 2,
+		},
+		"putEncryption before create same URN": {
+			ts: []approval.Target{putEncNew, createNew}, wantCount: 2,
+		},
+		"putEncryption alone on missing bucket": {
+			ts: []approval.Target{putEncNew}, want: approval.ErrMissing,
+		},
+		"putEncryption on different bucket URN": {
+			ts: []approval.Target{createNew, {Action: "obs:bucket:putEncryptionConfiguration", URN: "obs:::bucket:other-bkt"}}, want: approval.ErrMissing,
+		},
+		"putEncryption with refused createBucket": {
+			ts: []approval.Target{{Action: "obs:bucket:createBucket", URN: "obs:::bucket:new-bkt", Refused: true}, putEncNew}, want: approval.ErrMissing,
+		},
+		"dependent putEncryption on new bucket": {
+			ts: []approval.Target{createNew, {For: "obs:bucket:createBucket", Action: "obs:bucket:putEncryptionConfiguration", URN: "obs:::bucket:new-bkt"}}, want: approval.ErrMissing,
+		},
+		"other bucket action beside createBucket": {
+			ts: []approval.Target{createNew, {Action: "obs:bucket:deleteBucket", URN: "obs:::bucket:new-bkt"}}, want: approval.ErrMissing,
+		},
+		"wildcard putEncryption beside wildcard createBucket": {
+			ts: []approval.Target{{Action: "obs:bucket:createBucket", URN: "obs:::bucket:*"}, {Action: "obs:bucket:putEncryptionConfiguration", URN: "obs:::bucket:*"}}, want: approval.ErrUnclear,
+		},
+		"putEncryption on existing bucket alone": {
+			ts: []approval.Target{{Action: "obs:bucket:putEncryptionConfiguration", URN: "obs:::bucket:existing"}}, wantCount: 1,
+		},
+	} {
+		got, err := pinTargets(routeOf(), snap, "a", tt.ts)
+		if !errors.Is(err, tt.want) {
+			t.Errorf("%s: err = %v, want %v (got %+v)", name, err, tt.want, got)
+			continue
+		}
+		if err == nil && len(got) != tt.wantCount {
+			t.Errorf("%s: len(got) = %d, want %d (%+v)", name, len(got), tt.wantCount, got)
+		}
+	}
+}

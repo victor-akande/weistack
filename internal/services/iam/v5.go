@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
@@ -111,10 +112,18 @@ func fromClassic(err error) error {
 		return err // IAM 5.0 documents no code for its user quota
 	case errors.As(err, &e) && e.Status == http.StatusBadRequest:
 		return errV5Input.WithCause(err)
-	case errors.As(err, &e) && e.Status == http.StatusForbidden:
+	case errors.As(err, &e) && e.Status == http.StatusForbidden && !isApprovalError(e.Code):
 		return errV5Denied("the root user cannot be renamed or disabled")
 	}
 	return err
+}
+
+func isApprovalError(code string) bool {
+	switch code {
+	case approval.CodeNeeded, approval.CodeWaiting, approval.CodeDenied, approval.CodeUnavailable, approval.CodeTooMany:
+		return true
+	}
+	return false
 }
 
 type v5UserResponse struct {

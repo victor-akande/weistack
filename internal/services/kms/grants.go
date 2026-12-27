@@ -362,7 +362,13 @@ func (s *Service) handleRetireGrant(w http.ResponseWriter, r *http.Request, t te
 	userID, _ := s.caller(r.Context())
 	g, err := s.keyGrant(r.Context(), t.Region, b)
 	if err == nil && userID != "" && g.Retiring == userID {
-		authz.Granted(r)
+		res := authz.Resource{Type: "KeyId", Path: b.KeyID}
+		if k, kerr := s.keys(t.Region).Get(r.Context(), b.KeyID); kerr == nil && k.AccountID != "" {
+			res = authz.Resource{URN: "kms:" + t.Region + ":" + k.AccountID + ":KeyId:" + k.ID}
+		}
+		if err := authz.Granted(r, "kms:cmk:retireGrant", res); err != nil {
+			return err
+		}
 	} else if _, err := s.authorized(r, t, "kms:cmk:retireGrant", b.KeyID); err != nil {
 		return err
 	} else if g, err = s.keyGrant(r.Context(), t.Region, b); err != nil {

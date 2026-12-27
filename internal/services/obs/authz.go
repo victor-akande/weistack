@@ -77,8 +77,9 @@ func objectResource(bucket, key string) authz.Resource {
 	return authz.Resource{Type: "object", Path: bucket + "/" + key}
 }
 
-// authorize checks the operation op of c. Copying also needs to read its
-// source; batch deletes check each key as they go (handleDeleteObjects).
+// authorize checks the operation op of c. Copying gives both checks
+// together; batch deletes check every key before deleting
+// (handleDeleteObjects).
 func (s *Service) authorize(c *call, op string) error {
 	action, res := "", authz.Resource{}
 	if sub, ok := strings.CutPrefix(op, "GetBucket?"); ok {
@@ -96,18 +97,29 @@ func (s *Service) authorize(c *call, op string) error {
 		// Listing buckets acts on every bucket.
 		res = bucketResource("*")
 	}
-	if err := authz.Check(c.r, action, res); err != nil {
-		return err
+	if op == "CreateBucket" && c.vendorHeader("server-side-encryption") != "" {
+		return authz.CheckAll(c.r,
+			authz.Item{Action: action, Resources: []authz.Resource{res}},
+			authz.Item{Action: "obs:bucket:putEncryptionConfiguration", Resources: []authz.Resource{res}, RulesOnly: true},
+		)
 	}
 	if op == "CopyObject" {
 		if bucket, key, err := parseCopySource(c.vendorHeader("copy-source")); err == nil {
-			return authz.Check(c.r, "obs:object:getObject", objectResource(bucket, key))
+			return authz.CheckAll(c.r,
+				authz.Item{Action: action, Resources: []authz.Resource{res}},
+				authz.Item{Action: "obs:object:getObject", Resources: []authz.Resource{objectResource(bucket, key)}},
+			)
 		}
 	}
-	return nil
+	return authz.Check(c.r, action, res)
 }
 
-// mayDelete reports whether the caller may delete one key of a batch.
-func mayDelete(r *http.Request, bucket, key string) bool {
-	return authz.Check(r, "obs:object:deleteObject", objectResource(bucket, key)) == nil
+// mayDelete checks every key of a batch delete at once, returning per-key
+// policy denials and any whole-request refusal such as an approval error.
+func mayDelete(r *http.Request, bucket string, keys []string) ([]error, error) {
+	items := make([]authz.Item, len(keys))
+	for i, key := range keys {
+		items[i] = authz.Item{Action: "obs:object:deleteObject", Resources: []authz.Resource{objectResource(bucket, key)}}
+	}
+	return authz.CheckEach(r, items...)
 }

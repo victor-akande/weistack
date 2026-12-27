@@ -61,6 +61,15 @@ start under `-iam=accept`.
 - **The bootstrap administrator is exempt**, just as it is exempt from
   IAM policy. Any other user or agency, including members of `admin`, is
   subject to rules.
+- **Calls with no IAM action cannot be held by any rule:**
+  - changing one's own password (`POST /v3/users/{user_id}/password`);
+  - unsubscribing through an SMN public unsubscribe link
+    (`GET /rest/v2/notifications/subscription/unsubscribe`);
+  - updating the CTS configuration (`PUT /v3/{project_id}/configuration`).
+
+  Changing one's own e-mail address or mobile number
+  (`PUT /v3.0/OS-USER/users/{user_id}/info`) is held by a rule on
+  `iam:users:update`.
 - **Settings under a resource are not pinned.** An approval binds the
   resource and the request, not the present value of a setting under it:
   a tag, a topic's attribute, a bucket's configuration, a secret's stage,

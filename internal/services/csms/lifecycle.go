@@ -350,41 +350,49 @@ func (s *Service) peekBackupSecretName(blob string) string {
 }
 
 func (s *Service) handleDownloadSecretBlob(w http.ResponseWriter, r *http.Request, t Tenant) error {
+	ctx := r.Context()
 	secretName := chi.URLParam(r, "secret_name")
+	items := []authz.Item{
+		{Action: "csms:secret:get", Resources: []authz.Resource{{Type: "secretName", Path: secretName}}},
+	}
+
+	var (
+		sec     Secret
+		vers    []Version
+		readErr error
+	)
+	acctID := s.accountID(ctx)
+	if nameRE.MatchString(secretName) {
+		s.mu.Lock()
+		sec, readErr = s.secrets(t).Get(ctx, secretName)
+		if readErr == nil && sec.State == stateEnabled {
+			vers, readErr = s.listSecretVersionsSorted(ctx, t, sec.Name)
+		}
+		s.mu.Unlock()
+		if readErr == nil && sec.State == stateEnabled {
+			for _, keyID := range collectKMSKeyIDs(sec, vers) {
+				keyRes := authz.Resource{URN: "kms:" + t.Region + ":" + acctID + ":KeyId:" + keyID}
+				items = append(items,
+					authz.Item{Action: "kms:cmk:createDataKey", Service: "kms", Resources: []authz.Resource{keyRes}},
+					authz.Item{Action: "kms:cmk:decryptDataKey", Service: "kms", Resources: []authz.Resource{keyRes}},
+				)
+			}
+		}
+	}
+	if err := authz.CheckAll(r, items...); err != nil {
+		return err
+	}
 	if !nameRE.MatchString(secretName) {
 		return errParam
 	}
-
-	ctx := r.Context()
-	s.mu.Lock()
-	sec, err := s.secrets(t).Get(ctx, secretName)
-	if errors.Is(err, store.ErrNotFound) {
-		s.mu.Unlock()
+	if errors.Is(readErr, store.ErrNotFound) {
 		return errNotFound
 	}
-	if err != nil {
-		s.mu.Unlock()
-		return err
+	if readErr != nil {
+		return readErr
 	}
 	if sec.State != stateEnabled {
-		s.mu.Unlock()
 		return errStateNotEnabled
-	}
-	vers, err := s.listSecretVersionsSorted(ctx, t, sec.Name)
-	s.mu.Unlock()
-	if err != nil {
-		return err
-	}
-
-	acctID := s.accountID(ctx)
-	for _, keyID := range collectKMSKeyIDs(sec, vers) {
-		keyRes := authz.Resource{URN: "kms:" + t.Region + ":" + acctID + ":KeyId:" + keyID}
-		if err := authz.CheckDependency(r, "kms", "kms:cmk:createDataKey", keyRes); err != nil {
-			return err
-		}
-		if err := authz.CheckDependency(r, "kms", "kms:cmk:decryptDataKey", keyRes); err != nil {
-			return err
-		}
 	}
 
 	payloadJSON, err := json.Marshal(backupPayload{
@@ -423,21 +431,22 @@ func (s *Service) handleUploadSecretBlob(w http.ResponseWriter, r *http.Request,
 	if err != nil {
 		return err
 	}
-	if err := authz.CheckRequest(r, "csms:secret:create", authz.Request{Resources: []authz.Resource{{Type: "secretName", Path: p.Secret.Name}}, Tags: requestTags(p.Secret.Tags, false)}); err != nil {
-		return err
-	}
-
 	ctx := r.Context()
 	acctID := s.accountID(ctx)
+	items := []authz.Item{
+		{Action: "csms:secret:create", Resources: []authz.Resource{{Type: "secretName", Path: p.Secret.Name}}, Tags: requestTags(p.Secret.Tags, false)},
+	}
+	if p.AccountID == acctID && p.Region == t.Region {
+		for _, keyID := range collectKMSKeyIDs(p.Secret, p.Versions) {
+			keyRes := authz.Resource{URN: "kms:" + t.Region + ":" + acctID + ":KeyId:" + keyID}
+			items = append(items, authz.Item{Action: "kms:cmk:decryptDataKey", Service: "kms", Resources: []authz.Resource{keyRes}})
+		}
+	}
+	if err := authz.CheckAll(r, items...); err != nil {
+		return err
+	}
 	if p.AccountID != acctID || p.Region != t.Region {
 		return errParam
-	}
-
-	for _, keyID := range collectKMSKeyIDs(p.Secret, p.Versions) {
-		keyRes := authz.Resource{URN: "kms:" + t.Region + ":" + acctID + ":KeyId:" + keyID}
-		if err := authz.CheckDependency(r, "kms", "kms:cmk:decryptDataKey", keyRes); err != nil {
-			return err
-		}
 	}
 
 	s.mu.Lock()

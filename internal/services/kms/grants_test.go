@@ -1,10 +1,26 @@
 package kms
 
 import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/victor-akande/weistack/internal/core/approval"
+	"github.com/victor-akande/weistack/internal/core/audit"
+	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/core/identity"
+	"github.com/victor-akande/weistack/internal/core/ids"
+	"github.com/victor-akande/weistack/internal/core/lifecycle"
+	"github.com/victor-akande/weistack/internal/core/sigcheck"
+	"github.com/victor-akande/weistack/internal/core/store"
+	"github.com/victor-akande/weistack/internal/core/vault"
+	"github.com/victor-akande/weistack/internal/server"
 )
 
 func TestGrants(t *testing.T) {
@@ -89,4 +105,235 @@ func TestGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.wantErr(t, 400, "KMS.0211", "create-grant", `{"key_id":"`+dk.ID+`","grantee_principal":"x","operations":["encrypt-data"]}`)
+}
+
+type fixedApprovalRules struct{ rules *approval.Rules }
+
+func (f fixedApprovalRules) Current() (*approval.Rules, string, error) { return f.rules, "1", nil }
+
+func TestGrantNeedsApproval(t *testing.T) {
+	t.Parallel()
+	rules, err := approval.ParseRules([]byte(`{"version":1,"rules":[{"id":"kms-ops","actions":["kms:cmk:encryptData","kms:cmk:decryptData","kms:cmk:retireGrant"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	st := store.NewMemory()
+	t.Cleanup(func() { _ = st.Close() })
+	admin := identity.Credentials{AccessKey: "ADMINKEY000000000000", SecretKey: "AdminSecret000000000"}
+	dir := identity.NewDirectory(testAccount, admin)
+	grantee := identity.Credentials{AccessKey: "USERKEY0000000000000", SecretKey: "UserSecret0000000000"}
+	if err := dir.Register(grantee.AccessKey, identity.Principal{AccountID: testAccount.ID, UserID: "ureader", UserName: "reader"}, grantee.SecretKey); err != nil {
+		t.Fatal(err)
+	}
+	partner := identity.Account{ID: "0123456789abcdef0123456789abcdef", Name: "partner"}
+	partnerCreds := identity.Credentials{AccessKey: "PARTNERKEY0000000000", SecretKey: "PartnerSecret0000000"}
+	if err := dir.AddAccount(partner, partnerCreds); err != nil {
+		t.Fatal(err)
+	}
+	partnerProject := partner.DerivedProjectID(testRegion)
+	key, err := vault.NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	vlt, err := vault.New(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := New(Deps{
+		Store: st, Logger: log, IDs: ids.NewSeeded(1), Vault: vlt, Directory: dir,
+		Now:           func() time.Time { return time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC) },
+		DefaultRegion: testRegion, DefaultProjectID: testProject,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{Region: testRegion, IAM: config.IAMEnforce}
+	srv, err := server.New(server.Options{
+		Config: cfg, ProjectID: testProject, Logger: log, Store: st, Engine: lifecycle.New(lifecycle.Options{}),
+		IDs: ids.New(), Services: []server.Service{svc}, Directory: dir, Sealer: vlt, Audit: audit.Discard,
+		Approvals: fixedApprovalRules{rules},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	do := func(c identity.Credentials, method, path, body string) (int, string) {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Host = "localhost"
+		if body != "" {
+			r.Header.Set("Content-Type", "application/json")
+		}
+		sigcheck.SignSDKHMAC(r, c.AccessKey, c.SecretKey, r.URL.Path, []byte(body), time.Now())
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, r)
+		return w.Code, w.Body.String()
+	}
+	field := func(t *testing.T, body string, path ...string) string {
+		t.Helper()
+		var v any
+		if err := json.Unmarshal([]byte(body), &v); err != nil {
+			t.Fatalf("%v: %s", err, body)
+		}
+		for _, k := range path {
+			v = v.(map[string]any)[k]
+		}
+		return v.(string)
+	}
+	approve := func(t *testing.T, out string) {
+		t.Helper()
+		_, id, _ := strings.Cut(out, "waiting as ")
+		id, _, _ = strings.Cut(id, ":")
+		code, details := do(admin, http.MethodGet, "/_weistack/approvals/"+id+"/details", "")
+		if code != http.StatusOK {
+			t.Fatalf("details %s = %d %s", id, code, details)
+		}
+		set := field(t, details, "set")
+		if code, resp := do(admin, http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"set":"`+set+`"}`); code != http.StatusOK {
+			t.Fatalf("approve %s = %d %s", id, code, resp)
+		}
+	}
+
+	base := "/kms/v1.0/" + testProject + "/kms/"
+	code, out := do(admin, http.MethodPost, base+"create-key", `{"key_alias":"guarded"}`)
+	if code != http.StatusOK {
+		t.Fatalf("create-key = %d %s", code, out)
+	}
+	keyID := field(t, out, "key_info", "key_id")
+	code, out = do(admin, http.MethodPost, base+"create-grant", `{"key_id":"`+keyID+`","grantee_principal":"ureader","operations":["encrypt-data"],"retiring_principal":"ureader"}`)
+	if code != http.StatusOK {
+		t.Fatalf("create-grant = %d %s", code, out)
+	}
+	grantID := field(t, out, "grant_id")
+	if code, out = do(admin, http.MethodPost, base+"create-grant", `{"key_id":"`+keyID+`","grantee_principal":"`+partner.ID+`","grantee_principal_type":"domain","operations":["decrypt-data"]}`); code != http.StatusOK {
+		t.Fatalf("create partner grant = %d %s", code, out)
+	}
+
+	// Encrypting through a user grant must wait for approval.
+	encBody := `{"key_id":"` + keyID + `","plain_text":"secret"}`
+	if code, out = do(grantee, http.MethodPost, base+"encrypt-data", encBody); code != http.StatusForbidden || !strings.Contains(out, approval.CodeNeeded) {
+		t.Fatalf("encrypt-data via grant = %d %s, want 403 %s", code, out, approval.CodeNeeded)
+	}
+	approve(t, out)
+	if code, out = do(grantee, http.MethodPost, base+"encrypt-data", encBody); code != http.StatusOK {
+		t.Fatalf("encrypt-data after approval = %d %s", code, out)
+	}
+	ct := field(t, out, "cipher_text")
+
+	// Decrypting through a cross-account domain grant must wait for approval.
+	partnerBase := "/kms/v1.0/" + partnerProject + "/kms/"
+	decBody := `{"cipher_text":"` + ct + `"}`
+	if code, out = do(partnerCreds, http.MethodPost, partnerBase+"decrypt-data", decBody); code != http.StatusForbidden || !strings.Contains(out, approval.CodeNeeded) {
+		t.Fatalf("decrypt-data via partner grant = %d %s, want 403 %s", code, out, approval.CodeNeeded)
+	}
+	approve(t, out)
+	if code, out = do(partnerCreds, http.MethodPost, partnerBase+"decrypt-data", decBody); code != http.StatusOK {
+		t.Fatalf("decrypt-data after approval = %d %s", code, out)
+	}
+
+	// Retiring a grant as the retiring principal must also wait for approval.
+	retireBody := `{"key_id":"` + keyID + `","grant_id":"` + grantID + `"}`
+	if code, out = do(grantee, http.MethodPost, base+"retire-grant", retireBody); code != http.StatusForbidden || !strings.Contains(out, approval.CodeNeeded) {
+		t.Fatalf("retire-grant as retiring principal = %d %s, want 403 %s", code, out, approval.CodeNeeded)
+	}
+	approve(t, out)
+	if code, out = do(grantee, http.MethodPost, base+"retire-grant", retireBody); code != http.StatusOK {
+		t.Fatalf("retire-grant after approval = %d %s", code, out)
+	}
+}
+
+type testAccounts struct{ acct identity.Account }
+
+func (a testAccounts) NewAccount(context.Context, string, *identity.Credentials) (identity.Account, identity.Credentials, error) {
+	return identity.Account{}, identity.Credentials{}, nil
+}
+func (a testAccounts) Accounts() []identity.Account { return []identity.Account{a.acct} }
+func (a testAccounts) ProjectIDOf(identity.Account, string) string {
+	return testProject
+}
+func (a testAccounts) ProjectOwner(projectID, _ string) (string, bool) {
+	if projectID == testProject {
+		return a.acct.ID, true
+	}
+	return "", false
+}
+
+func TestGrantThroughUnownedProject(t *testing.T) {
+	t.Parallel()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	st := store.NewMemory()
+	t.Cleanup(func() { _ = st.Close() })
+	admin := identity.Credentials{AccessKey: "ADMINKEY000000000000", SecretKey: "AdminSecret000000000"}
+	dir := identity.NewDirectory(testAccount, admin)
+	grantee := identity.Credentials{AccessKey: "USERKEY0000000000000", SecretKey: "UserSecret0000000000"}
+	if err := dir.Register(grantee.AccessKey, identity.Principal{AccountID: testAccount.ID, UserID: "ugrant", UserName: "ugrant"}, grantee.SecretKey); err != nil {
+		t.Fatal(err)
+	}
+	key, err := vault.NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	vlt, err := vault.New(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := New(Deps{
+		Store: st, Logger: log, IDs: ids.NewSeeded(2), Vault: vlt, Directory: dir,
+		Now:           func() time.Time { return time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC) },
+		DefaultRegion: testRegion, DefaultProjectID: testProject,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{Region: testRegion, IAM: config.IAMEnforce}
+	srv, err := server.New(server.Options{
+		Config: cfg, ProjectID: testProject, Logger: log, Store: st, Engine: lifecycle.New(lifecycle.Options{}),
+		IDs: ids.New(), Services: []server.Service{svc}, Directory: dir, Accounts: testAccounts{acct: testAccount},
+		Sealer: vlt, Audit: audit.Discard,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	do := func(c identity.Credentials, path, body string) (int, string) {
+		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		r.Host = "localhost"
+		r.Header.Set("Content-Type", "application/json")
+		sigcheck.SignSDKHMAC(r, c.AccessKey, c.SecretKey, r.URL.Path, []byte(body), time.Now())
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, r)
+		return w.Code, w.Body.String()
+	}
+	field := func(t *testing.T, body string, path ...string) string {
+		t.Helper()
+		var v any
+		if err := json.Unmarshal([]byte(body), &v); err != nil {
+			t.Fatalf("%v: %s", err, body)
+		}
+		for _, k := range path {
+			v = v.(map[string]any)[k]
+		}
+		return v.(string)
+	}
+
+	base := "/kms/v1.0/" + testProject + "/kms/"
+	code, out := do(admin, base+"create-key", `{"key_alias":"grant-unowned"}`)
+	if code != http.StatusOK {
+		t.Fatalf("create-key = %d %s", code, out)
+	}
+	keyID := field(t, out, "key_info", "key_id")
+	code, out = do(admin, base+"create-grant", `{"key_id":"`+keyID+`","grantee_principal":"ugrant","operations":["describe-key","create-datakey"],"retiring_principal":"ugrant"}`)
+	if code != http.StatusOK {
+		t.Fatalf("create-grant = %d %s", code, out)
+	}
+	grantID := field(t, out, "grant_id")
+
+	unownedBase := "/kms/v1.0/ffffffffffffffffffffffffffffffff/kms/"
+	if code, out = do(grantee, unownedBase+"describe-key", `{"key_id":"`+keyID+`"}`); code != http.StatusOK {
+		t.Fatalf("describe-key via unowned project = %d %s, want 200", code, out)
+	}
+	if code, out = do(grantee, unownedBase+"create-datakey", `{"key_id":"`+keyID+`"}`); code != http.StatusOK {
+		t.Fatalf("create-datakey via unowned project = %d %s, want 200", code, out)
+	}
+	if code, out = do(grantee, unownedBase+"retire-grant", `{"key_id":"`+keyID+`","grant_id":"`+grantID+`"}`); code != http.StatusOK {
+		t.Fatalf("retire-grant via unowned project = %d %s, want 200", code, out)
+	}
 }

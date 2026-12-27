@@ -125,20 +125,16 @@ func (s *Service) assumeAgency(w http.ResponseWriter, r *http.Request) error {
 		tags[i] = authz.RequestTag{Key: tag.Key, Value: tag.Value, HasValue: true}
 	}
 	check := func(res authz.Resource) error {
-		if err := authz.CheckRequest(r, "sts:agencies:assume", authz.Request{Resources: []authz.Resource{res}, Tags: tags}); err != nil {
-			return err
+		items := []authz.Item{
+			{Action: "sts:agencies:assume", Resources: []authz.Resource{res}, Tags: tags},
 		}
 		if len(b.Tags) > 0 {
-			if err := authz.CheckRequest(r, "sts::tagSession", authz.Request{Resources: []authz.Resource{res}, Tags: tags}); err != nil {
-				return err
-			}
+			items = append(items, authz.Item{Action: "sts::tagSession", Resources: []authz.Resource{res}, Tags: tags})
 		}
 		if b.SourceIdentity != nil {
-			if err := authz.Check(r, "sts::setSourceIdentity", res); err != nil {
-				return err
-			}
+			items = append(items, authz.Item{Action: "sts::setSourceIdentity", Resources: []authz.Resource{res}})
 		}
-		return nil
+		return authz.CheckAll(r, items...)
 	}
 	if s.agencies == nil {
 		res := authz.Resource{URN: b.AgencyURN}

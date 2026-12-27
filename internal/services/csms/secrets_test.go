@@ -344,7 +344,7 @@ func TestSecretNoPlaintextInStoreOrLogs(t *testing.T) {
 		if ver.Binary != tc.binary {
 			t.Fatalf("%s Binary = %v, want %v", tc.name, ver.Binary, tc.binary)
 		}
-		dk, err := e.svc.openVersionDataKey(req, testRegion, acctID, ver.KMSKeyID, ver.SealedKey)
+		dk, err := e.svc.openVersionDataKey(req, testRegion, acctID, ver.KMSKeyID, ver.SealedKey, "")
 		if err != nil {
 			t.Fatalf("openVersionDataKey %s: %v", tc.name, err)
 		}

@@ -317,8 +317,12 @@ type userInformationBody struct {
 // PUT /v3.0/OS-USER/users/{user_id}/info: a user's own email and mobile
 // number, the mobile as "<country code>-<number>".
 func (s *Service) handleUpdateUserInformation(w http.ResponseWriter, r *http.Request) error {
-	if authz.Enforced(r) && !authz.IsCaller(r, chi.URLParam(r, "user_id")) {
+	userID := chi.URLParam(r, "user_id")
+	if authz.Enforced(r) && !authz.IsCaller(r, userID) {
 		return errForbidden()
+	}
+	if err := authz.CheckSelfOr(r, userID, "iam:users:update"); err != nil {
+		return err
 	}
 	var b userInformationBody
 	if err := decodeClassic(r, &b); err != nil {

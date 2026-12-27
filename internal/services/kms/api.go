@@ -144,7 +144,9 @@ func (s *Service) authorized(r *http.Request, t tenant, action, keyID string) (k
 	info := reqctx.From(r.Context())
 	info.SetResource(keyID, "")
 	if k, ok := s.grantedKey(r.Context(), t, action, keyID); ok {
-		authz.Granted(r)
+		if err := authz.Granted(r, action, authz.Resource{URN: "kms:" + t.Region + ":" + k.AccountID + ":KeyId:" + k.ID}); err != nil {
+			return key{}, err
+		}
 		info.SetResource(k.ID, k.Alias)
 		return k, nil
 	}
