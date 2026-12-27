@@ -21,6 +21,9 @@ func lockFile(f *os.File) error {
 	return err
 }
 
+// unlockFile drops the lock, for every copy of the open file.
+func unlockFile(f *os.File) error { return unix.Flock(int(f.Fd()), unix.LOCK_UN) }
+
 // syncDir makes a created or removed file's directory entry durable.
 func syncDir(dir string) error {
 	d, err := os.Open(dir) //nolint:gosec // dir is the log's own directory

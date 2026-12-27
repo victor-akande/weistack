@@ -105,7 +105,7 @@ func Open(opts Options) (*Log, error) {
 	w := &writer{l: l}
 	l.w = w
 	if err := w.open(); err != nil {
-		_ = lock.Close()
+		_ = releaseLock(lock)
 		return nil, err
 	}
 	go w.run()
@@ -402,6 +402,17 @@ func (l *Log) failure() error {
 // serving changes it cannot account for.
 func (l *Log) Failed() bool { return l.err.Load() != nil }
 
+// releaseLock gives up the lock and closes the file. Closing alone is not
+// enough at once: a program that this process starts at that moment has a
+// copy of the open file until it runs, and the copy would keep the lock.
+func releaseLock(f *os.File) error {
+	err := unlockFile(f)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
 func (l *Log) setErr(err error) { l.err.CompareAndSwap(nil, &err) }
 
 // Close flushes, writes a checkpoint and closes the files. A second Close
@@ -417,7 +428,7 @@ func (l *Log) Close() error {
 	close(l.quit)
 	<-l.done
 	err := l.closeErr
-	if cerr := l.lock.Close(); err == nil {
+	if cerr := releaseLock(l.lock); err == nil {
 		err = cerr
 	}
 	return err
