@@ -15,13 +15,20 @@ import (
 
 const testApprovalRules = `{"version":1,"rules":[{"id":"databases","actions":["rds:instance:deleteInstance"]}]}`
 
-// approvals runs weistack approvals on a TLS directory, as Main does.
+// noServerPort is a port nothing listens on. On the default port, a test
+// could reach a WeiStack that the developer runs.
+const noServerPort = "1"
+
+// approvals runs weistack approvals on a TLS directory, as Main does, with
+// no server running.
 func approvals(t *testing.T, tls, stdin string, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
 	var out, errOut bytes.Buffer
 	code = Main(context.Background(), Env{
-		Args:   append([]string{"approvals"}, args...),
-		Getenv: func(k string) string { return map[string]string{"WEISTACK_TLS_DIR": tls}[k] },
+		Args: append([]string{"approvals"}, args...),
+		Getenv: func(k string) string {
+			return map[string]string{"WEISTACK_TLS_DIR": tls, "WEISTACK_PORT": noServerPort}[k]
+		},
 		Stdout: &out, Stderr: &errOut, stdin: strings.NewReader(stdin),
 	})
 	return code, out.String(), errOut.String()
