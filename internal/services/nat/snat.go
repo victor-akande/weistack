@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/approval"
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/pagination"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
@@ -165,6 +167,16 @@ func (s *Service) createSnatRule(ctx context.Context, t Tenant, opt createSnatRu
 		return snatRule{}, nil, err
 	}
 
+	w := authz.Where(ctx, t.Region, t.ProjectID)
+	urn := snatRuleURN(w.Region, w.AccountID, "*")
+	entries, err := s.eipAttachEntriesByID(ctx, w, eipIDs, urn)
+	if err != nil {
+		return snatRule{}, nil, err
+	}
+	if err := approval.Confirm(ctx, actionCreateSnatRule, []string{urn}, entries); err != nil {
+		return snatRule{}, nil, err
+	}
+
 	addrs := make([]string, 0, len(eipIDs))
 	held := make([]string, 0, len(eipIDs))
 	for _, id := range eipIDs {
@@ -316,35 +328,28 @@ func (s *Service) updateSnatRule(ctx context.Context, t Tenant, id string, opt u
 		held      []string
 	)
 
-	if opt.PublicIPAddress != nil {
-		if *opt.PublicIPAddress == "" {
-			return snatRule{}, nil, errInvalidParams("public_ip_address must not be empty")
-		}
-		rawAddrs := strings.Split(*opt.PublicIPAddress, ",")
-		if len(rawAddrs) > maxSnatEIPs {
-			return snatRule{}, nil, errSnatFloatingIPLimit(maxSnatEIPs)
-		}
-		seen := make(map[string]bool, len(rawAddrs))
-		newEIPIDs = make([]string, 0, len(rawAddrs))
-		for _, addr := range rawAddrs {
-			eipID, ok, err := s.eips.PublicIPByAddress(ctx, t, addr)
-			if err != nil {
-				return snatRule{}, nil, err
-			}
-			if !ok {
-				return snatRule{}, nil, errFloatingIPNotFound(addr)
-			}
-			if seen[eipID] {
-				return snatRule{}, nil, errDuplicateSnatFloatingIP(eipID)
-			}
-			seen[eipID] = true
-			newEIPIDs = append(newEIPIDs, eipID)
-		}
+	w := authz.Where(ctx, t.Region, t.ProjectID)
+	urn := snatRuleURN(w.Region, w.AccountID, r.ID)
+	plan, err := s.planUpdateSnat(ctx, w, t, r, opt, urn)
+	if err != nil {
+		return snatRule{}, nil, err
+	}
+	if plan.err != nil {
+		return snatRule{}, nil, plan.err
+	}
 
+	if opt.PublicIPAddress != nil {
+		newEIPIDs = plan.eipIDs
 		if err := s.checkSnatDnatAnyConflictLocked(ctx, t, r.GatewayID, newEIPIDs); err != nil {
 			return snatRule{}, nil, err
 		}
+	}
 
+	if err := approval.Confirm(ctx, actionUpdateSnatRule, []string{urn}, plan.entries); err != nil {
+		return snatRule{}, nil, err
+	}
+
+	if opt.PublicIPAddress != nil {
 		newAddrs = make([]string, 0, len(newEIPIDs))
 		held = make([]string, 0, len(newEIPIDs))
 		for _, eipID := range newEIPIDs {

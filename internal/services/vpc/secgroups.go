@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/victor-akande/weistack/internal/core/approval"
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/quota"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
@@ -222,13 +224,16 @@ func (s *Service) DeleteSecurityGroup(ctx context.Context, t Tenant, id string) 
 	if g.Name == defaultSecGroupName {
 		return errSecGroupConflict("The default security group cannot be deleted.")
 	}
-	rules, err := s.secGroupRules(t).List(ctx, func(r SecurityGroupRule) bool {
-		return r.SecurityGroupID == id || (r.RemoteGroupID != nil && *r.RemoteGroupID == id)
-	})
+	set, err := s.secGroupCascadeOf(ctx, t, id)
 	if err != nil {
 		return err
 	}
-	for _, r := range rules {
+	w := authz.Where(ctx, t.Region, t.ProjectID)
+	urn := securityGroupURN(w.Region, w.AccountID, id)
+	if err := approval.Confirm(ctx, actionDeleteSecGroup, []string{urn}, set.entries(w, urn)); err != nil {
+		return err
+	}
+	for _, r := range set.rules {
 		if err := s.secGroupRules(t).Delete(ctx, r.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
