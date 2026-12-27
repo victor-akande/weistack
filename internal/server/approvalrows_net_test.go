@@ -1,17 +1,34 @@
 package server
 
-var netAlong = map[string]alongCase{
-	"nat:dnatRules:create": {takes: alongCall{"", "/v2/p/dnat_rules", `{}`}},
-	"nat:dnatRules:update": {
-		takes: alongCall{"nat:r:a:dnatRule:x", "/v2/p/dnat_rules/x", `{"dnat_rule":{"floating_ip_id":"e"}}`},
-		not:   []alongCall{{"nat:r:a:dnatRule:x", "/v2/p/dnat_rules/x", `{"dnat_rule":{"description":"d"}}`}},
-		also:  []alongCall{{"nat:r:a:dnatRule:x", "/v2/p/dnat_rules/x", `{"dnat_rule":{"global_eip_id":"e"}}`}},
-	},
-	"nat:snatRules:create": {takes: alongCall{"", "/v2/p/snat_rules", `{}`}},
-	"nat:snatRules:update": {
-		takes: alongCall{"nat:r:a:snatRule:x", "/v2/p/snat_rules/x", `{"snat_rule":{"public_ip_address":"1.2.3.4"}}`},
-		not:   []alongCall{{"nat:r:a:snatRule:x", "/v2/p/snat_rules/x", `{"snat_rule":{"description":"d"}}`}},
-		also:  []alongCall{{"nat:r:a:snatRule:x", "/v2/p/snat_rules/x", `{"snat_rule":{"global_eip_id":"e"}}`}},
-	},
-	"vpc:securityGroups:delete": {takes: alongCall{"vpc:r:a:securityGroup:x", "/v1/p/security-groups/x", ""}},
+import (
+	"slices"
+	"testing"
+)
+
+var netAlong = map[string]alongCase{}
+
+func TestNetRowsAreListed(t *testing.T) {
+	t.Parallel()
+	for _, action := range []string{
+		"vpc:securityGroups:delete",
+		"nat:snatRules:create", "nat:snatRules:update",
+		"nat:dnatRules:create", "nat:dnatRules:update",
+	} {
+		if why := WhyNotApprovable(action); why != "" {
+			t.Errorf("%s WhyNotApprovable = %q, want empty", action, why)
+		}
+	}
+	for _, want := range []Taken{
+		{Action: "vpc:securityGroups:delete", Also: []string{"vpc:securityGroupRules:delete"}, Always: true},
+		{Action: "nat:snatRules:create", Also: []string{"eip:publicIps:associateInstance"}, Always: true},
+		{Action: "nat:snatRules:update", Also: []string{"eip:publicIps:associateInstance"}, Always: false},
+		{Action: "nat:dnatRules:create", Also: []string{"eip:publicIps:associateInstance"}, Always: true},
+		{Action: "nat:dnatRules:update", Also: []string{"eip:publicIps:associateInstance"}, Always: false},
+	} {
+		if !slices.ContainsFunc(AlsoHolds(), func(k Taken) bool {
+			return k.Action == want.Action && k.Always == want.Always && slices.Equal(k.Also, want.Also)
+		}) {
+			t.Errorf("AlsoHolds missing %+v: %+v", want, AlsoHolds())
+		}
+	}
 }

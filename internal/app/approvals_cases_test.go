@@ -169,8 +169,10 @@ func approvalNATCases(b *approvalBench) {
 
 	b.keep("dnat_rule_id", b.checkOp("nat.CreateNatGatewayDnatRule", `{"dnat_rule":{"nat_gateway_id":"$nat_gateway_id","private_ip":"10.2.1.20","internal_service_port":80,"floating_ip_id":"$eip2","external_service_port":80,"protocol":"tcp"}}`, withRunAfter0904()), "dnat_rule.id")
 	b.checkOp("nat.UpdateNatGatewayDnatRule", `{"dnat_rule":{"nat_gateway_id":"$nat_gateway_id","description":"u"}}`)
-	b.checkOp("nat.BatchCreateNatGatewayDnatRules", `{"dnat_rules":[{"nat_gateway_id":"$nat_gateway_id","private_ip":"10.2.1.21","internal_service_port":81,"floating_ip_id":"$eip2","external_service_port":81,"protocol":"tcp"}]}`)
+	batchDnat := b.checkOp("nat.BatchCreateNatGatewayDnatRules", `{"dnat_rules":[{"nat_gateway_id":"$nat_gateway_id","private_ip":"10.2.1.21","internal_service_port":81,"floating_ip_id":"$eip2","external_service_port":81,"protocol":"tcp"}]}`)
 	b.checkOp("nat.DeleteNatGatewayDnatRule", "")
+	b.keep("dnat_rule_id", batchDnat, "dnat_rules.0.id")
+	b.adminOp("nat.DeleteNatGatewayDnatRule", "", "")
 	b.checkOp("nat.DeleteNatGateway", "")
 
 	// Private NAT.
