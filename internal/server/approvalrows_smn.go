@@ -1,11 +1,8 @@
 package server
 
-// smnRows are those of topics.
+// smnRows are those of topics. The service lists what goes with a topic.
 var smnRows = approvalRows{
-	along: map[string]taken{
+	holds: map[string]taken{
 		"smn:topic:delete": {actions: []string{"smn:topic:deleteSubscription"}},
-	},
-	listed: map[string]string{
-		"smn:topic:publish": "it can name a template by name, and its recipients change",
 	},
 }

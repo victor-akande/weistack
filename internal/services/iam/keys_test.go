@@ -2,10 +2,12 @@ package iam
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -276,6 +278,17 @@ type fixedApprovalRules struct{ rules *approval.Rules }
 
 func (f fixedApprovalRules) Current() (*approval.Rules, string, error) { return f.rules, "1", nil }
 
+func testApprovalListers(svc *Service) map[string]approval.Lister {
+	listers := map[string]approval.Lister{}
+	for _, row := range server.AlsoHolds() {
+		listers[row.Action] = func(_ context.Context, _ approval.Where, _ approval.Request, x approval.Target) ([]approval.Target, error) {
+			return approval.Nothing(x), nil
+		}
+	}
+	maps.Copy(listers, svc.ApprovalListers())
+	return listers
+}
+
 func TestOwnAccessKeyNeedsApproval(t *testing.T) {
 	t.Parallel()
 	rules, err := approval.ParseRules([]byte(`{"version":1,"rules":[{"id":"own-keys","actions":["iam::createAccessKey","iam::updateAccessKey","iam::deleteAccessKey","iam:users:get"]}]}`))
@@ -307,6 +320,7 @@ func TestOwnAccessKeyNeedsApproval(t *testing.T) {
 		Config: cfg, ProjectID: testProject, Logger: log, Store: st, Engine: lifecycle.New(lifecycle.Options{}),
 		IDs: ids.New(), Services: []server.Service{svc}, Directory: dir, Accounts: svc, Temporary: svc,
 		Permissions: svc, Sealer: vlt, Audit: audit.Discard, Approvals: fixedApprovalRules{rules},
+		Dependents: testApprovalListers(svc),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -432,6 +446,7 @@ func TestOwnUserInfoNeedsApproval(t *testing.T) {
 		}
 		if rules != nil {
 			opts.Approvals = fixedApprovalRules{rules}
+			opts.Dependents = testApprovalListers(svc)
 		}
 		srv, err := server.New(opts)
 		if err != nil {

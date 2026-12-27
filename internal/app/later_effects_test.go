@@ -53,6 +53,11 @@ var rowsPending = map[string]string{
 
 var recheckedOnly = map[string]bool{"kps.keypair.disassociate": true}
 
+// needsClock are pending kinds whose calls are already approvable, and whose
+// row waits for the shared clock in internal/app before the harness can hold
+// delivery across approval, acceptance and restart.
+var needsClock = map[string]bool{"smn.message.deliver": true}
+
 // A person approves what is there when they answer. What changes before the
 // use needs a new answer, and what changes between the use and the effect
 // is left alone.
@@ -72,8 +77,13 @@ func TestLaterEffectsActOnlyOnWhatWasApproved(t *testing.T) {
 		if !declared[kind] {
 			t.Errorf("rowsPending has %s, which nothing pins", kind)
 		}
-		if server.WhyNotApprovable(action) == "" && !recheckedOnly[kind] {
+		if server.WhyNotApprovable(action) == "" && !recheckedOnly[kind] && !needsClock[kind] {
 			t.Errorf("%s can be approved, and %s has no row", action, kind)
+		}
+	}
+	for kind := range needsClock {
+		if rowsPending[kind] == "" {
+			t.Errorf("needsClock has %s, which is not in rowsPending", kind)
 		}
 	}
 	for kind, eff := range laterEffects {

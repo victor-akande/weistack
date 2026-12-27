@@ -10,6 +10,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/victor-akande/weistack/internal/core/approval"
+	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
@@ -158,68 +160,18 @@ func (s *Service) handlePublishMessage(w http.ResponseWriter, r *http.Request, t
 		return err
 	}
 
-	if b.Subject != "" {
-		if !utf8.ValidString(b.Subject) || len(b.Subject) > maxSubjectBytes {
-			return errSubjectInvalid
-		}
-	}
-
-	var (
-		form        int
-		structMap   map[string]string
-		tmplByProto map[string]Template
-	)
-	switch {
-	case b.MessageStructure != "":
-		form = formStructure
-		structMap, err = parseMessageStructure(b.MessageStructure)
-		if err != nil {
-			return err
-		}
-	case b.MessageTemplateName != "":
-		form = formTemplate
-		if len(b.MessageTemplateName) > maxTemplateNameLen || !templateNameRE.MatchString(b.MessageTemplateName) {
-			return errPublishTemplateName
-		}
-		if err := validateTemplateTags(b.Tags); err != nil {
-			return err
-		}
-		tmpls, err := s.templates(t).List(ctx, func(tpl Template) bool {
-			return tpl.Name == b.MessageTemplateName
-		})
-		if err != nil {
-			return err
-		}
-		if len(tmpls) == 0 {
-			return errTemplateNotFound
-		}
-		tmplByProto = make(map[string]Template, len(tmpls))
-		for _, tpl := range tmpls {
-			tmplByProto[tpl.Protocol] = tpl
-		}
-	case b.Message != "":
-		form = formMessage
-		if !utf8.ValidString(b.Message) || len(b.Message) > maxMessageBytes {
-			return errMessageInvalid
-		}
-	default:
-		return errMessageInvalid
-	}
-
-	ttl, ok := parsePublishTTL(b.TimeToLive)
-	if !ok {
-		return errBadRequest("time_to_live is invalid")
-	}
-
-	protocolFilter, err := validateMessageAttributes(b.MessageAttributes)
+	p, err := s.plan(ctx, t, tp, b)
 	if err != nil {
 		return err
 	}
 
-	msgID, err := s.publish(ctx, t, tp, publishForm{
-		structure: structMap, templates: tmplByProto, tags: b.Tags, message: b.Message,
-		subject: b.Subject, ttl: ttl, protocols: protocolFilter, kind: form,
-	})
+	where := s.whereOf(ctx, t)
+	urn := TopicResourceURN(where.Region, where.AccountID, tp.ID)
+	if err := approval.Confirm(ctx, actionPublish, []string{urn}, p.entries(where, t, urn)); err != nil {
+		return err
+	}
+
+	msgID, err := s.publish(ctx, t, p)
 	if err != nil {
 		return err
 	}
@@ -236,16 +188,180 @@ const (
 	formMessage
 )
 
-// publishForm is a validated message, in one of the three forms.
-type publishForm struct {
-	kind      int
-	structure map[string]string
-	templates map[string]Template
-	tags      map[string]string
-	message   string
-	subject   string
-	ttl       int
-	protocols map[string]bool
+type plannedDelivery struct {
+	sub     Subscription
+	message string
+}
+
+// publishPlan holds the validated recipients and rendered messages for a single
+// publish call. plan builds it without writing, and publish sends exactly this
+// slice.
+type publishPlan struct {
+	topic      Topic
+	subject    string
+	ttl        int
+	deliveries []plannedDelivery
+	templates  []Template
+	// unclear is set if a person would not see what is sent as it is sent.
+	unclear bool
+}
+
+// unclear reports whether the body, as a person sees it before approving,
+// differs from what is sent: a text that is ignored, a name twice in
+// message_structure, of which the last counts, or a template variable whose
+// name hides its value.
+func (b publishMessageRequestBody) unclear() bool {
+	switch {
+	case b.MessageStructure != "":
+		dup, ok := approval.DuplicateKeys([]byte(b.MessageStructure))
+		return dup || !ok || b.Message != "" || b.MessageTemplateName != "" || len(b.Tags) > 0
+	case b.MessageTemplateName != "":
+		for name := range b.Tags {
+			if audit.IsSecretName(name) {
+				return true
+			}
+		}
+		return b.Message != ""
+	}
+	return len(b.Tags) > 0
+}
+
+// plan validates b and resolves the exact recipients and templates for tp.
+// It takes no lock and writes nothing, so both the approval lister and the
+// handler call it.
+func (s *Service) plan(ctx context.Context, t Tenant, tp Topic, b publishMessageRequestBody) (publishPlan, error) {
+	if b.Subject != "" {
+		if !utf8.ValidString(b.Subject) || len(b.Subject) > maxSubjectBytes {
+			return publishPlan{}, errSubjectInvalid
+		}
+	}
+
+	var (
+		form        int
+		structMap   map[string]string
+		tmplByProto map[string]Template
+		err         error
+	)
+	switch {
+	case b.MessageStructure != "":
+		form = formStructure
+		structMap, err = parseMessageStructure(b.MessageStructure)
+		if err != nil {
+			return publishPlan{}, err
+		}
+	case b.MessageTemplateName != "":
+		form = formTemplate
+		if len(b.MessageTemplateName) > maxTemplateNameLen || !templateNameRE.MatchString(b.MessageTemplateName) {
+			return publishPlan{}, errPublishTemplateName
+		}
+		if err := validateTemplateTags(b.Tags); err != nil {
+			return publishPlan{}, err
+		}
+		tmpls, err := s.templates(t).List(ctx, func(tpl Template) bool {
+			return tpl.Name == b.MessageTemplateName
+		})
+		if err != nil {
+			return publishPlan{}, err
+		}
+		if len(tmpls) == 0 {
+			return publishPlan{}, errTemplateNotFound
+		}
+		tmplByProto = make(map[string]Template, len(tmpls))
+		for _, tpl := range tmpls {
+			tmplByProto[tpl.Protocol] = tpl
+		}
+	case b.Message != "":
+		form = formMessage
+		if !utf8.ValidString(b.Message) || len(b.Message) > maxMessageBytes {
+			return publishPlan{}, errMessageInvalid
+		}
+	default:
+		return publishPlan{}, errMessageInvalid
+	}
+
+	ttl, ok := parsePublishTTL(b.TimeToLive)
+	if !ok {
+		return publishPlan{}, errBadRequest("time_to_live is invalid")
+	}
+
+	protocolFilter, err := validateMessageAttributes(b.MessageAttributes)
+	if err != nil {
+		return publishPlan{}, err
+	}
+
+	subs, err := s.deliverableSubs(ctx, t, tp.Name, protocolFilter)
+	if err != nil {
+		return publishPlan{}, err
+	}
+
+	usedTmpl := make(map[string]Template)
+	deliveries := make([]plannedDelivery, 0, len(subs))
+	for _, sub := range subs {
+		var msgText string
+		switch form {
+		case formStructure:
+			if v, exists := structMap[sub.Protocol]; exists && v != "" {
+				msgText = v
+			} else {
+				msgText = structMap["default"]
+			}
+		case formTemplate:
+			tpl, exists := tmplByProto[sub.Protocol]
+			if !exists {
+				tpl, exists = tmplByProto["default"]
+			}
+			if !exists {
+				continue
+			}
+			usedTmpl[tpl.ID] = tpl
+			msgText = renderTemplate(tpl.Content, b.Tags)
+		case formMessage:
+			msgText = b.Message
+		}
+		deliveries = append(deliveries, plannedDelivery{sub: sub, message: msgText})
+	}
+
+	templates := make([]Template, 0, len(usedTmpl))
+	for _, tpl := range usedTmpl {
+		templates = append(templates, tpl)
+	}
+	sort.Slice(templates, func(i, j int) bool {
+		if templates[i].Protocol != templates[j].Protocol {
+			return templates[i].Protocol < templates[j].Protocol
+		}
+		return templates[i].ID < templates[j].ID
+	})
+
+	return publishPlan{
+		topic:      tp,
+		subject:    b.Subject,
+		ttl:        ttl,
+		deliveries: deliveries,
+		templates:  templates,
+		unclear:    b.unclear(),
+	}, nil
+}
+
+func (s *Service) deliverableSubs(ctx context.Context, t Tenant, topicName string, protocolFilter map[string]bool) ([]Subscription, error) {
+	subs, err := s.subscriptions(t).List(ctx, func(sub Subscription) bool {
+		if sub.TopicName != topicName || sub.Status != subStatusConfirmed {
+			return false
+		}
+		if sub.Protocol != "http" && sub.Protocol != "https" {
+			return false
+		}
+		if protocolFilter != nil && !protocolFilter[sub.Protocol] {
+			return false
+		}
+		return true
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(subs, func(i, j int) bool {
+		return subs[i].ID < subs[j].ID
+	})
+	return subs, nil
 }
 
 // ErrTopicGone is Publish's error for a topic that does not exist.
@@ -266,68 +382,40 @@ func (s *Service) Publish(ctx context.Context, region, projectID, topicURN, subj
 	if !utf8.ValidString(message) || len(message) > maxMessageBytes {
 		return "", errMessageInvalid
 	}
-	return s.publish(ctx, t, tp, publishForm{kind: formMessage, message: message, subject: subject, ttl: defaultTTL})
-}
-
-// publish fans a validated message out to the topic's subscribers.
-func (s *Service) publish(ctx context.Context, t Tenant, tp Topic, f publishForm) (string, error) {
-	form, structMap, tmplByProto, protocolFilter, ttl := f.kind, f.structure, f.templates, f.protocols, f.ttl
-	subs, err := s.subscriptions(t).List(ctx, func(sub Subscription) bool {
-		if sub.TopicName != tp.Name || sub.Status != subStatusConfirmed {
-			return false
-		}
-		if sub.Protocol != "http" && sub.Protocol != "https" {
-			return false
-		}
-		if protocolFilter != nil && !protocolFilter[sub.Protocol] {
-			return false
-		}
-		return true
-	})
+	subs, err := s.deliverableSubs(ctx, t, tp.Name, nil)
 	if err != nil {
 		return "", err
 	}
-	sort.Slice(subs, func(i, j int) bool {
-		return subs[i].ID < subs[j].ID
+	deliveries := make([]plannedDelivery, len(subs))
+	for i, sub := range subs {
+		deliveries[i] = plannedDelivery{sub: sub, message: message}
+	}
+	return s.publish(ctx, t, publishPlan{
+		topic:      tp,
+		subject:    subject,
+		ttl:        defaultTTL,
+		deliveries: deliveries,
 	})
+}
 
+// publish enqueues exactly the deliveries in p.
+func (s *Service) publish(ctx context.Context, t Tenant, p publishPlan) (string, error) {
 	msgID := s.ids.Hex32()
 	now := s.nowMillis()
 	ts := formatTime(now)
-	expiresAt := now + int64(ttl)*1000
+	expiresAt := now + int64(p.ttl)*1000
 	origin := lifecycle.OriginFrom(ctx)
 
-	ds := make([]Delivery, 0, len(subs))
-	for _, sub := range subs {
-		var msgText string
-		switch form {
-		case formStructure:
-			if v, exists := structMap[sub.Protocol]; exists && v != "" {
-				msgText = v
-			} else {
-				msgText = structMap["default"]
-			}
-		case formTemplate:
-			tpl, exists := tmplByProto[sub.Protocol]
-			if !exists {
-				tpl, exists = tmplByProto["default"]
-			}
-			if !exists {
-				continue
-			}
-			msgText = renderTemplate(tpl.Content, f.tags)
-		case formMessage:
-			msgText = f.message
-		}
-
+	ds := make([]Delivery, 0, len(p.deliveries))
+	for _, d := range p.deliveries {
 		ds = append(ds, Delivery{
 			ID:             s.ids.Hex32(),
-			SubscriptionID: sub.ID,
-			TopicName:      tp.Name,
+			SubscriptionID: d.sub.ID,
+			TopicName:      p.topic.Name,
 			Type:           "Notification",
 			MessageID:      msgID,
-			Subject:        f.subject,
-			Message:        msgText,
+			Subject:        p.subject,
+			Message:        d.message,
 			Timestamp:      ts,
 			NextAt:         now,
 			ExpiresAt:      expiresAt,

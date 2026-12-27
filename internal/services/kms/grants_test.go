@@ -148,11 +148,17 @@ func TestGrantNeedsApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	listers := map[string]approval.Lister{}
+	for _, row := range server.AlsoHolds() {
+		listers[row.Action] = func(_ context.Context, _ approval.Where, _ approval.Request, x approval.Target) ([]approval.Target, error) {
+			return approval.Nothing(x), nil
+		}
+	}
 	cfg := config.Config{Region: testRegion, IAM: config.IAMEnforce}
 	srv, err := server.New(server.Options{
 		Config: cfg, ProjectID: testProject, Logger: log, Store: st, Engine: lifecycle.New(lifecycle.Options{}),
 		IDs: ids.New(), Services: []server.Service{svc}, Directory: dir, Sealer: vlt, Audit: audit.Discard,
-		Approvals: fixedApprovalRules{rules},
+		Approvals: fixedApprovalRules{rules}, Dependents: listers,
 	})
 	if err != nil {
 		t.Fatal(err)

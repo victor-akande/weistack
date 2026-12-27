@@ -580,7 +580,7 @@ func approvalEventsCases(b *approvalBench) {
 	b.vars["key"] = "k1"
 	b.checkOp("smn.DeleteResourceTag", "")
 	b.checkOp("smn.BatchCreateOrDeleteResourceTags", `{"action":"create","tags":[{"key":"bk","value":"bv"}]}`, forActions("smn:tag:batchModify"))
-	b.checkOp("smn.DeleteTopic", "", withRunAfter0904())
+	b.checkOp("smn.DeleteTopic", "")
 
 	// RMS tracker config.
 	b.adminOp("iam.CreateAgency", `{"agency":{"name":"rms-ag","domain_id":"$domain_id","trust_domain_id":"$domain_id"}}`, "")
