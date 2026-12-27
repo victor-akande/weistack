@@ -10,9 +10,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/victor-akande/weistack/internal/core/actions"
+	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/authz"
+	"github.com/victor-akande/weistack/internal/core/identity"
 	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/services/eip"
 )
@@ -409,4 +413,452 @@ func TestApprovalListersPropagateStoreErrors(t *testing.T) {
 			t.Errorf("%s: got (%+v, %v), want (nil, %v)", tc.name, got, err, boom)
 		}
 	}
+}
+
+func confirmContext(t *testing.T, ruleAction string) context.Context {
+	t.Helper()
+	rules, err := approval.ParseRules([]byte(`{"version":1,"rules":[{"id":"r","actions":["` + ruleAction + `"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	noopRecord := func(context.Context, string, approval.Approval, approval.Asker, bool) error { return nil }
+	call := approval.NewCall(approval.CallOptions{
+		Store:     approval.NewStore(time.Now, approval.DefaultLimits, noopRecord),
+		Rules:     rules,
+		Principal: identity.Principal{AccountID: "acct-1", UserID: "u-1"},
+		Request:   approval.Request{Identity: approval.Identity{AccountID: "acct-1", UserID: "u-1", RootKey: "k-1"}},
+		Describe:  func(_ context.Context, ts []approval.Target) ([]approval.Target, error) { return ts, nil },
+	})
+	return approval.With(t.Context(), call)
+}
+
+func isApprovalNeeded(err error) bool {
+	var ae *apierr.Error
+	return errors.As(err, &ae) && ae.Code == approval.CodeNeeded
+}
+
+func TestConfirmNATUnderLockBeforeWrites(t *testing.T) {
+	t.Parallel()
+
+	t.Run("createSnatRule refused holds no EIP and creates no rule", func(t *testing.T) {
+		t.Parallel()
+		e := newRollbackNATEnv(t)
+		ctx := t.Context()
+		v, sn := e.createVPCSubnet(t, "192.168.20.0/24", "192.168.20.1")
+		gw, err := e.svc.createGateway(ctx, gwTestTenant, createGatewayInput{
+			Name: "gw-csnat", RouterID: v.ID, InternalNetworkID: sn.ID, Spec: "1",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.settle(t)
+		eip1, _ := e.createEIPAt(t, "csnat-bw", "192.0.2.20")
+		netID := sn.ID
+
+		_, _, err = e.svc.createSnatRule(confirmContext(t, actionAttachEIP), gwTestTenant, createSnatRuleOption{
+			NatGatewayID: gw.ID, NetworkID: &netID, FloatingIPID: eip1,
+		})
+		if !isApprovalNeeded(err) {
+			t.Fatalf("createSnatRule = %v, want 0901", err)
+		}
+		if st := e.eipStatus(t, eip1); st != "DOWN" {
+			t.Fatalf("EIP status after refused createSnatRule = %q, want DOWN", st)
+		}
+		if rules, err := e.svc.snatRules(gwTestTenant).List(ctx, nil); err != nil || len(rules) != 0 {
+			t.Fatalf("SNAT rules left behind: %d (err %v)", len(rules), err)
+		}
+		if e.engine.Pending() != 0 {
+			t.Errorf("engine.Pending() = %d, want 0", e.engine.Pending())
+		}
+	})
+
+	t.Run("updateSnatRule refused holds no new EIP and leaves description unchanged", func(t *testing.T) {
+		t.Parallel()
+		e := newRollbackNATEnv(t)
+		ctx := t.Context()
+		v, sn := e.createVPCSubnet(t, "192.168.21.0/24", "192.168.21.1")
+		gw, err := e.svc.createGateway(ctx, gwTestTenant, createGatewayInput{
+			Name: "gw-usnat", RouterID: v.ID, InternalNetworkID: sn.ID, Spec: "1",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.settle(t)
+		eip1, addr1 := e.createEIPAt(t, "usnat-bw1", "192.0.2.21")
+		eip2, addr2 := e.createEIPAt(t, "usnat-bw2", "192.0.2.22")
+		netID := sn.ID
+		origDesc := "original"
+		rule, _, err := e.svc.createSnatRule(ctx, gwTestTenant, createSnatRuleOption{
+			NatGatewayID: gw.ID, NetworkID: &netID, FloatingIPID: eip1, Description: &origDesc,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.settle(t)
+
+		// Refused on new EIP address.
+		both := addr1 + "," + addr2
+		_, _, err = e.svc.updateSnatRule(confirmContext(t, actionAttachEIP), gwTestTenant, rule.ID, updateSnatRuleOption{
+			NatGatewayID: gw.ID, PublicIPAddress: &both,
+		})
+		if !isApprovalNeeded(err) {
+			t.Fatalf("updateSnatRule(new EIP) = %v, want 0901", err)
+		}
+		if st := e.eipStatus(t, eip2); st != "DOWN" {
+			t.Fatalf("eip2 status = %q, want DOWN", st)
+		}
+
+		// Refused on description-only update when rule matches nat:snatRules:update.
+		newDesc := "changed"
+		_, _, err = e.svc.updateSnatRule(confirmContext(t, actionUpdateSnatRule), gwTestTenant, rule.ID, updateSnatRuleOption{
+			NatGatewayID: gw.ID, Description: &newDesc,
+		})
+		if !isApprovalNeeded(err) {
+			t.Fatalf("updateSnatRule(desc) = %v, want 0901", err)
+		}
+		got, err := e.svc.snatRules(gwTestTenant).Get(ctx, rule.ID)
+		if err != nil || got.Description != origDesc || !slices.Equal(got.FloatingIPIDs, []string{eip1}) {
+			t.Fatalf("rule mutated on refusal: %+v (err %v)", got, err)
+		}
+	})
+
+	t.Run("createDnatRule refused holds no EIP and creates no rule", func(t *testing.T) {
+		t.Parallel()
+		e := newRollbackNATEnv(t)
+		ctx := t.Context()
+		v, sn := e.createVPCSubnet(t, "192.168.22.0/24", "192.168.22.1")
+		gw, err := e.svc.createGateway(ctx, gwTestTenant, createGatewayInput{
+			Name: "gw-cdnat", RouterID: v.ID, InternalNetworkID: sn.ID, Spec: "1",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.settle(t)
+		eip1, _ := e.createEIPAt(t, "cdnat-bw", "192.0.2.23")
+		privIP := "192.168.22.10"
+		p80, p8080 := 80, 8080
+
+		_, _, err = e.svc.createDnatRule(confirmContext(t, actionAttachEIP), gwTestTenant, createDnatRuleOption{
+			NatGatewayID: gw.ID, PrivateIP: &privIP, Protocol: "tcp",
+			InternalServicePort: &p80, ExternalServicePort: &p8080, FloatingIPID: eip1,
+		})
+		if !isApprovalNeeded(err) {
+			t.Fatalf("createDnatRule = %v, want 0901", err)
+		}
+		if st := e.eipStatus(t, eip1); st != "DOWN" {
+			t.Fatalf("EIP status = %q, want DOWN", st)
+		}
+		if rules, err := e.svc.dnatRules(gwTestTenant).List(ctx, nil); err != nil || len(rules) != 0 {
+			t.Fatalf("DNAT rules left behind: %d (err %v)", len(rules), err)
+		}
+	})
+
+	t.Run("batchCreateDnatRules across gateways refused holds no EIP", func(t *testing.T) {
+		t.Parallel()
+		e := newRollbackNATEnv(t)
+		ctx := t.Context()
+		v1, sn1 := e.createVPCSubnet(t, "192.168.23.0/24", "192.168.23.1")
+		v2, sn2 := e.createVPCSubnet(t, "192.168.24.0/24", "192.168.24.1")
+		gw1, err := e.svc.createGateway(ctx, gwTestTenant, createGatewayInput{
+			Name: "gw-b1", RouterID: v1.ID, InternalNetworkID: sn1.ID, Spec: "1",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		gw2, err := e.svc.createGateway(ctx, gwTestTenant, createGatewayInput{
+			Name: "gw-b2", RouterID: v2.ID, InternalNetworkID: sn2.ID, Spec: "1",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.settle(t)
+		eip1, _ := e.createEIPAt(t, "bd-bw1", "192.0.2.24")
+		eip2, _ := e.createEIPAt(t, "bd-bw2", "192.0.2.25")
+		eip3, _ := e.createEIPAt(t, "bd-bw3", "192.0.2.26")
+		ip1, ip2, ip3 := "192.168.23.10", "192.168.23.11", "192.168.24.10"
+		p80, p81, p82, p8080, p8081, p8082 := 80, 81, 82, 8080, 8081, 8082
+
+		_, _, err = e.svc.batchCreateDnatRules(confirmContext(t, actionAttachEIP), gwTestTenant, []createDnatRuleOption{
+			{NatGatewayID: gw1.ID, PrivateIP: &ip1, Protocol: "tcp", InternalServicePort: &p80, ExternalServicePort: &p8080, FloatingIPID: eip1},
+			{NatGatewayID: gw1.ID, PrivateIP: &ip2, Protocol: "tcp", InternalServicePort: &p81, ExternalServicePort: &p8081, FloatingIPID: eip2},
+			{NatGatewayID: gw2.ID, PrivateIP: &ip3, Protocol: "tcp", InternalServicePort: &p82, ExternalServicePort: &p8082, FloatingIPID: eip3},
+		})
+		if !isApprovalNeeded(err) {
+			t.Fatalf("batchCreateDnatRules = %v, want 0901", err)
+		}
+		for _, id := range []string{eip1, eip2, eip3} {
+			if st := e.eipStatus(t, id); st != "DOWN" {
+				t.Errorf("EIP %s status = %q, want DOWN", id, st)
+			}
+		}
+		if rules, err := e.svc.dnatRules(gwTestTenant).List(ctx, nil); err != nil || len(rules) != 0 {
+			t.Fatalf("DNAT rules left behind: %d (err %v)", len(rules), err)
+		}
+	})
+
+	t.Run("updateDnatRule refused holds no new EIP and leaves rule unchanged", func(t *testing.T) {
+		t.Parallel()
+		e := newRollbackNATEnv(t)
+		ctx := t.Context()
+		v, sn := e.createVPCSubnet(t, "192.168.25.0/24", "192.168.25.1")
+		gw, err := e.svc.createGateway(ctx, gwTestTenant, createGatewayInput{
+			Name: "gw-udnat", RouterID: v.ID, InternalNetworkID: sn.ID, Spec: "1",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.settle(t)
+		eip1, _ := e.createEIPAt(t, "ud-bw1", "192.0.2.27")
+		eip2, _ := e.createEIPAt(t, "ud-bw2", "192.0.2.28")
+		privIP := "192.168.25.10"
+		p80, p8080 := 80, 8080
+		origDesc := "orig-dnat"
+		rule, _, err := e.svc.createDnatRule(ctx, gwTestTenant, createDnatRuleOption{
+			NatGatewayID: gw.ID, PrivateIP: &privIP, Protocol: "tcp",
+			InternalServicePort: &p80, ExternalServicePort: &p8080, FloatingIPID: eip1, Description: &origDesc,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.settle(t)
+
+		// Refused on EIP change.
+		_, _, err = e.svc.updateDnatRule(confirmContext(t, actionAttachEIP), gwTestTenant, rule.ID, updateDnatRuleOption{
+			NatGatewayID: gw.ID, FloatingIPID: &eip2,
+		})
+		if !isApprovalNeeded(err) {
+			t.Fatalf("updateDnatRule(new EIP) = %v, want 0901", err)
+		}
+		if st := e.eipStatus(t, eip2); st != "DOWN" {
+			t.Fatalf("eip2 status = %q, want DOWN", st)
+		}
+
+		// Refused on description-only update under nat:dnatRules:update rule.
+		newDesc := "changed"
+		_, _, err = e.svc.updateDnatRule(confirmContext(t, actionUpdateDnatRule), gwTestTenant, rule.ID, updateDnatRuleOption{
+			NatGatewayID: gw.ID, Description: &newDesc,
+		})
+		if !isApprovalNeeded(err) {
+			t.Fatalf("updateDnatRule(desc) = %v, want 0901", err)
+		}
+		got, err := e.svc.dnatRules(gwTestTenant).Get(ctx, rule.ID)
+		if err != nil || got.Description != origDesc || got.FloatingIPID != eip1 {
+			t.Fatalf("rule mutated on refusal: %+v (err %v)", got, err)
+		}
+	})
+
+	t.Run("conflict checks run before Confirm", func(t *testing.T) {
+		t.Parallel()
+		e := newRollbackNATEnv(t)
+		ctx := t.Context()
+		v, sn := e.createVPCSubnet(t, "192.168.26.0/24", "192.168.26.1")
+		gw, err := e.svc.createGateway(ctx, gwTestTenant, createGatewayInput{
+			Name: "gw-order", RouterID: v.ID, InternalNetworkID: sn.ID, Spec: "1",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.settle(t)
+		eip1, _ := e.createEIPAt(t, "ord-bw1", "192.0.2.29")
+		privIP := "192.168.26.10"
+		p0 := 0
+		if _, _, err := e.svc.createDnatRule(ctx, gwTestTenant, createDnatRuleOption{
+			NatGatewayID: gw.ID, PrivateIP: &privIP, Protocol: "any",
+			InternalServicePort: &p0, ExternalServicePort: &p0, FloatingIPID: eip1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		e.settle(t)
+		netID := sn.ID
+		// SNAT rule with same EIP as DNAT-any rule fails with NAT.0409 before Confirm.
+		_, _, err = e.svc.createSnatRule(confirmContext(t, actionAttachEIP), gwTestTenant, createSnatRuleOption{
+			NatGatewayID: gw.ID, NetworkID: &netID, FloatingIPID: eip1,
+		})
+		var ae *apierr.Error
+		if !errors.As(err, &ae) || ae.Code != "NAT.0409" {
+			t.Fatalf("createSnatRule conflict = %v, want NAT.0409 before Confirm", err)
+		}
+	})
+}
+
+func TestNATUpdateAddressSwapAndRaces(t *testing.T) {
+	t.Parallel()
+
+	t.Run("address given to another EIP between gate and Confirm triggers new 0901", func(t *testing.T) {
+		t.Parallel()
+		e := newRollbackNATEnv(t)
+		ctx := t.Context()
+		v, sn := e.createVPCSubnet(t, "192.168.27.0/24", "192.168.27.1")
+		gw, err := e.svc.createGateway(ctx, gwTestTenant, createGatewayInput{
+			Name: "gw-swap", RouterID: v.ID, InternalNetworkID: sn.ID, Spec: "1",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.settle(t)
+		eip1, addr1 := e.createEIPAt(t, "swap-bw1", "203.0.113.10")
+		eip2, addr2 := e.createEIPAt(t, "swap-bw2", "203.0.113.11")
+		netID := sn.ID
+		rule, _, err := e.svc.createSnatRule(ctx, gwTestTenant, createSnatRuleOption{
+			NatGatewayID: gw.ID, NetworkID: &netID, FloatingIPID: eip1,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.settle(t)
+
+		w := approval.Where{AccountID: "", Region: gwTestRegion, ProjectID: gwTestProject}
+		ruleURN := snatRuleURN(w.Region, w.AccountID, rule.ID)
+		both := addr1 + "," + addr2
+		staleEntry, ok, err := e.svc.attachEntryByID(ctx, w, eip2, ruleURN)
+		if err != nil || !ok {
+			t.Fatalf("attachEntryByID: %v, %v", ok, err)
+		}
+
+		rules, err := approval.ParseRules([]byte(`{"version":1,"rules":[{"id":"r","actions":["` + actionAttachEIP + `"]}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		noopRecord := func(context.Context, string, approval.Approval, approval.Asker, bool) error { return nil }
+		st := approval.NewStore(time.Now, approval.DefaultLimits, noopRecord)
+		newCall := func() *approval.Call {
+			return approval.NewCall(approval.CallOptions{
+				Store:     st,
+				Rules:     rules,
+				Principal: identity.Principal{AccountID: "acct-1", UserID: "u-1"},
+				Request:   approval.Request{Identity: approval.Identity{AccountID: "acct-1", UserID: "u-1", RootKey: "k-1"}},
+				Describe:  func(_ context.Context, ts []approval.Target) ([]approval.Target, error) { return ts, nil },
+				Dependents: func(_ context.Context, _ approval.Request, _ approval.Target) ([]approval.Target, error) {
+					return []approval.Target{staleEntry}, nil
+				},
+			})
+		}
+
+		// Approve for eip2 at addr2.
+		call1 := newCall()
+		id1, err := call1.Allow(ctx, approval.Check{Action: actions.MustLookup(actionUpdateSnatRule), URNs: []string{ruleURN}})
+		if !isApprovalNeeded(err) || id1 == "" {
+			t.Fatalf("first Allow = (%q, %v), want 0901", id1, err)
+		}
+		ap, _ := st.Get(id1)
+		if _, err := st.Decide(ctx, id1, approval.SetHash(ap.Targets), true, "administrator", approval.Asker{}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Retry passes gate with stale eip2; before handler runs, eip2 is replaced by eip3 at addr2.
+		call2 := newCall()
+		if _, err := call2.Allow(ctx, approval.Check{Action: actions.MustLookup(actionUpdateSnatRule), URNs: []string{ruleURN}}); err != nil {
+			t.Fatalf("approved Allow = %v", err)
+		}
+		e.deleteEIP(t, eip2)
+		eip3, addr3 := e.createEIPAt(t, "swap-bw3", addr2)
+		if addr3 != addr2 || eip3 == eip2 {
+			t.Fatalf("recreated EIP = (%s, %s), want new ID at %s", eip3, addr3, addr2)
+		}
+
+		_, _, err = e.svc.updateSnatRule(approval.With(ctx, call2), gwTestTenant, rule.ID, updateSnatRuleOption{
+			NatGatewayID: gw.ID, PublicIPAddress: &both,
+		})
+		if !isApprovalNeeded(err) {
+			t.Fatalf("updateSnatRule after address swap = %v, want new 0901", err)
+		}
+		if st := e.eipStatus(t, eip3); st != "DOWN" {
+			t.Fatalf("eip3 status = %q, want DOWN (must not be held)", st)
+		}
+	})
+
+	t.Run("update cancel on Put rolls back newly held EIP", func(t *testing.T) {
+		t.Parallel()
+		e := newRollbackNATEnv(t)
+		ctx := t.Context()
+		v, sn := e.createVPCSubnet(t, "192.168.28.0/24", "192.168.28.1")
+		gw, err := e.svc.createGateway(ctx, gwTestTenant, createGatewayInput{
+			Name: "gw-ucancel", RouterID: v.ID, InternalNetworkID: sn.ID, Spec: "1",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.settle(t)
+		eip1, _ := e.createEIPAt(t, "uc-bw1", "203.0.113.20")
+		eip2, addr2 := e.createEIPAt(t, "uc-bw2", "203.0.113.21")
+		netID := sn.ID
+		rule, _, err := e.svc.createSnatRule(ctx, gwTestTenant, createSnatRuleOption{
+			NatGatewayID: gw.ID, NetworkID: &netID, FloatingIPID: eip1,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.settle(t)
+
+		reqCtx, cancelReq := context.WithCancel(ctx)
+		defer cancelReq()
+		e.cs.arm(func(op string, scope store.Scope) {
+			if op == "put" && scope.Kind == kindSnat {
+				e.cs.arm(nil)
+				cancelReq()
+			}
+		})
+		if _, _, err := e.svc.updateSnatRule(reqCtx, gwTestTenant, rule.ID, updateSnatRuleOption{
+			NatGatewayID: gw.ID, PublicIPAddress: &addr2,
+		}); err == nil {
+			t.Fatal("expected cancelled updateSnatRule to fail")
+		}
+		if st := e.eipStatus(t, eip2); st != "DOWN" {
+			t.Fatalf("eip2 status after cancelled update = %q, want DOWN", st)
+		}
+		if st := e.eipStatus(t, eip1); st != "ACTIVE" {
+			t.Fatalf("eip1 status after cancelled update = %q, want ACTIVE", st)
+		}
+	})
+
+	t.Run("concurrent listers and rule updates", func(t *testing.T) {
+		t.Parallel()
+		e := newRollbackNATEnv(t)
+		ctx := t.Context()
+		v, sn := e.createVPCSubnet(t, "192.168.29.0/24", "192.168.29.1")
+		gw, err := e.svc.createGateway(ctx, gwTestTenant, createGatewayInput{
+			Name: "gw-race", RouterID: v.ID, InternalNetworkID: sn.ID, Spec: "1",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.settle(t)
+		eip1, addr1 := e.createEIPAt(t, "r-bw1", "203.0.113.30")
+		eip2, addr2 := e.createEIPAt(t, "r-bw2", "203.0.113.31")
+		netID := sn.ID
+		rule, _, err := e.svc.createSnatRule(ctx, gwTestTenant, createSnatRuleOption{
+			NatGatewayID: gw.ID, NetworkID: &netID, FloatingIPID: eip1,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.settle(t)
+
+		w := approval.Where{AccountID: "acct-1", Region: gwTestRegion, ProjectID: gwTestProject}
+		listers := e.svc.ApprovalListers()
+		snatTarget := approval.Target{Action: actionUpdateSnatRule, URN: snatRuleURN(w.Region, w.AccountID, rule.ID)}
+
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				_, _ = listers[actionUpdateSnatRule](ctx, w, approval.Request{
+					Body: []byte(`{"snat_rule":{"nat_gateway_id":"` + gw.ID + `","public_ip_address":"` + addr1 + `,` + addr2 + `"}}`),
+				}, snatTarget)
+			}()
+			go func() {
+				defer wg.Done()
+				a := addr1 + "," + addr2
+				_, _, _ = e.svc.updateSnatRule(ctx, gwTestTenant, rule.ID, updateSnatRuleOption{
+					NatGatewayID: gw.ID, PublicIPAddress: &a,
+				})
+				_, _, _ = e.svc.updateSnatRule(ctx, gwTestTenant, rule.ID, updateSnatRuleOption{
+					NatGatewayID: gw.ID, PublicIPAddress: &addr1,
+				})
+			}()
+		}
+		wg.Wait()
+		_ = eip2
+	})
 }

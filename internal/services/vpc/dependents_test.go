@@ -8,7 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/victor-akande/weistack/internal/core/actions"
+	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/approval"
+	"github.com/victor-akande/weistack/internal/core/identity"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
@@ -215,4 +218,225 @@ func TestApprovalListerDeleteSecurityGroupPropagatesStoreErrors(t *testing.T) {
 			t.Errorf("%s: got (%+v, %v), want (nil, %v)", tc.name, got, err, boom)
 		}
 	}
+}
+
+func confirmContext(t *testing.T, ruleAction string) (context.Context, *approval.Store, *approval.Call) {
+	t.Helper()
+	rules, err := approval.ParseRules([]byte(`{"version":1,"rules":[{"id":"r","actions":["` + ruleAction + `"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	noopRecord := func(context.Context, string, approval.Approval, approval.Asker, bool) error { return nil }
+	st := approval.NewStore(time.Now, approval.DefaultLimits, noopRecord)
+	call := approval.NewCall(approval.CallOptions{
+		Store:     st,
+		Rules:     rules,
+		Principal: identity.Principal{AccountID: "acct-1", UserID: "u-1"},
+		Request:   approval.Request{Identity: approval.Identity{AccountID: "acct-1", UserID: "u-1", RootKey: "k-1"}},
+		Describe:  func(_ context.Context, ts []approval.Target) ([]approval.Target, error) { return ts, nil },
+	})
+	return approval.With(t.Context(), call), st, call
+}
+
+func isApprovalNeeded(err error) bool {
+	var ae *apierr.Error
+	return errors.As(err, &ae) && ae.Code == approval.CodeNeeded
+}
+
+func TestConfirmDeleteSecurityGroupUnderLockBeforeWrites(t *testing.T) {
+	t.Parallel()
+
+	t.Run("refused delete leaves group and all rules intact", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t)
+		ctx := t.Context()
+		web := e.mustCreateSecGroup(t, "web")
+		db := e.mustCreateSecGroup(t, "database")
+		tcp, p5432 := "tcp", "5432"
+		dbRule, err := e.svc.CreateSecurityGroupRule(ctx, testTenant, CreateSecurityGroupRuleOption{
+			SecurityGroupID: db.ID,
+			Direction:       "ingress",
+			Protocol:        &tcp,
+			Multiport:       &p5432,
+			RemoteGroupID:   &web.ID,
+		}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		cctx, _, _ := confirmContext(t, actionDeleteSecGroupRule)
+		err = e.svc.DeleteSecurityGroup(cctx, testTenant, web.ID)
+		if !isApprovalNeeded(err) {
+			t.Fatalf("DeleteSecurityGroup = %v, want 0901", err)
+		}
+		if _, err := e.svc.GetSecurityGroup(ctx, testTenant, web.ID); err != nil {
+			t.Fatalf("security group deleted despite refusal: %v", err)
+		}
+		if _, err := e.svc.GetSecurityGroupRule(ctx, testTenant, dbRule.ID); err != nil {
+			t.Fatalf("referencing rule deleted despite refusal: %v", err)
+		}
+		rules, err := e.svc.ListSecurityGroupRules(ctx, testTenant, ListSecurityGroupRulesFilter{SecurityGroupIDs: []string{web.ID}})
+		if err != nil || len(rules) != 4 {
+			t.Fatalf("web rules after refusal = %d (err %v), want 4", len(rules), err)
+		}
+	})
+
+	t.Run("default group conflict happens before Confirm", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t)
+		groups, err := e.svc.ListSecurityGroups(t.Context(), testTenant, ListSecurityGroupsFilter{Names: []string{defaultSecGroupName}})
+		if err != nil || len(groups) != 1 {
+			t.Fatalf("default group lookup: %v, %v", groups, err)
+		}
+		cctx, _, _ := confirmContext(t, actionDeleteSecGroupRule)
+		err = e.svc.DeleteSecurityGroup(cctx, testTenant, groups[0].ID)
+		var ae *apierr.Error
+		if !errors.As(err, &ae) || ae.Code != "VPC.9902" {
+			t.Fatalf("DeleteSecurityGroup(default) = %v, want VPC.9902 before Confirm", err)
+		}
+	})
+
+	t.Run("mid-delete store error returns error", func(t *testing.T) {
+		t.Parallel()
+		fs := &failingVPCStore{Store: store.NewMemory()}
+		e := newEnvWithStore(t, fs)
+		ctx := t.Context()
+		web := e.mustCreateSecGroup(t, "web-err")
+
+		boom := errors.New("delete boom")
+		fs.setFail("delete", kindSecGroup, web.ID, boom)
+		err := e.svc.DeleteSecurityGroup(ctx, testTenant, web.ID)
+		fs.setFail("", "", "", nil)
+		if !errors.Is(err, boom) {
+			t.Fatalf("DeleteSecurityGroup with failing group delete = %v, want %v", err, boom)
+		}
+		if _, err := e.svc.GetSecurityGroup(ctx, testTenant, web.ID); err != nil {
+			t.Fatalf("group should still exist after failed delete: %v", err)
+		}
+	})
+}
+
+func TestDeleteSecurityGroupConfirmRace(t *testing.T) {
+	t.Parallel()
+
+	t.Run("rule added after approval triggers new 0901 under lock", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t)
+		ctx := t.Context()
+		web := e.mustCreateSecGroup(t, "web")
+		db := e.mustCreateSecGroup(t, "database")
+
+		w := approval.Where{AccountID: "", Region: testRegion, ProjectID: testProject}
+		webURN := securityGroupURN(w.Region, w.AccountID, web.ID)
+		initial, err := e.svc.secGroupCascadeOf(ctx, testTenant, web.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		rules, err := approval.ParseRules([]byte(`{"version":1,"rules":[{"id":"r","actions":["` + actionDeleteSecGroupRule + `"]}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		noopRecord := func(context.Context, string, approval.Approval, approval.Asker, bool) error { return nil }
+		st := approval.NewStore(time.Now, approval.DefaultLimits, noopRecord)
+		newCall := func() *approval.Call {
+			return approval.NewCall(approval.CallOptions{
+				Store:     st,
+				Rules:     rules,
+				Principal: identity.Principal{AccountID: "acct-1", UserID: "u-1"},
+				Request:   approval.Request{Identity: approval.Identity{AccountID: "acct-1", UserID: "u-1", RootKey: "k-1"}},
+				Describe:  func(_ context.Context, ts []approval.Target) ([]approval.Target, error) { return ts, nil },
+				Dependents: func(_ context.Context, _ approval.Request, target approval.Target) ([]approval.Target, error) {
+					return initial.entries(w, target.URN), nil
+				},
+			})
+		}
+
+		// Gate sees the initial 4 rules and creates a pending approval.
+		call1 := newCall()
+		id1, err := call1.Allow(ctx, approval.Check{Action: actions.MustLookup(actionDeleteSecGroup), URNs: []string{webURN}})
+		if !isApprovalNeeded(err) || id1 == "" {
+			t.Fatalf("first Allow = (%q, %v), want 0901", id1, err)
+		}
+		ap, ok := st.Get(id1)
+		if !ok {
+			t.Fatalf("approval %s not found", id1)
+		}
+		if _, err := st.Decide(ctx, id1, approval.SetHash(ap.Targets), true, "administrator", approval.Asker{}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Retry passes gate using the stale initial set, then a rule is added before handler runs.
+		call2 := newCall()
+		if _, err := call2.Allow(ctx, approval.Check{Action: actions.MustLookup(actionDeleteSecGroup), URNs: []string{webURN}}); err != nil {
+			t.Fatalf("approved Allow = %v", err)
+		}
+
+		tcp, p5432 := "tcp", "5432"
+		lateRule, err := e.svc.CreateSecurityGroupRule(ctx, testTenant, CreateSecurityGroupRuleOption{
+			SecurityGroupID: db.ID,
+			Direction:       "ingress",
+			Protocol:        &tcp,
+			Multiport:       &p5432,
+			RemoteGroupID:   &web.ID,
+		}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		err = e.svc.DeleteSecurityGroup(approval.With(ctx, call2), testTenant, web.ID)
+		if !isApprovalNeeded(err) {
+			t.Fatalf("DeleteSecurityGroup with late rule = %v, want new 0901", err)
+		}
+		if _, err := e.svc.GetSecurityGroup(ctx, testTenant, web.ID); err != nil {
+			t.Fatalf("web group deleted despite late rule: %v", err)
+		}
+		if _, err := e.svc.GetSecurityGroupRule(ctx, testTenant, lateRule.ID); err != nil {
+			t.Fatalf("late rule deleted despite refusal: %v", err)
+		}
+	})
+
+	t.Run("concurrent rule adds, lister reads and delete", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t)
+		ctx := t.Context()
+		web := e.mustCreateSecGroup(t, "web-race")
+		db := e.mustCreateSecGroup(t, "db-race")
+		w := approval.Where{AccountID: "acct-1", Region: testRegion, ProjectID: testProject}
+		list := e.svc.ApprovalListers()[actionDeleteSecGroup]
+		target := approval.Target{Action: actionDeleteSecGroup, URN: securityGroupURN(w.Region, w.AccountID, web.ID)}
+
+		var wg sync.WaitGroup
+		tcp := "tcp"
+		for i := range 8 {
+			port := string(rune('0'+i)) + "000"
+			if i == 0 {
+				port = "9000"
+			}
+			wg.Add(1)
+			go func(p string) {
+				defer wg.Done()
+				_, _ = e.svc.CreateSecurityGroupRule(ctx, testTenant, CreateSecurityGroupRuleOption{
+					SecurityGroupID: db.ID,
+					Direction:       "ingress",
+					Protocol:        &tcp,
+					Multiport:       &p,
+					RemoteGroupID:   &web.ID,
+				}, false)
+			}(port)
+		}
+		for range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, _ = list(ctx, w, approval.Request{}, target)
+			}()
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = e.svc.DeleteSecurityGroup(ctx, testTenant, web.ID)
+		}()
+		wg.Wait()
+	})
 }
