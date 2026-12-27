@@ -87,6 +87,10 @@ type eipAttachLister interface {
 	AttachEntry(ctx context.Context, w approval.Where, idOrAddress, of string) (approval.Target, bool, error)
 }
 
+// Without this, a changed signature would only show as entries that no longer
+// say when an EIP was created.
+var _ eipAttachLister = (*eip.Service)(nil)
+
 // attachEntryByID looks up an EIP strictly by its ID (never falling back to
 // an address match, since HoldForNAT accepts IDs only). It takes no lock.
 func (s *Service) attachEntryByID(ctx context.Context, w approval.Where, id, of string) (approval.Target, bool, error) {
