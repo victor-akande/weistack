@@ -142,6 +142,8 @@ func (s *Service) resumeSubJob(ctx context.Context, t Tenant, job Job, sub SubJo
 		s.finishSubJob(ctx, t, job.JobID, id, errNotMarked)
 	case sub.JobType == jobDeleteSingleServer:
 		s.scheduleDelete(ctx, t, id, job.JobID)
+	case !gone && srv.TaskState == taskStateDeleting:
+		s.finishSubJob(ctx, t, job.JobID, id, errServerDeleted)
 	case gone:
 		s.finishSubJob(ctx, t, job.JobID, id, errors.New("the ECS no longer exists"))
 	case sub.JobType == jobCreateSingleServer && srv.Status == StatusBuild:

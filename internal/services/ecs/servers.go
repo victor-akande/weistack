@@ -628,7 +628,8 @@ func (s *Service) scheduleBuild(ctx context.Context, t Tenant, serverID, jobID s
 			failed := fault != nil
 			_, err := s.servers(t).Update(ctx, serverID, func(srv *Server) error {
 				if srv.TaskState == taskStateDeleting {
-					return nil // a delete was accepted meanwhile
+					fault = errServerDeleted // accepted meanwhile
+					return nil
 				}
 				srv.TaskState = ""
 				srv.Updated = now.Format(timeLayout)
@@ -782,6 +783,7 @@ func (s *Service) deleteServers(ctx context.Context, t Tenant, ids []string, del
 			srv.DeletePublicIP = deletePublicIP
 			srv.DeleteVolume = deleteVolume
 			srv.PinnedDelete = pinned[id]
+			srv.Pending = nil
 			srv.Updated = now
 		}); err != nil {
 			// Those that are not marked are not deleted, not after a
@@ -835,14 +837,18 @@ func (s *Service) closeOtherSubJobs(ctx context.Context, t Tenant, serverID, kee
 		return
 	}
 	for _, j := range running {
-		s.finishSubJob(ctx, t, j.JobID, serverID, errors.New("the ECS was deleted"))
+		s.finishSubJob(ctx, t, j.JobID, serverID, errServerDeleted)
 	}
 }
 
 // taskStateDeleting marks a server whose delete was accepted.
 const taskStateDeleting = "deleting"
 
-var errNotMarked = errors.New("the delete was interrupted before it began")
+var (
+	errNotMarked = errors.New("the delete was interrupted before it began")
+	// errServerDeleted ends the other work of a server that is deleted.
+	errServerDeleted = errors.New("the ECS was deleted")
+)
 
 // scheduleDelete queues the removal of one server.
 func (s *Service) scheduleDelete(ctx context.Context, t Tenant, serverID, jobID string) {

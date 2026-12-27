@@ -185,25 +185,38 @@ func TestDeleteWithoutItsMarkTakesNothing(t *testing.T) {
 	}
 }
 
-// Work that ends after a delete was accepted keeps the delete's mark.
+// Work that ends after a delete was accepted keeps the delete's mark, and
+// its job fails; also when a restart comes in between.
 func TestLateWorkKeepsTheMark(t *testing.T) {
-	e, _, _, _ := newRollbackEnv(t, store.NewMemory())
-	n := e.mustNetwork(t, testTenant, "192.168.1.0/24")
-	stopping := e.mustServer(t, n)
-	if status, out := e.call(t, http.MethodPost, serversPath+"/action", actionBody("os-stop", "", stopping)); status != http.StatusOK {
-		t.Fatalf("stopping: %d %s", status, out)
-	}
-	_, building := e.mustCreate(t, n.serverBody())
-	ids := []string{stopping, building[0]}
-	for _, id := range ids {
-		if _, err := e.svc.servers(testTenant).Update(t.Context(), id, func(s *Server) error { s.TaskState = taskStateDeleting; return nil }); err != nil {
-			t.Fatal(err)
+	for _, restart := range []bool{false, true} {
+		e, _, _, _ := newRollbackEnv(t, store.NewMemory())
+		n := e.mustNetwork(t, testTenant, "192.168.1.0/24")
+		stopping := e.mustServer(t, n)
+		status, out := e.call(t, http.MethodPost, serversPath+"/action", actionBody("os-stop", "", stopping))
+		if status != http.StatusOK {
+			t.Fatalf("stopping: %d %s", status, out)
 		}
-	}
-	e.settle(t)
-	for _, id := range ids {
-		if srv := e.server(t, id); srv.TaskState != taskStateDeleting {
-			t.Errorf("the task state is %q", srv.TaskState)
+		build, building := e.mustCreate(t, n.serverBody())
+		work := map[string]string{stopping: decodeInto[jobResponse](t, out).JobID, building[0]: build}
+		for id := range work {
+			if _, err := e.svc.servers(testTenant).Update(t.Context(), id, func(s *Server) error { s.TaskState = taskStateDeleting; return nil }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if restart {
+			e.engine.CancelAll()
+			if err := e.svc.Resume(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		e.settle(t)
+		for id, job := range work {
+			if srv := e.server(t, id); srv.TaskState != taskStateDeleting {
+				t.Errorf("restart %t: the task state is %q", restart, srv.TaskState)
+			}
+			if got := e.jobStatus(t, job); !strings.HasSuffix(got, ":"+JobFail) {
+				t.Errorf("restart %t: the job is %s", restart, got)
+			}
 		}
 	}
 }
