@@ -11,6 +11,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/approval"
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/pagination"
 	"github.com/victor-akande/weistack/internal/core/quota"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
@@ -1023,38 +1025,29 @@ func (s *Service) deletePoolCascade(ctx context.Context, t Tenant, id string) er
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	p, err := s.pools(t).Get(ctx, id)
-	if errors.Is(err, store.ErrNotFound) {
+	p, ok, set, err := s.poolCascadeOf(ctx, t, id)
+	if err != nil {
+		return err
+	}
+	if !ok {
 		return errNotFound("pool", id)
 	}
-	if err != nil {
-		return err
-	}
-
-	mems, err := s.members(t).List(ctx, func(m member) bool { return m.PoolID == id })
-	if err != nil {
-		return err
-	}
-	if p.MemberDeletionProtectionEnable && len(mems) > 0 {
+	if p.MemberDeletionProtectionEnable && len(set.members) > 0 {
 		return errConflict("Member deletion protection is enabled on the pool.")
 	}
 
-	for _, m := range mems {
+	w := authz.Where(ctx, t.Region, t.ProjectID)
+	urn := PoolURN(w.Region, w.AccountID, id)
+	if err := approval.Confirm(ctx, actionDeletePool, []string{urn}, set.entries(w, urn)); err != nil {
+		return err
+	}
+
+	for _, m := range set.members {
 		if err := s.members(t).Delete(ctx, m.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
 	}
-
-	if p.HealthMonitorID != "" {
-		if err := s.healthMonitors(t).Delete(ctx, p.HealthMonitorID); err != nil && !errors.Is(err, store.ErrNotFound) {
-			return err
-		}
-	}
-	hms, err := s.healthMonitors(t).List(ctx, func(hm healthMonitor) bool { return hm.PoolID == id })
-	if err != nil {
-		return err
-	}
-	for _, hm := range hms {
+	for _, hm := range set.monitors {
 		if err := s.healthMonitors(t).Delete(ctx, hm.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}

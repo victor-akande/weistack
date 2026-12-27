@@ -332,10 +332,38 @@ route (`ecs:serverKeypairs:create`) are refused with
 
 ### Load balancers (ELB)
 
-Forced cascade deletes on load balancers, listeners and pools, updating
-or deleting L7 policies with rules, and creating a load balancer on an
-existing EIP are refused with `WeiStack.0904` when a rule names
-the call or any resource taken along.
+A person is shown everything that these calls delete, attach or join, and
+a rule on any of it holds the call back, as a rule on the call itself
+does:
+
+| Call | What is shown with it |
+| --- | --- |
+| Force-delete a load balancer (`/force-elb`, `elb:loadbalancers:delete`) | its listeners, their L7 policies and rules, and its pools, members and health monitors |
+| Force-delete a listener (`/force`, `elb:listeners:delete`) | the L7 policies on it and those on other listeners that redirect to it, together with their L7 rules |
+| Cascade-delete a pool (`/delete-cascade`, `elb:pools:delete`) | its members and health monitor |
+| Delete an L7 policy (`elb:l7policies:delete`) or update one with `rules` (`elb:l7policies:update`) | the L7 rules removed or replaced, each shown with all it matches (such as `PATH STARTS_WITH /api`) |
+| Create a load balancer (`elb:loadbalancers:create`) | an existing EIP bound via `publicip_ids` (`eip:publicIps:associateInstance`), or a shared bandwidth joined by a new EIP (`eip:bandwidths:insertPublicIps`) |
+
+- Ordinary deletes of a load balancer, listener or pool refuse while
+  children exist and list no dependents.
+- Updating an L7 policy with `rules` checks and confirms the replaced
+  rules before writing the policy; when refused, neither the policy nor
+  its rules change. A name-only update is not held back by a rule on
+  `elb:l7rules:delete`.
+- Member rules match `elb:<region>:<account>:member:<pool_id>/<member_id>`
+  and L7 rule rules match
+  `elb:<region>:<account>:l7rule:<policy_id>/<rule_id>`, so a rule can
+  limit itself to one pool's members or one policy's rules.
+- What changes rather than being deleted is not listed: listeners and L7
+  policies that lose a deleted pool as their target, and EIPs unbound
+  when a load balancer is deleted. Name `elb:pools:delete` or
+  `elb:loadbalancers:delete` to hold those back.
+- Creating a load balancer with a new EIP is not held by a rule on
+  `eip:publicIps:create` or `eip:bandwidths:create`; name
+  `elb:loadbalancers:create` too.
+- An approval to create a load balancer on an EIP that is already bound is
+  used up, and the call then fails with `409`: the person sees the EIP, not
+  that it is bound.
 
 ### Security groups and NAT (VPC and NAT)
 

@@ -62,10 +62,10 @@ func TestWhyNotApprovable(t *testing.T) {
 		"smn:topic:delete":          "",
 		"smn:topic:publish":         "",
 		"vpc:securityGroups:delete": "it takes rules along, and WeiStack cannot list them",
-		"elb:loadbalancers:create":  "when it attaches an EIP or puts an EIP into a shared bandwidth, WeiStack cannot list it",
+		"elb:loadbalancers:create":  "",
 		"evs:volumes:delete":        "",
 		"eip:publicIps:update":      "",
-		"elb:pools:delete":          "when it takes members and health monitors along, WeiStack cannot list them",
+		"elb:pools:delete":          "",
 		"obs:object:deleteObject":   "WeiStack cannot tell whether it is still the same object",
 		"nat:snatRules:update":      listed["nat:snatRules:update"],
 		"cts:tracker:create":        notApprovable["cts:tracker:create"],
@@ -79,7 +79,7 @@ func TestWhyNotApprovable(t *testing.T) {
 			t.Errorf("%s: %q, want %q", action, got, want)
 		}
 	}
-	i := slices.IndexFunc(TakesAlong(), func(k Taken) bool { return k.Action == "elb:pools:delete" })
+	i := slices.IndexFunc(TakesAlong(), func(k Taken) bool { return k.Action == "ecs:cloudServers:createServers" })
 	j := slices.IndexFunc(TakesAlong(), func(k Taken) bool { return k.Action == "vpc:securityGroups:delete" })
 	if i < 0 || TakesAlong()[i].Always || len(TakesAlong()[i].Also) != 2 || j < 0 || !TakesAlong()[j].Always {
 		t.Errorf("TakesAlong: %+v", TakesAlong())
