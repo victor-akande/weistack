@@ -233,11 +233,32 @@ Closed list of `WeiStack.0904` reasons:
 
 ### Servers, disks, EIPs and users
 
-Calls that delete or attach dependent resources (such as deleting a
-server with its disks, snapshots, EIPs and bandwidths, deleting a volume
-with its snapshots, attaching a disk or EIP, or deleting a user with its
-access keys) are refused with `WeiStack.0904` when a rule names the call
-or what goes along. Only the administrator can make those calls.
+A person is shown everything that these calls delete or attach, and a
+rule on any of it holds the call back, as a rule on the call itself does:
+
+| Call | What is shown with it |
+| --- | --- |
+| Delete a server | the disks and EIPs that go with it, their snapshots, and bandwidths that only those EIPs use |
+| Delete a disk | its snapshots |
+| Create a disk with a `server_id` | the server |
+| Delete an EIP, or put it into a shared bandwidth | the bandwidth that only this EIP uses |
+| Create an EIP | the server or port that it goes to, and the shared bandwidth that it joins |
+| Update an EIP | that the update attaches it, or lets go of it |
+| Delete a user | the user's access keys |
+
+Deleting a server destroys only what was there when the call was accepted.
+If a disk gets a snapshot after that, or another EIP is bound, WeiStack
+detaches it and keeps it. The same goes for a disk that two servers share
+while both are being deleted by separate calls.
+
+A rule on `eip:publicIps:disassociateInstance` or
+`ecs:cloudServers:detachVolume` does not hold back the delete of a server
+that lets go of an EIP or a data disk without deleting it. Name
+`ecs:cloudServers:deleteServers` too.
+
+Creating a policy version with `set_as_default` is refused with
+`WeiStack.0904` when a rule names it or
+`iam:policies:setDefaultVersionV5`.
 
 ### Objects (OBS)
 

@@ -136,8 +136,9 @@ func (s *Service) ReleaseForServer(ctx context.Context, t Tenant, serverID strin
 // ServerDeleted deletes the system disk and the data disks that
 // deleteVolumes or their delete_on_termination says to (with their
 // snapshots), detaches the rest, and drops any attach or detach in
-// flight for the server.
-func (s *Service) ServerDeleted(ctx context.Context, t Tenant, serverID string, deleteVolumes bool) error {
+// flight for the server. What is not in only is detached, and so is a disk
+// that has a new snapshot; nil has no such limit.
+func (s *Service) ServerDeleted(ctx context.Context, t Tenant, serverID string, deleteVolumes bool, only *Pinned) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -147,23 +148,15 @@ func (s *Service) ServerDeleted(ctx context.Context, t Tenant, serverID string, 
 	}
 	now := s.now().UTC().Format(volumeTimeLayout)
 	for _, v := range vols {
-		attIdx := -1
-		for i, a := range v.Attachments {
-			if a.ServerID == serverID {
-				attIdx = i
-				break
-			}
-		}
-		pendingForServer := v.Pending != nil && v.Pending.ServerID == serverID &&
-			(v.Pending.Op == "attach" || v.Pending.Op == "detach")
-		if attIdx < 0 && !pendingForServer {
+		if !hasServerAttachment(v, serverID) && !v.pendingFor(serverID) {
 			continue
 		}
-
-		if attIdx >= 0 {
-			att := v.Attachments[attIdx]
-			shouldDelete := att.BootIndex == 0 || deleteVolumes || att.DeleteOnTermination
-			if shouldDelete && len(v.Attachments) == 1 && !pendingForServer {
+		if len(v.Attachments) == 1 && v.goesWith(serverID, deleteVolumes) {
+			ok, err := s.allows(ctx, t, only, v.ID)
+			if err != nil {
+				return err
+			}
+			if ok {
 				if err := s.deleteVolumeAndSnapshotsLocked(ctx, t, v.ID); err != nil {
 					return err
 				}
@@ -172,8 +165,7 @@ func (s *Service) ServerDeleted(ctx context.Context, t Tenant, serverID string, 
 		}
 
 		if _, err := s.volumes(t).Update(ctx, v.ID, func(cur *volume) error {
-			if cur.Pending != nil && cur.Pending.ServerID == serverID &&
-				(cur.Pending.Op == "attach" || cur.Pending.Op == "detach") {
+			if cur.pendingFor(serverID) {
 				cur.Pending = nil
 			}
 			filtered := cur.Attachments[:0]
@@ -198,7 +190,7 @@ func (s *Service) ServerDeleted(ctx context.Context, t Tenant, serverID string, 
 }
 
 func (s *Service) deleteVolumeAndSnapshotsLocked(ctx context.Context, t Tenant, volumeID string) error {
-	snaps, err := s.snapshots(t).List(ctx, func(sn snapshot) bool { return sn.VolumeID == volumeID })
+	snaps, err := s.snapshotsOf(ctx, t, volumeID)
 	if err != nil {
 		return err
 	}

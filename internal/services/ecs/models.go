@@ -51,6 +51,10 @@ type Server struct {
 	DeletePublicIP bool `json:"delete_publicip,omitempty"`
 	// DeleteVolume records delete_volume from a delete request in flight.
 	DeleteVolume bool `json:"delete_volume,omitempty"`
+	// PinnedDelete is all that the delete in flight may destroy, worked
+	// out when it was accepted. Nil, in a record from an older release, means
+	// what the two fields above say when it runs.
+	PinnedDelete *PinnedDelete `json:"pinned_delete,omitempty"`
 
 	KeyName string `json:"key_name"`
 	// UserData is the clear-text user data that releases before v0.5.0
@@ -79,6 +83,14 @@ type Server struct {
 	Created    string `json:"created"`
 	Updated    string `json:"updated"`
 	LaunchedAt string `json:"launched_at"`
+}
+
+// PinnedDelete has IDs. With empty lists nothing but the server goes.
+type PinnedDelete struct {
+	Volumes    []string `json:"volumes"`
+	Snapshots  []string `json:"snapshots"`
+	EIPs       []string `json:"eips"`
+	Bandwidths []string `json:"bandwidths"`
 }
 
 // PendingOp describes an operation that completes after the lifecycle

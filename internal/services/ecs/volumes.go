@@ -34,6 +34,9 @@ func (s *Service) ServerForVolume(ctx context.Context, t evs.Tenant, id string) 
 	return evs.ServerInfo{AvailabilityZone: srv.AvailabilityZone, Status: srv.Status}, nil
 }
 
+// ServerURN implements evs.Servers.
+func (s *Service) ServerURN(region, account, id string) string { return ServerURN(region, account, id) }
+
 // AttachVolume implements evs.Servers, attaching an available volume to
 // serverID using the same path as AttachServerVolume.
 func (s *Service) AttachVolume(ctx context.Context, t evs.Tenant, serverID, volumeID string) error {

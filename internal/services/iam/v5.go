@@ -246,6 +246,9 @@ func (s *Service) handleDeleteUserV5(w http.ResponseWriter, r *http.Request) err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.confirmUserDelete(r.Context(), u.ID, actionDeleteUserV5, actionDeleteKeyV5); err != nil {
+		return err
+	}
 	if err := s.deleteUser(r.Context(), u.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err
 	}

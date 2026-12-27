@@ -317,43 +317,6 @@ func (e approvalEnv) server(t *testing.T, vpc, subnet string) string {
 	return id
 }
 
-// A server's delete destroys disks, and a disk attached after a person has
-// approved it would go unseen. So a rule on either refuses it.
-func TestServerDeleteIsRefusedWhileItsDisksAreNotListed(t *testing.T) {
-	t.Parallel()
-	for name, rule := range map[string]string{
-		"on the disks":      `"actions":["evs:volumes:delete"]`,
-		"on another disk":   `"actions":["evs:volumes:delete"],"resources":["evs:*:*:volume:another"]`,
-		"on the snapshots":  `"actions":["evs:snapshots:delete"]`,
-		"on elastic IPs":    `"actions":["eip:publicIps:delete"]`,
-		"on the server":     `"actions":["ecs:cloudServers:deleteServers"]`,
-		"on something else": `"actions":["rds:instance:deleteInstance"]`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			e := newApprovalEnv(t, `{"id":"r",`+rule+`}`)
-			const p = approvalProject
-			vpc, subnet := e.network(t)
-			id := e.server(t, vpc, subnet)
-			server := "/ecs/v1/" + p + "/cloudservers/" + id
-			body := `{"servers":[{"id":"` + id + `"}],"delete_volume":true}`
-			if name == "on something else" {
-				if code, out := e.do(e.user, http.MethodPost, "/ecs/v1/"+p+"/cloudservers/delete", body); code != http.StatusOK {
-					t.Fatalf("a rule on databases: %d %s", code, out)
-				}
-				return
-			}
-			e.refused(t, approval.CodeUnavailable, http.MethodPost, "/ecs/v1/"+p+"/cloudservers/delete", body)
-			if out := e.must(t, http.StatusOK, http.MethodGet, server, ""); !strings.Contains(out, `"status":"ACTIVE"`) {
-				t.Errorf("the server after the refusal: %s", out)
-			}
-			if out := e.must(t, http.StatusOK, http.MethodGet, "/_weistack/approvals", ""); strings.Contains(out, "ap-") {
-				t.Errorf("something waits: %s", out)
-			}
-		})
-	}
-}
-
 // A key pair's name, and a KMS key's alias, can come to mean another key
 // between the approval and the use.
 func TestKeyPairsThatCannotBePinned(t *testing.T) {
@@ -391,37 +354,11 @@ func TestKeyPairsThatCannotBePinned(t *testing.T) {
 	e.refused(t, approval.CodeUnavailable, http.MethodPost, kps+"/associate", `{"keypair_name":"web","server":{"id":"0123456789abcdef"}}`)
 }
 
-// An EIP can be attached and let go by other actions than its own, in each
-// version of the API, and a disk attached by the call that makes it.
-func TestEveryWayToAttachIsRefused(t *testing.T) {
+// A new server can take an EIP that exists, and nothing lists it yet. The
+// other ways to attach one are in the cases of their rows.
+func TestServerWithAnEIPIsRefused(t *testing.T) {
 	t.Parallel()
-	const (
-		p    = approvalProject
-		port = "11111111-2222-4333-8444-555555555555"
-	)
-	for name, on := range map[string]string{"attach": "eip:publicIps:associateInstance", "let go": "eip:publicIps:disassociateInstance"} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			e := newApprovalEnv(t, `{"id":"r","actions":["`+on+`"]}`)
-			id := jsonField(t, e.must(t, http.StatusOK, http.MethodPost, "/vpc/v1/"+p+"/publicips",
-				`{"publicip":{"type":"5_bgp"},"bandwidth":{"name":"b","size":1,"share_type":"PER"}}`), "publicip", "id")
-			v1, v3 := "/vpc/v1/"+p+"/publicips/"+id, "/vpc/v3/"+p+"/eip/publicips/"+id
-			e.refused(t, approval.CodeUnavailable, http.MethodPut, v1, `{"publicip":{"port_id":"`+port+`"}}`)
-			e.refused(t, approval.CodeUnavailable, http.MethodPut, v1, `{"publicip":{"port_id":""}}`)
-			e.refused(t, approval.CodeUnavailable, http.MethodPut, v3, `{"publicip":{"associate_instance_type":"PORT","associate_instance_id":"`+port+`"}}`)
-			e.refused(t, approval.CodeUnavailable, http.MethodPut, v3, `{"publicip":{"associate_instance_type":"","associate_instance_id":""}}`)
-			if name == "attach" {
-				e.refused(t, approval.CodeUnavailable, http.MethodPost, "/ecs/v1/"+p+"/cloudservers", `{"server":{"name":"web","publicip":{"id":"`+id+`"}}}`)
-			}
-			if code, out := e.do(e.user, http.MethodPut, v1, `{"publicip":{"alias":"a"}}`); code != http.StatusOK {
-				t.Errorf("a new alias: %d %s", code, out)
-			}
-		})
-	}
-
-	e := newApprovalEnv(t, `{"id":"r","actions":["ecs:cloudServers:attach"]}`)
-	disk := `{"volume":{"name":"d","availability_zone":"ap-southeast-1a","volume_type":"SSD","size":10},`
-	for _, pad := range []int{0, audit.MaxBodyBytes} { // the name is then where nobody has read
-		e.refused(t, approval.CodeUnavailable, http.MethodPost, "/evs/v2.1/"+p+"/cloudvolumes", disk+strings.Repeat(" ", pad)+`"server_id":"`+port+`"}`)
-	}
+	e := newApprovalEnv(t, `{"id":"r","actions":["eip:publicIps:associateInstance"]}`)
+	id, _ := e.eip(t)
+	e.refused(t, approval.CodeUnavailable, http.MethodPost, "/ecs/v1/"+approvalProject+"/cloudservers", `{"server":{"name":"web","publicip":{"id":"`+id+`"}}}`)
 }

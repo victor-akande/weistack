@@ -119,7 +119,7 @@ var effects = []Effect{
 	},
 	{
 		Kind: "ecs.server.delete", StartedBy: []string{"DeleteServers"}, Decision: Pinned,
-		Set:    "the IDs of the disks, their snapshots and the EIPs, on the server",
+		Set:    "the IDs of the disks, their snapshots, the EIPs and their bandwidths, on the server",
 		Check:  "it deletes and releases what is in the set, and lets go of the rest",
 		Writes: []string{"ecs.server", "ecs.job", "evs.volume", "evs.snapshot", "eip.publicip", "eip.bandwidth", "eip.address", "vpc.subnet"},
 	},

@@ -265,7 +265,7 @@ func TestECSPortsRemovedReleaseAndUnbind(t *testing.T) {
 	}
 	e.settle(t)
 
-	e.svc.PortsRemoved(ctx, pipTestTenant, []string{pipPortID1}, false)
+	e.svc.PortsRemoved(ctx, pipTestTenant, []string{pipPortID1}, false, nil)
 	pips, err := e.svc.publicips(pipTestTenant).List(ctx, nil)
 	if err != nil || len(pips) != 1 {
 		t.Fatalf("after unbind: pips = %+v, %v", pips, err)
@@ -283,7 +283,7 @@ func TestECSPortsRemovedReleaseAndUnbind(t *testing.T) {
 		t.Fatalf("rebind: %v", err)
 	}
 	bwID := pips[0].BandwidthID
-	e.svc.PortsRemoved(ctx, pipTestTenant, []string{pipPortID1}, true)
+	e.svc.PortsRemoved(ctx, pipTestTenant, []string{pipPortID1}, true, nil)
 
 	pips, _ = e.svc.publicips(pipTestTenant).List(ctx, nil)
 	if len(pips) != 0 {
@@ -304,7 +304,7 @@ func TestECSPortsRemovedReleaseAndUnbind(t *testing.T) {
 		t.Fatalf("reclaimed address = %q, want %q", addr2, addr1)
 	}
 	e.settle(t)
-	e.svc.PortsRemoved(ctx, pipTestTenant, []string{pipPortID1}, false)
+	e.svc.PortsRemoved(ctx, pipTestTenant, []string{pipPortID1}, false, nil)
 	pips, _ = e.svc.publicips(pipTestTenant).List(ctx, nil)
 	if len(pips) != 0 {
 		t.Fatalf("ReleaseWithPort=true did not release EIP: %+v", pips)
@@ -324,7 +324,7 @@ func TestECSPortsRemovedReleaseAndUnbind(t *testing.T) {
 		t.Fatalf("AttachToServer(WHOLE): %v", err)
 	}
 	e.settle(t)
-	e.svc.PortsRemoved(ctx, pipTestTenant, []string{pipPortID1}, true)
+	e.svc.PortsRemoved(ctx, pipTestTenant, []string{pipPortID1}, true, nil)
 	gotBW, err := e.svc.bandwidths(pipTestTenant).Get(ctx, sharedBW.ID)
 	if err != nil {
 		t.Fatalf("WHOLE bandwidth deleted on release: %v", err)
@@ -344,7 +344,7 @@ func TestECSPortsRemovedReleaseAndUnbind(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("AttachToServer(pending-release): %v", err)
 	}
-	e.svc.PortsRemoved(ctx, pipTestTenant, []string{pipPortID1, pipPortID2, pipUnknownID}, false)
+	e.svc.PortsRemoved(ctx, pipTestTenant, []string{pipPortID1, pipPortID2, pipUnknownID}, false, nil)
 	if n := e.engine.Pending(); n != 0 {
 		t.Fatalf("%d pending tasks left after PortsRemoved on PENDING_CREATE EIPs", n)
 	}

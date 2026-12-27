@@ -31,6 +31,10 @@ func (f *fakeServers) ServerForVolume(_ context.Context, _ Tenant, id string) (S
 	return info, nil
 }
 
+func (*fakeServers) ServerURN(region, account, id string) string {
+	return "ecs:" + region + ":" + account + ":instance:" + id
+}
+
 func (f *fakeServers) AttachVolume(_ context.Context, _ Tenant, _, _ string) error {
 	return nil
 }

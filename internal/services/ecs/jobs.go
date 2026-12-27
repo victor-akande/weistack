@@ -136,6 +136,10 @@ func (s *Service) resumeSubJob(ctx context.Context, t Tenant, job Job, sub SubJo
 	switch {
 	case sub.JobType == jobDeleteSingleServer && gone:
 		s.finishSubJob(ctx, t, job.JobID, id, nil) // the delete had completed
+	case sub.JobType == jobDeleteSingleServer && srv.TaskState != "deleting":
+		// The process ended between the job and the server's record, which
+		// says what may go with it.
+		s.finishSubJob(ctx, t, job.JobID, id, errors.New("the delete was interrupted before it began"))
 	case sub.JobType == jobDeleteSingleServer:
 		s.scheduleDelete(ctx, t, id, job.JobID)
 	case gone:

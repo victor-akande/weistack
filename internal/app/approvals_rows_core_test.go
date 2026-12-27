@@ -103,6 +103,8 @@ var coreCases = map[string]alongCase{
 	"let go of an EIP, v3": updateEIP("released", eipsPath3, func(string) string {
 		return `{"publicip":{"associate_instance_type":"","associate_instance_id":""}}`
 	}),
+	// An update that sets nothing lets go of it too, as Terraform sends.
+	"let go of an EIP, v1, with an empty update": updateEIP("released", eipsPath, func(string) string { return `{"publicip":{}}` }),
 	"delete a user": {
 		checked: "iam:users:delete", on: []string{"iam::deleteAccessKey"}, unseen: "iam::deleteAccessKey", takes: []string{"gone iam.users"},
 		prepare: func(t *testing.T, e approvalEnv) (string, string, string, func() bool) {

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/approval"
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
 	"github.com/victor-akande/weistack/internal/core/pagination"
 	"github.com/victor-akande/weistack/internal/core/quota"
@@ -94,6 +96,7 @@ func (s *Service) createPublicIP(ctx context.Context, t Tenant, req createPublic
 
 	portID := ""
 	privateIP := ""
+	deviceID := ""
 	if opt.PortID != nil && *opt.PortID != "" {
 		port, ok, err := s.ports.Port(ctx, t, *opt.PortID)
 		if err != nil {
@@ -104,6 +107,7 @@ func (s *Service) createPublicIP(ctx context.Context, t Tenant, req createPublic
 		}
 		portID = port.ID
 		privateIP = port.IP
+		deviceID = port.DeviceID
 	}
 
 	existing, err := s.publicips(t).List(ctx, nil)
@@ -131,6 +135,12 @@ func (s *Service) createPublicIP(ctx context.Context, t Tenant, req createPublic
 	if !s.quotas.Allows(quota.VPCPublicIP, len(existing), 1) {
 		quota.Refuse(ctx, quota.VPCPublicIP)
 		return publicIP{}, errPublicIPQuota()
+	}
+
+	w := authz.Where(ctx, t.Region, t.ProjectID)
+	goes := append(portEntries(w, portID, deviceID, ""), joinEntries(w, bwOpt, "")...)
+	if err := approval.Confirm(ctx, actionCreate, []string{""}, goes); err != nil {
+		return publicIP{}, err
 	}
 
 	pipID := s.ids.UUID()
@@ -320,6 +330,8 @@ type updatePublicIPSpec struct {
 	PortID        *string
 	IPVersion     *int
 	Alias         *string
+	// ForServer is set when creating a server binds the EIP.
+	ForServer bool
 }
 
 // binds reports whether the update binds the EIP to a port: it names one.
@@ -410,6 +422,11 @@ func (s *Service) updatePublicIP(ctx context.Context, t Tenant, id string, spec 
 	if spec.Alias != nil {
 		pip.Alias = *spec.Alias
 	}
+	if !spec.ForServer {
+		if err := confirmUpdate(ctx, t, pip, doBind, doUnbind); err != nil {
+			return publicIP{}, err
+		}
+	}
 	pip.UpdatedAt = s.nowUTC()
 	if err := s.publicips(t).Put(ctx, pip.ID, pip); err != nil {
 		return publicIP{}, err
@@ -433,6 +450,15 @@ func (s *Service) deletePublicIP(ctx context.Context, t Tenant, id string) error
 	}
 	if pip.Status == StatusPendingCreate {
 		return errPublicIPBusy()
+	}
+	bws, err := s.dedicated(ctx, t, pip)
+	if err != nil {
+		return err
+	}
+	w := authz.Where(ctx, t.Region, t.ProjectID)
+	urn := PublicIPURN(w.Region, w.AccountID, pip.ID)
+	if err := approval.Confirm(ctx, actionDelete, []string{urn}, bandwidthEntries(w, bws, urn)); err != nil {
+		return err
 	}
 
 	s.engine.Cancel(pip.ID)

@@ -12,6 +12,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/approval"
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/cmk"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
 	"github.com/victor-akande/weistack/internal/core/quota"
@@ -436,7 +438,7 @@ func (s *Service) CreateServers(ctx context.Context, t Tenant, opt CreateServerO
 			}
 		}
 		if s.eips != nil && len(attachedPorts) > 0 {
-			s.eips.PortsRemoved(rctx, t.vpc(), attachedPorts, releaseEIPOnRollback)
+			s.eips.PortsRemoved(rctx, t.vpc(), attachedPorts, releaseEIPOnRollback, nil)
 		}
 		for _, id := range savedIDs {
 			if err := s.volumes.ReleaseForServer(rctx, t.evs(), id); err != nil {
@@ -743,17 +745,37 @@ func (s *Service) deleteServers(ctx context.Context, t Tenant, ids []string, del
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	w := authz.Where(ctx, t.Region, t.ProjectID)
+	var (
+		urns []string
+		with []approval.Target
+	)
+	pinned := make(map[string]*PinnedDelete, len(ids))
 	for _, id := range ids {
-		if _, err := s.GetServer(ctx, t, id); err != nil {
+		srv, err := s.GetServer(ctx, t, id)
+		if err != nil {
 			return Job{}, err
 		}
+		set, err := s.setOf(ctx, t, srv, ids, deletePublicIP, deleteVolume)
+		if err != nil {
+			return Job{}, err
+		}
+		urn := ServerURN(w.Region, w.AccountID, id)
+		urns, with = append(urns, urn), append(with, set.entries(w, urn)...)
+		pinned[id] = set.pinned()
+	}
+	if err := approval.Confirm(ctx, actionDeleteServers, urns, with); err != nil {
+		return Job{}, err
 	}
 	job, err := s.newJob(ctx, t, jobDeleteServer, jobDeleteSingleServer, ids)
 	if err != nil {
 		return Job{}, err
 	}
+	// The job stands, so the client can no longer cut the rest short.
+	ctx, cancel := reqctx.Rollback(ctx)
+	defer cancel()
 	now := s.now().UTC().Format(timeLayout)
-	for _, id := range ids {
+	for i, id := range ids {
 		// Whatever the server was in the middle of is abandoned.
 		s.engine.Cancel(id)
 		s.closeOtherSubJobs(ctx, t, id, job.JobID)
@@ -761,9 +783,15 @@ func (s *Service) deleteServers(ctx context.Context, t Tenant, ids []string, del
 			srv.TaskState = "deleting"
 			srv.DeletePublicIP = deletePublicIP
 			srv.DeleteVolume = deleteVolume
+			srv.PinnedDelete = pinned[id]
 			srv.Updated = now
 			return nil
 		}); err != nil && !errors.Is(err, store.ErrNotFound) {
+			// Those that are not marked are not deleted, not after a
+			// restart either: see resumeSubJob.
+			for _, left := range ids[i:] {
+				s.finishSubJob(ctx, t, job.JobID, left, err)
+			}
 			return Job{}, err
 		}
 		s.scheduleDelete(ctx, t, id, job.JobID)
@@ -802,6 +830,7 @@ func (s *Service) scheduleDelete(ctx context.Context, t Tenant, serverID, jobID 
 					srv.TaskState = ""
 					srv.DeletePublicIP = false
 					srv.DeleteVolume = false
+					srv.PinnedDelete = nil
 					srv.Status = StatusError
 					return nil
 				})
@@ -813,11 +842,11 @@ func (s *Service) scheduleDelete(ctx context.Context, t Tenant, serverID, jobID 
 			}
 			srv, err := s.servers(t).Get(ctx, serverID)
 			if err == nil {
-				if err := s.volumes.ServerDeleted(ctx, t.evs(), serverID, srv.DeleteVolume); err != nil {
+				if err := s.volumes.ServerDeleted(ctx, t.evs(), serverID, srv.DeleteVolume, srv.PinnedDelete.disks()); err != nil {
 					s.log.ErrorContext(ctx, "releasing server volumes failed", "server_id", serverID, "error", err)
 				}
 				if s.eips != nil {
-					s.eips.PortsRemoved(ctx, t.vpc(), serverPortIDs(srv), srv.DeletePublicIP)
+					s.eips.PortsRemoved(ctx, t.vpc(), serverPortIDs(srv), srv.DeletePublicIP, srv.PinnedDelete.eips())
 				}
 				s.releaseAddresses(ctx, t, srv)
 				err = s.servers(t).Delete(ctx, serverID)

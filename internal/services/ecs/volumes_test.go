@@ -398,7 +398,7 @@ func TestServerDeleteVolumeBehavior(t *testing.T) {
 	if st, _ := e.getEVSVolumeStatus(t, attachingVol); st != "attaching" {
 		t.Fatalf("expected attaching, got %q", st)
 	}
-	if err := e.volumes.ServerDeleted(t.Context(), testTenant.evs(), srv3, true); err != nil {
+	if err := e.volumes.ServerDeleted(t.Context(), testTenant.evs(), srv3, true, nil); err != nil {
 		t.Fatalf("ServerDeleted while attaching: %v", err)
 	}
 	if st, ok := e.getEVSVolumeStatus(t, attachingVol); !ok || st != "available" {

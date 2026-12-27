@@ -105,12 +105,13 @@ func attached(r inventory.Resource) string {
 }
 
 // changes lists what happened between two looks at the inventory, each
-// with the ID of what it happened to.
-func changes(before, after map[string]inventory.Resource) (what []string, ids []string) {
+// with the ID of what it happened to, and how.
+func changes(before, after map[string]inventory.Resource) (what []string, ids map[string]string) {
+	ids = map[string]string{}
 	note := func(verb string, r inventory.Resource) {
 		what = append(what, verb+" "+r.Type.String())
 		if verb != "made" { // it had no ID to list
-			ids = append(ids, r.ID)
+			ids[r.ID] = verb
 		}
 	}
 	for k, was := range before {
@@ -203,7 +204,13 @@ func TestEveryDestroyedResourceWasListed(t *testing.T) {
 			if c.unseen != "" && !slices.ContainsFunc(targets, func(x approval.Target) bool { return x.Action == c.unseen && x.ID != "" }) {
 				t.Errorf("a rule on %s: a person was not shown what %s would delete", on, c.unseen)
 			}
-			for _, id := range ids {
+			for id, verb := range ids {
+				// What is only let go stays as it was, and is not listed
+				// unless letting go is what the call does. The path of a
+				// call shows its own thing.
+				if verb == "released" && !slices.Contains(c.on, "eip:publicIps:disassociateInstance") || strings.HasSuffix(path, "/"+id) {
+					continue
+				}
 				if !slices.ContainsFunc(targets, func(x approval.Target) bool { return x.ID == id }) {
 					t.Errorf("a rule on %s: a person was not shown %s, which the call acted on", on, id)
 				}

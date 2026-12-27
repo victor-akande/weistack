@@ -274,7 +274,7 @@ func (s *Service) handleDeleteServers(w http.ResponseWriter, r *http.Request, t 
 		ids = append(ids, ref.ID)
 	}
 	auditServers(r, ids)
-	if err := authz.Check(r, "ecs:cloudServers:deleteServers", instances(ids)...); err != nil {
+	if err := authz.Check(r, actionDeleteServers, instances(ids)...); err != nil {
 		return err
 	}
 	job, err := s.deleteServers(r.Context(), t, ids, req.DeletePublicIP, req.DeleteVolume)

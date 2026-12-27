@@ -59,8 +59,10 @@ func TestRowsAreWhole(t *testing.T) {
 func TestWhyNotApprovable(t *testing.T) {
 	t.Parallel()
 	for action, want := range map[string]string{
-		"evs:volumes:delete":       "it takes snapshots along, and WeiStack cannot list them",
-		"eip:publicIps:update":     "when it attaches an EIP or lets go of an EIP, WeiStack cannot list it",
+		"smn:topic:delete":         "it takes subscriptions along, and WeiStack cannot list them",
+		"elb:loadbalancers:create": "when it attaches an EIP or puts an EIP into a shared bandwidth, WeiStack cannot list it",
+		"evs:volumes:delete":       "",
+		"eip:publicIps:update":     "",
 		"elb:pools:delete":         "when it takes members and health monitors along, WeiStack cannot list them",
 		"obs:object:deleteObject":  "WeiStack cannot tell whether it is still the same object",
 		"smn:topic:publish":        listed["smn:topic:publish"],
@@ -75,12 +77,12 @@ func TestWhyNotApprovable(t *testing.T) {
 			t.Errorf("%s: %q, want %q", action, got, want)
 		}
 	}
-	i := slices.IndexFunc(TakesAlong(), func(k Taken) bool { return k.Action == "eip:publicIps:update" })
-	j := slices.IndexFunc(TakesAlong(), func(k Taken) bool { return k.Action == "evs:volumes:delete" })
+	i := slices.IndexFunc(TakesAlong(), func(k Taken) bool { return k.Action == "elb:pools:delete" })
+	j := slices.IndexFunc(TakesAlong(), func(k Taken) bool { return k.Action == "smn:topic:delete" })
 	if i < 0 || TakesAlong()[i].Always || len(TakesAlong()[i].Also) != 2 || j < 0 || !TakesAlong()[j].Always {
 		t.Errorf("TakesAlong: %+v", TakesAlong())
 	}
-	if TakesAlong()[j].Also[0] = "changed"; takesAlong["evs:volumes:delete"].actions[0] == "changed" {
+	if TakesAlong()[j].Also[0] = "changed"; takesAlong["smn:topic:delete"].actions[0] == "changed" {
 		t.Error("a caller can change the table")
 	}
 }
@@ -165,7 +167,7 @@ func TestListerKeepsItsNames(t *testing.T) {
 // to its end may do all of them.
 func TestListersGiveWhatTheyHold(t *testing.T) {
 	t.Parallel()
-	x := approval.Target{Action: "evs:volumes:delete", URN: "evs:r:a:volume:x"}
+	x := approval.Target{Action: "rds:instance:deleteInstance", URN: "rds:r:a:instance:x"}
 	calls := 0
 	s := &Server{listers: map[string]approval.Lister{
 		x.Action: func(_ context.Context, _ approval.Where, _ approval.Request, x approval.Target) ([]approval.Target, error) {
@@ -193,8 +195,8 @@ func TestListersFitTheRows(t *testing.T) {
 	list := func(_ context.Context, _ approval.Where, _ approval.Request, x approval.Target) ([]approval.Target, error) {
 		return approval.Nothing(x), nil
 	}
-	const action = "evs:volumes:delete"
-	row := map[string]taken{action: {actions: []string{"evs:snapshots:delete"}}}
+	const action = "smn:topic:delete" // nothing lists it yet
+	row := map[string]taken{action: {actions: []string{"smn:topic:deleteSubscription"}}}
 	for name, tt := range map[string]struct {
 		rows    approvalRows
 		listers map[string]approval.Lister
@@ -215,7 +217,7 @@ func TestListersFitTheRows(t *testing.T) {
 	e := newHookEnv(t, deleteRule)
 	_, err := New(Options{
 		Config: e.srv.cfg, ProjectID: testProject, Logger: e.srv.log, Store: e.srv.store, Engine: e.srv.engine, IDs: e.srv.ids,
-		Directory: e.srv.dir, Approvals: e.src, Audit: e.sink, Dependents: map[string]approval.Lister{action: list},
+		Directory: e.srv.dir, Approvals: e.src, Audit: e.sink, Dependents: withAllListers(map[string]approval.Lister{action: list}),
 	})
 	if err == nil || !strings.Contains(err.Error(), action) {
 		t.Errorf("a server with a lister beside a refusal: %v", err)
@@ -269,6 +271,34 @@ func TestListerThatDoesNotAnswer(t *testing.T) {
 		// Nothing that this request does next can be approved.
 		if id, err := a.Allow(r.Context(), checkOf("rds:instance:restart", db1)); id != "" || err == nil {
 			t.Errorf("%s: a person would see a part of the call: %q %v", name, id, err)
+		}
+	}
+}
+
+// A lister that does not answer refuses the call also when a rule names
+// only what its row says that it may give, on whatever resource.
+func TestListerThatDoesNotAnswerMayGiveItsRow(t *testing.T) {
+	t.Parallel()
+	const action = "evs:volumes:delete"
+	for name, tt := range map[string]struct {
+		err  error
+		rule string
+		want bool // the call is refused
+	}{
+		"empty":                 {nil, `"actions":["evs:snapshots:delete"]`, true},
+		"an error":              {errors.New("broken"), `"actions":["evs:snapshots:delete"]`, true},
+		"on another resource":   {errors.New("broken"), `"actions":["evs:snapshots:delete"],"resources":["evs:*:*:snapshot:other"]`, true},
+		"on nothing of its row": {errors.New("broken"), `"actions":["eip:publicIps:delete"]`, false},
+	} {
+		e := newHookEnv(t, `{"id":"r",`+tt.rule+`}`, func(o *Options) {
+			o.Dependents = map[string]approval.Lister{action: func(context.Context, approval.Where, approval.Request, approval.Target) ([]approval.Target, error) {
+				return nil, tt.err
+			}}
+		})
+		r, a := e.approver(t, httptest.NewRequest(http.MethodDelete, dbPath+"db1", http.NoBody), "evs")
+		// It names no disk, so nobody can tell that there is none.
+		if _, err := a.Allow(r.Context(), checkOf(action, "evs:*:*:volume:*")); (err != nil) != tt.want {
+			t.Errorf("%s: %v, want refused %t", name, err, tt.want)
 		}
 	}
 }

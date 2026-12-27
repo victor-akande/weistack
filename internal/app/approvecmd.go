@@ -652,7 +652,7 @@ func dependentNoun(action string) string {
 		return "snapshot"
 	case "eip:publicIps:delete", "eip:publicIps:associateInstance", "eip:publicIps:disassociateInstance":
 		return "EIP"
-	case "eip:bandwidths:delete":
+	case "eip:bandwidths:delete", "eip:bandwidths:insertPublicIps":
 		return "bandwidth"
 	case "ecs:cloudServers:attach":
 		return "server"

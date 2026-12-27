@@ -794,7 +794,7 @@ func TestRulesOnAnAcceptingServer(t *testing.T) {
 
 	if _, err := New(Options{
 		Config: e.srv.cfg, ProjectID: testProject, Logger: e.srv.log, Store: e.srv.store, Engine: e.srv.engine, IDs: e.srv.ids,
-		Approvals: src, Audit: audit.Discard,
+		Approvals: src, Audit: audit.Discard, Dependents: withAllListers(nil),
 	}); !errors.Is(err, ErrApprovalsNeedEnforce) {
 		t.Errorf("a start with rules and -iam=accept: %v", err)
 	}

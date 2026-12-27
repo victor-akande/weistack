@@ -35,6 +35,7 @@ func (s *Service) AttachToServer(ctx context.Context, t vpc.Tenant, portID, serv
 		pip, err := s.updatePublicIP(ctx, t, ip.ID, updatePublicIPSpec{
 			PortIDPresent: true,
 			PortID:        &portID,
+			ForServer:     true,
 		})
 		if err != nil {
 			return "", err
@@ -173,8 +174,10 @@ func (s *Service) AttachToServer(ctx context.Context, t vpc.Tenant, portID, serv
 
 // PortsRemoved releases or unbinds every EIP attached to one of portIDs.
 // An EIP is released when release is true or its ReleaseWithPort flag is set;
-// otherwise it is unbound and transitions to DOWN.
-func (s *Service) PortsRemoved(ctx context.Context, t vpc.Tenant, portIDs []string, release bool) {
+// otherwise it is unbound and transitions to DOWN. What is not in only is
+// unbound, and so is an EIP that has a new bandwidth of its own; nil has no
+// such limit.
+func (s *Service) PortsRemoved(ctx context.Context, t vpc.Tenant, portIDs []string, release bool, only *Pinned) {
 	if len(portIDs) == 0 {
 		return
 	}
@@ -205,8 +208,14 @@ func (s *Service) PortsRemoved(ctx context.Context, t vpc.Tenant, portIDs []stri
 			continue
 		}
 		if release || pip.ReleaseWithPort {
-			s.forceReleasePublicIP(ctx, t, pip, now)
-			continue
+			bws, err := s.dedicated(ctx, t, pip)
+			if err != nil {
+				s.log.ErrorContext(ctx, "reading EIP bandwidth for removed port failed", "publicip_id", pip.ID, "error", err)
+			}
+			if only.allows(pip, bws, err) {
+				s.forceReleasePublicIP(ctx, t, pip, now)
+				continue
+			}
 		}
 		if pip.Status == StatusPendingCreate {
 			s.engine.Cancel(pip.ID)

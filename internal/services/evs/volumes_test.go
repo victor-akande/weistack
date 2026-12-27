@@ -39,6 +39,10 @@ func (s *stubServers) ServerForVolume(_ context.Context, _ Tenant, id string) (S
 	return info, nil
 }
 
+func (*stubServers) ServerURN(region, account, id string) string {
+	return "ecs:" + region + ":" + account + ":instance:" + id
+}
+
 func (s *stubServers) AttachVolume(ctx context.Context, t Tenant, serverID, volumeID string) error {
 	s.mu.Lock()
 	s.calls = append(s.calls, serverID+":"+volumeID)

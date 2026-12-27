@@ -37,6 +37,15 @@ type Lister func(ctx context.Context, w Where, r Request, t Target) ([]Target, e
 // goes with t. Confirm takes it too.
 func Nothing(t Target) []Target { return []Target{{Of: t.URN, Effect: effectNothing}} }
 
+// Listed is the answer of a lister that looked at everything and found
+// these.
+func Listed(t Target, found []Target) []Target {
+	if len(found) == 0 {
+		return Nothing(t)
+	}
+	return found
+}
+
 // UnlistedError is the error of a lister that could not tell what goes
 // with a target. Actions are all that it may give: the call goes on if no
 // rule names one of them, or the target. Dependents leaves them out.
