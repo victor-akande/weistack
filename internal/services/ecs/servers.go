@@ -627,6 +627,9 @@ func (s *Service) scheduleBuild(ctx context.Context, t Tenant, serverID, jobID s
 			now := s.now().UTC()
 			failed := fault != nil
 			_, err := s.servers(t).Update(ctx, serverID, func(srv *Server) error {
+				if srv.TaskState == taskStateDeleting {
+					return nil // a delete was accepted meanwhile
+				}
 				srv.TaskState = ""
 				srv.Updated = now.Format(timeLayout)
 				srv.Status = StatusError
@@ -772,31 +775,50 @@ func (s *Service) deleteServers(ctx context.Context, t Tenant, ids []string, del
 		return Job{}, err
 	}
 	// The job stands, so the client can no longer cut the rest short.
-	ctx, cancel := reqctx.Rollback(ctx)
-	defer cancel()
 	now := s.now().UTC().Format(timeLayout)
 	for i, id := range ids {
-		// Whatever the server was in the middle of is abandoned.
-		s.engine.Cancel(id)
-		s.closeOtherSubJobs(ctx, t, id, job.JobID)
-		if _, err := s.servers(t).Update(ctx, id, func(srv *Server) error {
-			srv.TaskState = "deleting"
+		if err := s.markDeleting(ctx, t, id, job.JobID, func(srv *Server) {
+			srv.TaskState = taskStateDeleting
 			srv.DeletePublicIP = deletePublicIP
 			srv.DeleteVolume = deleteVolume
 			srv.PinnedDelete = pinned[id]
 			srv.Updated = now
-			return nil
-		}); err != nil && !errors.Is(err, store.ErrNotFound) {
+		}); err != nil {
 			// Those that are not marked are not deleted, not after a
 			// restart either: see resumeSubJob.
 			for _, left := range ids[i:] {
-				s.finishSubJob(ctx, t, job.JobID, left, err)
+				s.closeSubJob(ctx, t, job.JobID, left, err)
 			}
 			return Job{}, err
 		}
-		s.scheduleDelete(ctx, t, id, job.JobID)
 	}
 	return job, nil
+}
+
+// markDeleting stores what a delete may take along and queues it. It has
+// its own time limit, so that a large batch does not run out of one.
+func (s *Service) markDeleting(ctx context.Context, t Tenant, id, jobID string, mark func(*Server)) error {
+	ctx, cancel := reqctx.Rollback(ctx)
+	defer cancel()
+	if _, err := s.servers(t).Update(ctx, id, func(srv *Server) error {
+		mark(srv)
+		return nil
+	}); err != nil && !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	// Whatever the server was in the middle of is abandoned, but only now:
+	// a server that is not marked goes on with it.
+	s.engine.Cancel(id)
+	s.closeOtherSubJobs(ctx, t, id, jobID)
+	s.scheduleDelete(ctx, t, id, jobID)
+	return nil
+}
+
+// closeSubJob is finishSubJob with a time limit of its own.
+func (s *Service) closeSubJob(ctx context.Context, t Tenant, jobID, serverID string, fault error) {
+	ctx, cancel := reqctx.Rollback(ctx)
+	defer cancel()
+	s.finishSubJob(ctx, t, jobID, serverID, fault)
 }
 
 // closeOtherSubJobs fails the running sub-jobs of a server that belong
@@ -816,6 +838,11 @@ func (s *Service) closeOtherSubJobs(ctx context.Context, t Tenant, serverID, kee
 		s.finishSubJob(ctx, t, j.JobID, serverID, errors.New("the ECS was deleted"))
 	}
 }
+
+// taskStateDeleting marks a server whose delete was accepted.
+const taskStateDeleting = "deleting"
+
+var errNotMarked = errors.New("the delete was interrupted before it began")
 
 // scheduleDelete queues the removal of one server.
 func (s *Service) scheduleDelete(ctx context.Context, t Tenant, serverID, jobID string) {
@@ -841,6 +868,12 @@ func (s *Service) scheduleDelete(ctx context.Context, t Tenant, serverID, jobID 
 				return
 			}
 			srv, err := s.servers(t).Get(ctx, serverID)
+			if err == nil && srv.TaskState != taskStateDeleting {
+				// An earlier delete failed meanwhile and cleared the mark,
+				// and with it what may go along.
+				s.finishSubJob(ctx, t, jobID, serverID, errNotMarked)
+				return
+			}
 			if err == nil {
 				if err := s.volumes.ServerDeleted(ctx, t.evs(), serverID, srv.DeleteVolume, srv.PinnedDelete.disks()); err != nil {
 					s.log.ErrorContext(ctx, "releasing server volumes failed", "server_id", serverID, "error", err)

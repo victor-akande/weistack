@@ -2,10 +2,12 @@ package ecs
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/victor-akande/weistack/internal/core/store"
 )
@@ -83,5 +85,125 @@ func TestResumeLeavesAServerThatIsNotMarked(t *testing.T) {
 	e.settle(t)
 	if _, err := e.svc.GetServer(t.Context(), testTenant, id); err == nil {
 		t.Error("the marked server is still there")
+	}
+}
+
+// serverWrites fails the writes of one server, and notes how long each
+// write of a server may take.
+type serverWrites struct {
+	store.Store
+	on        bool
+	fail      string
+	deadlines []time.Time
+}
+
+func (w *serverWrites) CompareAndSwap(ctx context.Context, scope store.Scope, id string, version uint64, data []byte) (store.Record, error) {
+	if w.on && scope.Kind == kindServer {
+		if id == w.fail {
+			return store.Record{}, errors.New("disk full")
+		}
+		d, _ := ctx.Deadline()
+		w.deadlines = append(w.deadlines, d)
+		time.Sleep(30 * time.Millisecond)
+	}
+	return w.Store.CompareAndSwap(ctx, scope, id, version, data)
+}
+
+func (e *env) deleteJobs(t *testing.T) []Job {
+	t.Helper()
+	jobs, err := e.svc.jobs(testTenant).List(t.Context(), func(j Job) bool { return j.JobType == jobDeleteServer })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return jobs
+}
+
+// When a server cannot be marked, those before it go, it stays and
+// finishes what it was doing, and the job ends.
+func TestDeleteServersStopsAtAFailedWrite(t *testing.T) {
+	ws := &serverWrites{Store: store.NewMemory()}
+	e, _, _, _ := newRollbackEnv(t, ws)
+	n := e.mustNetwork(t, testTenant, "192.168.1.0/24")
+	a := e.mustServer(t, n)
+	e.settle(t)
+	_, building := e.mustCreate(t, n.serverBody())
+	b := building[0]
+	ws.on, ws.fail = true, b
+	if w := e.send(t.Context(), serversPath+"/delete", `{"servers":[{"id":"`+a+`"},{"id":"`+b+`"}]}`); w.Code < 500 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	ws.on = false
+	e.settle(t)
+	if _, err := e.svc.GetServer(t.Context(), testTenant, a); err == nil {
+		t.Error("the marked server is still there")
+	}
+	if srv, err := e.svc.GetServer(t.Context(), testTenant, b); err != nil || srv.Status != StatusActive {
+		t.Errorf("the other server: %s, %v; want it built", srv.Status, err)
+	}
+	if jobs := e.deleteJobs(t); len(jobs) != 1 || jobs[0].Status != JobFail {
+		t.Errorf("the job: %+v", jobs)
+	}
+}
+
+// Every server of a batch has the whole time limit.
+func TestDeleteServersTimeLimitIsPerServer(t *testing.T) {
+	ws := &serverWrites{Store: store.NewMemory()}
+	e, _, _, _ := newRollbackEnv(t, ws)
+	n := e.mustNetwork(t, testTenant, "192.168.1.0/24")
+	a, b := e.mustServer(t, n), e.mustServer(t, n)
+	e.settle(t)
+	ws.on = true
+	_, err := e.svc.DeleteServers(t.Context(), testTenant, []string{a, b})
+	ws.on = false
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := ws.deadlines; len(d) != 2 || d[0].IsZero() || !d[1].After(d[0]) {
+		t.Errorf("the deadlines %v", d)
+	}
+}
+
+// A delete whose mark was cleared, by an earlier one that failed, takes
+// nothing: what may go along is no longer known.
+func TestDeleteWithoutItsMarkTakesNothing(t *testing.T) {
+	e, _, _, _ := newRollbackEnv(t, store.NewMemory())
+	n := e.mustNetwork(t, testTenant, "192.168.1.0/24")
+	id := e.mustServer(t, n)
+	e.settle(t)
+	if _, err := e.svc.DeleteServers(t.Context(), testTenant, []string{id}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.servers(testTenant).Update(t.Context(), id, func(s *Server) error { s.TaskState, s.PinnedDelete = "", nil; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	e.settle(t)
+	if _, err := e.svc.GetServer(t.Context(), testTenant, id); err != nil {
+		t.Errorf("the server: %v", err)
+	}
+	if jobs := e.deleteJobs(t); len(jobs) != 1 || jobs[0].Status != JobFail {
+		t.Errorf("the job: %+v", jobs)
+	}
+}
+
+// Work that ends after a delete was accepted keeps the delete's mark.
+func TestLateWorkKeepsTheMark(t *testing.T) {
+	e, _, _, _ := newRollbackEnv(t, store.NewMemory())
+	n := e.mustNetwork(t, testTenant, "192.168.1.0/24")
+	stopping := e.mustServer(t, n)
+	if status, out := e.call(t, http.MethodPost, serversPath+"/action", actionBody("os-stop", "", stopping)); status != http.StatusOK {
+		t.Fatalf("stopping: %d %s", status, out)
+	}
+	_, building := e.mustCreate(t, n.serverBody())
+	ids := []string{stopping, building[0]}
+	for _, id := range ids {
+		if _, err := e.svc.servers(testTenant).Update(t.Context(), id, func(s *Server) error { s.TaskState = taskStateDeleting; return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.settle(t)
+	for _, id := range ids {
+		if srv := e.server(t, id); srv.TaskState != taskStateDeleting {
+			t.Errorf("the task state is %q", srv.TaskState)
+		}
 	}
 }
