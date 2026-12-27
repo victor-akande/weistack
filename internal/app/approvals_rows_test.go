@@ -448,15 +448,15 @@ func (d testDatabase) ReportResources(_ context.Context, emit func(inventory.Res
 // opens nothing.
 func TestPlantedListers(t *testing.T) {
 	t.Parallel()
-	const action = "smn:topic:publish" // it needs a hash
+	const action = "kps:SSHKeyPair:bind" // it needs a hash
 	for name, tt := range map[string]struct {
 		hash string
 		of   func(approval.Target) string
 		want string
 	}{
-		"without a hash":   {"", func(x approval.Target) string { return x.URN }, approval.CodeUnavailable},
-		"with one":         {"1", func(x approval.Target) string { return x.URN }, approval.CodeNeeded},
-		"of another topic": {"1", func(x approval.Target) string { return x.URN + "0" }, "InternalError"},
+		"without a hash":      {"", func(x approval.Target) string { return x.URN }, approval.CodeUnavailable},
+		"with one":            {"1", func(x approval.Target) string { return x.URN }, approval.CodeNeeded},
+		"of another key pair": {"1", func(x approval.Target) string { return x.URN + "0" }, "InternalError"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -465,12 +465,14 @@ func TestPlantedListers(t *testing.T) {
 					if w.ProjectID != approvalProject || w.Region != "ap-southeast-1" || !strings.Contains(x.URN, ":"+w.AccountID+":") {
 						t.Errorf("asked for %+v, about %s", w, x.URN)
 					}
-					return []approval.Target{{URN: x.URN, Of: tt.of(x), Effect: approval.EffectSentTo, Hash: tt.hash, Name: "somebody"}}, nil
+					return []approval.Target{{URN: x.URN, Of: tt.of(x), Effect: approval.EffectUses, Hash: tt.hash, Name: "somebody"}}, nil
 				},
 			}})
-			urn := e.topic(t)
-			path := "/smn/v2/" + approvalProject + "/notifications/topics/" + urn + "/publish"
-			code, out := e.do(e.user, http.MethodPost, path, `{"message":"m"}`)
+			if code, out := e.do(e.user, http.MethodPost, "/kms/v3/"+approvalProject+"/keypairs", `{"keypair":{"name":"web"}}`); code != http.StatusOK {
+				t.Fatalf("create key pair: %d %s", code, out)
+			}
+			path := "/kms/v3/" + approvalProject + "/keypairs/associate"
+			code, out := e.do(e.user, http.MethodPost, path, `{"keypair_name":"web","server":{"id":"0123456789abcdef"}}`)
 			if tt.want == "InternalError" {
 				if code != http.StatusInternalServerError {
 					t.Errorf("%d %s, want an internal error", code, out)
@@ -481,8 +483,8 @@ func TestPlantedListers(t *testing.T) {
 				t.Fatalf("%d %s, want %s", code, out, tt.want)
 			}
 			if tt.want == approval.CodeNeeded {
-				if got := e.waiting(t); len(got) != 2 || got[0].Name != "alerts" || got[1].Name != "somebody" {
-					t.Errorf("a person sees %+v, want the topic and somebody", got)
+				if got := e.waiting(t); len(got) != 2 || got[0].Name != "web" || got[1].Name != "somebody" {
+					t.Errorf("a person sees %+v, want the key pair and somebody", got)
 				}
 			}
 		})

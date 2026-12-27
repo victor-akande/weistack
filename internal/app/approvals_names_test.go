@@ -111,18 +111,33 @@ func TestUnpinnedCallsAreRefused(t *testing.T) {
 		e := newApprovalEnv(t, `{"id":"r","actions":["smn:topic:publish"]}`)
 		const base = "/smn/v2/" + p + "/notifications/"
 		urn := jsonField(t, e.must(t, http.StatusCreated, http.MethodPost, base+"topics", `{"name":"alerts","display_name":"d"}`), "topic_urn")
-		e.must(t, http.StatusCreated, http.MethodPost, base+"message_template", `{"message_template_name":"hello","protocol":"default","content":"Hello"}`)
+		e.must(t, http.StatusCreated, http.MethodPost, base+"message_template", `{"message_template_name":"hello","protocol":"default","content":"Hello {who}"}`)
+		pubPath := base + "topics/" + urn + "/publish"
 		unchanged(t, e, func() {
 			for _, body := range []string{
-				`{"subject":"s","message":"by text"}`,
+				`{"subject":"s","message_template_name":"missing","tags":{"who":"world"}}`,
 				`{"subject":"s","message_template_name":"hello","tags":{}}`,
-				`{"subject":"s","message_structure":"{\"default\":\"by protocol\"}"}`,
+				`{}`,
 			} {
-				if out := e.refused(t, approval.CodeUnavailable, http.MethodPost, base+"topics/"+urn+"/publish", body); strings.Contains(out, "message_id") {
-					t.Errorf("published: %s", out)
+				if out := e.refused(t, approval.CodeUnavailable, http.MethodPost, pubPath, body); strings.Contains(out, "message_id") {
+					t.Errorf("published unplannable body: %s", out)
 				}
 			}
 		})
+		for _, body := range []string{
+			`{"subject":"s","message":"by text"}`,
+			`{"subject":"s","message_template_name":"hello","tags":{"who":"world"}}`,
+			`{"subject":"s","message_structure":"{\"default\":\"by protocol\"}"}`,
+		} {
+			asked := e.refused(t, approval.CodeNeeded, http.MethodPost, pubPath, body)
+			if strings.Contains(asked, "message_id") {
+				t.Errorf("published before approval: %s", asked)
+			}
+			e.approve(t, asked)
+			if code, out := e.do(e.user, http.MethodPost, pubPath, body); code != http.StatusOK || !strings.Contains(out, "message_id") {
+				t.Errorf("approved publish: %d %s, want 200 with message_id", code, out)
+			}
+		}
 	})
 
 	t.Run("tracker", func(t *testing.T) {

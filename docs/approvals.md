@@ -280,9 +280,42 @@ batch delete).
 
 ### Publishing and topics (SMN)
 
-Publishing messages (`smn:topic:publish`) and deleting topics with
-subscriptions (`smn:topic:delete` under a subscription rule) are
-refused with `WeiStack.0904` when matched by a rule.
+A person is shown what these calls reach or delete, and a rule on
+`smn:topic:deleteSubscription` holds back deleting a topic that has
+subscriptions:
+
+| Call | What is shown with it |
+| --- | --- |
+| Publish a message (`smn:topic:publish`) | the topic, each confirmed HTTP or HTTPS recipient left by `message_attributes` and template matching (protocol and host only, never path, query, or credentials), and each message template used (name, protocol, byte length, and hash; never its text) |
+| Delete a topic (`smn:topic:delete`) | the topic and every subscription belonging to it (protocol and host for HTTP or HTTPS, and protocol with a masked address for other protocols) |
+
+For each recipient, a person sees only the protocol and host (with port,
+if any) for HTTP and HTTPS endpoints, the domain (`***@domain`) for
+e-mail, the last four digits (`***1234`) for telephone numbers, and
+`***` for other addresses, never paths, queries, credentials, or full
+addresses.
+
+- Publishing builds its delivery plan once, confirms it, and sends only
+  that plan. Adding or removing a matching recipient, editing a used
+  template, or recreating the topic under the same name requires a new
+  approval. A subscription confirmed after the plan is made receives
+  nothing from that publish.
+- A publish request whose body cannot be planned (invalid fields or a
+  missing template) is refused with `WeiStack.0904` when a rule matches
+  `smn:topic:publish`, rather than the service's `400` or `404`.
+- A publish that a person would not see as it is sent is refused with
+  `WeiStack.0904` too: a template variable with a name whose value is
+  hidden, such as `secret` or `password`; a name twice in
+  `message_structure`; or a text that SMN ignores, such as `message`
+  beside `message_structure`.
+- The 100-entry approval limit includes the target and the topic's own
+  entry, so a publish with no template can be approved for at most 98
+  recipients (fewer when templates are used).
+- Notifications sent internally by Config are not held back by a rule on
+  `smn:topic:publish`; name `rms:trackerConfig:put` too to gate where
+  Config sends them.
+- Deleting a topic also drops its queued deliveries and leaves trackers
+  that name it without a topic; those are not listed.
 
 ### Trackers and notifications (CTS)
 

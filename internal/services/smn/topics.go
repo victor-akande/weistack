@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/quota"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
@@ -268,7 +269,16 @@ func (s *Service) handleDeleteTopic(w http.ResponseWriter, r *http.Request, t Te
 		if err != nil {
 			return err
 		}
-		if err := s.deleteSubscriptionsOf(ctx, t, tp.Name); err != nil {
+		subs, err := s.subscriptionsOf(ctx, t, tp.Name)
+		if err != nil {
+			return err
+		}
+		where := s.whereOf(ctx, t)
+		urn := TopicResourceURN(where.Region, where.AccountID, tp.ID)
+		if err := approval.Confirm(ctx, actionDeleteTopic, []string{urn}, deleteTopicEntries(where, tp, subs, urn)); err != nil {
+			return err
+		}
+		if err := s.deleteSubscriptionsOf(ctx, t, subs); err != nil {
 			return err
 		}
 		return s.topics(t).Delete(ctx, tp.Name)

@@ -59,30 +59,32 @@ func TestRowsAreWhole(t *testing.T) {
 func TestWhyNotApprovable(t *testing.T) {
 	t.Parallel()
 	for action, want := range map[string]string{
-		"smn:topic:delete":         "it takes subscriptions along, and WeiStack cannot list them",
-		"elb:loadbalancers:create": "when it attaches an EIP or puts an EIP into a shared bandwidth, WeiStack cannot list it",
-		"evs:volumes:delete":       "",
-		"eip:publicIps:update":     "",
-		"elb:pools:delete":         "when it takes members and health monitors along, WeiStack cannot list them",
-		"obs:object:deleteObject":  "WeiStack cannot tell whether it is still the same object",
-		"smn:topic:publish":        listed["smn:topic:publish"],
-		"cts:tracker:create":       notApprovable["cts:tracker:create"],
-		"vpc:vpcs:list":            whyRead,
-		"rds:instance:restart":     "",
-		"no:such:action":           "",
-		"vpc:vpcs:delete":          "",
-		"kms:cmk:scheduleDeletion": "",
+		"smn:topic:delete":          "",
+		"smn:topic:publish":         "",
+		"vpc:securityGroups:delete": "it takes rules along, and WeiStack cannot list them",
+		"elb:loadbalancers:create":  "when it attaches an EIP or puts an EIP into a shared bandwidth, WeiStack cannot list it",
+		"evs:volumes:delete":        "",
+		"eip:publicIps:update":      "",
+		"elb:pools:delete":          "when it takes members and health monitors along, WeiStack cannot list them",
+		"obs:object:deleteObject":   "WeiStack cannot tell whether it is still the same object",
+		"nat:snatRules:update":      listed["nat:snatRules:update"],
+		"cts:tracker:create":        notApprovable["cts:tracker:create"],
+		"vpc:vpcs:list":             whyRead,
+		"rds:instance:restart":      "",
+		"no:such:action":            "",
+		"vpc:vpcs:delete":           "",
+		"kms:cmk:scheduleDeletion":  "",
 	} {
 		if got := WhyNotApprovable(action); got != want {
 			t.Errorf("%s: %q, want %q", action, got, want)
 		}
 	}
 	i := slices.IndexFunc(TakesAlong(), func(k Taken) bool { return k.Action == "elb:pools:delete" })
-	j := slices.IndexFunc(TakesAlong(), func(k Taken) bool { return k.Action == "smn:topic:delete" })
+	j := slices.IndexFunc(TakesAlong(), func(k Taken) bool { return k.Action == "vpc:securityGroups:delete" })
 	if i < 0 || TakesAlong()[i].Always || len(TakesAlong()[i].Also) != 2 || j < 0 || !TakesAlong()[j].Always {
 		t.Errorf("TakesAlong: %+v", TakesAlong())
 	}
-	if TakesAlong()[j].Also[0] = "changed"; takesAlong["smn:topic:delete"].actions[0] == "changed" {
+	if TakesAlong()[j].Also[0] = "changed"; takesAlong["vpc:securityGroups:delete"].actions[0] == "changed" {
 		t.Error("a caller can change the table")
 	}
 }
@@ -195,8 +197,8 @@ func TestListersFitTheRows(t *testing.T) {
 	list := func(_ context.Context, _ approval.Where, _ approval.Request, x approval.Target) ([]approval.Target, error) {
 		return approval.Nothing(x), nil
 	}
-	const action = "smn:topic:delete" // nothing lists it yet
-	row := map[string]taken{action: {actions: []string{"smn:topic:deleteSubscription"}}}
+	const action = "vpc:securityGroups:delete" // nothing lists it yet
+	row := map[string]taken{action: {actions: []string{"vpc:securityGroupRules:delete"}}}
 	for name, tt := range map[string]struct {
 		rows    approvalRows
 		listers map[string]approval.Lister

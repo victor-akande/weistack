@@ -111,13 +111,17 @@ func newApprovalBench(t *testing.T) *approvalBench {
 	go func() { defer close(done); engine.Run(ctx) }()
 	t.Cleanup(func() { stop(); <-done })
 
+	listers, err := approvalListers(services, hosted)
+	if err != nil {
+		t.Fatal(err)
+	}
 	rules := &mutableRules{}
 	srv, err := server.New(server.Options{
 		Config: cfg, ProjectID: approvalProject, Logger: log, Store: st, Engine: engine, IDs: gen,
 		Services: services, HostedReporters: hosted, Directory: dir, Tokens: tokenChecker(services),
 		Permissions: permissions(services), Accounts: accounts(services), Sealer: vlt, Audit: audit.Discard,
 		Temporary: temporary(services), Agents: agentsOf(services),
-		Approvals: rules,
+		Approvals: rules, Dependents: listers,
 	})
 	if err != nil {
 		t.Fatal(err)
