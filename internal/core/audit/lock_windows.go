@@ -21,6 +21,11 @@ func lockFile(f *os.File) error {
 	return err
 }
 
+// unlockFile drops the lock.
+func unlockFile(f *os.File) error {
+	return windows.UnlockFileEx(windows.Handle(f.Fd()), 0, 1, 0, &windows.Overlapped{})
+}
+
 // syncDir is a no-op: Windows cannot fsync a directory, and NTFS journals
 // directory entries itself.
 func syncDir(string) error { return nil }
