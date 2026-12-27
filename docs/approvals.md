@@ -367,7 +367,35 @@ does:
 
 ### Security groups and NAT (VPC and NAT)
 
-Deleting a security group when a rule names security group rules, and
-creating or updating NAT SNAT/DNAT rules when a rule names EIP attachment
-or the SNAT rule update itself, are refused with
-`WeiStack.0904`.
+A person is shown everything that these calls delete or attach, and a
+rule on any of it holds the call back, as a rule on the call itself
+does:
+
+| Call | What is shown with it |
+| --- | --- |
+| Delete a security group (`vpc:securityGroups:delete`, v1 or v3) | its own rules and other groups' rules that name it as `remote_group_id` (`vpc:securityGroupRules:delete`), each shown with direction, protocol, port, remote and owning group (such as `in tcp 22 from 0.0.0.0/0, of group web`) |
+| Create an SNAT rule (`nat:snatRules:create`) or DNAT rule (`nat:dnatRules:create`, single or batch) | each EIP that the call holds (`eip:publicIps:associateInstance`) |
+| Update an SNAT rule (`nat:snatRules:update`) or DNAT rule (`nat:dnatRules:update`) | each EIP that the rule does not hold already (`eip:publicIps:associateInstance`), or `takes no other EIP` when no new EIP is attached |
+
+- Updating an SNAT rule resolves each address in `public_ip_address` to
+  its EIP ID and holds that exact ID; if the EIP is deleted and its
+  address is given to a new EIP before the approval is used, WeiStack
+  asks for a new approval and holds nothing. An address that no EIP has
+  is refused with `WeiStack.0904` when a rule matches.
+- Updates that attach no new EIP (such as changing only the description
+  or keeping the same EIPs) are not held back by a rule on
+  `eip:publicIps:associateInstance`.
+- A batch DNAT creation across one or more gateways confirms all EIPs
+  together before holding any; when refused, no EIP is held and no rule
+  is created.
+- Requests with `global_eip_id` answer `501` before any approval hold on
+  EIP attachment.
+- Security group rule rules match
+  `vpc:<region>:<account>:securityGroupRule:<rule_id>` and EIP
+  attachment rules match `vpc:<region>:<account>:publicip:<eip_id>`, so
+  a rule can limit itself to one rule or one EIP.
+- Letting go of an EIP when a NAT rule is deleted or switched to another
+  EIP is not held back by a rule on
+  `eip:publicIps:disassociateInstance`; name `nat:snatRules:delete`,
+  `nat:snatRules:update`, `nat:dnatRules:delete` or
+  `nat:dnatRules:update` to hold those back.
