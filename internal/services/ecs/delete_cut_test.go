@@ -199,7 +199,13 @@ func TestLateWorkKeepsTheMark(t *testing.T) {
 		build, building := e.mustCreate(t, n.serverBody())
 		work := map[string]string{stopping: decodeInto[jobResponse](t, out).JobID, building[0]: build}
 		for id := range work {
-			if _, err := e.svc.servers(testTenant).Update(t.Context(), id, func(s *Server) error { s.TaskState = taskStateDeleting; return nil }); err != nil {
+			if _, err := e.svc.servers(testTenant).Update(t.Context(), id, func(s *Server) error {
+				s.TaskState = taskStateDeleting
+				if restart {
+					s.Pending = nil // as the delete does
+				}
+				return nil
+			}); err != nil {
 				t.Fatal(err)
 			}
 		}
