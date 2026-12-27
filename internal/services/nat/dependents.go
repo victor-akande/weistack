@@ -279,8 +279,8 @@ func (s *Service) listCreateSnatRule(ctx context.Context, w approval.Where, r ap
 	if req.SnatRule == nil || (req.SnatRule.GlobalEIPID != nil && *req.SnatRule.GlobalEIPID != "") || req.SnatRule.FloatingIPID == "" {
 		return approval.Nothing(t), nil
 	}
-	eipIDs, err := parseSnatFloatingIPIDs(req.SnatRule.FloatingIPID)
-	if err != nil {
+	eipIDs, ok := validSnatFloatingIPIDs(req.SnatRule.FloatingIPID)
+	if !ok {
 		return approval.Nothing(t), nil
 	}
 	entries, err := s.eipAttachEntriesByID(ctx, w, eipIDs, t.URN)
@@ -288,6 +288,11 @@ func (s *Service) listCreateSnatRule(ctx context.Context, w approval.Where, r ap
 		return nil, err
 	}
 	return approval.Listed(t, entries), nil
+}
+
+func validSnatFloatingIPIDs(raw string) ([]string, bool) {
+	ids, err := parseSnatFloatingIPIDs(raw)
+	return ids, err == nil
 }
 
 // listUpdateSnatRule lists the new EIPs resolved by address for an SNAT rule

@@ -265,7 +265,9 @@ func TestNatRuleNeedsTheAttachRule(t *testing.T) {
 		if slices.ContainsFunc(got, func(x approval.Target) bool { return x.ID == eip1 }) {
 			t.Errorf("already-held eip1 was shown as newly attached: %+v", got)
 		}
-		if !slices.ContainsFunc(got, func(x approval.Target) bool { return x.ID == eip2 && x.Name == addr2 && x.Effect == approval.EffectAttached }) {
+		if !slices.ContainsFunc(got, func(x approval.Target) bool {
+			return x.ID == eip2 && x.Name == addr2 && x.Effect == approval.EffectAttached
+		}) {
 			t.Errorf("new eip2 missing from waiting targets: %+v", got)
 		}
 		if a := attached(e.resources(t)[inventory.EIPPublicIPs.String()+" "+eip2]); a != "" {
