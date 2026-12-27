@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/victor-akande/weistack/internal/core/approval"
@@ -71,12 +72,31 @@ func forcedPath(rawPath, id string) bool {
 	return err != nil || id == "" || !strings.HasSuffix(strings.TrimRight(path, "/"), "/"+id)
 }
 
+// l7RuleName says all that a rule matches, as in PATH STARTS_WITH /api. The
+// inventory does not hold L7 rules, so this is what a person sees of one, and
+// a change of any part needs a new approval. A key or value that could be
+// read as two is quoted.
 func l7RuleName(r l7Rule) string {
-	val := r.Value
-	if val == "" && len(r.Conditions) > 0 {
-		val = r.Conditions[0].Value
+	conditions := r.Conditions
+	if len(conditions) == 0 {
+		conditions = []ruleCondition{{Key: r.Key, Value: r.Value}}
 	}
-	return strings.TrimSpace(r.Type + " " + val)
+	parts := make([]string, 0, len(conditions))
+	for _, c := range conditions {
+		part := quotedIfUnclear(c.Value)
+		if c.Key != "" {
+			part = quotedIfUnclear(c.Key) + "=" + part
+		}
+		parts = append(parts, part)
+	}
+	return strings.Join([]string{r.Type, r.CompareType, strings.Join(parts, ", ")}, " ")
+}
+
+func quotedIfUnclear(s string) string {
+	if s == "" || strings.ContainsAny(s, " ,=\"\\") {
+		return strconv.Quote(s)
+	}
+	return s
 }
 
 func createLBPublicIPRefs(opt *createLoadBalancerOptionWire) (bindEIPID, wholeBWID string) {
@@ -216,7 +236,8 @@ func (c lbCascade) entries(w approval.Where, of string) []approval.Target {
 }
 
 // loadBalancerCascade lists every resource that a forced delete of lbID
-// removes. It takes no lock, as listers must not.
+// removes. A policy redirects only to listeners of its own load balancer, so
+// those on its listeners are all. It takes no lock, as listers must not.
 func (s *Service) loadBalancerCascade(ctx context.Context, t Tenant, lbID string) (lbCascade, error) {
 	var c lbCascade
 	lsns, err := s.listeners(t).List(ctx, func(l listener) bool {
@@ -232,9 +253,8 @@ func (s *Service) loadBalancerCascade(ctx context.Context, t Tenant, lbID string
 			lsnSet[l.ID] = struct{}{}
 		}
 		policies, err := s.l7Policies(t).List(ctx, func(p l7Policy) bool {
-			_, on := lsnSet[p.ListenerID]
-			_, to := lsnSet[p.RedirectListenerID]
-			return on || to
+			_, ok := lsnSet[p.ListenerID]
+			return ok
 		})
 		if err != nil {
 			return lbCascade{}, err

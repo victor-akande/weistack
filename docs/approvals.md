@@ -338,10 +338,10 @@ does:
 
 | Call | What is shown with it |
 | --- | --- |
-| Force-delete a load balancer (`/force-elb`, `elb:loadbalancers:delete`) | its listeners, their L7 policies (including policies on other listeners that redirect to them), their L7 rules, and its pools, members and health monitors |
+| Force-delete a load balancer (`/force-elb`, `elb:loadbalancers:delete`) | its listeners, their L7 policies and rules, and its pools, members and health monitors |
 | Force-delete a listener (`/force`, `elb:listeners:delete`) | the L7 policies on it and those on other listeners that redirect to it, together with their L7 rules |
 | Cascade-delete a pool (`/delete-cascade`, `elb:pools:delete`) | its members and health monitor |
-| Delete an L7 policy (`elb:l7policies:delete`) or update one with `rules` (`elb:l7policies:update`) | the L7 rules removed or replaced, each shown by type and value (such as `PATH /api`) |
+| Delete an L7 policy (`elb:l7policies:delete`) or update one with `rules` (`elb:l7policies:update`) | the L7 rules removed or replaced, each shown with all it matches (such as `PATH STARTS_WITH /api`) |
 | Create a load balancer (`elb:loadbalancers:create`) | an existing EIP bound via `publicip_ids` (`eip:publicIps:associateInstance`), or a shared bandwidth joined by a new EIP (`eip:bandwidths:insertPublicIps`) |
 
 - Ordinary deletes of a load balancer, listener or pool refuse while
@@ -358,9 +358,12 @@ does:
   policies that lose a deleted pool as their target, and EIPs unbound
   when a load balancer is deleted. Name `elb:pools:delete` or
   `elb:loadbalancers:delete` to hold those back.
-- Creating a load balancer with a new EIP on a dedicated bandwidth makes
-  the EIP and bandwidth without holding on `eip:publicIps:create` or
-  `eip:bandwidths:create`; name `elb:loadbalancers:create` too.
+- Creating a load balancer with a new EIP is not held by a rule on
+  `eip:publicIps:create` or `eip:bandwidths:create`; name
+  `elb:loadbalancers:create` too.
+- An approval to create a load balancer on an EIP that is already bound is
+  used up, and the call then fails with `409`: the person sees the EIP, not
+  that it is bound.
 
 ### Security groups and NAT (VPC and NAT)
 

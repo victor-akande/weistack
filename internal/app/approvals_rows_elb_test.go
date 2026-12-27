@@ -145,7 +145,7 @@ func TestForcedDeletesListEverything(t *testing.T) {
 				sawRuleName := false
 				for _, x := range got {
 					gotIDs = append(gotIDs, x.ID)
-					if x.ID == b.ruleID && x.Name == "PATH /api" {
+					if x.ID == b.ruleID && x.Name == "PATH STARTS_WITH /api" {
 						sawRuleName = true
 					}
 					if (x.Action == on) != slices.Equal(x.Rules, []string{"r"}) {
@@ -158,7 +158,7 @@ func TestForcedDeletesListEverything(t *testing.T) {
 					t.Errorf("waiting IDs = %v, want %v", gotIDs, wantIDs)
 				}
 				if !sawRuleName {
-					t.Errorf("L7 rule Name PATH /api not found in %+v", got)
+					t.Errorf("L7 rule Name PATH STARTS_WITH /api not found in %+v", got)
 				}
 				e.approve(t, asked)
 				if code, out := e.call(http.MethodDelete, path, ""); code != http.StatusNoContent {
@@ -273,7 +273,7 @@ func TestForcedDeletesListEverything(t *testing.T) {
 		late := jsonField(t, e.must(t, http.StatusCreated, http.MethodPost, path+"/rules",
 			`{"rule":{"type":"HOST_NAME","compare_type":"EQUAL_TO","value":"example.com"}}`), "rule", "id")
 		asked2 := e.refused(t, approval.CodeNeeded, http.MethodDelete, path, "")
-		if !slices.ContainsFunc(e.waiting(t), func(x approval.Target) bool { return x.ID == late && x.Name == "HOST_NAME example.com" }) {
+		if !slices.ContainsFunc(e.waiting(t), func(x approval.Target) bool { return x.ID == late && x.Name == "HOST_NAME EQUAL_TO example.com" }) {
 			t.Fatalf("new rule %s not shown in %+v", late, e.waiting(t))
 		}
 		e.approve(t, asked2)
@@ -456,5 +456,45 @@ func TestELBRulesTest(t *testing.T) {
 		if strings.Contains(got, "cannot be approved: "+action) {
 			t.Errorf("%s still marked cannot be approved:\n%s", action, got)
 		}
+	}
+}
+
+// TestL7RuleChangedAfterApproval: every part of a rule is shown, and a change
+// of any of them after the approval needs a new one.
+func TestL7RuleChangedAfterApproval(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ rule, shown, change string }{
+		"second condition": {
+			`{"type":"HOST_NAME","compare_type":"EQUAL_TO","conditions":[{"value":"dev.example.com"},{"value":"test.example.com"}]}`,
+			"HOST_NAME EQUAL_TO dev.example.com, test.example.com",
+			`{"conditions":[{"value":"dev.example.com"},{"value":"www.example.com"}]}`,
+		},
+		"key": {
+			`{"type":"HEADER","compare_type":"EQUAL_TO","key":"X-Env","value":"dev"}`,
+			"HEADER EQUAL_TO X-Env=dev",
+			`{"key":"X-Production","value":"dev"}`,
+		},
+		"value": {
+			`{"type":"SOURCE_IP","compare_type":"EQUAL_TO","value":"192.0.2.0/24"}`,
+			"SOURCE_IP EQUAL_TO 192.0.2.0/24",
+			`{"value":"198.51.100.0/24"}`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newApprovalEnv(t, "")
+			b := e.balancer(t)
+			rules := elbPath + "/l7policies/" + b.policy + "/rules"
+			id := jsonField(t, e.must(t, http.StatusCreated, http.MethodPost, rules, `{"rule":`+c.rule+`}`), "rule", "id")
+			e.rules.use(t, `{"id":"r","actions":["elb:l7rules:delete"]}`)
+			path := elbPath + "/l7policies/" + b.policy
+			asked := e.refused(t, approval.CodeNeeded, http.MethodDelete, path, "")
+			if !slices.ContainsFunc(e.waiting(t), func(x approval.Target) bool { return x.ID == id && x.Name == c.shown }) {
+				t.Fatalf("%q is not shown in %+v", c.shown, e.waiting(t))
+			}
+			e.approve(t, asked)
+			e.must(t, http.StatusOK, http.MethodPut, rules+"/"+id, `{"rule":`+c.change+`}`)
+			e.refused(t, approval.CodeNeeded, http.MethodDelete, path, "")
+		})
 	}
 }

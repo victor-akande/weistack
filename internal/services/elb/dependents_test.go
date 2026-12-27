@@ -162,6 +162,7 @@ func TestApprovalListersAtGate(t *testing.T) {
 		for _, body := range []string{
 			`{"loadbalancer":{"publicip":{"network_type":"5_bgp","bandwidth":{"id":"bw-1","share_type":"WHOLE"}}}}`,
 			`{"loadbalancer":{"publicip":{"network_type":"5_bgp","bandwidth":{"id":"bw-1"}}}}`,
+			`{"loadbalancer":{"publicip":{"network_type":"5_bgp","bandwidth":{"id":"bw-1","share_type":""}}}}`,
 		} {
 			got, err = list(t.Context(), w, approval.Request{Body: []byte(body)}, target)
 			if err != nil {
@@ -236,8 +237,8 @@ func TestApprovalListersAtGate(t *testing.T) {
 					t.Errorf("unexpected target fields: %+v", x)
 				}
 				if x.Action == actionDeleteL7Rule && x.ID == rule2ID {
-					if x.Name != "PATH /api" || !x.Created.Equal(lbTestEpoch) {
-						t.Errorf("rule2 entry = %+v, want Name PATH /api and Created %v", x, lbTestEpoch)
+					if x.Name != "PATH STARTS_WITH /api" || !x.Created.Equal(lbTestEpoch) {
+						t.Errorf("rule2 entry = %+v, want Name PATH STARTS_WITH /api and Created %v", x, lbTestEpoch)
 					}
 				}
 			}
@@ -320,7 +321,7 @@ func TestApprovalListersAtGate(t *testing.T) {
 		polURN := L7PolicyURN(w.Region, w.AccountID, pol2ID)
 		delTarget := approval.Target{Action: actionDeleteL7Policy, URN: polURN}
 		got, err := listers[actionDeleteL7Policy](t.Context(), w, approval.Request{}, delTarget)
-		if err != nil || len(got) != 1 || got[0].URN != L7RuleURN(w.Region, w.AccountID, pol2ID, rule2ID) || got[0].Name != "PATH /api" || got[0].ID != rule2ID {
+		if err != nil || len(got) != 1 || got[0].URN != L7RuleURN(w.Region, w.AccountID, pol2ID, rule2ID) || got[0].Name != "PATH STARTS_WITH /api" || got[0].ID != rule2ID {
 			t.Fatalf("delete l7policy: got %+v, err %v", got, err)
 		}
 
@@ -780,4 +781,45 @@ func (c *cancelDeleteStore) Delete(ctx context.Context, scope store.Scope, id st
 		c.onDelete(scope)
 	}
 	return c.Store.Delete(ctx, scope, id)
+}
+
+func TestL7RuleNameSaysEverything(t *testing.T) {
+	t.Parallel()
+	for want, r := range map[string]l7Rule{
+		"PATH STARTS_WITH /api":     {Type: "PATH", CompareType: "STARTS_WITH", Value: "/api"},
+		"HEADER EQUAL_TO X-Env=dev": {Type: "HEADER", CompareType: "EQUAL_TO", Key: "X-Env", Value: "dev"},
+		"HOST_NAME EQUAL_TO dev.example.com, test.example.com": {
+			Type: "HOST_NAME", CompareType: "EQUAL_TO",
+			Conditions: []ruleCondition{{Value: "dev.example.com"}, {Value: "test.example.com"}},
+		},
+		"HEADER EQUAL_TO X-Env=dev, X-Env=test": {
+			Type: "HEADER", CompareType: "EQUAL_TO",
+			Conditions: []ruleCondition{{Key: "X-Env", Value: "dev"}, {Key: "X-Env", Value: "test"}},
+		},
+		// One value that looks like two.
+		`HEADER EQUAL_TO X-Env="dev,X-Env=test"`: {Type: "HEADER", CompareType: "EQUAL_TO", Key: "X-Env", Value: "dev,X-Env=test"},
+	} {
+		if got := l7RuleName(r); got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	}
+}
+
+// TestCascadesTakeTheMonitorThePoolNames: also one whose own record names no
+// pool.
+func TestCascadesTakeTheMonitorThePoolNames(t *testing.T) {
+	t.Parallel()
+	e := newLBEnv(t)
+	lbID, _, _, poolID, _, hmID, _, _, _, _ := seedCascadeFixture(t, e.svc)
+	if err := e.svc.healthMonitors(lbTestTenant).Put(t.Context(), hmID, healthMonitor{ID: hmID, Name: "hc", Type: "HTTP"}); err != nil {
+		t.Fatal(err)
+	}
+	lb, err := e.svc.loadBalancerCascade(t.Context(), lbTestTenant, lbID)
+	if err != nil || len(lb.monitors) != 1 || lb.monitors[0].ID != hmID {
+		t.Errorf("load balancer: monitors %+v, err %v", lb.monitors, err)
+	}
+	_, _, pl, err := e.svc.poolCascadeOf(t.Context(), lbTestTenant, poolID)
+	if err != nil || len(pl.monitors) != 1 || pl.monitors[0].ID != hmID {
+		t.Errorf("pool: monitors %+v, err %v", pl.monitors, err)
+	}
 }
