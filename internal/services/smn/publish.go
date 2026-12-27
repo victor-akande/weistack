@@ -206,15 +206,27 @@ type publishPlan struct {
 	unclear bool
 }
 
-// hasMessageText reports whether SMN documents a text of this name in
-// message_structure: default, welinkRed or a protocol of a subscription.
-func hasMessageText(name string) bool {
-	return name == "default" || name == "welinkRed" || allowedSubProtocols[name]
+// messageTexts are the names that SMN documents for message_structure. Not
+// every protocol of a subscription is among them.
+var messageTexts = map[string]bool{
+	"default":       true,
+	"email":         true,
+	"sms":           true,
+	"http":          true,
+	"https":         true,
+	"functiongraph": true,
+	"functionstage": true,
+	"dingding":      true,
+	"wechat":        true,
+	"feishu":        true,
+	"welink":        true,
+	"welinkRed":     true,
+	"dingTalkBot":   true,
 }
 
 // unclear reports whether the body, as a person sees it before approving,
 // differs from what is sent: a text that is ignored, also one in
-// message_structure that is empty or for a protocol that does not exist; a
+// message_structure that is empty or has a name that SMN does not document; a
 // name twice in message_structure, of which the last counts; or a template
 // variable whose name hides its value.
 func (b publishMessageRequestBody) unclear() bool {
@@ -229,7 +241,7 @@ func (b publishMessageRequestBody) unclear() bool {
 			return true
 		}
 		for protocol, text := range texts {
-			if text == "" || !hasMessageText(protocol) {
+			if text == "" || !messageTexts[protocol] {
 				return true
 			}
 		}

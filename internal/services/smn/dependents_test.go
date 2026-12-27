@@ -1442,6 +1442,7 @@ func TestUnclearPublishCannotBeApproved(t *testing.T) {
 		`{"message_structure":"{\"default\":\"a\",\"welinkRed\":\"b\"}"}`:                     approval.CodeNeeded,
 		`{"message_structure":"{\"default\":\"a\",\"HTTPS\":\"b\"}"}`:                         approval.CodeUnavailable,
 		`{"message_structure":"{\"default\":\"a\",\"pager\":\"b\"}"}`:                         approval.CodeUnavailable,
+		`{"message_structure":"{\"default\":\"a\",\"callnotify\":\"b\"}"}`:                    approval.CodeUnavailable,
 		`{"message_structure":"{\"default\":\"a\",\"https\":\"\"}"}`:                          approval.CodeUnavailable,
 		`{"message_structure":"{\"default\":\"a\"}","message":"all is well"}`:                 approval.CodeUnavailable,
 		`{"message_structure":"{\"default\":\"a\"}","message_template_name":"welcome"}`:       approval.CodeUnavailable,
