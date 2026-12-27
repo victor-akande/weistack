@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -131,7 +132,7 @@ var creates = map[string]string{
 
 	"ims:serverImages:create": namesByID,
 	"kms:cmk:create":          namesNothing,
-	"kps:SSHKeyPair:create":   "it can name a KMS key by its alias, and then kms:cmk:createDataKey is checked on the key's ID: a person is asked again, with the key",
+	"kps:SSHKeyPair:create":   "it can name a KMS key by its alias, and then kms:cmk:createDataKey is checked on the key's ID in the same call",
 
 	"nat:dnatRules:create":            namesByID,
 	"nat:natGateways:create":          namesByID,
@@ -218,17 +219,22 @@ func (s *Server) describeTargets(ctx context.Context, ts []approval.Target) ([]a
 // a bucket of another account from none.
 func pinTargets(ctx context.Context, snap inventory.Snapshot, account string, ts []approval.Target) ([]approval.Target, error) {
 	// A lister pins what the inventory cannot, by a hash.
-	hashed, named := map[string]bool{}, map[string]bool{}
+	hashed, named, createdBuckets := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, t := range ts {
 		switch {
 		case t.For != "" && t.Hash != "":
 			hashed[t.For+" "+t.Of] = true
 		case t.For == "" && !t.Refused && !policy.NamesNone(t.URN):
 			named[t.Action] = true
+			if t.Action == "obs:bucket:createBucket" {
+				createdBuckets[t.URN] = true
+			}
 		}
 	}
 	out := make([]approval.Target, 0, len(ts))
 	var more []approval.Target
+	var deferredReadOnly []int
+	hasPinned := false
 	for _, t := range ts {
 		if !t.Refused { // policy refused it, so nothing acts on it
 			// A rule's update checks "every gateway" beside the rule
@@ -237,51 +243,77 @@ func pinTargets(ctx context.Context, snap inventory.Snapshot, account string, ts
 				out = append(out, t)
 				continue
 			}
-			also, err := pinTarget(ctx, snap, account, &t, hashed[t.Action+" "+t.URN])
+			coCreated := t.For == "" && t.Action == "obs:bucket:putEncryptionConfiguration" && createdBuckets[t.URN]
+			also, pinned, err := pinTarget(ctx, snap, account, &t, hashed[t.Action+" "+t.URN], coCreated)
 			if err != nil {
+				if errors.Is(err, approval.ErrUnclear) && isReadOnlyUnnamed(t) {
+					deferredReadOnly = append(deferredReadOnly, len(out))
+					out = append(out, t)
+					continue
+				}
 				return nil, fmt.Errorf("%w: %s %q", err, t.Action, t.URN)
+			}
+			if pinned {
+				hasPinned = true
 			}
 			more = append(more, also...)
 		}
 		out = append(out, t)
 	}
+	if len(deferredReadOnly) > 0 && !hasPinned {
+		t := out[deferredReadOnly[0]]
+		return nil, fmt.Errorf("%w: %s %q", approval.ErrUnclear, t.Action, t.URN)
+	}
 	return append(out, more...), nil
 }
 
-func pinTarget(ctx context.Context, snap inventory.Snapshot, account string, t *approval.Target, hashed bool) (more []approval.Target, err error) {
+// isReadOnlyUnnamed reports whether t is a direct, allowed check of a
+// read-only action that names no particular resource.
+func isReadOnlyUnnamed(t approval.Target) bool {
+	if t.For != "" || t.Refused || !policy.NamesNone(t.URN) {
+		return false
+	}
+	a, ok := actions.Lookup(t.Action)
+	return ok && (a.Level == actions.Read || a.Level == actions.List)
+}
+
+func pinTarget(ctx context.Context, snap inventory.Snapshot, account string, t *approval.Target, hashed, coCreated bool) (more []approval.Target, pinned bool, err error) {
 	u, ok := authz.ParseURN(t.URN)
 	self := t.For != "" && t.Hash != "" // a dependent that its lister has pinned
 	if !ok || policy.NamesNone(t.URN) {
 		switch {
-		case self, hashed, t.For == "" && creates[t.Action] != "":
-			return nil, nil
+		case self, hashed:
+			return nil, true, nil
+		case t.For == "" && creates[t.Action] != "":
+			return nil, false, nil
 		case t.For != "":
-			return nil, approval.ErrUnclear
+			return nil, false, approval.ErrUnclear
 		}
-		return pinByRoute(ctx, snap, account, t)
+		more, err = pinByRoute(ctx, snap, account, t)
+		return more, err == nil, err
 	}
 	if u.Service+":"+u.Type == "obs:object" {
 		// Its bucket is not enough: another object can take its key.
 		if !self && !hashed {
-			return nil, approval.ErrUnclear
+			return nil, false, approval.ErrUnclear
 		}
 		bucket, key, _ := strings.Cut(u.Path, "/")
 		found := snap.Select(inventory.Filter{Type: inventory.OBSBuckets, ID: bucket})
 		if len(found) != 1 {
-			return nil, approval.ErrMissing
+			return nil, false, approval.ErrMissing
 		}
 		t.Name = cmp.Or(t.Name, key)
-		return []approval.Target{seen(found[0], t)}, nil
+		return []approval.Target{seen(found[0], t)}, true, nil
 	}
 	if listed[t.Action] != "" && t.For == "" && !hashed {
-		return nil, approval.ErrUnclear
+		return nil, false, approval.ErrUnclear
 	}
 	k, ok := targetKinds[u.Service+":"+u.Type]
 	if !ok {
 		if self || noTargetKinds[u.Service+":"+u.Type] != "" {
-			return nil, nil
+			return nil, true, nil
 		}
-		return nil, approval.ErrUnclear
+		return nil, false, approval.ErrUnclear
 	}
 	if u.Account == "" && k.Type != inventory.OBSBuckets {
 		u.Account = account
@@ -290,15 +322,17 @@ func pinTarget(ctx context.Context, snap inventory.Snapshot, account string, t *
 	switch {
 	case len(found) == 1:
 		fill(t, found[0])
+		return nil, true, nil
 	case len(found) > 1:
-		return nil, approval.ErrUnclear
+		return nil, false, approval.ErrUnclear
 	case u.Account != account && t.For == "" && strings.HasPrefix(t.Action, "sts:"):
 		// Another account's agency. STS refuses one that does not exist
 		// as one that does not trust the caller, and so does this.
-	case !self && (t.For != "" || creates[t.Action] == ""):
-		return nil, approval.ErrMissing
+		return nil, false, nil
+	case !self && (t.For != "" || (creates[t.Action] == "" && !coCreated)):
+		return nil, false, approval.ErrMissing
 	}
-	return nil, nil
+	return nil, self, nil
 }
 
 // pinByRoute pins a target whose check named no resource, by the IDs in

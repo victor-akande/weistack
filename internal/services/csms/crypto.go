@@ -77,17 +77,35 @@ func kmsKeyIDFromURN(urn string) string {
 	return id
 }
 
-// resolveUsableKMSKey validates that keyID (or "" for csms/default) is a usable
+// resolveKMSKeyForAuthz returns the kms:cmk:createDataKey item and its resolved
+// key URN for keyID when s.keys supports resolving without side effects, so a
+// handler can pass it to authz.CheckAll together with its CSMS action.
+func (s *Service) resolveKMSKeyForAuthz(r *http.Request, region, keyID string) (authz.Item, string, bool) {
+	if s.keys == nil || (keyID != "" && !kmsKeyIDRE.MatchString(keyID)) {
+		return authz.Item{}, "", false
+	}
+	resolver, ok := s.keys.(cmk.Resolver)
+	if !ok {
+		return authz.Item{}, "", false
+	}
+	resolved, err := resolver.Resolve(r.Context(), region, keyID, kmsServiceName)
+	if err != nil {
+		return authz.Item{}, "", false
+	}
+	return authz.Item{Action: "kms:cmk:createDataKey", Service: "kms", Resources: []authz.Resource{{URN: resolved}}}, resolved, true
+}
+
+// newVersionDataKey validates that keyID (or "" for csms/default) is a usable
 // KMS key for the caller's project, returning its resolved key ID and checking
-// kms:cmk:createDataKey when checkDep is true.
-func (s *Service) newVersionDataKey(r *http.Request, region, keyID string) (resolvedKeyID string, plain, sealed []byte, err error) {
+// kms:cmk:createDataKey unless the resolved key matches checkedKeyURN.
+func (s *Service) newVersionDataKey(r *http.Request, region, keyID, checkedKeyURN string) (resolvedKeyID string, plain, sealed []byte, err error) {
 	if s.keys == nil {
 		return "", nil, nil, errNotImplemented("KMS encryption without KMS")
 	}
 	if keyID != "" && !kmsKeyIDRE.MatchString(keyID) {
 		return "", nil, nil, errParamKMSKeyID
 	}
-	resolvedFirst := false
+	checked := checkedKeyURN
 	if resolver, ok := s.keys.(cmk.Resolver); ok {
 		resolved, resolveErr := resolver.Resolve(r.Context(), region, keyID, kmsServiceName)
 		if resolveErr != nil {
@@ -96,10 +114,12 @@ func (s *Service) newVersionDataKey(r *http.Request, region, keyID string) (reso
 			}
 			return "", nil, nil, resolveErr
 		}
-		if err := authz.CheckDependency(r, "kms", "kms:cmk:createDataKey", authz.Resource{URN: resolved}); err != nil {
-			return "", nil, nil, err
+		if resolved != checked {
+			if err := authz.CheckDependency(r, "kms", "kms:cmk:createDataKey", authz.Resource{URN: resolved}); err != nil {
+				return "", nil, nil, err
+			}
+			checked = resolved
 		}
-		resolvedFirst = true
 	}
 	dk, err := s.keys.NewDataKey(r.Context(), region, keyID, kmsServiceName)
 	if err != nil {
@@ -108,8 +128,10 @@ func (s *Service) newVersionDataKey(r *http.Request, region, keyID string) (reso
 		}
 		return "", nil, nil, err
 	}
-	if !resolvedFirst {
-		if err := authz.CheckDependency(r, "kms", "kms:cmk:createDataKey", kmsKeyResource(dk.KeyURN)); err != nil {
+	actualRes := kmsKeyResource(dk.KeyURN)
+	if actualRes.URN != checked {
+		if err := authz.CheckDependency(r, "kms", "kms:cmk:createDataKey", actualRes); err != nil {
+			clear(dk.Plain)
 			return "", nil, nil, err
 		}
 	}
@@ -136,16 +158,18 @@ func (s *Service) checkUsableKMSKey(r *http.Request, region, keyID string) (stri
 	return kmsKeyIDFromURN(dk.KeyURN), nil
 }
 
-// openVersionDataKey checks kms:cmk:decryptDataKey and opens a version's
-// KMS-sealed data key, returning 400 CSMS.0401 if the KMS key is disabled or
-// pending deletion / missing.
-func (s *Service) openVersionDataKey(r *http.Request, region, accountID, kmsKeyID string, sealedKey []byte) ([]byte, error) {
+// openVersionDataKey checks kms:cmk:decryptDataKey unless the key URN matches
+// checkedKeyURN, and opens a version's KMS-sealed data key, returning
+// 400 CSMS.0401 if the KMS key is disabled or pending deletion / missing.
+func (s *Service) openVersionDataKey(r *http.Request, region, accountID, kmsKeyID string, sealedKey []byte, checkedKeyURN string) ([]byte, error) {
 	if s.keys == nil {
 		return nil, errNotImplemented("KMS decryption without KMS")
 	}
 	res := authz.Resource{URN: "kms:" + region + ":" + accountID + ":KeyId:" + kmsKeyID}
-	if err := authz.CheckDependency(r, "kms", "kms:cmk:decryptDataKey", res); err != nil {
-		return nil, err
+	if res.URN != checkedKeyURN {
+		if err := authz.CheckDependency(r, "kms", "kms:cmk:decryptDataKey", res); err != nil {
+			return nil, err
+		}
 	}
 	plain, err := s.keys.OpenDataKey(r.Context(), region, sealedKey)
 	if err != nil {

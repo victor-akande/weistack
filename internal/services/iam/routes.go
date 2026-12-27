@@ -71,7 +71,7 @@ func (s *Service) classicRoutes(r chi.Router) {
 	r.With(reqctx.Op("CreateUser"), act("iam:users:create")).Post("/v3.0/OS-USER/users", s.handle(s.handleCreateUser))
 	r.With(reqctx.Op("ShowUser"), self("iam:users:get")).Get("/v3.0/OS-USER/users/{user_id}", s.handle(s.handleShowUser))
 	r.With(reqctx.Op("UpdateUser"), act("iam:users:update")).Put("/v3.0/OS-USER/users/{user_id}", s.handle(s.handleUpdateUser))
-	r.With(reqctx.Op("UpdateUserInformation"), public()).Put("/v3.0/OS-USER/users/{user_id}/info", s.handle(s.handleUpdateUserInformation))
+	r.With(reqctx.Op("UpdateUserInformation"), authz.DeferActions("iam:users:update")).Put("/v3.0/OS-USER/users/{user_id}/info", s.handle(s.handleUpdateUserInformation))
 	r.With(reqctx.Op("ShowUserLoginProtect"), self("iam:users:getLoginProtectSetting")).Get("/v3.0/OS-USER/users/{user_id}/login-protect", s.handle(s.handleShowLoginProtect))
 	r.With(reqctx.Op("UpdateLoginProtect"), act("iam:users:updateLoginProtectSetting")).Put("/v3.0/OS-USER/users/{user_id}/login-protect", s.handle(s.handleUpdateLoginProtect))
 	r.With(reqctx.Op("KeystoneCreateUser"), act("iam:users:create")).Post("/v3/users", s.handle(s.handleKeystoneCreateUser))
@@ -315,10 +315,8 @@ func (s *Service) agencyResource(r *http.Request) (authz.Resource, bool) {
 
 // authorizeOwn checks action unless the caller is ownerID: IAM users
 // manage their own access keys without permission (api-iam
-// OS-CREDENTIAL pages, "Authorization Information").
+// OS-CREDENTIAL pages, "Authorization Information"), while approval
+// rules still apply.
 func (s *Service) authorizeOwn(r *http.Request, ownerID, action string) error {
-	if authz.IsCaller(r, ownerID) {
-		return nil
-	}
-	return authz.Check(r, action)
+	return authz.CheckSelfOr(r, ownerID, action)
 }

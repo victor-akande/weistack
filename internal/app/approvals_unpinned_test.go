@@ -376,8 +376,7 @@ func TestKeyPairsThatCannotBePinned(t *testing.T) {
 	e.refused(t, approval.CodeUnavailable, http.MethodPost, nova, `{"keypair":{"name":"nova"}}`)
 
 	kps := "/kms/v3/" + p + "/keypairs"
-	e.approve(t, e.refused(t, approval.CodeNeeded, http.MethodPost, kps, body("kps")))
-	e.approve(t, e.refused(t, approval.CodeNeeded, http.MethodPost, kps, body("kps"))) // now with the key's ID
+	e.approve(t, e.refused(t, approval.CodeNeeded, http.MethodPost, kps, body("kps"))) // includes the key's ID
 	rename(first, "old")
 	rename(second, "team")
 	e.refused(t, approval.CodeNeeded, http.MethodPost, kps, body("kps"))

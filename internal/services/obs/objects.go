@@ -584,11 +584,20 @@ func (s *Service) handleDeleteObjects(c *call) error {
 		return errMalformedXML
 	}
 
+	keys := make([]string, len(req.Objects))
+	for i, o := range req.Objects {
+		keys[i] = o.Key
+	}
+	denied, err := mayDelete(c.r, c.target.Bucket, keys)
+	if err != nil {
+		return err
+	}
+
 	res := deleteResult{XMLNS: c.dialect.namespace()}
-	for _, o := range req.Objects {
-		// Each key is authorized on its own; a refused one is reported
-		// in the result, as OBS reports per-key errors.
-		if !mayDelete(c.r, c.target.Bucket, o.Key) {
+	for i, o := range req.Objects {
+		// A key policy refused is reported in the result, as OBS reports
+		// per-key errors.
+		if denied[i] != nil {
 			res.Errors = append(res.Errors, deleteError{Key: o.Key, Code: errAccessDenied.Code, Message: errAccessDenied.Message})
 			continue
 		}

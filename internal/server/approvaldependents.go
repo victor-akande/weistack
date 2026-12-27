@@ -93,7 +93,7 @@ func (s *Server) gone(ctx context.Context, t approval.Target) (bool, error) {
 		return false, apierr.Internal(err)
 	}
 	// Only whether it is there matters, and not whether it is pinned.
-	_, err = pinTarget(ctx, snap, s.accountOf(ctx), &t, !policy.NamesNone(t.URN))
+	_, _, err = pinTarget(ctx, snap, s.accountOf(ctx), &t, !policy.NamesNone(t.URN), false)
 	return errors.Is(err, approval.ErrMissing), nil
 }
 

@@ -17,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/pagination"
 	"github.com/victor-akande/weistack/internal/core/store"
@@ -67,7 +68,7 @@ func generateRSAKeypair() (publicKey, privateKeyPEM, fingerprint, algorithm stri
 	return pubStr, privPEM, ssh.FingerprintLegacyMD5(pub), pub.Type(), nil
 }
 
-func (s *Service) createKeypair(ctx context.Context, r *http.Request, t Tenant, req createKeypairAction) (Keypair, string, error) {
+func (s *Service) createKeypair(ctx context.Context, r *http.Request, t Tenant, req createKeypairAction, checked kmsChecked) (Keypair, string, error) {
 	if !validKeypairName(req.Name) {
 		return Keypair{}, "", errParam
 	}
@@ -158,7 +159,7 @@ func (s *Service) createKeypair(ctx context.Context, r *http.Request, t Tenant, 
 			}
 			privToSeal = req.KeyProtection.PrivateKey
 		}
-		if err := s.sealPrivateKey(ctx, r, t, &kp, privToSeal, req.KeyProtection.Encryption); err != nil {
+		if err := s.sealPrivateKey(ctx, r, t, &kp, privToSeal, req.KeyProtection.Encryption, checked); err != nil {
 			return Keypair{}, "", err
 		}
 	}
@@ -284,10 +285,38 @@ func (s *Service) handleCreateKeypair(w http.ResponseWriter, r *http.Request, t 
 		return cmp.Or(checkKeypairs(r, "kps:SSHKeyPair:create"), error(errParam))
 	}
 	reportKeypair(r, req.Keypair.Name)
-	if err := checkKeypairs(r, "kps:SSHKeyPair:create", req.Keypair.Name); err != nil {
+
+	ctx := r.Context()
+	items := []authz.Item{keypairAuthItem("kps:SSHKeyPair:create", req.Keypair.Name)}
+	var checked kmsChecked
+	invalid := s.validateCreateKeypair(ctx, t, *req.Keypair)
+	if invalid == nil && req.Keypair.KeyProtection != nil &&
+		req.Keypair.KeyProtection.Encryption != nil &&
+		req.Keypair.KeyProtection.Encryption.Type == "kms" {
+		keyID, resolvedURN, ok, err := s.resolveKMSCreateAuthz(ctx, t, req.Keypair.KeyProtection.Encryption)
+		if err != nil {
+			invalid = err
+		} else if ok {
+			items = append(items,
+				authz.Item{Action: "kms:cmk:createDataKey", Service: "kms", Resources: []authz.Resource{{URN: resolvedURN}}},
+				authz.Item{Action: "kms:cmk:list", Service: "kms"},
+			)
+			checked = kmsChecked{
+				keyID:    keyID,
+				hasKeyID: true,
+				keyURNs:  map[string]bool{resolvedURN: true},
+				list:     true,
+			}
+		}
+	}
+	if err := authz.CheckAll(r, items...); err != nil {
 		return err
 	}
-	kp, privKey, err := s.createKeypair(r.Context(), r, t, *req.Keypair)
+	if invalid != nil {
+		return invalid
+	}
+
+	kp, privKey, err := s.createKeypair(ctx, r, t, *req.Keypair, checked)
 	if err != nil {
 		return err
 	}
@@ -301,6 +330,64 @@ func (s *Service) handleCreateKeypair(w http.ResponseWriter, r *http.Request, t 
 			UserID:      kp.UserID,
 		},
 	})
+}
+
+// validateCreateKeypair checks the request parameters and duplicate key pair
+// before KMS dependency checks are added to CheckAll, keeping validation error
+// ordering unchanged without rules.
+func (s *Service) validateCreateKeypair(ctx context.Context, t Tenant, req createKeypairAction) error {
+	if !validKeypairName(req.Name) {
+		return errParam
+	}
+	if req.Type != "" && req.Type != "ssh" && req.Type != "x509" {
+		return errParam
+	}
+	if req.Scope != "" && req.Scope != "user" && req.Scope != "domain" {
+		return errParam
+	}
+	if req.KeyProtection != nil {
+		if req.KeyProtection.Encryption == nil {
+			return errParam
+		}
+		if req.PublicKey == "" && req.KeyProtection.PrivateKey != "" {
+			return errParam
+		}
+		if req.PublicKey != "" && req.KeyProtection.PrivateKey == "" {
+			return errParam
+		}
+	}
+	var pubKeyStr string
+	if req.PublicKey != "" {
+		trimmed := strings.TrimSpace(req.PublicKey)
+		_, _, options, rest, err := ssh.ParseAuthorizedKey([]byte(trimmed))
+		if err != nil || len(options) > 0 || len(bytes.TrimSpace(rest)) > 0 {
+			return errParam
+		}
+		pubKeyStr = trimmed
+	}
+	if _, err := s.keypairs(t).Get(ctx, req.Name); err == nil {
+		return errDuplicateKeypair(req.Name)
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	if req.KeyProtection != nil {
+		if req.PublicKey != "" {
+			if err := verifyKeyPairMatch(pubKeyStr, req.KeyProtection.PrivateKey); err != nil {
+				return err
+			}
+		}
+		enc := req.KeyProtection.Encryption
+		switch enc.Type {
+		case "", "default":
+		case "kms":
+			if enc.KMSKeyID == "" && enc.KMSKeyName == "" {
+				return errParam
+			}
+		default:
+			return errParam
+		}
+	}
+	return nil
 }
 
 func (s *Service) handleListKeypairs(w http.ResponseWriter, r *http.Request, t Tenant) error {

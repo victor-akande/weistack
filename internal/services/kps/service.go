@@ -175,10 +175,10 @@ func reportKeypair(r *http.Request, name string) {
 	reqctx.From(r.Context()).SetResource(name, name)
 }
 
-// checkKeypairs reports whether the caller may perform the action on every
-// key pair a request names. A request that names none, or whose body does
-// not decode, is checked on all of them.
-func checkKeypairs(r *http.Request, action string, names ...string) error {
+// keypairAuthItem builds an authz.Item for an action on every key pair a
+// request names. A request that names none, or whose body does not decode,
+// checks all of them.
+func keypairAuthItem(action string, names ...string) authz.Item {
 	res := make([]authz.Resource, 0, len(names)+1)
 	for _, name := range names {
 		res = append(res, authz.Resource{Type: "SSHKeyPair", Path: cmp.Or(name, "*")})
@@ -186,7 +186,15 @@ func checkKeypairs(r *http.Request, action string, names ...string) error {
 	if len(res) == 0 {
 		res = append(res, authz.Resource{Type: "SSHKeyPair", Path: "*"})
 	}
-	return authz.Check(r, action, res...)
+	return authz.Item{Action: action, Resources: res}
+}
+
+// checkKeypairs reports whether the caller may perform the action on every
+// key pair a request names. A request that names none, or whose body does
+// not decode, is checked on all of them.
+func checkKeypairs(r *http.Request, action string, names ...string) error {
+	it := keypairAuthItem(action, names...)
+	return authz.Check(r, it.Action, it.Resources...)
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, t Tenant) error

@@ -128,12 +128,12 @@ func (s *Service) routes(r chi.Router) {
 		r.With(reqctx.Op("ShowSecret"), s.reportSecret, act("csms:secret:get", secName)).Get("/secrets/{secret_name}", s.handle(s.handleShowSecret))
 		r.With(reqctx.Op("UpdateSecret"), s.reportSecret, act("csms:secret:update", secName)).Put("/secrets/{secret_name}", s.handle(s.handleUpdateSecret))
 		r.With(reqctx.Op("DeleteSecret"), s.reportSecret, act("csms:secret:delete", secName)).Delete("/secrets/{secret_name}", s.handle(s.handleDeleteSecret))
-		r.With(reqctx.Op("DownloadSecretBlob"), s.reportSecret, act("csms:secret:get", secName)).Post("/secrets/{secret_name}/backup", s.handle(s.handleDownloadSecretBlob))
+		r.With(reqctx.Op("DownloadSecretBlob"), s.reportSecret, deferAct("csms:secret:get")).Post("/secrets/{secret_name}/backup", s.handle(s.handleDownloadSecretBlob))
 
 		// Versions
-		r.With(reqctx.Op("CreateSecretVersion"), s.reportSecret, act("csms:secret:createVersion", secName)).Post("/secrets/{secret_name}/versions", s.handle(s.handleCreateSecretVersion))
+		r.With(reqctx.Op("CreateSecretVersion"), s.reportSecret, deferAct("csms:secret:createVersion")).Post("/secrets/{secret_name}/versions", s.handle(s.handleCreateSecretVersion))
 		r.With(reqctx.Op("ListSecretVersions"), s.reportSecret, act("csms:secret:listVersion", secName)).Get("/secrets/{secret_name}/versions", s.handle(s.handleListSecretVersions))
-		r.With(reqctx.Op("ShowSecretVersion"), s.reportSecret, act("csms:secret:getVersion", secName)).Get("/secrets/{secret_name}/versions/{version_id}", s.handle(s.handleShowSecretVersion))
+		r.With(reqctx.Op("ShowSecretVersion"), s.reportSecret, deferAct("csms:secret:getVersion")).Get("/secrets/{secret_name}/versions/{version_id}", s.handle(s.handleShowSecretVersion))
 		r.With(reqctx.Op("UpdateVersion"), s.reportSecret, act("csms:secret:updateVersion", secName)).Put("/secrets/{secret_name}/versions/{version_id}", s.handle(s.handleUpdateVersion))
 
 		// Stages
