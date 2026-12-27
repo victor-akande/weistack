@@ -1,8 +1,9 @@
 package server
 
-// elbRows are those of load balancers.
+// elbRows are those of load balancers. The service lists what goes; a
+// condition here only says that it depends on the request.
 var elbRows = approvalRows{
-	along: map[string]taken{
+	holds: map[string]taken{
 		"elb:l7policies:delete": {actions: []string{"elb:l7rules:delete"}},
 		"elb:l7policies:update": {actions: []string{"elb:l7rules:delete"}, inBody: []string{"rules"}},
 		"elb:listeners:delete":  {actions: []string{"elb:l7policies:delete", "elb:l7rules:delete"}, when: forced},

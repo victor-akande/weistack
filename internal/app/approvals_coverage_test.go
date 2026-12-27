@@ -300,7 +300,7 @@ func (b *approvalBench) adminOp(opKey, body, query string) string {
 	return out
 }
 
-func expectedCode(routePattern, path, body, action string) string {
+func expectedCode(routePattern, _, body, action string) string {
 	// iam:tokens:assume checks a classic URI rather than a URN on a route
 	// without resource params, which WhyNotApprovable does not classify.
 	if action == "iam:tokens:assume" {
@@ -338,26 +338,6 @@ func expectedCode(routePattern, path, body, action string) string {
 		}
 	case "eip:publicIps:update":
 		if strings.Contains(lowerBody, `"port_id"`) || strings.Contains(lowerBody, `"associate_instance_type"`) || strings.Contains(lowerBody, `"associate_instance_id"`) {
-			return approval.CodeUnavailable
-		}
-	case "elb:l7policies:update":
-		if strings.Contains(lowerBody, `"rules"`) {
-			return approval.CodeUnavailable
-		}
-	case "elb:loadbalancers:create":
-		if strings.Contains(lowerBody, `"publicip_ids"`) {
-			return approval.CodeUnavailable
-		}
-	case "elb:loadbalancers:delete":
-		if strings.HasSuffix(path, "/force-elb") {
-			return approval.CodeUnavailable
-		}
-	case "elb:listeners:delete":
-		if strings.HasSuffix(path, "/force") {
-			return approval.CodeUnavailable
-		}
-	case "elb:pools:delete":
-		if strings.HasSuffix(path, "/delete-cascade") {
 			return approval.CodeUnavailable
 		}
 	case "nat:dnatRules:update":
