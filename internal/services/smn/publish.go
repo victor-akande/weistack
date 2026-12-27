@@ -206,15 +206,34 @@ type publishPlan struct {
 	unclear bool
 }
 
+// hasMessageText reports whether SMN documents a text of this name in
+// message_structure: default, welinkRed or a protocol of a subscription.
+func hasMessageText(name string) bool {
+	return name == "default" || name == "welinkRed" || allowedSubProtocols[name]
+}
+
 // unclear reports whether the body, as a person sees it before approving,
-// differs from what is sent: a text that is ignored, a name twice in
-// message_structure, of which the last counts, or a template variable whose
-// name hides its value.
+// differs from what is sent: a text that is ignored, also one in
+// message_structure that is empty or for a protocol that does not exist; a
+// name twice in message_structure, of which the last counts; or a template
+// variable whose name hides its value.
 func (b publishMessageRequestBody) unclear() bool {
 	switch {
 	case b.MessageStructure != "":
 		dup, ok := approval.DuplicateKeys([]byte(b.MessageStructure))
-		return dup || !ok || b.Message != "" || b.MessageTemplateName != "" || len(b.Tags) > 0
+		if dup || !ok || b.Message != "" || b.MessageTemplateName != "" || len(b.Tags) > 0 {
+			return true
+		}
+		texts, err := parseMessageStructure(b.MessageStructure)
+		if err != nil {
+			return true
+		}
+		for protocol, text := range texts {
+			if text == "" || !hasMessageText(protocol) {
+				return true
+			}
+		}
+		return false
 	case b.MessageTemplateName != "":
 		for name := range b.Tags {
 			if audit.IsSecretName(name) {
