@@ -307,7 +307,8 @@ addresses.
   `WeiStack.0904` too: a template variable with a name whose value is
   hidden, such as `secret` or `password`; a name twice in
   `message_structure`; or a text that SMN ignores, such as `message`
-  beside `message_structure`.
+  beside `message_structure`, or in `message_structure` an empty text or
+  one under a name that SMN does not document, such as `HTTPS`.
 - The 100-entry approval limit includes the target and the topic's own
   entry, so a publish with no template can be approved for at most 98
   recipients (fewer when templates are used).

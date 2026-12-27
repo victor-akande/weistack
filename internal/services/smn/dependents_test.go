@@ -1131,8 +1131,8 @@ func TestPublishAndDeleteCutInTheMiddle(t *testing.T) {
 				}
 				a.seedSub(t, "alerts", late, "https", "https://late.example.com/", subStatusConfirmed)
 				if cut == "client gone" {
-					cancel()
-					return ctx.Err()
+					cancel() // the store itself then refuses this delivery
+					return nil
 				}
 				return errors.New("disk full")
 			}
@@ -1438,6 +1438,12 @@ func TestUnclearPublishCannotBeApproved(t *testing.T) {
 		`{"message_template_name":"welcome","tags":{"name":"Alice"},"message":"all is well"}`: approval.CodeUnavailable,
 		`{"message_structure":"{\"default\":\"a\",\"https\":\"b\"}"}`:                         approval.CodeNeeded,
 		`{"message_structure":"{\"default\":\"a\",\"https\":\"b\",\"https\":\"c\"}"}`:         approval.CodeUnavailable,
+		`{"message_structure":"{\"default\":\"a\",\"sms\":\"b\"}"}`:                           approval.CodeNeeded,
+		`{"message_structure":"{\"default\":\"a\",\"welinkRed\":\"b\"}"}`:                     approval.CodeNeeded,
+		`{"message_structure":"{\"default\":\"a\",\"HTTPS\":\"b\"}"}`:                         approval.CodeUnavailable,
+		`{"message_structure":"{\"default\":\"a\",\"pager\":\"b\"}"}`:                         approval.CodeUnavailable,
+		`{"message_structure":"{\"default\":\"a\",\"callnotify\":\"b\"}"}`:                    approval.CodeUnavailable,
+		`{"message_structure":"{\"default\":\"a\",\"https\":\"\"}"}`:                          approval.CodeUnavailable,
 		`{"message_structure":"{\"default\":\"a\"}","message":"all is well"}`:                 approval.CodeUnavailable,
 		`{"message_structure":"{\"default\":\"a\"}","message_template_name":"welcome"}`:       approval.CodeUnavailable,
 		`{"message_structure":"{\"default\":\"a\"}","tags":{"name":"Alice"}}`:                 approval.CodeUnavailable,
