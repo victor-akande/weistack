@@ -10,6 +10,7 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/victor-akande/weistack/internal/core/cmk"
@@ -53,6 +54,8 @@ type Servers interface {
 	ServerForVolume(ctx context.Context, t Tenant, id string) (ServerInfo, error)
 	// AttachVolume attaches an available volume as attachvolume does.
 	AttachVolume(ctx context.Context, t Tenant, serverID, volumeID string) error
+	// ServerURN names a server, as a check of an action on it does.
+	ServerURN(region, account, id string) string
 }
 
 // Deps are the dependencies of the service.
@@ -79,8 +82,9 @@ type Service struct {
 	keys   cmk.Keys
 	now    func() time.Time
 
-	mu      sync.Mutex
-	servers Servers
+	mu sync.Mutex
+	// servers has no lock, as listers take none.
+	servers atomic.Pointer[Servers]
 }
 
 // New returns the EVS service.
@@ -115,9 +119,7 @@ func New(d Deps) (*Service, error) {
 
 // SetServers installs the ECS callback after both services exist.
 func (s *Service) SetServers(srv Servers) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.servers = srv
+	s.servers.Store(&srv)
 }
 
 // Name implements server.Service.

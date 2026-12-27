@@ -30,7 +30,8 @@ import (
 // eip.Service implements it.
 type EIPs interface {
 	AttachToServer(ctx context.Context, t vpc.Tenant, portID, serverName string, ip eip.ServerIP) (string, error)
-	PortsRemoved(ctx context.Context, t vpc.Tenant, portIDs []string, release bool)
+	PortsRemoved(ctx context.Context, t vpc.Tenant, portIDs []string, release bool, only *eip.Pinned)
+	SetOfPorts(ctx context.Context, t vpc.Tenant, portIDs []string, release bool) (eip.ServerSet, error)
 	AddressesByPort(ctx context.Context, t vpc.Tenant) (map[string]string, error)
 	CountPublicIPs(ctx context.Context, t vpc.Tenant) (int, error)
 }

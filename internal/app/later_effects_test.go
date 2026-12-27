@@ -28,22 +28,24 @@ type laterCall struct {
 
 // laterChange is something that a person did not see.
 type laterChange struct {
+	// begin, if any, starts the change before the call: do ends it.
+	begin func(t *testing.T, e approvalEnv)
 	// do makes the change. After the call was accepted it can be refused.
 	do func(t *testing.T, e approvalEnv)
+	// body, if any, is what the call sends instead of its own.
+	body string
 	// spared looks, when the effect is over, at what the change made: the
 	// effect did not touch it, or failed.
 	spared func(t *testing.T, e approvalEnv)
 }
 
 // laterEffects are by the kind in the registry of effects.
-var laterEffects = map[string]laterEffect{}
+var laterEffects = map[string]laterEffect{"ecs.server.delete": serverDelete, "evs.volume.delete": volumeDelete}
 
 // rowsPending are the kinds without a row yet, and the action of the calls
 // that start them. Such a call is refused when a rule names it, except
 // where recheckedOnly says that the effect compares by itself.
 var rowsPending = map[string]string{
-	"ecs.server.delete":        "ecs:cloudServers:deleteServers",
-	"evs.volume.delete":        "evs:volumes:delete",
 	"kps.keypair.associate":    "kps:SSHKeyPair:bind",
 	"kps.keypair.disassociate": "kps:SSHKeyPair:unbind",
 	"smn.message.deliver":      "smn:topic:publish",
@@ -109,6 +111,12 @@ func (eff laterEffect) run(t *testing.T, plant func(*approvalEnv) map[string]app
 				t.Parallel()
 				e, c := start(t)
 				change := c.changes[name]
+				if change.begin != nil {
+					change.begin(t, e)
+				}
+				if change.body != "" {
+					c.body = change.body
+				}
 				asked := e.refused(t, approval.CodeNeeded, c.method, c.path, c.body)
 				if moment != "while it waits" {
 					e.approve(t, asked)

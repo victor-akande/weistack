@@ -12,6 +12,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/approval"
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/cmk"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
 	"github.com/victor-akande/weistack/internal/core/quota"
@@ -436,7 +438,7 @@ func (s *Service) CreateServers(ctx context.Context, t Tenant, opt CreateServerO
 			}
 		}
 		if s.eips != nil && len(attachedPorts) > 0 {
-			s.eips.PortsRemoved(rctx, t.vpc(), attachedPorts, releaseEIPOnRollback)
+			s.eips.PortsRemoved(rctx, t.vpc(), attachedPorts, releaseEIPOnRollback, nil)
 		}
 		for _, id := range savedIDs {
 			if err := s.volumes.ReleaseForServer(rctx, t.evs(), id); err != nil {
@@ -625,6 +627,10 @@ func (s *Service) scheduleBuild(ctx context.Context, t Tenant, serverID, jobID s
 			now := s.now().UTC()
 			failed := fault != nil
 			_, err := s.servers(t).Update(ctx, serverID, func(srv *Server) error {
+				if srv.TaskState == taskStateDeleting {
+					fault = errServerDeleted // accepted meanwhile
+					return nil
+				}
 				srv.TaskState = ""
 				srv.Updated = now.Format(timeLayout)
 				srv.Status = StatusError
@@ -743,32 +749,78 @@ func (s *Service) deleteServers(ctx context.Context, t Tenant, ids []string, del
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	w := authz.Where(ctx, t.Region, t.ProjectID)
+	var (
+		urns []string
+		with []approval.Target
+	)
+	pinned := make(map[string]*PinnedDelete, len(ids))
 	for _, id := range ids {
-		if _, err := s.GetServer(ctx, t, id); err != nil {
+		srv, err := s.GetServer(ctx, t, id)
+		if err != nil {
 			return Job{}, err
 		}
+		set, err := s.setOf(ctx, t, srv, ids, deletePublicIP, deleteVolume)
+		if err != nil {
+			return Job{}, err
+		}
+		urn := ServerURN(w.Region, w.AccountID, id)
+		urns, with = append(urns, urn), append(with, set.entries(w, urn)...)
+		pinned[id] = set.pinned()
+	}
+	if err := approval.Confirm(ctx, actionDeleteServers, urns, with); err != nil {
+		return Job{}, err
 	}
 	job, err := s.newJob(ctx, t, jobDeleteServer, jobDeleteSingleServer, ids)
 	if err != nil {
 		return Job{}, err
 	}
+	// The job stands, so the client can no longer cut the rest short.
 	now := s.now().UTC().Format(timeLayout)
-	for _, id := range ids {
-		// Whatever the server was in the middle of is abandoned.
-		s.engine.Cancel(id)
-		s.closeOtherSubJobs(ctx, t, id, job.JobID)
-		if _, err := s.servers(t).Update(ctx, id, func(srv *Server) error {
-			srv.TaskState = "deleting"
+	for i, id := range ids {
+		if err := s.markDeleting(ctx, t, id, job.JobID, func(srv *Server) {
+			srv.TaskState = taskStateDeleting
 			srv.DeletePublicIP = deletePublicIP
 			srv.DeleteVolume = deleteVolume
+			srv.PinnedDelete = pinned[id]
+			srv.Pending = nil
 			srv.Updated = now
-			return nil
-		}); err != nil && !errors.Is(err, store.ErrNotFound) {
+		}); err != nil {
+			// Those that are not marked are not deleted, not after a
+			// restart either: see resumeSubJob.
+			for _, left := range ids[i:] {
+				s.closeSubJob(ctx, t, job.JobID, left, err)
+			}
 			return Job{}, err
 		}
-		s.scheduleDelete(ctx, t, id, job.JobID)
 	}
 	return job, nil
+}
+
+// markDeleting stores what a delete may take along and queues it. It has
+// its own time limit, so that a large batch does not run out of one.
+func (s *Service) markDeleting(ctx context.Context, t Tenant, id, jobID string, mark func(*Server)) error {
+	ctx, cancel := reqctx.Rollback(ctx)
+	defer cancel()
+	if _, err := s.servers(t).Update(ctx, id, func(srv *Server) error {
+		mark(srv)
+		return nil
+	}); err != nil && !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	// Whatever the server was in the middle of is abandoned, but only now:
+	// a server that is not marked goes on with it.
+	s.engine.Cancel(id)
+	s.closeOtherSubJobs(ctx, t, id, jobID)
+	s.scheduleDelete(ctx, t, id, jobID)
+	return nil
+}
+
+// closeSubJob is finishSubJob with a time limit of its own.
+func (s *Service) closeSubJob(ctx context.Context, t Tenant, jobID, serverID string, fault error) {
+	ctx, cancel := reqctx.Rollback(ctx)
+	defer cancel()
+	s.finishSubJob(ctx, t, jobID, serverID, fault)
 }
 
 // closeOtherSubJobs fails the running sub-jobs of a server that belong
@@ -785,9 +837,18 @@ func (s *Service) closeOtherSubJobs(ctx context.Context, t Tenant, serverID, kee
 		return
 	}
 	for _, j := range running {
-		s.finishSubJob(ctx, t, j.JobID, serverID, errors.New("the ECS was deleted"))
+		s.finishSubJob(ctx, t, j.JobID, serverID, errServerDeleted)
 	}
 }
+
+// taskStateDeleting marks a server whose delete was accepted.
+const taskStateDeleting = "deleting"
+
+var (
+	errNotMarked = errors.New("the delete was interrupted before it began")
+	// errServerDeleted ends the other work of a server that is deleted.
+	errServerDeleted = errors.New("the ECS was deleted")
+)
 
 // scheduleDelete queues the removal of one server.
 func (s *Service) scheduleDelete(ctx context.Context, t Tenant, serverID, jobID string) {
@@ -802,6 +863,7 @@ func (s *Service) scheduleDelete(ctx context.Context, t Tenant, serverID, jobID 
 					srv.TaskState = ""
 					srv.DeletePublicIP = false
 					srv.DeleteVolume = false
+					srv.PinnedDelete = nil
 					srv.Status = StatusError
 					return nil
 				})
@@ -812,12 +874,18 @@ func (s *Service) scheduleDelete(ctx context.Context, t Tenant, serverID, jobID 
 				return
 			}
 			srv, err := s.servers(t).Get(ctx, serverID)
+			if err == nil && srv.TaskState != taskStateDeleting {
+				// An earlier delete failed meanwhile and cleared the mark,
+				// and with it what may go along.
+				s.finishSubJob(ctx, t, jobID, serverID, errNotMarked)
+				return
+			}
 			if err == nil {
-				if err := s.volumes.ServerDeleted(ctx, t.evs(), serverID, srv.DeleteVolume); err != nil {
+				if err := s.volumes.ServerDeleted(ctx, t.evs(), serverID, srv.DeleteVolume, srv.PinnedDelete.disks()); err != nil {
 					s.log.ErrorContext(ctx, "releasing server volumes failed", "server_id", serverID, "error", err)
 				}
 				if s.eips != nil {
-					s.eips.PortsRemoved(ctx, t.vpc(), serverPortIDs(srv), srv.DeletePublicIP)
+					s.eips.PortsRemoved(ctx, t.vpc(), serverPortIDs(srv), srv.DeletePublicIP, srv.PinnedDelete.eips())
 				}
 				s.releaseAddresses(ctx, t, srv)
 				err = s.servers(t).Delete(ctx, serverID)

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -29,9 +28,6 @@ type taken struct {
 	// names. Every version of the API counts: one that is forgotten is a
 	// way round a rule.
 	inBody []string
-	// orWhen meets inBody too, for what a name in the body cannot say. It
-	// must answer true when it cannot tell.
-	orWhen func(approval.Request) bool
 	// when is another condition; nil means none. It must answer true when
 	// it cannot tell.
 	when func(approval.Request, approval.Target) bool
@@ -120,27 +116,7 @@ func forced(r approval.Request, t approval.Target) bool {
 }
 
 func (k taken) applies(r approval.Request, t approval.Target) bool {
-	return (k.inBody == nil || bodyNames(r.Body, k.inBody) || k.orWhen != nil && k.orWhen(r)) && (k.when == nil || k.when(r, t))
-}
-
-// v3EIP is the path of an EIP in v3, below its service's name if any.
-var v3EIP = regexp.MustCompile(`/v3/[^/]+/eip/publicips/[^/]+/?$`)
-
-// setsNothing reports whether an update of an EIP names no port and still
-// lets go of the one it has: v1 takes a body that sets neither alias nor
-// ip_version for that. The body is decoded as the service does it, so that
-// a null or a name given twice has the same meaning here.
-func setsNothing(r approval.Request) bool {
-	if v3EIP.MatchString(r.Path) {
-		return false
-	}
-	var b struct {
-		PublicIP struct {
-			Alias     *string `json:"alias"`
-			IPVersion *int    `json:"ip_version"`
-		} `json:"publicip"`
-	}
-	return json.Unmarshal(r.Body, &b) != nil || b.PublicIP.Alias == nil && b.PublicIP.IPVersion == nil
+	return (k.inBody == nil || bodyNames(r.Body, k.inBody)) && (k.when == nil || k.when(r, t))
 }
 
 // setsDefault reports whether a new version of a policy becomes the one

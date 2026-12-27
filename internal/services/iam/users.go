@@ -426,6 +426,9 @@ func (s *Service) handleKeystoneDeleteUser(w http.ResponseWriter, r *http.Reques
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.confirmUserDelete(r.Context(), u.ID, actionDeleteUser, actionDeleteKey); err != nil {
+		return err
+	}
 	if err := s.deleteUser(r.Context(), u.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err
 	}

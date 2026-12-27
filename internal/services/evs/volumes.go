@@ -11,6 +11,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/victor-akande/weistack/internal/core/approval"
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
 	"github.com/victor-akande/weistack/internal/core/quota"
@@ -237,6 +239,12 @@ func (s *Service) handleCreateVolume(w http.ResponseWriter, r *http.Request, t T
 		return err
 	}
 
+	where := authz.Where(r.Context(), t.Region, t.ProjectID)
+	if err := approval.Confirm(r.Context(), actionCreateVolume, []string{""}, s.attachEntries(where, body.ServerID, "")); err != nil {
+		s.mu.Unlock()
+		return err
+	}
+
 	var j job
 	if count == 1 {
 		j, err = s.newVolumeJob(r.Context(), t, jobTypeCreateVolume, vols[0])
@@ -329,44 +337,10 @@ func (s *Service) handleUpdateVolume(w http.ResponseWriter, r *http.Request, t T
 
 func (s *Service) handleDeleteVolume(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	id := chi.URLParam(r, "volume_id")
-
-	s.mu.Lock()
-	v, err := s.volumes(t).Get(r.Context(), id)
-	if errors.Is(err, store.ErrNotFound) {
-		s.mu.Unlock()
-		return errVolumeNotFound
-	}
+	j, err := s.deleteVolume(r.Context(), t, id)
 	if err != nil {
-		s.mu.Unlock()
 		return err
 	}
-	if !canDeleteVolume(v) {
-		s.mu.Unlock()
-		return errDeleteInvalidStatus
-	}
-	j, err := s.newVolumeJob(r.Context(), t, jobTypeDeleteVolume, v)
-	if err != nil {
-		s.mu.Unlock()
-		return err
-	}
-	now := s.now().UTC().Format(volumeTimeLayout)
-	_, err = s.volumes(t).Update(r.Context(), id, func(cur *volume) error {
-		cur.Status = statusDeleting
-		cur.Pending = &pending{Op: "delete", JobID: j.JobID}
-		cur.UpdatedAt = now
-		return nil
-	})
-	if err != nil {
-		rctx, cancel := reqctx.Rollback(r.Context())
-		if derr := s.jobs(t).Delete(rctx, j.JobID); derr != nil && !errors.Is(derr, store.ErrNotFound) {
-			s.log.ErrorContext(rctx, "rolling back delete volume job failed", "volume_id", id, "job_id", j.JobID, "error", derr)
-		}
-		cancel()
-		s.mu.Unlock()
-		return err
-	}
-	s.mu.Unlock()
-
 	s.scheduleDelete(r.Context(), t, id, j.JobID)
 	reqctx.From(r.Context()).SetJob(j.JobID)
 	return httpx.WriteJSON(w, http.StatusOK, deleteVolumeResponse{JobID: j.JobID})
@@ -494,9 +468,10 @@ func (s *Service) checkVolumeQuotaLocked(ctx context.Context, t Tenant, wantCoun
 }
 
 func (s *Service) getServers() Servers {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.servers
+	if srv := s.servers.Load(); srv != nil {
+		return *srv
+	}
+	return nil
 }
 
 func validateTags(tags map[string]string) error {

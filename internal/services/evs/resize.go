@@ -146,9 +146,7 @@ func (s *Service) checkResize(ctx context.Context, t Tenant, v volume, newSize i
 		return err
 	}
 	if v.Status == statusInUse {
-		s.mu.Lock()
-		srv := s.servers
-		s.mu.Unlock()
+		srv := s.getServers()
 		if srv != nil && len(v.Attachments) > 0 {
 			info, err := srv.ServerForVolume(ctx, t, v.Attachments[0].ServerID)
 			if err != nil {
