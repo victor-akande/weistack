@@ -54,8 +54,8 @@ func TestStarter(t *testing.T) {
 	if !strings.Contains(note, "15 actions") {
 		t.Errorf("StarterNote does not count 15 actions: %q", note)
 	}
-	if !strings.Contains(note, "The agent is then refused, and nobody can approve it.") {
-		t.Errorf("StarterNote missing object refusal sentence: %q", note)
+	if !strings.Contains(note, "Every upload then waits for a person, and one over 16 KiB is refused.") {
+		t.Errorf("StarterNote does not say what a rule on objects costs: %q", note)
 	}
 }
 

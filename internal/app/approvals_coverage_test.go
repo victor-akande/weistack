@@ -338,8 +338,9 @@ func expectedCode(routePattern, _, body, action string) string {
 		case why == "it reads whatever there is":
 			// A read-only co-target (such as kms:cmk:list beside a pinned key)
 			// is approvable as part of the call.
-		case strings.HasPrefix(why, "when it "):
-			// Conditional takesAlong: decided from body and path below.
+		case strings.HasPrefix(why, "when it "), strings.HasPrefix(why, action):
+			// Only some calls cannot be approved. Of objects, no case here
+			// is one; of takesAlong, the body and the path say it below.
 		default:
 			if _, noParamWhy := server.ApprovableByRoute(action, nil); why == noParamWhy {
 				if ok, _ := server.ApprovableByRoute(action, params); ok {

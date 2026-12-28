@@ -74,6 +74,7 @@ type approvalEnv struct {
 	smn         *smn.Service
 	store       store.Store
 	search      *effectSearch // nil: none
+	objects     string        // where the bodies of objects are
 	// restart stops this server and starts another on the same data.
 	restart func(*testing.T) approvalEnv
 }
@@ -163,7 +164,7 @@ func newApprovalEnvWith(t *testing.T, rules string, o envOptions) approvalEnv {
 	var st store.Store = store.NewMemory()
 	t.Cleanup(func() { _ = st.Close() })
 	gen, dir, objects := ids.New(), identity.NewDirectory(acct, admin), t.TempDir()
-	e := approvalEnv{admin: admin, account: acct, rules: source}
+	e := approvalEnv{admin: admin, account: acct, rules: source, objects: objects}
 	if o.held {
 		e.clock = lifecycle.NewFakeClock(time.Now())
 	}

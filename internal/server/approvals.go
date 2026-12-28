@@ -167,7 +167,7 @@ func captureBody(r *http.Request, obs bool) (out *http.Request, body []byte, uns
 	switch {
 	case len(body) > audit.MaxBodyBytes:
 		return out, nil, approval.ReasonTooLarge
-	case err != nil, len(r.Trailer) > 0, strings.HasPrefix(r.Header.Get("X-Amz-Content-Sha256"), "STREAMING-"):
+	case err != nil, len(r.Trailer) > 0, sigcheck.AWSChunked(r):
 		return out, nil, approval.ReasonUnreadable
 	case len(body) == 0:
 		return out, body, ""
@@ -185,12 +185,18 @@ func captureBody(r *http.Request, obs bool) (out *http.Request, body []byte, uns
 	return out, body, ""
 }
 
+// PlainPutQuery reports whether an OBS upload with this raw query is still a
+// plain one: with none, or with the name of the operation that the AWS SDKs
+// add, which OBS ignores.
+func PlainPutQuery(raw string) bool { return raw == "" || raw == "x-id=PutObject" }
+
 // obsObjectContent reports whether an OBS request's body only becomes an
-// object's content: a PUT of an object with no query and no copy source.
+// object's content: a PUT of an object with no copy source and no query
+// but the one of PlainPutQuery.
 // When anything is unclear it returns false so the body must be a whole
 // JSON or XML document.
 func obsObjectContent(r *http.Request) bool {
-	if r.URL == nil || r.Method != http.MethodPut || r.URL.RawQuery != "" || r.URL.ForceQuery {
+	if r.URL == nil || r.Method != http.MethodPut || !PlainPutQuery(r.URL.RawQuery) || r.URL.ForceQuery {
 		return false
 	}
 	if len(r.Header.Values("X-Obs-Copy-Source")) > 0 || len(r.Header.Values("X-Amz-Copy-Source")) > 0 {

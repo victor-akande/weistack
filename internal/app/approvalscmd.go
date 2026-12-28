@@ -20,6 +20,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/authority"
 	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/core/identity"
+	"github.com/victor-akande/weistack/internal/core/policy"
 	"github.com/victor-akande/weistack/internal/core/sigcheck"
 	"github.com/victor-akande/weistack/internal/service"
 )
@@ -577,12 +578,19 @@ func isBucketDetailEntry(t approval.Target) bool {
 		t.Action == "" && t.Effect == approval.EffectUses && t.URN == "" && t.Found
 }
 
+// isMadeEntry reports whether t says what its parent target, a create, is
+// going to make. A create names nothing yet, and neither does this entry.
+func isMadeEntry(t approval.Target) bool {
+	return t.For != "" && t.Action == "" && t.Effect == approval.EffectCreated && t.URN != "" && policy.NamesNone(t.URN)
+}
+
 // countActedResources counts targets and dependents acted on, excluding
-// policy-refused entries, self-detail entries and OBS object bucket rows.
+// policy-refused entries, those that only say more of their target, and OBS
+// object bucket rows.
 func countActedResources(ts []approval.Target) int {
 	n := 0
 	for _, t := range ts {
-		if t.Refused || isSelfTargetEntry(t) || isBucketDetailEntry(t) {
+		if t.Refused || isSelfTargetEntry(t) || isMadeEntry(t) || isBucketDetailEntry(t) {
 			continue
 		}
 		n++

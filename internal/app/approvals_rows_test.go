@@ -59,9 +59,15 @@ func eachAlongCase(t *testing.T, f func(*testing.T, alongCase)) {
 	}
 }
 
+// copyOf stands in an OBS path between what a copy writes and its source.
+const copyOf = " copy of "
+
 // call sends the user's request. An OBS path starts with /obs.
 func (e approvalEnv) call(method, path, body string) (int, string) {
 	if target, ok := strings.CutPrefix(path, "/obs"); ok {
+		if target, source, ok := strings.Cut(target, copyOf); ok {
+			return e.obs(e.user, method, target, body, "X-Obs-Copy-Source", source)
+		}
 		return e.obs(e.user, method, target, body)
 	}
 	return e.do(e.user, method, path, body)

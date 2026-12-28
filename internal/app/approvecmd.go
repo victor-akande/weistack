@@ -14,10 +14,12 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/audit"
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/core/identity"
 	"github.com/victor-akande/weistack/internal/core/policy"
 	coreprintable "github.com/victor-akande/weistack/internal/core/printable"
+	"github.com/victor-akande/weistack/internal/server"
 )
 
 const approveUsage = "usage: weistack approve ID [-deny] [flags]"
@@ -350,10 +352,10 @@ func headerValue(headers []approval.Header, name string) string {
 }
 
 // isOBSObjectContent reports whether d is an OBS PUT whose body only
-// becomes an object's content (no query, no copy source, both bucket and
+// becomes an object's content (no query but a plain upload's, no copy source, both bucket and
 // key present).
 func isOBSObjectContent(d approvalDetailResp) bool {
-	if d.Body.Kind != "other" || d.Service != "obs" || d.Method != http.MethodPut || d.Query != "" {
+	if d.Body.Kind != "other" || d.Service != "obs" || d.Method != http.MethodPut || !server.PlainPutQuery(d.Query) {
 		return false
 	}
 	for _, h := range d.Headers {
@@ -479,7 +481,7 @@ func formatApprovalTargets(ts []approval.Target) string {
 func countRuledResources(ts []approval.Target) int {
 	n := 0
 	for _, t := range ts {
-		if t.Refused || isSelfTargetEntry(t) || isBucketDetailEntry(t) {
+		if t.Refused || isSelfTargetEntry(t) || isMadeEntry(t) || isBucketDetailEntry(t) {
 			continue
 		}
 		if len(t.Rules) > 0 {
@@ -515,7 +517,7 @@ func formatMainTarget(t approval.Target) string {
 		if !t.Created.IsZero() {
 			parts = append(parts, "created "+t.Created.UTC().Format("2006-01-02 15:04:05"))
 		} else if t.Hash != "" {
-			parts = append(parts, "sha256 "+shortHash(t.Hash, 12))
+			parts = append(parts, targetHash(t))
 		}
 	case t.ID != "":
 		parts = append(parts, shown(t.ID))
@@ -545,6 +547,23 @@ func formatBucketDetail(dep approval.Target) string {
 		desc += ", created " + dep.Created.UTC().Format("2006-01-02 15:04:05")
 	}
 	return fmt.Sprintf("    %-14s%s\n", "in bucket", desc)
+}
+
+// targetHash shows what pins t. An object's is not the SHA-256 of its
+// content, and somebody could compare it with one.
+func targetHash(t approval.Target) string {
+	word := "sha256 "
+	if u, ok := authz.ParseURN(t.URN); ok && u.Service == "obs" && u.Type == "object" {
+		word = "version "
+	}
+	return word + shortHash(t.Hash, 12)
+}
+
+// namesNoObject reports whether dep says that a write finds no object under
+// its key, or replaces none yet: it has no version to show.
+func namesNoObject(dep approval.Target) bool {
+	u, ok := authz.ParseURN(dep.URN)
+	return ok && u.Service == "obs" && u.Type == "object" && dep.Effect == approval.EffectUses && dep.ID == "" && dep.For != "obs:object:getObject"
 }
 
 func formatDependentTarget(dep approval.Target) string {
@@ -596,8 +615,11 @@ func formatDependentTarget(dep approval.Target) string {
 			line = "created " + dep.Created.UTC().Format("2006-01-02 15:04:05")
 		}
 	}
-	if dep.Hash != "" {
-		h := "sha256 " + shortHash(dep.Hash, 12)
+	// The hash of a thing that is not there yet tells a person nothing. An
+	// entry with an ID is of a thing that is, such as an EIP's port.
+	unmade := dep.Effect == approval.EffectCreated || (dep.ID == "" && dep.URN != "" && policy.NamesNone(dep.URN))
+	if dep.Hash != "" && !unmade && !namesNoObject(dep) {
+		h := targetHash(dep)
 		if line != "" {
 			line += ", " + h
 		} else {
