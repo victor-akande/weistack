@@ -60,6 +60,8 @@ func TestDependentURNsAreTheGates(t *testing.T) {
 		`{"security_group_rule":{"security_group_id":"`+group+`","direction":"ingress"}}`), "security_group_rule", "id")
 	add(vpc.SecurityGroupRuleURN(r, a, rule), "vpc:securityGroupRules:delete", http.MethodDelete, v3+"/security-group-rules/"+rule, "")
 
+	add(vpc.SecurityGroupURN(r, a, group), "vpc:securityGroups:update", http.MethodPut, v3+"/security-groups/"+group, `{"security_group":{"name":"g2"}}`)
+
 	address, _ := e.eip(t)
 	add(eip.PublicIPURN(r, a, address), "eip:publicIps:delete", http.MethodDelete, eipsPath+"/"+address, "")
 	add(eip.PublicIPURN(r, a, address), "eip:publicIps:associateInstance", http.MethodPost, eipsPath3+"/"+address+"/associate-instance",

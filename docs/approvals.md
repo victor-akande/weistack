@@ -373,9 +373,33 @@ A person is shown what these calls bind or delete:
 
 ### Creating a server (ECS)
 
-Creating a server (`ecs:cloudServers:createServers`) is refused with
-`WeiStack.0904` when a rule matches. It puts the key pair that it names on
-the new server without asking for `kps:SSHKeyPair:bind`: name both.
+A person is shown what a new server gets that exists already. A rule on
+the action in brackets holds the call back, as a rule on
+`ecs:cloudServers:createServers` does:
+
+| What the request has | What is shown with it |
+| --- | --- |
+| `key_name` | the key pair |
+| `publicip.id` (`eip:publicIps:associateInstance`) | the EIP |
+| `publicip.eip` with the ID of a shared bandwidth (`eip:bandwidths:insertPublicIps`) | the bandwidth |
+| no `security_groups` | the project's `default` security group, or that this call makes it |
+| a disk with `__system__encrypted` and no `__system__cmkid` | that this call makes the project's `evs/default` KMS key, if it does |
+
+- The key pair and the `default` group are found by their names. If another
+  one has the name when the approval is used, the call needs a new one. So
+  it does if another call made the `default` group since.
+- A call that is held back, or refused for a quota of servers or vCPUs,
+  makes neither the group nor the KMS key.
+- An EIP that is given by its address, and a key pair, an EIP or a bandwidth
+  that does not exist, get `WeiStack.0904` when a rule matches.
+- An approval to create a server on an EIP that is already bound is used up,
+  and the call then fails.
+- The new server keeps the key pair's name only. What later has that name is
+  not looked at.
+- Disks, new EIPs and new bandwidths come with a server without asking for
+  `evs:volumes:create`, `eip:publicIps:create` or `eip:bandwidths:create`,
+  and its key pair without asking for `kps:SSHKeyPair:bind`. Name
+  `ecs:cloudServers:createServers` too.
 
 ### Load balancers (ELB)
 

@@ -91,7 +91,7 @@ func approvalComputeCases(b *approvalBench) {
 
 	// ECS servers + actions + tags + Nova keypairs.
 	serverBody := `{"server":{"name":"web","imageRef":"` + benchImage + `","flavorRef":"s6.large.2","vpcid":"$vpc_id","nics":[{"subnet_id":"$subnet_id"}],"root_volume":{"volumetype":"GPSSD"}}}`
-	b.keep("server_id", b.checkOp("ecs.CreatePostPaidServers", serverBody, withRunAfter0904()), "serverIds.0")
+	b.keep("server_id", b.checkOp("ecs.CreatePostPaidServers", serverBody), "serverIds.0")
 	b.checkOp("ecs.CreateServers", serverBody)
 	b.checkOp("ecs.UpdateServer", `{"server":{"name":"web-u"}}`)
 	b.checkOp("ecs.BatchAction", `{"os-stop":{"servers":[{"id":"$server_id"}]}}`, forActions("ecs:cloudServers:stop"))
@@ -387,7 +387,7 @@ func approvalDEWCases(b *approvalBench) {
 	b.keep("vpc_id", b.adminOp("vpc.CreateVpc", `{"vpc":{"name":"kps-v","cidr":"10.5.0.0/16"}}`, ""), "vpc.id")
 	b.keep("subnet_id", b.adminOp("vpc.CreateSubnet", `{"subnet":{"name":"kps-s","cidr":"10.5.1.0/24","gateway_ip":"10.5.1.1","vpc_id":"$vpc_id"}}`, ""), "subnet.id")
 	b.keep("server_id", b.adminOp("ecs.CreatePostPaidServers", `{"server":{"name":"kps-srv","imageRef":"`+benchImage+`","flavorRef":"s6.large.2","vpcid":"$vpc_id","nics":[{"subnet_id":"$subnet_id"}],"root_volume":{"volumetype":"GPSSD"}}}`, ""), "serverIds.0")
-	b.checkOp("kms.AssociateKeypair", `{"keypair_name":"kp1","server":{"id":"$server_id"}}`, withRunAfter0904())
+	b.checkOp("kms.AssociateKeypair", `{"keypair_name":"kp1","server":{"id":"$server_id"}}`)
 	b.checkOp("kms.BatchAssociateKeypair", `{"batch_keypairs":[{"keypair_name":"kp1","server":{"id":"$server_id"}}]}`)
 	b.checkOp("kms.DisassociateKeypair", `{"server":{"id":"$server_id"}}`)
 

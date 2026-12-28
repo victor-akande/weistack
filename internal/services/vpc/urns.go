@@ -17,3 +17,8 @@ var (
 func SecurityGroupRuleURN(region, account, id string) string {
 	return authz.BuildURN(serviceOptions, region, account, "securityGroupRule", id)
 }
+
+// SecurityGroupURN names a security group, as a check of its own action does.
+func SecurityGroupURN(region, account, id string) string {
+	return authz.BuildURN(serviceOptions, region, account, "securityGroup", id)
+}

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/cmk"
 	"github.com/victor-akande/weistack/internal/core/ids"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
@@ -31,6 +32,7 @@ import (
 type EIPs interface {
 	AttachToServer(ctx context.Context, t vpc.Tenant, portID, serverName string, ip eip.ServerIP) (string, error)
 	PortsRemoved(ctx context.Context, t vpc.Tenant, portIDs []string, release bool, only *eip.Pinned)
+	ServerIPEntries(ctx context.Context, w approval.Where, ip eip.ServerIP, of string) ([]approval.Target, error)
 	SetOfPorts(ctx context.Context, t vpc.Tenant, portIDs []string, release bool) (eip.ServerSet, error)
 	AddressesByPort(ctx context.Context, t vpc.Tenant) (map[string]string, error)
 	CountPublicIPs(ctx context.Context, t vpc.Tenant) (int, error)
