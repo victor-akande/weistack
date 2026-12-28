@@ -39,6 +39,11 @@ func TestSearchKnowsEverydayWords(t *testing.T) {
 	if partial || len(ops) != 1 || ops[0].Operation != "CreateInstance" {
 		t.Errorf("create database = %v (partial %v), want CreateInstance alone", ops, partial)
 	}
+	// "db" is not the end and the start of "load balancer".
+	elb := Catalogue{Operations: []Operation{{Service: "elb", Operation: "ListLoadBalancers", Path: "/v3/{project_id}/elb/loadbalancers"}}}
+	if ops, _ := elb.search("db", "", nil); len(ops) != 0 {
+		t.Errorf("db = %v, want nothing of elb", ops)
+	}
 	// Every operation of RDS is about a database; none of KMS is.
 	ops, partial = cat.search("Databases", "", nil)
 	if partial || len(ops) != 3 {

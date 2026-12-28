@@ -120,7 +120,7 @@ func TestCatalogueNamesEveryActionOfARoute(t *testing.T) {
 		"stop server": "BatchAction", "restart instance": "InstanceAction",
 		// C-044-3: the words run together are the name, plural or not.
 		"create server": "CreateServers", "list vpc": "ListVpcs", "create vpc": "CreateVpc",
-		// Everyday words that no operation's name has.
+		// Everyday words for what the catalogue calls something else.
 		"delete database": "DeleteInstance", "list databases": "ListInstances", "create mysql": "CreateInstance",
 		"create postgres": "CreateInstance", "delete db": "DeleteInstance", "delete postgresql": "DeleteInstance",
 		"restart database": "InstanceAction", "database backup": "CreateManualBackup",
