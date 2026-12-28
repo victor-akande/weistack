@@ -193,8 +193,10 @@ if at_least 0.4.0; then
 	}
 	keypair_fingerprint=$(call POST "/kms/v3/$project/keypairs" \
 		"$(keypair_body fixture-keypair '{"type": "default"}')" | field "['keypair']['fingerprint']")
+	# In a variable of its own: bash 3.2, on macOS, breaks the nested quotes.
+	by_kms="{\"type\": \"kms\", \"kms_key_id\": \"$kms_key\"}"
 	kms_keypair_fingerprint=$(call POST "/kms/v3/$project/keypairs" \
-		"$(keypair_body fixture-keypair-kms "{\"type\": \"kms\", \"kms_key_id\": \"$kms_key\"}")" | field "['keypair']['fingerprint']")
+		"$(keypair_body fixture-keypair-kms "$by_kms")" | field "['keypair']['fingerprint']")
 
 	secret_value="kept by WeiStack v${version}"
 	secret=$(call POST "/kms/v1/$project/secrets" "{\"name\": \"fixture-secret\", \"secret_string\": \"$secret_value\"}" |
@@ -214,7 +216,7 @@ if at_least 0.5.0; then
 	# code's events continue its chain.
 	user_data="#!/bin/sh
 echo configured by WeiStack v${version}"
-	encoded_user_data=$(printf '%s' "$user_data" | base64 -w0)
+	encoded_user_data=$(printf '%s' "$user_data" | base64 | tr -d '\n')
 	user_data_server=$(call POST "/ecs/v1.1/$project/cloudservers" "{\"server\": {\"name\": \"fixture-user-data\",
 		\"imageRef\": \"455b5860-f96d-5d89-baaa-ec6adb758c5b\", \"flavorRef\": \"s6.large.2\", \"vpcid\": \"$vpc\",
 		\"nics\": [{\"subnet_id\": \"$subnet\"}], \"root_volume\": {\"volumetype\": \"GPSSD\"},
