@@ -85,7 +85,7 @@ var noTargetKinds = map[string]string{
 	"elb:availabilityZone": "fixed", "elb:flavor": "fixed", "elb:l7rule": "random ID", "eps:enterpriseProject": "random ID",
 	"smn:template": "random ID", "vpc:port": "random ID",
 	"smn:application": "", "smn:subscription_user": "", // no route serves them
-	"obs:object": "", // see listed
+	"obs:object": "", // its lister's hash pins it: see pinTarget
 }
 
 // What the body of a request that makes something can refer to.
@@ -97,10 +97,13 @@ const (
 // creates are the actions that make something new. Their target does not
 // exist yet, so there is nothing to pin. Each says what else its request
 // can name. One that names a resource by a name, an alias or an address
-// (a server's key_name, a tracker's bucket) does not belong here: that
-// could come to mean another one before the approval is used.
+// (a tracker's bucket) does not belong here, unless its lister pins that
+// one (a server's key_name): the name could come to mean another resource
+// before the approval is used.
 var creates = map[string]string{
 	"csms:secret:create": namesByID,
+
+	"ecs:cloudServers:createServers": "it names a key pair by its name, and its lister pins that one and the default security group",
 
 	"eip:bandwidths:create": namesNothing,
 	"eip:publicIps:create":  namesByID,
@@ -301,6 +304,9 @@ func pinTarget(ctx context.Context, snap inventory.Snapshot, account string, t *
 		found := snap.Select(inventory.Filter{Type: inventory.OBSBuckets, ID: bucket})
 		if len(found) != 1 {
 			return nil, false, approval.ErrMissing
+		}
+		if t.For != "" { // a closer look: its target brings the bucket
+			return nil, true, nil
 		}
 		t.Name = cmp.Or(t.Name, key)
 		return []approval.Target{seen(found[0], t)}, true, nil

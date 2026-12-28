@@ -665,6 +665,9 @@ func TestUnapprovable(t *testing.T) {
 		"an upload in signed chunks": {approval.ReasonUnreadable, func(e *hookEnv) (int, string) {
 			return e.putAs(t, "STREAMING-UNSIGNED-PAYLOAD-TRAILER", strings.NewReader("0\r\n\r\n"))
 		}},
+		"an upload in chunks, by its encoding only": {approval.ReasonUnreadable, func(e *hookEnv) (int, string) {
+			return e.obsCall(t, http.MethodPut, "localhost", "/obs/orders/notes.txt", strings.NewReader("5\r\nhello\r\n0\r\n\r\n"), "Content-Encoding", "gzip, aws-chunked")
+		}},
 		"a body that breaks off": {approval.ReasonUnreadable, func(e *hookEnv) (int, string) {
 			return e.put(t, brokenAfter{strings.NewReader("<a/>")})
 		}},

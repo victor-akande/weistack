@@ -74,6 +74,7 @@ type approvalEnv struct {
 	smn         *smn.Service
 	store       store.Store
 	search      *effectSearch // nil: none
+	objects     string        // where the bodies of objects are
 	// restart stops this server and starts another on the same data.
 	restart func(*testing.T) approvalEnv
 }
@@ -163,7 +164,7 @@ func newApprovalEnvWith(t *testing.T, rules string, o envOptions) approvalEnv {
 	var st store.Store = store.NewMemory()
 	t.Cleanup(func() { _ = st.Close() })
 	gen, dir, objects := ids.New(), identity.NewDirectory(acct, admin), t.TempDir()
-	e := approvalEnv{admin: admin, account: acct, rules: source}
+	e := approvalEnv{admin: admin, account: acct, rules: source, objects: objects}
 	if o.held {
 		e.clock = lifecycle.NewFakeClock(time.Now())
 	}
@@ -404,15 +405,15 @@ func TestKeyPairsThatCannotBePinned(t *testing.T) {
 	if out := e.must(t, http.StatusOK, http.MethodGet, kps, ""); strings.Contains(out, `"name":"nova"`) || strings.Contains(out, `"name":"kps"`) {
 		t.Errorf("a key pair was made: %s", out)
 	}
-	e.must(t, http.StatusOK, http.MethodPost, kps, `{"keypair":{"name":"web"}}`)
-	e.refused(t, approval.CodeUnavailable, http.MethodPost, kps+"/associate", `{"keypair_name":"web","server":{"id":"0123456789abcdef"}}`)
-}
-
-// A new server can take an EIP that exists, and nothing lists it yet. The
-// other ways to attach one are in the cases of their rows.
-func TestServerWithAnEIPIsRefused(t *testing.T) {
-	t.Parallel()
-	e := newApprovalEnv(t, `{"id":"r","actions":["eip:publicIps:associateInstance"]}`)
-	id, _ := e.eip(t)
-	e.refused(t, approval.CodeUnavailable, http.MethodPost, "/ecs/v1/"+approvalProject+"/cloudservers", `{"server":{"name":"web","publicip":{"id":"`+id+`"}}}`)
+	// Binding one of them can be approved, if all that it names is there.
+	e.keyPair(t, "web")
+	vpc, subnet := e.network(t)
+	server := e.server(t, vpc, subnet)
+	bind := func(name, server string) string {
+		return `{"keypair_name":"` + name + `","server":{"id":"` + server + `"}}`
+	}
+	e.refused(t, approval.CodeUnavailable, http.MethodPost, kps+"/associate", bind("web", "0123456789abcdef"))
+	e.refused(t, approval.CodeUnavailable, http.MethodPost, kps+"/associate", bind("other", server))
+	e.refused(t, approval.CodeUnavailable, http.MethodPost, kps+"/batch-associate", `{"batch_keypairs":[`+bind("web", server)+`,`+bind("web", "0123456789abcdef")+`]}`)
+	e.refused(t, approval.CodeNeeded, http.MethodPost, kps+"/associate", bind("web", server))
 }

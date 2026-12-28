@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
@@ -121,7 +122,12 @@ func (s *Service) handleInitiateUpload(c *call) error {
 		Parts:       map[int]Part{},
 		SSE:         enc,
 	}
-	if err := s.inBucket(ctx, c.owner, b, func() error { return s.uploads(b.Name).Create(ctx, u.ID, u) }); err != nil {
+	if err := s.inBucket(ctx, c.owner, b, func() error {
+		if err := approval.Confirm(ctx, actionPutObject, []string{ObjectURN(b.Name, u.Key)}, startEntries(b, u.Key)); err != nil {
+			return err
+		}
+		return s.uploads(b.Name).Create(ctx, u.ID, u)
+	}); err != nil {
 		return err
 	}
 	c.writeSSEHeaders(enc)
@@ -170,15 +176,22 @@ func (s *Service) handleUploadPart(c *call) error {
 	err = s.inBucket(ctx, c.owner, b, func() error {
 		s.uploadMu.Lock()
 		defer s.uploadMu.Unlock()
-		_, err := s.uploads(b.Name).Update(ctx, id, func(u *Upload) error {
-			if u.Completing || u.Key != c.target.Key {
-				return errNoSuchUpload
-			}
-			replaced = u.Parts[number].Blob
-			u.Parts[number] = part
-			return nil
-		})
-		return err
+		u, err := s.uploads(b.Name).Get(ctx, id)
+		if err != nil {
+			return err
+		}
+		if u.Completing || u.Key != c.target.Key {
+			return errNoSuchUpload
+		}
+		if err := approval.Confirm(ctx, actionPutObject, []string{ObjectURN(b.Name, u.Key)}, partEntries(b, u, number)); err != nil {
+			return err
+		}
+		replaced = u.Parts[number].Blob
+		if u.Parts == nil {
+			u.Parts = map[int]Part{}
+		}
+		u.Parts[number] = part
+		return s.uploads(b.Name).Put(ctx, id, u)
 	})
 
 	if errors.Is(err, store.ErrNotFound) {
@@ -344,7 +357,11 @@ func (s *Service) handleCompleteUpload(c *call) error {
 		Key: u.Key, Blob: blob, Size: size, ETag: multipartETag(chosen), Modified: s.now().UTC(),
 		ContentType: u.ContentType, Headers: u.Headers, Meta: u.Meta, SSE: objSSE,
 	}
-	if err := s.inBucket(ctx, c.owner, b, func() error { return s.putObject(ctx, b.Name, obj) }); err != nil {
+	if err := s.inBucket(ctx, c.owner, b, func() error {
+		return s.putObject(ctx, b.Name, obj, func(now lookedUp) error {
+			return approval.Confirm(ctx, actionPutObject, []string{ObjectURN(b.Name, u.Key)}, completeEntries(b, now, u, chosen))
+		})
+	}); err != nil {
 		s.discard(ctx, blob)
 		return err
 	}

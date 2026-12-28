@@ -40,8 +40,11 @@ start under `-iam=accept`.
   type, and SHA-256). Values that hold secrets are replaced in what you
   see, and the prompt says so. Such a value or body has a `hash` in place
   of its SHA-256. It is made with a key that is new at every start, so a
-  weak password cannot be guessed from it. A body sent to OBS keeps its
-  SHA-256, for you to compare an object with.
+  weak password cannot be guessed from it. So has a header with a checksum
+  of the body, such as `Content-MD5`. A body sent to OBS keeps its SHA-256
+  and such headers, for you to compare an object with: if it is a small JSON
+  object with a field such as `password`, whose value is hidden, that value
+  can be guessed from them.
 - **Tamper-evident rules storage.** Rules live in `<tls-dir>/authority/`,
   outside the data directory and unreachable through any HTTP API. A
   witness file beside the directory records that rules were used; a
@@ -288,12 +291,53 @@ Creating a policy version with `set_as_default` is refused with
 
 ### Objects (OBS)
 
-A rule on `obs:object:deleteObject` does not stop `obs:object:putObject`
-from overwriting an object; name both to hold back overwrites as well.
-Requests on OBS objects that match a rule are refused with
-`WeiStack.0904`. So is any other OBS request whose body is not one JSON
-or XML document of at most 16 KiB (such as a bucket configuration or
-batch delete).
+Another object can take the place of one while a person looks at it, so
+an approval is for the object that is under the key now. One written
+since, even with the same bytes, needs a new approval. A person is shown
+the bucket, with its creation time, and:
+
+| Call | What is shown with it |
+| --- | --- |
+| Delete an object, or a batch of them (`obs:object:deleteObject`) | for each key, the size and the time of the object that is deleted, or that nothing is there |
+| Upload an object (`obs:object:putObject`) | the object that is replaced, or that nothing is there; and the size, content type and SHA-256 of the new one |
+| Copy an object (`obs:object:putObject`, and `obs:object:getObject` for its source) | the object that is replaced, or that nothing is there; and the source. Both are shown, whichever of the two actions a rule names |
+| Start a multipart upload (`obs:object:putObject`) | that nothing is replaced yet |
+| Upload a part (`obs:object:putObject`) | the upload, and the size of the part that is replaced, if any |
+| Finish a multipart upload (`obs:object:putObject`) | the object that is replaced, and the upload with the number of parts used, their size, and how many other parts are dropped |
+| Delete a bucket (`obs:bucket:deleteBucket`) | the bucket; one made again under its name needs a new approval |
+
+- A rule on `obs:object:deleteObject` does not stop
+  `obs:object:putObject` from overwriting an object; name both to hold
+  back overwrites as well. Every upload then waits for a person, also one
+  to a new key.
+- Beside an object stands a `version`. It changes with each write, and is
+  not the SHA-256 of the content.
+- A copy needs a new approval when its source or the object that it
+  replaces has changed. A rule on `obs:object:putObject` is enough for
+  that. One on `obs:object:getObject` also refuses every plain read.
+- An upload with SSE-KMS needs two approvals: one for the object, and
+  then one that also has the key (`kms:cmk:createDataKey`). When the
+  project has no default key yet, and the upload names none, it is refused
+  with `WeiStack.0904` even after its approval. The administrator makes
+  the key with one such upload.
+- A batch delete is approved as a whole, before the first object goes. It
+  can have at most 50 keys, because each counts twice towards the limit
+  of 100 targets.
+- These are refused with `WeiStack.0904` when a rule names them, and only
+  the administrator can make them: an upload over 16 KiB; one that is sent
+  in chunks (`aws-chunked`); one that is not a JSON or XML document and
+  has a query, other than the `x-id=PutObject` of the AWS SDKs; a part
+  over 16 KiB, or one that is not a JSON or XML document; reading an
+  object, other than as the source of a copy; listing the parts of a multipart
+  upload; aborting one; and a call that names a bucket, a copy source, an
+  upload or a part that is not there. So a multipart upload with any
+  other part cannot be approved from start to end.
+- Any other OBS request that a rule names is refused when its body is not
+  one JSON or XML document of at most 16 KiB, such as a bucket
+  configuration or a batch delete.
+- What Config writes to its bucket is not held back by a rule on
+  `obs:object:putObject`; name `rms:trackerConfig:put` too to gate where
+  Config writes.
 
 ### Publishing and topics (SMN)
 
@@ -371,12 +415,63 @@ One made again under the same name needs a new approval.
 - The users and groups in `notify_user_list` are only shown as part of the
   request's body. WeiStack does not check that they exist.
 
-### Key pairs and server creation (KPS and ECS)
+### Key pairs (KPS)
 
-Binding a key pair (`kps:SSHKeyPair:bind`), creating a server
-(`ecs:cloudServers:createServers`), and creating a key pair on the Nova
-route (`ecs:serverKeypairs:create`) are refused with
-`WeiStack.0904` when matched by a rule.
+A person is shown what these calls bind or delete:
+
+| Call | What is shown with it |
+| --- | --- |
+| Bind a key pair to a server, or many at once (`kps:SSHKeyPair:bind`) | the key pair, and each server with the key pair that it has now |
+| Unbind a key pair (`kps:SSHKeyPair:unbind`) | the key pair that the server has now, which the rule names |
+| Delete a key pair (`kps:SSHKeyPair:delete`, and on the ECS route `ecs:serverKeypairs:delete`) | the key pair |
+
+- A key pair is known by its public key. One that was deleted and made
+  again under the same name has another one and needs a new approval, and so
+  does a server that got another key pair since. One that was deleted and
+  imported again with the same public key is the same key pair.
+- A batch waits as one: a rule on one of its key pairs holds back all of
+  it, and until it is approved it binds nothing.
+- A bind runs after the call has been answered. If the key pair is gone or
+  has another public key by then, the bind fails with `KPS.4016` and the server keeps
+  what it had.
+- What cannot be found cannot be approved: a bind that names a key pair or
+  a server that does not exist, and an unbind from a server whose key pair
+  was deleted, get `WeiStack.0904` when a rule matches.
+- The password or private key of the server that a bind or unbind sends is
+  not shown.
+- The new key pair of `kps:SSHKeyPair:create` can be approved; creating one
+  on the ECS route (`ecs:serverKeypairs:create`) gets `WeiStack.0904` when
+  a rule matches.
+
+### Creating a server (ECS)
+
+A person is shown what a new server gets that exists already. A rule on
+the action in brackets holds the call back, as a rule on
+`ecs:cloudServers:createServers` does:
+
+| What the request has | What is shown with it |
+| --- | --- |
+| `key_name` | the key pair |
+| `publicip.id` (`eip:publicIps:associateInstance`) | the EIP |
+| `publicip.eip` with the ID of a shared bandwidth (`eip:bandwidths:insertPublicIps`) | the bandwidth |
+| no `security_groups` | the project's `default` security group, or that this call makes it |
+| a disk with `__system__encrypted` and no `__system__cmkid` | that this call makes the project's `evs/default` KMS key, if it does |
+
+- The key pair and the `default` group are found by their names. If another
+  one has the name when the approval is used, the call needs a new one. So
+  it does if another call made the `default` group since.
+- A call that is held back, or refused for a quota of servers or vCPUs,
+  makes neither the group nor the KMS key.
+- An EIP that is given by its address, and a key pair, an EIP or a bandwidth
+  that does not exist, get `WeiStack.0904` when a rule matches.
+- An approval to create a server on an EIP that is already bound is used up,
+  and the call then fails.
+- The new server keeps the key pair's name only. What later has that name is
+  not looked at.
+- Disks, new EIPs and new bandwidths come with a server without asking for
+  `evs:volumes:create`, `eip:publicIps:create` or `eip:bandwidths:create`,
+  and its key pair without asking for `kps:SSHKeyPair:bind`. Name
+  `ecs:cloudServers:createServers` too.
 
 ### Load balancers (ELB)
 

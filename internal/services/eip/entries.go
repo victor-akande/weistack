@@ -36,3 +36,23 @@ func (s *Service) AttachEntry(ctx context.Context, w approval.Where, idOrAddress
 		ID: pip.ID, Name: pip.Address, Created: pip.CreatedAt,
 	}, true, nil
 }
+
+// ServerIPEntries are for a server that is made with ip: the EIP that it
+// gets, or the shared bandwidth that its new EIP joins. An ID that no EIP
+// has makes the call one that cannot be approved. It takes no lock.
+func (s *Service) ServerIPEntries(ctx context.Context, w approval.Where, ip ServerIP, of string) ([]approval.Target, error) {
+	switch {
+	case ip.ID != "":
+		entry, ok, err := s.AttachEntry(ctx, w, ip.ID, of)
+		if err != nil {
+			return nil, err
+		}
+		if !ok || entry.ID != ip.ID { // AttachToServer takes no address
+			return unread(of, attachAction), nil
+		}
+		return []approval.Target{entry}, nil
+	case ip.ShareType == ShareTypeWhole && ip.BandwidthID != "":
+		return joinEntries(w, &createPublicIPBandwidthOption{ShareType: ip.ShareType, ID: &ip.BandwidthID}, of), nil
+	}
+	return nil, nil
+}

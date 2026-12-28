@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/victor-akande/weistack/internal/core/approval"
+	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/identity"
 	"github.com/victor-akande/weistack/internal/core/sigcheck"
 )
@@ -64,45 +65,42 @@ func TestUnpinnedCallsAreRefused(t *testing.T) {
 
 	t.Run("object", func(t *testing.T) {
 		t.Parallel()
-		e := newApprovalEnv(t, `{"id":"r","actions":["obs:object:deleteObject","obs:object:putObject"]}`)
+		e := newApprovalEnv(t, `{"id":"r","actions":["obs:object:*"]}`)
 		e.mustOBS(t, http.MethodPut, "/orders", "")
 		e.mustOBS(t, http.MethodPut, "/orders/may", "the original")
-		e.mustOBS(t, http.MethodPut, "/orders/other", "another")
-		out := e.mustOBS(t, http.MethodPost, "/orders/may?uploads", "")
-		_, upload, _ := strings.Cut(out, "<UploadId>")
-		upload, _, _ = strings.Cut(upload, "</UploadId>")
-		out = e.mustOBS(t, http.MethodGet, "/orders/may?uploadId="+upload, "")
-		if upload == "" || !strings.Contains(out, upload) {
-			t.Fatalf("no multipart upload: %s", out)
-		}
+		upload := "/orders/may?uploadId=" + e.upload(t, "/orders/may")
+		etag := e.part(t, upload, "part one")
 		unchanged(t, e, func() {
 			for name, c := range map[string]struct {
 				method, target, body string
 				header               []string
 			}{
-				"delete":              {http.MethodDelete, "/orders/may", "", nil},
-				"overwrite":           {http.MethodPut, "/orders/may", "changed", nil},
-				"copy over":           {http.MethodPut, "/orders/may", "", []string{"X-Obs-Copy-Source", "/orders/other"}},
-				"finish an upload":    {http.MethodPost, "/orders/may?uploadId=" + upload, "<CompleteMultipartUpload></CompleteMultipartUpload>", nil},
-				"make something new":  {http.MethodPut, "/orders/new", "new", nil},
-				"of no such bucket":   {http.MethodDelete, "/nothing/may", "", nil},
-				"a name with escapes": {http.MethodDelete, "/orders/m%61y", "", nil},
+				"read":                       {http.MethodGet, "/orders/may", "", nil},
+				"look at":                    {http.MethodHead, "/orders/may", "", nil},
+				"list parts":                 {http.MethodGet, upload, "", nil},
+				"abort an upload":            {http.MethodDelete, upload, "", nil},
+				"copy of nothing":            {http.MethodPut, "/orders/may", "", []string{"X-Obs-Copy-Source", "/orders/none"}},
+				"copy from no bucket":        {http.MethodPut, "/orders/may", "", []string{"X-Obs-Copy-Source", "/nothing/may"}},
+				"copy of no key":             {http.MethodPut, "/orders/may", "", []string{"X-Obs-Copy-Source", "orders"}},
+				"finish with no part":        {http.MethodPost, upload, "<CompleteMultipartUpload></CompleteMultipartUpload>", nil},
+				"finish with another part":   {http.MethodPost, upload, completion(strings.Repeat("0", len(etag))), nil},
+				"finish an unknown upload":   {http.MethodPost, "/orders/may?uploadId=none", completion(etag), nil},
+				"finish it for another key":  {http.MethodPost, strings.Replace(upload, "may", "june", 1), completion(etag), nil},
+				"a part of another's upload": {http.MethodPut, strings.Replace(upload, "may", "june", 1) + "&partNumber=1", "{}", nil},
+				"of no such bucket":          {http.MethodDelete, "/nothing/may", "", nil},
+				"too large to show":          {http.MethodPut, "/orders/may", strings.Repeat("x", audit.MaxBodyBytes+1), nil},
 			} {
-				if code, out := e.obs(e.user, c.method, c.target, c.body, c.header...); code != http.StatusForbidden || !strings.Contains(out, approval.CodeUnavailable) {
+				code, out := e.obs(e.user, c.method, c.target, c.body, c.header...)
+				if code != http.StatusForbidden || c.method != http.MethodHead && !strings.Contains(out, approval.CodeUnavailable) {
 					t.Errorf("%s: %d %s, want 403 %s", name, code, out, approval.CodeUnavailable)
 				}
-			}
-			// The batch answers for each key; nothing goes.
-			_, out := e.obs(e.user, http.MethodPost, "/orders?delete", "<Delete><Object><Key>may</Key></Object></Delete>")
-			if strings.Contains(out, "<Deleted>") {
-				t.Errorf("a batch delete: %s", out)
 			}
 		})
 		if got := e.mustOBS(t, http.MethodGet, "/orders/may", ""); got != "the original" {
 			t.Errorf("the object is now %q", got)
 		}
-		if code, out := e.obs(e.admin, http.MethodGet, "/orders/new", ""); code != http.StatusNotFound {
-			t.Errorf("a new object: %d %s", code, out)
+		if out := e.mustOBS(t, http.MethodGet, upload, ""); !strings.Contains(out, etag) {
+			t.Errorf("the upload is now %s", out)
 		}
 	})
 
@@ -153,13 +151,14 @@ func TestUnpinnedCallsAreRefused(t *testing.T) {
 		})
 	})
 
+	// A server's lister pins the key pair.
 	t.Run("server", func(t *testing.T) {
 		t.Parallel()
 		e := newApprovalEnv(t, `{"id":"r","actions":["ecs:cloudServers:createServers"]}`)
 		vpc, subnet := e.network(t)
 		e.must(t, http.StatusOK, http.MethodPost, "/kms/v3/"+p+"/keypairs", `{"keypair":{"name":"web"}}`)
 		unchanged(t, e, func() {
-			for _, more := range []string{"", `,"key_name":"web"`} {
+			for _, more := range []string{`,"key_name":"web"`, `,"key_name":"other"`} { // the first is the administrator's own
 				e.refused(t, approval.CodeUnavailable, http.MethodPost, "/ecs/v1/"+p+"/cloudservers", serverBody(vpc, subnet, more))
 			}
 		})

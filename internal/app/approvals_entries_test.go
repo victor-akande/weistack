@@ -60,6 +60,8 @@ func TestDependentURNsAreTheGates(t *testing.T) {
 		`{"security_group_rule":{"security_group_id":"`+group+`","direction":"ingress"}}`), "security_group_rule", "id")
 	add(vpc.SecurityGroupRuleURN(r, a, rule), "vpc:securityGroupRules:delete", http.MethodDelete, v3+"/security-group-rules/"+rule, "")
 
+	add(vpc.SecurityGroupURN(r, a, group), "vpc:securityGroups:update", http.MethodPut, v3+"/security-groups/"+group, `{"security_group":{"name":"g2"}}`)
+
 	address, _ := e.eip(t)
 	add(eip.PublicIPURN(r, a, address), "eip:publicIps:delete", http.MethodDelete, eipsPath+"/"+address, "")
 	add(eip.PublicIPURN(r, a, address), "eip:publicIps:associateInstance", http.MethodPost, eipsPath3+"/"+address+"/associate-instance",
@@ -78,6 +80,7 @@ func TestDependentURNsAreTheGates(t *testing.T) {
 
 	e.must(t, http.StatusOK, http.MethodPost, "/kms/v3/"+p+"/keypairs", `{"keypair":{"name":"web"}}`)
 	add(kps.KeyPairURN(r, a, "web"), "kps:SSHKeyPair:delete", http.MethodDelete, "/kms/v3/"+p+"/keypairs/web", "")
+	add(ecs.KeyPairURN(r, a, "web"), "ecs:serverKeypairs:delete", http.MethodDelete, "/ecs/v2.1/"+p+"/os-keypairs/web", "")
 
 	e.must(t, http.StatusOK, http.MethodGet, "/cts/v3/"+p+"/trackers", "")
 	tracker := e.only(t, inventory.CTSTrackers)

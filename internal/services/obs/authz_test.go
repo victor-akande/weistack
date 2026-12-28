@@ -162,6 +162,35 @@ func TestAuthorizationObjects(t *testing.T) {
 	}
 }
 
+// A key that policy denies does not shift the errors of those after it.
+func TestBatchTellsWhichKeyFailedAfterADeniedOne(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	mustStatus(t, e.do(t, req{Method: http.MethodPut, Path: "/data"}), http.StatusOK)
+	for _, k := range []string{"x1", "a1", "a2", "a3"} {
+		mustStatus(t, e.do(t, req{Method: http.MethodPut, Path: "/data/" + k, Body: k}), http.StatusOK)
+	}
+	e.svc.store = failingDelete{e.store, objectScope("data").Kind, "a2"}
+	p, err := policy.Parse([]byte(`{"Version":"1.1","Statement":[{"Effect":"Allow","Action":["obs:object:deleteObject"],"Resource":["obs:*:*:object:data/a*"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := authz.NewGate(authz.GateOptions{Principal: identity.Principal{UserID: "u1"}, Provider: policyProvider{[]policy.Source{{Name: "test", Policy: p}}}})
+	r := httptest.NewRequest(http.MethodPost, "/data?delete", strings.NewReader(
+		`<Delete><Object><Key>x1</Key></Object><Object><Key>a1</Key></Object><Object><Key>a2</Key></Object><Object><Key>a3</Key></Object></Delete>`))
+	r.Host = testHost
+	router := chi.NewRouter()
+	e.svc.Routes(router)
+	w := httptest.NewRecorder()
+	ctx := reqctx.With(r.Context(), &reqctx.Info{RequestID: "r", Service: "obs", Region: testRegion})
+	router.ServeHTTP(w, r.WithContext(authz.WithGate(ctx, g)))
+	for _, want := range []string{"<Key>x1</Key><Code>AccessDenied</Code>", "<Deleted><Key>a1</Key></Deleted>", "<Key>a2</Key><Code>InternalError</Code>", "<Deleted><Key>a3</Key></Deleted>"} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("%d %s does not say %s", w.Code, w.Body, want)
+		}
+	}
+}
+
 // countingKeys is a KMS that counts the data keys it makes: making one makes
 // the service's default key, too.
 type countingKeys struct {

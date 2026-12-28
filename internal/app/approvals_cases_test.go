@@ -91,7 +91,7 @@ func approvalComputeCases(b *approvalBench) {
 
 	// ECS servers + actions + tags + Nova keypairs.
 	serverBody := `{"server":{"name":"web","imageRef":"` + benchImage + `","flavorRef":"s6.large.2","vpcid":"$vpc_id","nics":[{"subnet_id":"$subnet_id"}],"root_volume":{"volumetype":"GPSSD"}}}`
-	b.keep("server_id", b.checkOp("ecs.CreatePostPaidServers", serverBody, withRunAfter0904()), "serverIds.0")
+	b.keep("server_id", b.checkOp("ecs.CreatePostPaidServers", serverBody), "serverIds.0")
 	b.checkOp("ecs.CreateServers", serverBody)
 	b.checkOp("ecs.UpdateServer", `{"server":{"name":"web-u"}}`)
 	b.checkOp("ecs.BatchAction", `{"os-stop":{"servers":[{"id":"$server_id"}]}}`, forActions("ecs:cloudServers:stop"))
@@ -387,7 +387,7 @@ func approvalDEWCases(b *approvalBench) {
 	b.keep("vpc_id", b.adminOp("vpc.CreateVpc", `{"vpc":{"name":"kps-v","cidr":"10.5.0.0/16"}}`, ""), "vpc.id")
 	b.keep("subnet_id", b.adminOp("vpc.CreateSubnet", `{"subnet":{"name":"kps-s","cidr":"10.5.1.0/24","gateway_ip":"10.5.1.1","vpc_id":"$vpc_id"}}`, ""), "subnet.id")
 	b.keep("server_id", b.adminOp("ecs.CreatePostPaidServers", `{"server":{"name":"kps-srv","imageRef":"`+benchImage+`","flavorRef":"s6.large.2","vpcid":"$vpc_id","nics":[{"subnet_id":"$subnet_id"}],"root_volume":{"volumetype":"GPSSD"}}}`, ""), "serverIds.0")
-	b.checkOp("kms.AssociateKeypair", `{"keypair_name":"kp1","server":{"id":"$server_id"}}`, withRunAfter0904())
+	b.checkOp("kms.AssociateKeypair", `{"keypair_name":"kp1","server":{"id":"$server_id"}}`)
 	b.checkOp("kms.BatchAssociateKeypair", `{"batch_keypairs":[{"keypair_name":"kp1","server":{"id":"$server_id"}}]}`)
 	b.checkOp("kms.DisassociateKeypair", `{"server":{"id":"$server_id"}}`)
 
@@ -509,23 +509,23 @@ func approvalOBSCases(b *approvalBench) {
 	b.checkOBS("obs.PutBucketEncryption", http.MethodPut, "/obs/cov-bkt?encryption", encXML, []string{"obs:bucket:putEncryptionConfiguration"})
 	b.checkOBS("obs.DeleteBucketEncryption", http.MethodDelete, "/obs/cov-bkt?encryption", "", []string{"obs:bucket:putEncryptionConfiguration"})
 
-	b.checkOBS("obs.PutObject", http.MethodPut, "/obs/cov-bkt/k1", "hello", []string{"obs:object:putObject"}, withRunAfter0904())
-	b.checkOBS("obs.CopyObject", http.MethodPut, "/obs/cov-bkt/k2", "", []string{"obs:object:putObject", "obs:object:getObject"}, withHeaders("x-obs-copy-source", "/cov-bkt/k1"), withRunAfter0904())
-	b.checkOBS("obs.DeleteObject", http.MethodDelete, "/obs/cov-bkt/k2", "", []string{"obs:object:deleteObject"}, withRunAfter0904())
-	b.checkOBS("obs.DeleteObjects", http.MethodPost, "/obs/cov-bkt?delete", `<Delete><Object><Key>k1</Key></Object></Delete>`, []string{"obs:object:deleteObject"}, withRunAfter0904())
+	b.checkOBS("obs.PutObject", http.MethodPut, "/obs/cov-bkt/k1", "hello", []string{"obs:object:putObject"})
+	b.checkOBS("obs.CopyObject", http.MethodPut, "/obs/cov-bkt/k2", "", []string{"obs:object:putObject", "obs:object:getObject"}, withHeaders("x-obs-copy-source", "/cov-bkt/k1"))
+	b.checkOBS("obs.DeleteObject", http.MethodDelete, "/obs/cov-bkt/k2", "", []string{"obs:object:deleteObject"})
+	b.checkOBS("obs.DeleteObjects", http.MethodPost, "/obs/cov-bkt?delete", `<Delete><Object><Key>k1</Key></Object></Delete>`, []string{"obs:object:deleteObject"})
 
 	// Multipart upload: initiate, upload part, complete, and abort.
-	initOut := b.checkOBS("obs.InitiateMultipartUpload", http.MethodPost, "/obs/cov-bkt/mp1?uploads", "", []string{"obs:object:putObject"}, withRunAfter0904())
+	initOut := b.checkOBS("obs.InitiateMultipartUpload", http.MethodPost, "/obs/cov-bkt/mp1?uploads", "", []string{"obs:object:putObject"})
 	_, uploadID, _ := strings.Cut(initOut, "<UploadId>")
 	uploadID, _, _ = strings.Cut(uploadID, "</UploadId>")
 	b.vars["upload_id"] = uploadID
-	b.checkOBS("obs.UploadPart", http.MethodPut, "/obs/cov-bkt/mp1?partNumber=1&uploadId=$upload_id", "part1", []string{"obs:object:putObject"}, withRunAfter0904())
+	b.checkOBS("obs.UploadPart", http.MethodPut, "/obs/cov-bkt/mp1?partNumber=1&uploadId=$upload_id", `{"part":1}`, []string{"obs:object:putObject"})
 	listParts := b.mustAdmin(http.MethodGet, "/obs/cov-bkt/mp1?uploadId="+uploadID, "")
 	_, etag, _ := strings.Cut(listParts, "<ETag>")
 	etag, _, _ = strings.Cut(etag, "</ETag>")
 	b.checkOBS("obs.CompleteMultipartUpload", http.MethodPost, "/obs/cov-bkt/mp1?uploadId=$upload_id",
 		`<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>`+etag+`</ETag></Part></CompleteMultipartUpload>`,
-		[]string{"obs:object:putObject"}, withRunAfter0904())
+		[]string{"obs:object:putObject"})
 
 	// Abort a second multipart upload.
 	init2 := b.mustAdmin(http.MethodPost, "/obs/cov-bkt/mp2?uploads", "")

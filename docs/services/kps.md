@@ -91,7 +91,10 @@ Served on `ecs.{region}.myhuaweicloud.com` against the same key pair records:
   server does not exist or a lifecycle fault fails the task, a failed task
   record is written and returned by `ListFailedTask`. Under `-iam=enforce`,
   an unbind also fails (`KPS.9003`) if the server is by then bound to
-  another key pair than the one permission was checked on. Lifecycle fault kinds
+  another key pair than the one permission was checked on. A bind fails
+  (`KPS.4016`) if its key pair was deleted since the call, or if its name
+  now has another public key. One that was deleted and imported again with
+  the same public key still binds. Lifecycle fault kinds
   are `kps.keypair.associate` and `kps.keypair.disassociate` (see
   [Injecting faults](../faults.md)). Running tasks resume after a restart
   with `-persist`.

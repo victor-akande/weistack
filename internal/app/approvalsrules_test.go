@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/victor-akande/weistack/internal/core/approval"
+	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/identity"
 	"github.com/victor-akande/weistack/internal/core/sigcheck"
 	"github.com/victor-akande/weistack/internal/server"
@@ -68,8 +69,12 @@ func TestRulesOptionsKnowTheServer(t *testing.T) {
 	t.Parallel()
 
 	opt := rulesOptions(approval.Starter(), "the starter")
-	if opt.WhyNotApprovable == nil || opt.WhyNotApprovable("obs:object:deleteObject") == "" {
-		t.Error("rules test does not say that obs:object:deleteObject cannot be approved")
+	if opt.WhyNotApprovable == nil || opt.WhyNotApprovable("obs:object:abortMultipartUpload") == "" {
+		t.Error("rules test does not say that obs:object:abortMultipartUpload cannot be approved")
+	}
+	size := fmt.Sprintf("over %d KiB", audit.MaxBodyBytes>>10)
+	if why := opt.WhyNotApprovable("obs:object:putObject"); !strings.Contains(why, size) || !strings.Contains(approval.StarterNote(), size) {
+		t.Errorf("the limit of an upload is %s: rules test says %q, and the starter %q", size, why, approval.StarterNote())
 	}
 	if got, want := len(opt.TakesAlong), len(server.TakesAlong()); got != want || want == 0 {
 		t.Errorf("TakesAlong has %d rows, want the server's %d", got, want)

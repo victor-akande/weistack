@@ -417,6 +417,13 @@ func TestBodyIsShownBehindAMargin(t *testing.T) {
 			Body:    approvalBodyResp{Bytes: 12, SHA256: sum, Kind: "other"},
 			Targets: d.Targets,
 		},
+		"with an SDK's operation name": {
+			approvalStateResp: d.approvalStateResp, Set: d.Set,
+			Service: "obs", Method: http.MethodPut, Path: "/orders/notes.txt", Query: "x-id=PutObject",
+			Headers: []approval.Header{{Name: "Content-Type", Value: "text/plain"}},
+			Body:    approvalBodyResp{Bytes: 12, SHA256: sum, Kind: "other"},
+			Targets: d.Targets,
+		},
 		"object named like config": {
 			approvalStateResp: d.approvalStateResp, Set: d.Set,
 			Service: "obs", Method: http.MethodPut, Path: "/orders/encryption",
@@ -438,6 +445,11 @@ func TestBodyIsShownBehindAMargin(t *testing.T) {
 		"bucket config": {
 			approvalStateResp: d.approvalStateResp, Set: d.Set,
 			Service: "obs", Method: http.MethodPut, Path: "/orders", Query: "encryption",
+			Body: approvalBodyResp{Bytes: 12, SHA256: sum, Kind: "other"}, Targets: d.Targets,
+		},
+		"another query too": {
+			approvalStateResp: d.approvalStateResp, Set: d.Set,
+			Service: "obs", Method: http.MethodPut, Path: "/orders/notes.txt", Query: "x-id=PutObject&acl",
 			Body: approvalBodyResp{Bytes: 12, SHA256: sum, Kind: "other"}, Targets: d.Targets,
 		},
 		"copy source": {
@@ -617,11 +629,24 @@ func TestNoServerAnswered(t *testing.T) {
 // in JSON.
 func TestRulesTestSaysWhatCannotBeApproved(t *testing.T) {
 	t.Parallel()
-	const rules = `{"version":1,"rules":[{"id":"objects","actions":["obs:object:deleteObject"]}]}`
+	const rules = `{"version":1,"rules":[{"id":"objects","actions":["obs:object:*"]}]}`
 	tls := filepath.Join(t.TempDir(), "tls")
 	for _, args := range [][]string{{"rules", "test", "-f", "-"}, {"rules", "test", "-f", "-", "-output", "json"}, {"rules", "apply", "-"}, {"rules", "apply", "-", "-output", "json"}} {
-		if code, out, errOut := approvals(t, tls, rules, args...); code != exitOK || !strings.Contains(out, "obs:object:deleteObject, because WeiStack cannot tell whether it is still the same object") {
+		code, out, errOut := approvals(t, tls, rules, args...)
+		if code != exitOK {
 			t.Errorf("%v: exit %d, %q, %q", args, code, out, errOut)
+		}
+		for _, want := range []string{
+			"obs:object:abortMultipartUpload, because WeiStack does not list the parts that go with the upload. Only",
+			"obs:object:putObject with a body over 16 KiB or in chunks, or with a query other than x-id=PutObject and a body that is not JSON or XML, because WeiStack cannot show it to a person. Only",
+			"obs:object:getObject, except as the source of a copy, because it reads whatever is there. Only",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%v: %q does not say %q", args, out, want)
+			}
+		}
+		if strings.Contains(out, "obs:object:deleteObject, because") {
+			t.Errorf("%v: %q says that a delete cannot be approved", args, out)
 		}
 	}
 }

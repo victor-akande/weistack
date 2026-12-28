@@ -47,6 +47,7 @@ type fakeServer struct {
 // fakeServers implements Servers for unit tests.
 type fakeServers struct {
 	mu      sync.Mutex
+	onSet   func() // runs before a key pair's name is written
 	servers map[string]*fakeServer
 }
 
@@ -84,6 +85,9 @@ func (f *fakeServers) ServerKeyName(_ context.Context, _, _, serverID string) (s
 }
 
 func (f *fakeServers) SetKeyName(_ context.Context, _, _, serverID, keyName string) error {
+	if f.onSet != nil {
+		f.onSet()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	s, ok := f.servers[serverID]

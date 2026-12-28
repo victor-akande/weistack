@@ -22,6 +22,10 @@ type laterEffect struct {
 	// unconfirmed says that the handler does not ask approval.Confirm, so
 	// nothing notices a change after the gate.
 	unconfirmed bool
+	// recheck: the gate decides on what the handler has just read, and the
+	// effect compares with that. A change in between is not asked about
+	// again, but the effect leaves it alone.
+	recheck bool
 }
 
 type laterCall struct {
@@ -45,17 +49,12 @@ type laterChange struct {
 // laterEffects are by the kind in the registry of effects.
 var laterEffects = map[string]laterEffect{
 	"ecs.server.delete": serverDelete, "evs.volume.delete": volumeDelete, "smn.message.deliver": messageDeliver,
+	"kps.keypair.associate": keyPairBind, "kps.keypair.disassociate": keyPairUnbind,
 }
 
 // rowsPending are the kinds without a row yet, and the action of the calls
-// that start them. Such a call is refused when a rule names it, except
-// where recheckedOnly says that the effect compares by itself.
-var rowsPending = map[string]string{
-	"kps.keypair.associate":    "kps:SSHKeyPair:bind",
-	"kps.keypair.disassociate": "kps:SSHKeyPair:unbind",
-}
-
-var recheckedOnly = map[string]bool{"kps.keypair.disassociate": true}
+// that start them. Such a call is refused when a rule names it.
+var rowsPending = map[string]string{}
 
 // A person approves what is there when they answer. What changes before the
 // use needs a new answer, and what changes between the use and the effect
@@ -76,7 +75,7 @@ func TestLaterEffectsActOnlyOnWhatWasApproved(t *testing.T) {
 		if !declared[kind] {
 			t.Errorf("rowsPending has %s, which nothing pins", kind)
 		}
-		if server.WhyNotApprovable(action) == "" && !recheckedOnly[kind] {
+		if server.WhyNotApprovable(action) == "" {
 			t.Errorf("%s can be approved, and %s has no row", action, kind)
 		}
 	}
@@ -97,6 +96,13 @@ func (eff laterEffect) run(t *testing.T, plant func(*approvalEnv) map[string]app
 	start := func(t *testing.T) (approvalEnv, laterCall) {
 		t.Helper()
 		e, o := new(approvalEnv), envOptions{held: true}
+		if eff.recheck {
+			// It has no lister. This one adds nothing, and lets the test
+			// come in after the gate.
+			o.plant = map[string]approval.Lister{eff.action: func(_ context.Context, _ approval.Where, _ approval.Request, x approval.Target) ([]approval.Target, error) {
+				return approval.Nothing(x), nil
+			}}
+		}
 		if plant != nil {
 			o.plant = plant(e)
 		}
@@ -142,6 +148,17 @@ func (eff laterEffect) run(t *testing.T, plant func(*approvalEnv) map[string]app
 						e.asked.mu.Unlock()
 					} else {
 						do()
+					}
+					if eff.recheck && moment == "after the gate" {
+						if code, out := e.call(c.method, c.path, c.body); code/100 != 2 {
+							t.Fatalf("approved: %d %s", code, out)
+						}
+						if before == nil {
+							t.Fatal("the change after the gate did not happen")
+						}
+						e.finish(t)
+						change.spared(t, e)
+						return
 					}
 					code, again := e.do(e.user, c.method, c.path, c.body)
 					if before == nil {

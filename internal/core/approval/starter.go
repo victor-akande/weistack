@@ -64,7 +64,7 @@ func StarterNote() string {
 	return fmt.Sprintf(
 		"These rules hold back %d actions that delete something for good, or change who may use an agency.\n"+
 			"- Every server delete is held back, because a server's system disk goes with it.\n"+
-			"- Objects are not in it: an agent can still delete or overwrite what a bucket holds. To stop that, add obs:object:deleteObject and obs:object:putObject. The agent is then refused, and nobody can approve it.\n"+
+			"- Objects are not in it: an agent can still delete or overwrite what a bucket holds. To stop that, add obs:object:deleteObject and obs:object:putObject. Every upload then waits for a person, and one over 16 KiB is refused.\n"+
 			"- Read it, change it, and apply it with: weistack approvals rules apply FILE\n",
 		n,
 	)
@@ -88,6 +88,11 @@ var notCovered = []notCoveredEntry{
 		ifActions: []string{"kps:SSHKeyPair:bind"},
 		missing:   "ecs:cloudServers:createServers",
 		text:      "new servers. ecs:cloudServers:createServers puts a key pair on a server without asking; name it too to stop that",
+	},
+	{
+		ifActions: []string{"kps:SSHKeyPair:delete"},
+		missing:   "ecs:serverKeypairs:delete",
+		text:      "the ECS route. ecs:serverKeypairs:delete deletes a key pair without asking; name it too to stop that",
 	},
 	{
 		ifActions: []string{"evs:volumes:create", "eip:publicIps:create", "eip:bandwidths:create"},
@@ -131,7 +136,8 @@ type RuleNotice struct {
 type AnalyzeOptions struct {
 	Baseline     *Rules
 	BaselineName string
-	// WhyNotApprovable returns why action cannot be approved, or "".
+	// WhyNotApprovable returns why action cannot be approved, or "". If only
+	// some of its calls cannot, it starts with the action and says which.
 	WhyNotApprovable func(action string) string
 	// TakesAlong are actions refused because what goes along is not listed.
 	TakesAlong []Taken

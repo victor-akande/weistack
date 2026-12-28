@@ -13,3 +13,9 @@ var serviceOptions = authz.ServiceOptions{Name: "ecs", Style: apierr.StyleNested
 func ServerURN(region, account, id string) string {
 	return authz.BuildURN(serviceOptions, region, account, "instance", id)
 }
+
+// KeyPairURN names a key pair, as a check of ECS's own routes for them
+// does.
+func KeyPairURN(region, account, name string) string {
+	return authz.BuildURN(serviceOptions, region, account, "keypair", name)
+}

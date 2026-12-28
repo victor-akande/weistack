@@ -35,11 +35,15 @@ func (t target) auditID() string {
 // A bucket name may itself contain periods, so in the virtual-hosted
 // style everything before the "obs" label is the bucket.
 func resolve(r *http.Request) (target, error) {
-	bucket := sigcheck.HostBucket(r.Host)
+	return resolveIn(sigcheck.HostBucket(r.Host), r.URL.EscapedPath())
+}
 
+// resolveIn is resolve for the bucket that the host names, "" if none, and
+// the escaped path.
+func resolveIn(bucket, path string) (target, error) {
 	// The escaped path is used so that an encoded slash inside a key
 	// (%2F) is not mistaken for a separator.
-	path := strings.TrimPrefix(r.URL.EscapedPath(), "/")
+	path = strings.TrimPrefix(path, "/")
 	if bucket == "" {
 		var rest string
 		bucket, rest, _ = strings.Cut(path, "/")

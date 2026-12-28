@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
@@ -60,6 +61,9 @@ type NovaKeypairDetailOutput struct {
 // the Nova /v2.1/{project_id}/os-keypairs routes. kps.Service implements it.
 type Keypairs interface {
 	Exists(ctx context.Context, region, projectID, name string) (bool, error)
+	// KeyPairEntry is the entry of a key pair that a call uses, for a
+	// person who approves it. ok is false when there is none.
+	KeyPairEntry(ctx context.Context, w approval.Where, name, of string) (entry approval.Target, ok bool, err error)
 	// NovaCreate takes the caller's request, because sealing the private
 	// key with a KMS key needs the permission to use that key.
 	NovaCreate(r *http.Request, region, projectID string, req NovaCreateKeypairInput) (NovaKeypairOutput, error)

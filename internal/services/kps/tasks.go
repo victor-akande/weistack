@@ -3,6 +3,8 @@ package kps
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -113,7 +115,7 @@ func (s *Service) runTask(ctx context.Context, t Tenant, taskID string, fault er
 
 	switch {
 	case task.Operation != taskOpUnbind:
-		err = s.servers.SetKeyName(ctx, t.Region, t.ProjectID, task.ServerID, task.KeypairName)
+		err = s.bindServer(ctx, t, task)
 	case task.Bound == nil:
 		err = s.servers.SetKeyName(ctx, t.Region, t.ProjectID, task.ServerID, "")
 	default:
@@ -138,6 +140,28 @@ func (s *Service) runTask(ctx context.Context, t Tenant, taskID string, fault er
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		s.log.ErrorContext(ctx, "completing kps task failed", "task_id", taskID, "error", err)
 	}
+}
+
+// bindServer puts the key pair of a task on its server, if it is still the
+// one that the task was accepted with.
+func (s *Service) bindServer(ctx context.Context, t Tenant, task Task) error {
+	s.mu.Lock() // no delete between the look and the write
+	defer s.mu.Unlock()
+	if task.KeySHA256 != nil {
+		kp, err := s.keypairs(t).Get(ctx, task.KeypairName)
+		if errors.Is(err, store.ErrNotFound) || err == nil && publicKeySHA256(kp) != *task.KeySHA256 {
+			return errBindKeypairNotExist
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return s.servers.SetKeyName(ctx, t.Region, t.ProjectID, task.ServerID, task.KeypairName)
+}
+
+func publicKeySHA256(kp Keypair) string {
+	sum := sha256.Sum256([]byte(kp.PublicKey))
+	return hex.EncodeToString(sum[:])
 }
 
 func (s *Service) failTask(ctx context.Context, t Tenant, taskID, code, msg string) {
@@ -185,36 +209,84 @@ func (s *Service) handleAssociateKeypair(w http.ResponseWriter, r *http.Request,
 		return err
 	}
 
-	ctx := r.Context()
-	if ok, err := s.taskKeypairVisible(ctx, t, req.KeypairName); err != nil {
-		return err
-	} else if !ok {
-		return errBindKeypairNotExist
-	}
-
-	op := taskOpReset
-	if req.Server.Auth != nil && req.Server.Auth.Type != "" {
-		op = taskOpReplace
-	}
-
-	task := Task{
-		ID:          s.ids.UUID(),
-		Operation:   op,
-		KeypairName: req.KeypairName,
-		ServerID:    req.Server.ID,
-		Status:      taskStatusRunning,
-		CreatedAt:   s.clock().UTC().UnixMilli(),
-	}
-	if err := s.tasks(t).Create(ctx, task.ID, task); err != nil {
+	results, err := s.acceptBinds(r.Context(), t, []associateKeypairRequest{req})
+	if err != nil {
 		return err
 	}
-	s.scheduleTask(ctx, t, task)
-
+	if results[0].refused != nil {
+		return results[0].refused
+	}
 	return httpx.WriteJSON(w, http.StatusAccepted, taskActionResponse{
-		TaskID:   task.ID,
+		TaskID:   results[0].taskID,
 		ServerID: req.Server.ID,
 		Status:   taskStatusSuccess,
 	})
+}
+
+// bindResult is the task of a bind, or why there is none.
+type bindResult struct {
+	taskID  string
+	refused *apierr.Error
+}
+
+// acceptBinds stores and starts a task for each of reqs that can be done,
+// and returns what became of each.
+func (s *Service) acceptBinds(ctx context.Context, t Tenant, reqs []associateKeypairRequest) ([]bindResult, error) {
+	results, tasks, err := s.storeBinds(ctx, t, reqs)
+	for _, task := range tasks { // after an error too: these are stored
+		s.scheduleTask(ctx, t, task)
+	}
+	return results, err
+}
+
+// storeBinds first finds out which of reqs can be done, then confirms all
+// of them, and only then stores the first task. The lock is held from
+// reading the key pairs on, so that no delete is in between.
+func (s *Service) storeBinds(ctx context.Context, t Tenant, reqs []associateKeypairRequest) (results []bindResult, stored []Task, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	results = make([]bindResult, len(reqs))
+	var valid []associateKeypairRequest
+	var tasks []Task
+	for i, req := range reqs {
+		if validateAssociateRequest(req) != nil {
+			results[i].refused = errParam
+			continue
+		}
+		kp, ok, err := s.taskKeypair(ctx, t, req.KeypairName)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !ok {
+			results[i].refused = errBindKeypairNotExist
+			continue
+		}
+		op := taskOpReset
+		if req.Server.Auth != nil && req.Server.Auth.Type != "" {
+			op = taskOpReplace
+		}
+		key := publicKeySHA256(kp)
+		task := Task{
+			ID:          s.ids.UUID(),
+			Operation:   op,
+			KeypairName: req.KeypairName,
+			ServerID:    req.Server.ID,
+			Status:      taskStatusRunning,
+			CreatedAt:   s.clock().UTC().UnixMilli(),
+			KeySHA256:   &key,
+		}
+		results[i].taskID = task.ID
+		valid, tasks = append(valid, req), append(tasks, task)
+	}
+	if err := s.confirmBinds(ctx, t, valid); err != nil {
+		return nil, nil, err
+	}
+	for i, task := range tasks {
+		if err := s.tasks(t).Create(ctx, task.ID, task); err != nil {
+			return nil, tasks[:i], err
+		}
+	}
+	return results, tasks, nil
 }
 
 func (s *Service) handleDisassociateKeypair(w http.ResponseWriter, r *http.Request, t Tenant) error {
@@ -275,57 +347,19 @@ func (s *Service) handleBatchAssociateKeypair(w http.ResponseWriter, r *http.Req
 		return err
 	}
 
-	ctx := r.Context()
-	results := make([]taskActionResponse, 0, len(req.BatchKeypairs))
-	for _, item := range req.BatchKeypairs {
-		serverID := ""
-		if item.Server != nil {
-			serverID = item.Server.ID
+	accepted, err := s.acceptBinds(r.Context(), t, req.BatchKeypairs)
+	if err != nil {
+		return err
+	}
+	results := make([]taskActionResponse, len(accepted))
+	for i, res := range accepted {
+		results[i] = taskActionResponse{TaskID: res.taskID, Status: taskStatusSuccess}
+		if srv := req.BatchKeypairs[i].Server; srv != nil {
+			results[i].ServerID = srv.ID
 		}
-		if err := validateAssociateRequest(item); err != nil {
-			results = append(results, taskActionResponse{
-				ServerID:  serverID,
-				Status:    taskStatusFailed,
-				ErrorCode: errParam.Code,
-				ErrorMsg:  errParam.Message,
-			})
-			continue
+		if why := res.refused; why != nil {
+			results[i].Status, results[i].ErrorCode, results[i].ErrorMsg = taskStatusFailed, why.Code, why.Message
 		}
-		ok, err := s.taskKeypairVisible(ctx, t, item.KeypairName)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			results = append(results, taskActionResponse{
-				ServerID:  serverID,
-				Status:    taskStatusFailed,
-				ErrorCode: errBindKeypairNotExist.Code,
-				ErrorMsg:  errBindKeypairNotExist.Message,
-			})
-			continue
-		}
-
-		op := taskOpReset
-		if item.Server.Auth != nil && item.Server.Auth.Type != "" {
-			op = taskOpReplace
-		}
-		task := Task{
-			ID:          s.ids.UUID(),
-			Operation:   op,
-			KeypairName: item.KeypairName,
-			ServerID:    serverID,
-			Status:      taskStatusRunning,
-			CreatedAt:   s.clock().UTC().UnixMilli(),
-		}
-		if err := s.tasks(t).Create(ctx, task.ID, task); err != nil {
-			return err
-		}
-		s.scheduleTask(ctx, t, task)
-		results = append(results, taskActionResponse{
-			TaskID:   task.ID,
-			ServerID: serverID,
-			Status:   taskStatusSuccess,
-		})
 	}
 
 	return httpx.WriteJSON(w, http.StatusAccepted, batchAssociateResponse{Tasks: results})
@@ -446,15 +480,14 @@ func (s *Service) handleDeleteAllFailedTask(w http.ResponseWriter, r *http.Reque
 	return nil
 }
 
-func (s *Service) taskKeypairVisible(ctx context.Context, t Tenant, name string) (bool, error) {
-	kp, err := s.keypairs(t).Get(ctx, name)
+// taskKeypair returns the key pair that a bind names. ok is false when
+// there is none, or none that the caller may see.
+func (s *Service) taskKeypair(ctx context.Context, t Tenant, name string) (kp Keypair, ok bool, err error) {
+	kp, err = s.keypairs(t).Get(ctx, name)
 	if errors.Is(err, store.ErrNotFound) {
-		return false, nil
+		return Keypair{}, false, nil
 	}
-	if err != nil {
-		return false, err
-	}
-	return s.isVisible(ctx, kp), nil
+	return kp, err == nil && s.isVisible(ctx, kp), err
 }
 
 func (s *Service) lookupServerName(ctx context.Context, t Tenant, serverID string) string {

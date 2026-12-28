@@ -12,19 +12,21 @@ first; it takes ten minutes.
 | 3 | [SSH keys and secrets, operated and audited](keys-and-secrets/README.md) | keep key pairs in KPS and an app's token in CSMS, rotate it, and check who can read it | what 2 needs | v0.7.0 | yes |
 | 4 | [An AI agent's session, audited end to end](agent-audit/README.md) | give an agent credentials that expire, and reconstruct what it did from CTS | Linux; Terraform, KooCLI, Python | v0.7.0 | yes |
 | 5 | [AI agents run staging safely, and on the record](agents-on-the-record/README.md) | keep agents away from the administrator's keys, record what changes, and be alerted to a dangerous one | Linux or macOS; Python, `jq` | v0.7.1 | yes |
-| 6 | [The night Johannesburg went dark](region-failover/README.md) | run a shop in two regions, lose one, fail over by hand, and measure the downtime and the lost orders | Linux or macOS; Terraform, Python, `jq` | v0.8.0 | yes |
-| 7 | [Codex as an agent, from read-only to tag-confined to throttled](codex-agent/README.md) | confine a real AI agent to its team's resources, and stop it when it keeps trying | the Codex CLI and a model | v0.7.0 | no: it needs a model |
-| 8 | [Three Antigravity agents, one change, one revoked](antigravity-agent/README.md) | have three real agents build, review and fix a change, and revoke one mid-task | the Antigravity CLI and a model | v0.7.0 | no: it needs a model |
-| 9 | [No room at the inn: a Christmas story](no-room-at-the-inn/README.md) | meet quotas, buckets, topics, policies and the audit log, one scene at a time | Linux or macOS; Python, `jq` | v0.7.1 | yes |
-| 10 | [Keeping watch by night: a Christmas story](keeping-watch-by-night/README.md) | watch servers through a load balancer's health, and try again when a request fails | Linux or macOS; `curl`, `jq` | v0.7.1 | yes |
-| 11 | [The road to Egypt: a Christmas story](the-road-to-egypt/README.md) | encrypt with KMS, move data to another region, and cut off access to the old copy | Linux or macOS; Python, `jq` | v0.7.1 | yes |
+| 6 | [Approve before delete](approve-before-delete/README.md) | let a real AI agent work, but approve yourself before it deletes a database, and see who approved | Linux, macOS or Windows; Terraform, Claude Code and an account for it | v0.8.0 | yes, with a script in place of the model |
+| 7 | [The night Johannesburg went dark](region-failover/README.md) | run a shop in two regions, lose one, fail over by hand, and measure the downtime and the lost orders | Linux or macOS; Terraform, Python, `jq` | v0.8.0 | yes |
+| 8 | [Codex as an agent, from read-only to tag-confined to throttled](codex-agent/README.md) | confine a real AI agent to its team's resources, and stop it when it keeps trying | the Codex CLI and a model | v0.7.0 | no: it needs a model |
+| 9 | [Three Antigravity agents, one change, one revoked](antigravity-agent/README.md) | have three real agents build, review and fix a change, and revoke one mid-task | the Antigravity CLI and a model | v0.7.0 | no: it needs a model |
+| 10 | [No room at the inn: a Christmas story](no-room-at-the-inn/README.md) | meet quotas, buckets, topics, policies and the audit log, one scene at a time | Linux or macOS; Python, `jq` | v0.7.1 | yes |
+| 11 | [Keeping watch by night: a Christmas story](keeping-watch-by-night/README.md) | watch servers through a load balancer's health, and try again when a request fails | Linux or macOS; `curl`, `jq` | v0.7.1 | yes |
+| 12 | [The road to Egypt: a Christmas story](the-road-to-egypt/README.md) | encrypt with KMS, move data to another region, and cut off access to the old copy | Linux or macOS; Python, `jq` | v0.7.1 | yes |
 
 **WeiStack** is the earliest release whose commands the guide uses.
 
 **Not sure which?** For Terraform and a team, start with 2. For AI agents,
-start with 5: it needs few tools, no model, and has a variant that
-installs nothing. For a gentle first look in 15 minutes, start with 9, 10
-or 11: three Christmas stories, each of which stands on its own.
+start with 6, which has a real agent and runs on Windows too, or with 5,
+which needs few tools and no model. For a gentle first look in 15 minutes,
+start with 10, 11 or 12: three Christmas stories, each of which stands on
+its own.
 
 The examples that CI runs have a `test.sh` (`test.ps1` for the PowerShell
 one) that does every step and checks it. Read it when a step does not do
