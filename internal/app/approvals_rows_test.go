@@ -70,13 +70,18 @@ func (e approvalEnv) call(method, path, body string) (int, string) {
 // resources is the inventory, by type and ID.
 func (e approvalEnv) resources(t *testing.T) map[string]inventory.Resource {
 	t.Helper()
+	return resourcesOf(t, e.services, e.hosted)
+}
+
+func resourcesOf(t *testing.T, services []server.Service, hosted map[string][]inventory.Reporter) map[string]inventory.Resource {
+	t.Helper()
 	var reporters []inventory.Reporter
-	for _, svc := range e.services {
+	for _, svc := range services {
 		if r, ok := svc.(inventory.Reporter); ok {
 			reporters = append(reporters, r)
 		}
 	}
-	for _, reps := range e.hosted {
+	for _, reps := range hosted {
 		reporters = append(reporters, reps...)
 	}
 	snap, err := inventory.New(inventory.Options{Reporters: reporters}).Collect(t.Context())

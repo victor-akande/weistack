@@ -24,10 +24,11 @@ const (
 
 // Limits, from the API reference.
 const (
-	maxAlias            = 255
-	maxDescription      = 255
-	minPendingDays      = 7
-	maxPendingDays      = 1096
+	maxAlias       = 255
+	maxDescription = 255
+	minPendingDays = 7
+	// MaxPendingDays is the longest wait before a key is deleted.
+	MaxPendingDays      = 1096
 	defaultRotationDays = 365
 	minRotationDays     = 30
 	maxRotationDays     = 365

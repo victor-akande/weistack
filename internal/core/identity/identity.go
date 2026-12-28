@@ -301,6 +301,10 @@ func NewDirectory(account Account, admin Credentials) *Directory {
 	return d
 }
 
+// SetClock makes the directory go by now. It is for before the directory
+// is used.
+func (d *Directory) SetClock(now func() time.Time) { d.now = now }
+
 // Account returns the emulator's primary account.
 func (d *Directory) Account() Account { return d.account }
 

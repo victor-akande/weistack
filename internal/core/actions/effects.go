@@ -65,7 +65,7 @@ var effects = []Effect{
 	{Kind: "vpc.subnet.create", StartedBy: []string{"CreateSubnet"}, Decision: Fixed, Writes: []string{"vpc.subnet"}},
 	{
 		Kind: "eip.publicip.create", Decision: Fixed, Writes: []string{"eip.publicip"},
-		StartedBy: []string{"CreatePublicip", "CreateServers", "CreatePostPaidServers", "CreateLoadBalancer"},
+		StartedBy: []string{"CreatePublicip", "CreateServers", "CreatePostPaidServers"},
 	},
 	{Kind: "nat.gateway.create", StartedBy: []string{"CreateNatGateway"}, Decision: Fixed, Writes: []string{"nat.gateway"}},
 	{Kind: "nat.snat.create", StartedBy: []string{"CreateNatGatewaySnatRule"}, Decision: Fixed, Writes: []string{"nat.snat"}},
@@ -81,7 +81,7 @@ var effects = []Effect{
 	},
 	{Kind: "rds.instance.create", StartedBy: []string{"CreateInstance"}, Decision: Fixed, Writes: []string{"rds.instance", "rds.job"}},
 	{Kind: "evs.snapshot.create", StartedBy: []string{"CreateSnapshot"}, Decision: Fixed, Writes: []string{"evs.snapshot"}},
-	// With server_id it also attaches the new disk to that server, whose
+	// With server_id it then attaches the new disk to that server, whose
 	// ID is in the request.
 	{
 		Kind: "evs.volume.create", StartedBy: []string{"CreateVolume"}, Decision: Fixed,
@@ -101,7 +101,7 @@ var effects = []Effect{
 	{Kind: "rds.instance.delete", StartedBy: []string{"DeleteInstance"}, Decision: Fixed, Writes: []string{"rds.instance", "rds.job", "vpc.subnet"}},
 	{Kind: "evs.volume.extend", StartedBy: []string{"ResizeVolume"}, Decision: Fixed, Writes: []string{"evs.volume", "evs.job"}},
 	{Kind: "evs.snapshot.rollback", StartedBy: []string{"RollbackSnapshot"}, Decision: Fixed, Writes: []string{"evs.volume"}},
-	{Kind: "ecs.volume.attach", StartedBy: []string{"AttachServerVolume"}, Decision: Fixed, Writes: []string{"evs.volume", "ecs.job"}},
+	{Kind: "ecs.volume.attach", StartedBy: []string{"AttachServerVolume", "CreateVolume"}, Decision: Fixed, Writes: []string{"evs.volume", "ecs.job"}},
 	{Kind: "ecs.volume.detach", StartedBy: []string{"DetachServerVolume"}, Decision: Fixed, Writes: []string{"evs.volume", "ecs.job"}},
 
 	// Days later, and until then it can be cancelled. A new secret of the
@@ -123,16 +123,17 @@ var effects = []Effect{
 		Check:  "it deletes and releases what is in the set, and lets go of the rest",
 		Writes: []string{"ecs.server", "ecs.job", "evs.volume", "evs.snapshot", "eip.publicip", "eip.bandwidth", "eip.address", "vpc.subnet"},
 	},
+	// The first message of a region also makes the key that signs them all.
 	{
 		Kind: "smn.message.deliver", StartedBy: []string{"PublishMessage"}, Decision: Pinned,
 		Set:    "one delivery for each subscription, with the text that a template gave",
 		Check:  "a subscription that has gone, or is not confirmed any more, gets nothing",
-		Writes: []string{"smn.delivery"},
+		Writes: []string{"smn.delivery", "smn.signing_key"},
 	},
 	{
 		// One message, to the endpoint of the subscription that the request
 		// names.
-		Kind: "smn.message.deliver", Decision: Fixed, Writes: []string{"smn.delivery"},
+		Kind: "smn.message.deliver", Decision: Fixed, Writes: []string{"smn.delivery", "smn.signing_key"},
 		StartedBy: []string{"AddSubscription", "UnsubscribeSubscription"},
 	},
 	{
@@ -150,5 +151,5 @@ var effects = []Effect{
 
 	// Config writes to the bucket and the topic for as long as its tracker
 	// says so.
-	{Kind: "rms.notification.deliver", StartedBy: []string{"CreateTrackerConfig"}, Decision: Setting, Writes: []string{"rms.delivery", "obs.object", "smn.delivery"}},
+	{Kind: "rms.notification.deliver", StartedBy: []string{"CreateTrackerConfig"}, Decision: Setting, Writes: []string{"rms.delivery", "obs.object", "smn.delivery", "smn.signing_key"}},
 }

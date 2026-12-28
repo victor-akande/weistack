@@ -21,7 +21,7 @@ func (e approvalEnv) obs(c identity.Credentials, method, target, body string, he
 	for i := 0; i < len(header); i += 2 {
 		r.Header.Set(header[i], header[i+1])
 	}
-	sigcheck.SignV2(r, sigcheck.SchemeOBS, c.AccessKey, c.SecretKey, strings.TrimPrefix(r.URL.EscapedPath(), "/obs"), time.Now())
+	sigcheck.SignV2(r, sigcheck.SchemeOBS, c.AccessKey, c.SecretKey, strings.TrimPrefix(r.URL.EscapedPath(), "/obs"), e.engine.Clock().Now())
 	w := httptest.NewRecorder()
 	e.srv.Handler().ServeHTTP(w, r)
 	out, _ := io.ReadAll(w.Body)

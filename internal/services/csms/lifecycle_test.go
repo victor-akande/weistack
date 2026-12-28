@@ -240,7 +240,7 @@ func TestScheduleDeleteAndRestoreGoldenAndLifecycle(t *testing.T) {
 		fmt.Sprintf(`{"recovery_window_in_days":%d}`, minRecoveryDays-1))
 	e.expect(t, "schedule_error_0002", http.MethodPost,
 		"/v1/{project}/secrets/sched-sec/scheduled-deleted-tasks/create",
-		fmt.Sprintf(`{"recovery_window_in_days":%d}`, maxRecoveryDays+1))
+		fmt.Sprintf(`{"recovery_window_in_days":%d}`, MaxRecoveryDays+1))
 	e.expect(t, "schedule_error_0004", http.MethodPost,
 		"/v1/{project}/secrets/sched-sec/scheduled-deleted-tasks/create", `{not-valid-json`)
 	e.expect(t, "schedule_error_0005", http.MethodPost,

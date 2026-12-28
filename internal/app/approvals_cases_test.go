@@ -69,7 +69,7 @@ func approvalNetworkCases(b *approvalBench) {
 	// Associate / disassociate EIP with a server port.
 	srv := b.adminOp("ecs.CreatePostPaidServers", `{"server":{"name":"eip-host","imageRef":"`+benchImage+`","flavorRef":"s6.large.2","vpcid":"$vpc_id","nics":[{"subnet_id":"$subnet_id"}],"root_volume":{"volumetype":"GPSSD"}}}`, "")
 	b.keep("server_id", srv, "serverIds.0")
-	ports := b.adminOp("vpc.ListPorts", "", "")
+	ports := b.adminOp("vpc.ListPorts", "", "?device_id=$server_id")
 	b.keep("port_id", ports, "ports.0.id")
 	b.checkOp("vpc.AssociatePublicips", `{"publicip":{"associate_instance_type":"PORT","associate_instance_id":"$port_id"}}`)
 	b.checkOp("vpc.DisassociatePublicips", "")
@@ -110,6 +110,7 @@ func approvalComputeCases(b *approvalBench) {
 	b.checkOp("evs.ResizeVolume", `{"os-extend":{"new_size":20}}`)
 	approvalTagCases(b, "", "", "evs.BatchVolumeTags", "evs:volumes:tagResource", "evs:volumes:unTagResource")
 
+	b.adminOp("evs.CreateSnapshot", `{"snapshot":{"name":"older","volume_id":"$volume_id"}}`, "") // must stay
 	b.keep("snapshot_id", b.checkOp("evs.CreateSnapshot", `{"snapshot":{"name":"snap1","volume_id":"$volume_id"}}`), "snapshot.id")
 	b.checkOp("evs.UpdateSnapshot", `{"snapshot":{"name":"snap1-u"}}`)
 	b.checkOp("evs.RollbackSnapshot", `{"rollback":{"volume_id":"$volume_id"}}`)
