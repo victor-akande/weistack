@@ -56,6 +56,14 @@ var coreCases = map[string]alongCase{
 			return http.MethodPost, "/evs/v2.1/" + approvalProject + "/cloudvolumes", diskBody + `,"server_id":"` + server + `"}`, nil
 		},
 	},
+	"make a disk on a server, and the key that encrypts it": {
+		checked: "evs:volumes:create", on: []string{"ecs:cloudServers:attach"}, takes: []string{"made evs.volumes", "made kms.keys"},
+		prepare: func(t *testing.T, e approvalEnv) (string, string, string, func() bool) {
+			server, _ := e.serverWithPort(t)
+			return http.MethodPost, "/evs/v2.1/" + approvalProject + "/cloudvolumes",
+				strings.Replace(diskBody, `"size":10`, `"size":10,"metadata":{"__system__encrypted":"1"}`, 1) + `,"server_id":"` + server + `"}`, nil
+		},
+	},
 	"delete an EIP": {
 		checked: "eip:publicIps:delete", on: []string{"eip:bandwidths:delete"}, takes: []string{"gone vpc.publicips", "gone vpc.bandwidths"},
 		prepare: func(t *testing.T, e approvalEnv) (string, string, string, func() bool) {

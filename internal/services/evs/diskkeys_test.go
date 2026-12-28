@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/victor-akande/weistack/internal/core/cmk"
+	"github.com/victor-akande/weistack/internal/core/quota"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
@@ -125,5 +126,38 @@ func TestCreateVolumeDiskConditionKeys(t *testing.T) {
 				t.Errorf("a refused create left %d volumes, want %d (%v)", len(after), len(before), err)
 			}
 		})
+	}
+}
+
+// The default key is made for a volume that is created, and not for one that
+// is refused, also when that is for the quota.
+func TestDefaultKeyIsMadeLast(t *testing.T) {
+	t.Parallel()
+	g := newTagRig(t, store.NewMemory())
+	keys := &lazyKeys{}
+	g.svc.keys = keys
+	create := func(count int) (int, string) {
+		code, out, _ := g.do(t, allowAllEVS, http.MethodPost, v21Path("/cloudvolumes"), fmt.Sprintf(
+			`{"volume":{"name":"d","count":%d,"availability_zone":"ap-southeast-1a","volume_type":"GPSSD","size":20,"metadata":{"__system__encrypted":"1"}}}`, count))
+		return code, out
+	}
+
+	quotas := g.svc.quotas
+	g.svc.quotas = quotas.With(quota.EVSVolumes, 0)
+	if code, out := create(1); code < 400 || keys.made {
+		t.Fatalf("over the quota: %d %s, the key made: %v", code, out, keys.made)
+	}
+	g.svc.quotas = quotas
+	if code, out := create(2); code != http.StatusAccepted || !keys.made {
+		t.Fatalf("create = %d %s, the key made: %v", code, out, keys.made)
+	}
+	vols, err := g.svc.volumes(tagTestTenant).List(t.Context(), nil)
+	if err != nil || len(vols) != 2 {
+		t.Fatalf("%d volumes, %v", len(vols), err)
+	}
+	for _, v := range vols {
+		if v.KMSKeyID != "evs-default-key" {
+			t.Errorf("%s is encrypted with %q", v.Name, v.KMSKeyID)
+		}
 	}
 }

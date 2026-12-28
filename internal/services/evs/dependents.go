@@ -37,14 +37,14 @@ func (s *Service) listVolumeDelete(ctx context.Context, w approval.Where, _ appr
 	return approval.Listed(t, snapshotEntries(w, snaps, t.URN)), err
 }
 
-// listVolumeCreate lists the server that a new disk is attached to. A
-// body that the handler cannot read makes nothing.
-func (s *Service) listVolumeCreate(_ context.Context, w approval.Where, r approval.Request, t approval.Target) ([]approval.Target, error) {
+// listVolumeCreate lists what goes with a new disk. A body that the handler cannot read makes nothing.
+func (s *Service) listVolumeCreate(ctx context.Context, w approval.Where, r approval.Request, t approval.Target) ([]approval.Target, error) {
 	var body createVolumeRequestBody
 	if !reads(r.Body, &body) {
 		return []approval.Target{{Action: actionAttachVolume, Of: t.URN}}, nil // cannot be approved
 	}
-	return approval.Listed(t, s.attachEntries(w, body.ServerID, t.URN)), nil
+	entries, err := s.createEntries(ctx, w, &body, t.URN)
+	return approval.Listed(t, entries), err
 }
 
 // reads decodes a body as the handler does. The handler refuses one that
@@ -53,15 +53,25 @@ func reads(body []byte, dst any) bool {
 	return json.NewDecoder(bytes.NewReader(body)).Decode(dst) == nil
 }
 
-// attachEntries has the server that a new disk goes to, if any.
-func (s *Service) attachEntries(w approval.Where, serverID, of string) []approval.Target {
-	srv := s.getServers()
-	if serverID == "" || srv == nil {
-		return nil
+// createEntries have the server that a new disk goes to, if any, and the
+// KMS key that the call makes, if it does.
+func (s *Service) createEntries(ctx context.Context, w approval.Where, body *createVolumeRequestBody, of string) ([]approval.Target, error) {
+	var out []approval.Target
+	if srv := s.getServers(); body.ServerID != "" && srv != nil {
+		out = append(out, approval.Target{
+			Action: actionAttachVolume, URN: srv.ServerURN(w.Region, w.AccountID, body.ServerID), Of: of, Effect: approval.EffectAttached,
+		})
 	}
-	return []approval.Target{{
-		Action: actionAttachVolume, URN: srv.ServerURN(w.Region, w.AccountID, serverID), Of: of, Effect: approval.EffectAttached,
-	}}
+	if body.Volume == nil {
+		return out, nil
+	}
+	makes, err := s.makesKey(ctx, Tenant{Region: w.Region, ProjectID: w.ProjectID}, body.Volume.Metadata)
+	if makes {
+		out = append(out, approval.Target{
+			Of: of, Effect: approval.EffectCreated, Hash: approval.HashOf("evs/default"), Name: "KMS key evs/default, for encrypted disks",
+		})
+	}
+	return out, err
 }
 
 func (s *Service) snapshotsOf(ctx context.Context, t Tenant, volumeID string) ([]snapshot, error) {

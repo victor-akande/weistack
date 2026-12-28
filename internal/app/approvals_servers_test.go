@@ -261,6 +261,50 @@ func TestCreatingAnAttachedVolumeNeedsTheAttachRule(t *testing.T) {
 	e.refused(t, approval.CodeUnavailable, http.MethodPost, path, diskBody+","+strings.Repeat(" ", audit.MaxBodyBytes)+`"server_id":"`+server+`"}`)
 }
 
+// A person is told of the key that an encrypted disk's create makes, and
+// only then. While it waits, or once it is approved and another call has
+// made the key, it makes none.
+func TestCreatingAnEncryptedVolumeShowsItsKey(t *testing.T) {
+	t.Parallel()
+	const path = "/evs/v2.1/" + approvalProject + "/cloudvolumes"
+	body := strings.Replace(diskBody, `"size":10`, `"size":10,"metadata":{"__system__encrypted":"1"}`, 1) + `}`
+	made := func(t *testing.T, e approvalEnv) (names []string) {
+		t.Helper()
+		for _, x := range e.waiting(t) {
+			if x.Effect == approval.EffectCreated {
+				names = append(names, x.Name)
+			}
+		}
+		return names
+	}
+	keys := func(t *testing.T, e approvalEnv, want int) {
+		t.Helper()
+		if got := e.all(t, inventory.KMSKeys); len(got) != want {
+			t.Fatalf("%d keys, want %d", len(got), want)
+		}
+	}
+	e := newApprovalEnv(t, `{"id":"r","actions":["evs:volumes:create"]}`)
+	asked := e.refused(t, approval.CodeNeeded, http.MethodPost, path, body)
+	if got := made(t, e); len(got) != 1 || !strings.Contains(got[0], "KMS key evs/default") {
+		t.Errorf("a person is told that it makes %q", got)
+	}
+	keys(t, e, 0)
+	e.approve(t, asked)
+
+	e.rules.use(t, "")
+	e.must(t, http.StatusAccepted, http.MethodPost, path, body)
+	keys(t, e, 1)
+
+	e.rules.use(t, `{"id":"r","actions":["evs:volumes:create"]}`)
+	asked = e.refused(t, approval.CodeNeeded, http.MethodPost, path, body)
+	if got := made(t, e); len(got) != 0 {
+		t.Errorf("the key is there, and a person is told that it makes %q", got)
+	}
+	e.approve(t, asked)
+	e.must(t, http.StatusAccepted, http.MethodPost, path, body)
+	keys(t, e, 1)
+}
+
 // What a person is shown is what the handler finds: with that one answer
 // the same call works.
 func TestApprovedCallsWork(t *testing.T) {

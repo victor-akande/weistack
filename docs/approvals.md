@@ -262,11 +262,15 @@ rule on any of it holds the call back, as a rule on the call itself does:
 | --- | --- |
 | Delete a server | the disks and EIPs that go with it, their snapshots, and bandwidths that only those EIPs use |
 | Delete a disk | its snapshots |
-| Create a disk with a `server_id` | the server |
+| Create a disk | the server that `server_id` names; the `evs/default` KMS key, if the disk is encrypted with it and the call makes it |
 | Delete an EIP, or put it into a shared bandwidth | the bandwidth that only this EIP uses |
 | Create an EIP | the server or port that it goes to, and the shared bandwidth that it joins |
 | Update an EIP | that the update attaches it, or lets go of it |
 | Delete a user | the user's access keys |
+
+The key is shown only for a person to know: a rule on a KMS action does not
+hold back the create of a disk. If another call makes the key while the
+create waits, the create needs a new approval.
 
 Deleting a server destroys only what was there when the call was accepted.
 If a disk gets a snapshot after that, or another EIP is bound, WeiStack
