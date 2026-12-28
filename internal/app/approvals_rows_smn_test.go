@@ -3,11 +3,13 @@ package app
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/inventory"
+	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/services/smn"
 )
 
@@ -32,6 +34,74 @@ var smnCases = map[string]alongCase{
 			topic := e.topic(t)
 			return http.MethodPost, base + "topics/" + topic + "/publish", `{"message":"hello"}`, nil
 		},
+	},
+}
+
+// messageDeliver is a published message on its way to the subscribers.
+var messageDeliver = laterEffect{
+	action: "smn:topic:publish",
+	prepare: func(t *testing.T, e approvalEnv) laterCall {
+		const base = "/smn/v2/" + approvalProject + "/notifications/"
+		in, topic := newInbox(t), e.topic(t)
+		subscribe := func(t *testing.T, e approvalEnv, name string) string {
+			t.Helper()
+			return jsonField(t, e.must(t, http.StatusCreated, http.MethodPost, base+"topics/"+topic+"/subscriptions",
+				`{"protocol":"http","endpoint":"`+in.url(name)+`"}`), "subscription_urn")
+		}
+		confirm := func(t *testing.T, e approvalEnv, name string) {
+			t.Helper()
+			_, query, _ := strings.Cut(in.last(name).SubscribeURL, "?")
+			e.must(t, http.StatusOK, http.MethodGet, "/smn/rest/v2/notifications/subscription/confirm?"+query, "")
+		}
+		first := subscribe(t, e, "first")
+		subscribe(t, e, "other")
+		e.finish(t)
+		confirm(t, e, "first")
+		confirm(t, e, "other")
+		template := jsonField(t, e.must(t, http.StatusCreated, http.MethodPost, base+"message_template",
+			`{"message_template_name":"tpl","protocol":"default","content":"for {who}"}`), "message_template_id")
+		got := func(want map[string][]string) func(*testing.T, approvalEnv) {
+			return func(t *testing.T, _ approvalEnv) {
+				t.Helper()
+				for _, name := range []string{"first", "other", "late"} {
+					if texts := in.published(name); !slices.Equal(texts, want[name]) {
+						t.Errorf("%s got %q, want %q", name, texts, want[name])
+					}
+				}
+			}
+		}
+		text := []string{"for you"}
+		return laterCall{method: http.MethodPost, path: base + "topics/" + topic + "/publish", body: `{"message_template_name":"tpl","tags":{"who":"you"}}`, changes: map[string]laterChange{
+			"somebody joins": {
+				begin: func(t *testing.T, e approvalEnv) {
+					subscribe(t, e, "late")
+					e.finish(t)
+				},
+				do:     func(t *testing.T, e approvalEnv) { confirm(t, e, "late") },
+				spared: got(map[string][]string{"first": text, "other": text}),
+			},
+			"a subscriber is deleted and joins again": {
+				do: func(t *testing.T, e approvalEnv) {
+					e.must(t, http.StatusOK, http.MethodDelete, base+"subscriptions/"+first, "")
+					// Its link waits like the message, so the record is what confirms it.
+					urn := subscribe(t, e, "first")
+					subs := store.Of[smn.Subscription](e.store, store.Scope{Region: "ap-southeast-1", ProjectID: approvalProject, Kind: "smn.subscription"})
+					if _, err := subs.Update(t.Context(), urn[strings.LastIndex(urn, ":")+1:], func(s *smn.Subscription) error {
+						s.Status = 1
+						return nil
+					}); err != nil {
+						t.Fatal(err)
+					}
+				},
+				spared: got(map[string][]string{"other": text}),
+			},
+			"the template is edited": {
+				do: func(t *testing.T, e approvalEnv) {
+					e.must(t, http.StatusOK, http.MethodPut, base+"message_template/"+template, `{"content":"something else"}`)
+				},
+				spared: got(map[string][]string{"first": text, "other": text}),
+			},
+		}}
 	},
 }
 

@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/audit"
@@ -76,9 +75,18 @@ type approvalBench struct {
 	byOp    map[string]mcp.Operation
 	covered map[string]bool
 	actions map[string]bool
+
+	// search, if any, makes each case one call, without a rule, and notes
+	// what comes after it.
+	search *effectSearch
 }
 
 func newApprovalBench(t *testing.T) *approvalBench {
+	t.Helper()
+	return newApprovalBenchWith(t, nil)
+}
+
+func newApprovalBenchWith(t *testing.T, search *effectSearch) *approvalBench {
 	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	acct, err := identity.NewAccount()
@@ -98,13 +106,24 @@ func newApprovalBench(t *testing.T) *approvalBench {
 		t.Fatal(err)
 	}
 	cfg := config.Config{Region: "ap-southeast-1", SeedDir: t.TempDir(), IAM: config.IAMEnforce}
-	st := store.NewMemory()
+	var st store.Store = store.NewMemory()
 	t.Cleanup(func() { _ = st.Close() })
-	engine, gen, dir := lifecycle.New(lifecycle.Options{Logger: log}), ids.New(), identity.NewDirectory(acct, admin)
+	gen, dir := ids.New(), identity.NewDirectory(acct, admin)
+	opts, sink := lifecycle.Options{Logger: log}, audit.Discard
+	if search != nil {
+		st, sink = search.noteWrites(st), search
+		opts = lifecycle.Options{Logger: log, Clock: search.clock, Delay: heldFor, Audit: sink}
+		dir.SetClock(search.clock.Now)
+	}
+	engine := lifecycle.New(opts)
 	services, hosted, err := buildServices(t.Context(), cfg, approvalProject, t.TempDir(), st, nil,
-		engine, gen, log, dir, vlt, audit.DirReader(t.TempDir()), audit.Discard)
+		engine, gen, log, dir, vlt, audit.DirReader(t.TempDir()), sink)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if search != nil {
+		tellAddress(smnOf(services))
+		search.of(engine, services, hosted)
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -119,7 +138,7 @@ func newApprovalBench(t *testing.T) *approvalBench {
 	srv, err := server.New(server.Options{
 		Config: cfg, ProjectID: approvalProject, Logger: log, Store: st, Engine: engine, IDs: gen,
 		Services: services, HostedReporters: hosted, Directory: dir, Tokens: tokenChecker(services),
-		Permissions: permissions(services), Accounts: accounts(services), Sealer: vlt, Audit: audit.Discard,
+		Permissions: permissions(services), Accounts: accounts(services), Sealer: vlt, Audit: sink, Now: engine.Clock().Now,
 		Temporary: temporary(services), Agents: agentsOf(services),
 		Approvals: rules, Dependents: listers,
 	})
@@ -127,7 +146,7 @@ func newApprovalBench(t *testing.T) *approvalBench {
 		t.Fatal(err)
 	}
 	b := &approvalBench{
-		t: t, srv: srv, rules: rules, engine: engine, admin: admin, account: acct,
+		t: t, srv: srv, rules: rules, engine: engine, search: search, admin: admin, account: acct,
 		vars: map[string]string{
 			"project_id":            approvalProject,
 			"domain_id":             acct.ID,
@@ -165,6 +184,10 @@ func newApprovalBench(t *testing.T) *approvalBench {
 
 func (b *approvalBench) waitIdle() {
 	b.t.Helper()
+	if b.search != nil {
+		b.search.settle(b.t)
+		return
+	}
 	if err := b.engine.WaitIdle(b.t.Context()); err != nil {
 		b.t.Fatal(err)
 	}
@@ -183,13 +206,13 @@ func (b *approvalBench) do(c identity.Credentials, method, path, body string, he
 		for i := 0; i+1 < len(headers); i += 2 {
 			r.Header.Set(headers[i], headers[i+1])
 		}
-		sigcheck.SignV2(r, "OBS", c.AccessKey, c.SecretKey, r.URL.Path, time.Now())
+		sigcheck.SignV2(r, "OBS", c.AccessKey, c.SecretKey, r.URL.Path, b.engine.Clock().Now())
 	} else {
 		r.Host = "localhost"
 		if body != "" && r.Header.Get("Content-Type") == "" {
 			r.Header.Set("Content-Type", "application/json")
 		}
-		sigcheck.SignSDKHMAC(r, c.AccessKey, c.SecretKey, r.URL.Path, []byte(body), time.Now())
+		sigcheck.SignSDKHMAC(r, c.AccessKey, c.SecretKey, r.URL.Path, []byte(body), b.engine.Clock().Now())
 	}
 	w := httptest.NewRecorder()
 	b.srv.Handler().ServeHTTP(w, r)
@@ -392,6 +415,9 @@ func (b *approvalBench) checkOBS(name, method, path, body string, acts []string,
 
 func (b *approvalBench) checkCall(label, method, routePattern, path, body string, acts, headers []string, runIf0904 bool) string {
 	b.t.Helper()
+	if b.search != nil {
+		return b.search.call(b.t, label, func() (int, string) { return b.do(b.user, method, path, body, headers...) })
+	}
 	b.waitIdle()
 	var lastResp string
 	executed := false
@@ -445,38 +471,35 @@ var approvalExceptions = map[string]string{
 	"smn.UnsubscribeSubscription":    "public unsubscribe link carries no action",
 }
 
+// approvalCaseGroups are the cases, each group on a server of its own.
+var approvalCaseGroups = map[string]func(*approvalBench){
+	"network":      approvalNetworkCases,
+	"compute":      approvalComputeCases,
+	"nat":          approvalNATCases,
+	"elb":          approvalELBCases,
+	"kms_csms_kps": approvalDEWCases,
+	"iam_sts":      approvalIdentityCases,
+	"obs":          approvalOBSCases,
+	"cts_smn_rms":  approvalEventsCases,
+}
+
 // TestEveryChangeCanNeedApproval runs every changing operation of the catalogue,
 // OBS's changing operations and batch operations with a rule on each action alone,
 // checking that each is held back without changing inventory and, when approvable,
 // succeeds with one approval.
 func TestEveryChangeCanNeedApproval(t *testing.T) {
 	t.Parallel()
-	type group struct {
-		name string
-		run  func(*approvalBench)
-	}
-	groups := []group{
-		{"network", approvalNetworkCases},
-		{"compute", approvalComputeCases},
-		{"nat", approvalNATCases},
-		{"elb", approvalELBCases},
-		{"kms_csms_kps", approvalDEWCases},
-		{"iam_sts", approvalIdentityCases},
-		{"obs", approvalOBSCases},
-		{"cts_smn_rms", approvalEventsCases},
-	}
-
 	var mu sync.Mutex
 	allCovered := map[string]bool{}
 	allActions := map[string]bool{}
 	var catalog map[string]mcp.Operation
 
 	t.Run("groups", func(t *testing.T) {
-		for _, g := range groups {
-			t.Run(g.name, func(t *testing.T) {
+		for name, run := range approvalCaseGroups {
+			t.Run(name, func(t *testing.T) {
 				t.Parallel()
 				b := newApprovalBench(t)
-				g.run(b)
+				run(b)
 				mu.Lock()
 				if catalog == nil {
 					catalog = b.byOp

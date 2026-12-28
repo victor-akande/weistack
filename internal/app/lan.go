@@ -24,18 +24,18 @@ import (
 // credentials of every request it carries (server.NetworkHandler).
 
 // listenLAN opens the -lan listener.
-func listenLAN(ctx context.Context, cfg config.Config, lan, proxy *tlsca.Authority, log *slog.Logger) (net.Listener, error) {
+func listenLAN(ctx context.Context, cfg config.Config, lan, proxy *tlsca.Authority, log *slog.Logger, now func() time.Time) (net.Listener, error) {
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", net.JoinHostPort("", strconv.Itoa(cfg.LANPort)))
 	if err != nil {
 		return nil, fmt.Errorf("-lan: listening: %w", err)
 	}
-	return wrapLAN(ln, cfg, lan, proxy, log), nil
+	return wrapLAN(ln, cfg, lan, proxy, log, now), nil
 }
 
 // wrapLAN layers the -lan client filter and TLS over an already-bound listener.
-func wrapLAN(ln net.Listener, cfg config.Config, lan, proxy *tlsca.Authority, log *slog.Logger) net.Listener {
-	admitted := &clientFilter{Listener: ln, cfg: cfg, log: log, logged: map[netip.Addr]time.Time{}}
+func wrapLAN(ln net.Listener, cfg config.Config, lan, proxy *tlsca.Authority, log *slog.Logger, now func() time.Time) net.Listener {
+	admitted := &clientFilter{Listener: ln, cfg: cfg, log: log, now: now, logged: map[netip.Addr]time.Time{}}
 	return tls.NewListener(admitted, lanTLS(lan, proxy))
 }
 
@@ -74,6 +74,7 @@ type clientFilter struct {
 	net.Listener
 	cfg config.Config
 	log *slog.Logger
+	now func() time.Time
 
 	mu     sync.Mutex
 	logged map[netip.Addr]time.Time // when each refused address was last logged
@@ -99,7 +100,7 @@ func (f *clientFilter) Accept() (net.Conn, error) {
 func (f *clientFilter) refused(addr netip.Addr, remote string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	now := time.Now()
+	now := f.now()
 	if last, ok := f.logged[addr]; ok && now.Sub(last) < time.Minute {
 		return
 	}

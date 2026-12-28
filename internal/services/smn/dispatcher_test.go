@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -477,5 +478,125 @@ func TestDispatcherFaultRule(t *testing.T) {
 	}
 	if hits.Load() != 1 {
 		t.Fatalf("receiver hits = %d, want 1", hits.Load())
+	}
+}
+
+func TestWaitIdle(t *testing.T) {
+	t.Parallel()
+	sink := newRecordingAuditSink()
+	e := newEnvWith(t, envOptions{audit: sink})
+	arrived, answer := make(chan struct{}), make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		arrived <- struct{}{}
+		<-answer
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(srv.Close)
+
+	subID := e.svc.ids.Hex32()
+	ensureTopicAndSub(t, e, "t-idle", subID, srv.URL, subStatusConfirmed, nil)
+	d := newTestDelivery(e, e.svc.ids.Hex32(), subID, "t-idle", e.clock.Now().Add(time.Hour).UnixMilli())
+	if err := e.svc.enqueue(t.Context(), testTenant, d); err != nil {
+		t.Fatal(err)
+	}
+	over, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := e.svc.WaitIdle(over); !errors.Is(err, context.Canceled) {
+		t.Errorf("one is due, and nobody works: %v", err)
+	}
+
+	t.Cleanup(e.svc.Start(context.Background(), Runtime{BaseURL: "http://127.0.0.1/smn", Audit: sink}))
+	<-arrived
+	if err := e.svc.WaitIdle(over); !errors.Is(err, context.Canceled) {
+		t.Errorf("one is on its way: %v", err)
+	}
+	answer <- struct{}{}
+	// It is tried again later, which nobody waits for.
+	if err := e.svc.WaitIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(sink.list()); got != 1 {
+		t.Errorf("idle with %d events, want 1", got)
+	}
+	e.clock.Advance(retryBackoff)
+	if err := e.svc.WaitIdle(over); !errors.Is(err, context.Canceled) {
+		t.Errorf("the next try is due: %v", err)
+	}
+	<-arrived
+	answer <- struct{}{}
+	if err := e.svc.WaitIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(sink.list()); got != 2 {
+		t.Errorf("idle with %d events, want 2", got)
+	}
+}
+
+// What a stop leaves, a second start finds: one that was cut off and one
+// that waits, each delivered once.
+func TestDispatcherStartsAgain(t *testing.T) {
+	t.Parallel()
+	sink := newRecordingAuditSink()
+	e := newEnvWith(t, envOptions{audit: sink})
+	var again atomic.Bool
+	arrived := make(chan struct{})
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		if again.Load() {
+			hits.Add(1)
+			return
+		}
+		_, _ = io.Copy(io.Discard, r.Body) // or the server does not see the client go
+		arrived <- struct{}{}
+		<-r.Context().Done()
+	}))
+	t.Cleanup(srv.Close)
+
+	subID := e.svc.ids.Hex32()
+	ensureTopicAndSub(t, e, "t-again", subID, srv.URL, subStatusConfirmed, nil)
+	add := func(after time.Duration) {
+		t.Helper()
+		d := newTestDelivery(e, e.svc.ids.Hex32(), subID, "t-again", e.clock.Now().Add(time.Hour).UnixMilli())
+		d.NextAt = e.clock.Now().Add(after).UnixMilli()
+		if err := e.svc.enqueue(t.Context(), testTenant, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rt := Runtime{BaseURL: "http://127.0.0.1/smn", Audit: sink}
+	add(0)
+	add(time.Minute)
+	stop := e.svc.Start(t.Context(), rt)
+	<-arrived
+	stop()
+	add(0) // nobody works now
+
+	// A start that is over at once sends nothing, and loses nothing.
+	over, cancel := context.WithCancel(t.Context())
+	cancel()
+	again.Store(true)
+	e.svc.Start(over, rt)()
+	if got := hits.Load(); got != 0 {
+		t.Errorf("%d were sent by a start that was over", got)
+	}
+
+	t.Cleanup(e.svc.Start(t.Context(), rt))
+	if err := e.svc.WaitIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := hits.Load(); got != 2 {
+		t.Errorf("%d were sent, want the 2 that are due", got)
+	}
+	e.clock.Advance(time.Minute)
+	if err := e.svc.WaitIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := hits.Load(); got != 3 {
+		t.Errorf("%d were sent, want 3", got)
+	}
+	d := e.svc.dispatcher()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.pending != 0 || len(d.inQueue) != 0 || d.heap.Len() != 0 {
+		t.Errorf("after all: %d pending, %d queued, %d in the heap", d.pending, len(d.inQueue), d.heap.Len())
 	}
 }

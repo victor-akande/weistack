@@ -25,6 +25,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/core/vault"
 	"github.com/victor-akande/weistack/internal/server"
+	"github.com/victor-akande/weistack/internal/services/smn"
 )
 
 const approvalProject = "0123456789abcdef0123456789abcdef"
@@ -70,6 +71,9 @@ type approvalEnv struct {
 	rules       *testRules
 	engine      *lifecycle.Engine
 	clock       *lifecycle.FakeClock // nil: the system's
+	smn         *smn.Service
+	store       store.Store
+	search      *effectSearch // nil: none
 	// restart stops this server and starts another on the same data.
 	restart func(*testing.T) approvalEnv
 }
@@ -78,6 +82,8 @@ type approvalEnv struct {
 type envOptions struct {
 	// held makes what comes after a request wait for e.finish.
 	held bool
+	// search, if any, notes what comes after a request. It also holds it.
+	search *effectSearch
 	// plant are listers that no service has.
 	plant map[string]approval.Lister
 	// serve takes the place of the service of the same name.
@@ -90,6 +96,10 @@ const heldFor = time.Minute
 // finish runs everything that is due after a request, and waits for it.
 func (e approvalEnv) finish(t *testing.T) {
 	t.Helper()
+	if e.search != nil {
+		e.search.settle(t)
+		return
+	}
 	if e.clock != nil {
 		e.clock.Advance(heldFor)
 	}
@@ -98,7 +108,30 @@ func (e approvalEnv) finish(t *testing.T) {
 	if err := e.engine.WaitIdle(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if e.clock != nil {
+		if err := deliverDue(ctx, e.smn, audit.Discard); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
+
+// deliverDue lets SMN send what is due, and waits until it has. Its workers
+// run only meanwhile, so nothing is sent before a test wants it.
+func deliverDue(ctx context.Context, svc *smn.Service, sink audit.Sink) error {
+	stop := svc.Start(ctx, smn.Runtime{BaseURL: smnBaseURL, Audit: sink})
+	defer stop()
+	return svc.WaitIdle(ctx)
+}
+
+// tellAddress gives SMN the address for its links, which it knows from its
+// first start. The start is over before it begins, so nothing is sent.
+func tellAddress(svc *smn.Service) {
+	over, cancel := context.WithCancel(context.Background())
+	cancel()
+	svc.Start(over, smn.Runtime{BaseURL: smnBaseURL})()
+}
+
+const smnBaseURL = "http://127.0.0.1/smn"
 
 func newApprovalEnv(t *testing.T, rules string) approvalEnv {
 	t.Helper()
@@ -127,24 +160,39 @@ func newApprovalEnvWith(t *testing.T, rules string, o envOptions) approvalEnv {
 		t.Fatal(err)
 	}
 	cfg := config.Config{Region: "ap-southeast-1", SeedDir: t.TempDir(), IAM: config.IAMEnforce}
-	st := store.NewMemory()
+	var st store.Store = store.NewMemory()
 	t.Cleanup(func() { _ = st.Close() })
 	gen, dir, objects := ids.New(), identity.NewDirectory(acct, admin), t.TempDir()
 	e := approvalEnv{admin: admin, account: acct, rules: source}
 	if o.held {
 		e.clock = lifecycle.NewFakeClock(time.Now())
 	}
+	sink := audit.Discard
+	if e.search = o.search; e.search != nil {
+		e.clock, st, sink = e.search.clock, e.search.noteWrites(st), e.search
+	}
+	if e.clock != nil {
+		dir.SetClock(e.clock.Now)
+	}
+	e.store = st
 	var start func(t *testing.T, e approvalEnv) approvalEnv
 	start = func(t *testing.T, e approvalEnv) approvalEnv {
 		t.Helper()
-		opts := lifecycle.Options{Logger: log}
+		opts := lifecycle.Options{Logger: log, Audit: sink}
 		if e.clock != nil {
 			opts.Clock, opts.Delay = e.clock, heldFor
 		}
 		e.engine = lifecycle.New(opts)
 		if e.services, e.hosted, err = buildServices(t.Context(), cfg, approvalProject, objects, st, nil,
-			e.engine, gen, log, dir, vlt, audit.DirReader(t.TempDir()), audit.Discard); err != nil {
+			e.engine, gen, log, dir, vlt, audit.DirReader(t.TempDir()), sink); err != nil {
 			t.Fatal(err)
+		}
+		e.smn = smnOf(e.services)
+		if e.clock != nil {
+			tellAddress(e.smn)
+		}
+		if e.search != nil {
+			e.search.of(e.engine, e.services, e.hosted)
 		}
 		if o.serve != nil {
 			e.services[slices.IndexFunc(e.services, func(s server.Service) bool { return s.Name() == o.serve.Name() })] = o.serve
@@ -162,7 +210,7 @@ func newApprovalEnvWith(t *testing.T, rules string, o envOptions) approvalEnv {
 		if e.srv, err = server.New(server.Options{
 			Config: cfg, ProjectID: approvalProject, Logger: log, Store: st, Engine: e.engine, IDs: gen,
 			Services: e.services, HostedReporters: e.hosted, Directory: dir, Tokens: tokenChecker(e.services),
-			Permissions: permissions(e.services), Accounts: accounts(e.services), Sealer: vlt, Audit: audit.Discard,
+			Permissions: permissions(e.services), Accounts: accounts(e.services), Sealer: vlt, Audit: sink, Now: e.engine.Clock().Now,
 			Temporary: temporary(e.services), Agents: agentsOf(e.services),
 			Approvals: source, Dependents: e.asked.note(e.listers),
 		}); err != nil {
@@ -192,6 +240,7 @@ type askedListers struct {
 	gave map[string]map[string]bool                   // by the action checked
 	hide string                                       // the action of which the gate is told less
 	hid  bool                                         // it was
+	then map[string]func()                            // by action: runs once, after the next answer
 }
 
 // less is got with one thing changed that a person would have seen: a hash,
@@ -228,6 +277,12 @@ func (a *askedListers) note(listers map[string]approval.Lister) map[string]appro
 			if err == nil && a.hide == action {
 				got, a.hid = less(got, x)
 			}
+			if then := a.then[action]; then != nil {
+				delete(a.then, action)
+				a.mu.Unlock()
+				defer a.mu.Lock() // the first defer unlocks it
+				then()
+			}
 			return got, err
 		}
 	}
@@ -240,7 +295,7 @@ func (e approvalEnv) do(c identity.Credentials, method, path, body string) (int,
 	if body != "" {
 		r.Header.Set("Content-Type", "application/json")
 	}
-	sigcheck.SignSDKHMAC(r, c.AccessKey, c.SecretKey, r.URL.Path, []byte(body), time.Now())
+	sigcheck.SignSDKHMAC(r, c.AccessKey, c.SecretKey, r.URL.Path, []byte(body), e.engine.Clock().Now())
 	w := httptest.NewRecorder()
 	e.srv.Handler().ServeHTTP(w, r)
 	return w.Code, w.Body.String()
