@@ -745,7 +745,7 @@ of its own. That needs `sudo`. On Windows, on WSL or in a container, stay
 with part 1.
 
 > We have not run this part with a real agent, only with the script that CI
-> uses. Part 1 was run with one, on Linux.
+> uses. Part 1 was run with one, on Linux and on Windows 11.
 
 First check that this computer has no WeiStack service yet. The end of this
 part deletes all its data:
