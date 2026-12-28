@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -102,16 +101,12 @@ func TestApprovalLetsOneCallThrough(t *testing.T) {
 		t.Fatalf("details for the caller: %d", status)
 	}
 	_, body = do(enforceAdmin.AccessKey, enforceAdmin.SecretKey, http.MethodGet, base+"/details", "")
-	var d approvalDetails
-	if err := json.Unmarshal([]byte(body), &d); err != nil {
-		t.Fatal(err)
-	}
-	answer := `{"set":"` + d.Set + `"}`
+	answer := answerTo([]byte(body))
 	if status, _ = do(userKey, userSecret, http.MethodPost, base+"/approve", answer); status != http.StatusForbidden {
 		t.Fatalf("the caller approves: %d", status)
 	}
-	if status, _ = do(enforceAdmin.AccessKey, enforceAdmin.SecretKey, http.MethodPost, base+"/approve", `{"set":"`+strings.Repeat("0", 64)+`"}`); status != http.StatusConflict {
-		t.Fatalf("another set: %d", status)
+	if status, _ = do(enforceAdmin.AccessKey, enforceAdmin.SecretKey, http.MethodPost, base+"/approve", `{"shown":"`+strings.Repeat("0", 64)+`"}`); status != http.StatusConflict {
+		t.Fatalf("something else was shown: %d", status)
 	}
 	if status, body = do(enforceAdmin.AccessKey, enforceAdmin.SecretKey, http.MethodPost, base+"/approve", answer); status != http.StatusOK {
 		t.Fatalf("approve: %d %s", status, body)

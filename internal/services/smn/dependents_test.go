@@ -2,6 +2,8 @@ package smn
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -694,10 +696,8 @@ func (a *approvalTestEnv) approve(t *testing.T, out string) string {
 	t.Helper()
 	id := approvalIDOf(t, out)
 	detailsRaw := a.mustAdmin(t, http.StatusOK, http.MethodGet, "/_weistack/approvals/"+id+"/details", "")
-	details := decodeInto[struct {
-		Set string `json:"set"`
-	}](t, detailsRaw)
-	a.mustAdmin(t, http.StatusOK, http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"set":"`+details.Set+`"}`)
+	sum := sha256.Sum256(detailsRaw)
+	a.mustAdmin(t, http.StatusOK, http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"shown":"`+hex.EncodeToString(sum[:])+`"}`)
 	return id
 }
 

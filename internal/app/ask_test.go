@@ -30,7 +30,7 @@ type approver struct {
 	status  int                  // of the answer to a decision; 0 is OK
 	gone    bool                 // the details are gone after the first GET
 	gets    int
-	decided []string // "approve SET"
+	decided []string // "approve SHOWN"
 }
 
 func waitingApproval() approvalDetailResp {
@@ -55,9 +55,9 @@ func (a *approver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(a.details[min(a.gets, len(a.details))-1])
 		return
 	}
-	var b struct{ Set string }
+	var b struct{ Shown string }
 	_ = json.NewDecoder(r.Body).Decode(&b)
-	a.decided = append(a.decided, r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]+" "+b.Set)
+	a.decided = append(a.decided, r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]+" "+b.Shown)
 	if a.status != 0 {
 		w.WriteHeader(a.status)
 		_, _ = io.WriteString(w, `{"error_code":"WeiStack.0409","error_msg":"the server said no"}`)
@@ -88,22 +88,81 @@ func (a *approver) answers() []string {
 	return a.decided
 }
 
-// What is sent is the set that was shown, even when a new one is there.
+// What is sent is the hash of what was shown, even when the server has
+// something else by then.
 func TestApproveSendsWhatWasShown(t *testing.T) {
 	t.Parallel()
 	first, second := waitingApproval(), waitingApproval()
-	second.Set = strings.Repeat("b", 64)
+	second.Method = http.MethodPost
+	raw, err := json.Marshal(first)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, args := range [][]string{{"approve", "ap-test"}, {"approve", "ap-test", "-output", "json"}, {"approve", "ap-test", "-deny"}} {
 		a := &approver{details: []approvalDetailResp{first, second}}
 		if code, _, errOut := runWith(t.Context(), Env{}, strings.NewReader("yes\n"), append(args, against(t, a)...)...); code != exitOK {
 			t.Fatalf("%v: exit %d, %q", args, code, errOut)
 		}
-		want := "approve " + first.Set
+		want := "approve " + shownHash(string(raw))
 		if args[len(args)-1] == "-deny" {
-			want = "deny " + first.Set
+			want = "deny " + shownHash(string(raw))
 		}
 		if got := a.answers(); !reflect.DeepEqual(got, []string{want}) {
 			t.Errorf("%v sent %q, want %q", args, got, want)
+		}
+	}
+}
+
+// Whatever this version cannot show, nobody can approve or deny with it.
+func TestApproveNeedsToKnowEveryField(t *testing.T) {
+	t.Parallel()
+	raw, err := json.Marshal(waitingApproval())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, details := range []string{
+		strings.Replace(string(raw), `{`, `{"newer":"x",`, 1),
+		strings.Replace(string(raw), `"targets":[{`, `"targets":[{"newer":"x",`, 1),
+	} {
+		for _, args := range [][]string{{"approve", "ap-test"}, {"approve", "ap-test", "-output", "json"}, {"approve", "ap-test", "-deny"}} {
+			posts := 0
+			h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet {
+					posts++
+				}
+				_, _ = io.WriteString(w, details)
+			})
+			code, out, errOut := runWith(t.Context(), Env{}, strings.NewReader("yes\n"), append(args, against(t, h)...)...)
+			if code != exitData || posts != 0 || out != "" || !strings.Contains(errOut, "use the same version as the server") {
+				t.Errorf("%v: exit %d, %d answers sent, %q, %q", args, code, posts, out, errOut)
+			}
+		}
+	}
+}
+
+// What a server says in an error is escaped like every other value.
+func TestApprovalErrorsAreEscaped(t *testing.T) {
+	t.Parallel()
+	const evil = "no\x1b[2J\u202e\nApproved."
+	for name, h := range map[string]http.HandlerFunc{
+		"message": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("X-WeiStack-Hint", "do\u202e\u009b this")
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error_code": "WeiStack.0409", "error_msg": evil})
+		},
+		"no message": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = io.WriteString(w, evil)
+		},
+	} {
+		for _, args := range [][]string{{"approve", "ap-test"}, {"approve", "ap-test", "-deny"}, {"approvals", "status"}} {
+			code, out, errOut := runWith(t.Context(), Env{}, strings.NewReader("yes\n"), append(args, against(t, h)...)...)
+			if code != exitAPI || out != "" || !strings.Contains(errOut, `no\u001b[2J\u202e\u000aApproved.`) || strings.ContainsAny(errOut, "\x1b\u202e\u009b") {
+				t.Errorf("%s, %v: exit %d, %q, %q", name, args, code, out, errOut)
+			}
+			if name == "message" && !strings.Contains(errOut, `hint: do\u202e\u009b this`) {
+				t.Errorf("%v: the hint: %q", args, errOut)
+			}
 		}
 	}
 }

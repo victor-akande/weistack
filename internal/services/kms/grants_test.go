@@ -2,6 +2,8 @@ package kms
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -193,8 +195,8 @@ func TestGrantNeedsApproval(t *testing.T) {
 		if code != http.StatusOK {
 			t.Fatalf("details %s = %d %s", id, code, details)
 		}
-		set := field(t, details, "set")
-		if code, resp := do(admin, http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"set":"`+set+`"}`); code != http.StatusOK {
+		sum := sha256.Sum256([]byte(details))
+		if code, resp := do(admin, http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"shown":"`+hex.EncodeToString(sum[:])+`"}`); code != http.StatusOK {
 			t.Fatalf("approve %s = %d %s", id, code, resp)
 		}
 	}

@@ -3,6 +3,8 @@ package iam
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -355,8 +357,8 @@ func TestOwnAccessKeyNeedsApproval(t *testing.T) {
 		if code != http.StatusOK {
 			t.Fatalf("details %s = %d %s", id, code, details)
 		}
-		set := field(t, details, "set")
-		if code, resp := do(admin, http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"set":"`+set+`"}`); code != http.StatusOK {
+		sum := sha256.Sum256([]byte(details))
+		if code, resp := do(admin, http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"shown":"`+hex.EncodeToString(sum[:])+`"}`); code != http.StatusOK {
 			t.Fatalf("approve %s = %d %s", id, code, resp)
 		}
 	}
@@ -530,11 +532,8 @@ func TestOwnUserInfoNeedsApproval(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("details %s = %d %s", id, code, details)
 	}
-	var dv map[string]any
-	if err := json.Unmarshal([]byte(details), &dv); err != nil {
-		t.Fatal(err)
-	}
-	if code, resp := call(h, admin, http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"set":"`+dv["set"].(string)+`"}`); code != http.StatusOK {
+	sum := sha256.Sum256([]byte(details))
+	if code, resp := call(h, admin, http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"shown":"`+hex.EncodeToString(sum[:])+`"}`); code != http.StatusOK {
 		t.Fatalf("approve %s = %d %s", id, code, resp)
 	}
 	if code, out = call(h, alice, http.MethodPut, infoPath, infoBody); code != http.StatusNoContent {

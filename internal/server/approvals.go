@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -351,6 +352,8 @@ var (
 	errOwnKeyOnly = apierr.New(http.StatusForbidden, "WeiStack.0403",
 		"approvals answer only the administrator's own access key, not a token or temporary credentials")
 	errNoSuchApproval = apierr.New(http.StatusNotFound, "WeiStack.0404", "%s", approval.ErrNotFound)
+	errNotShown       = apierr.New(http.StatusConflict, "WeiStack.0409",
+		"this answer is not for the call that WeiStack has under this ID, so nothing was decided, and the call still waits: run weistack approve with this ID and without -deny, which shows the call, and read it before you answer; if this comes back, check that the command reaches the right WeiStack (-host and -port)")
 )
 
 // ownKeyOnly admits only a request signed with a permanent access key.
@@ -459,6 +462,10 @@ func detailsOf(a approval.Approval) approvalDetails {
 	return d
 }
 
+// detailsJSON is what a person is shown of a, as it is sent. While a
+// waits it is the same every time: nothing in it changes before the answer.
+func detailsJSON(a approval.Approval) ([]byte, error) { return json.Marshal(detailsOf(a)) }
+
 // showBody hides the values under every secret name, and those at the paths
 // that secrets has for this operation.
 func showBody(b []byte, secrets []string) shownBody {
@@ -540,26 +547,47 @@ func (s *Server) handleShowApproval(w http.ResponseWriter, r *http.Request) erro
 	if !ok {
 		return errNoSuchApproval
 	}
-	return httpx.WriteJSON(w, http.StatusOK, detailsOf(a))
+	details, err := detailsJSON(a)
+	if err != nil {
+		return err
+	}
+	return httpx.WriteJSON(w, http.StatusOK, json.RawMessage(details))
 }
 
+// handleDecide takes a person's answer. It counts only for exactly what
+// was shown: it has the SHA-256 of the details as they were read.
 func (s *Server) handleDecide(approve bool) func(http.ResponseWriter, *http.Request) error {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		var b struct {
-			Set string `json:"set"`
+			Shown string `json:"shown"`
 		}
 		if err := httpx.DecodeJSON(r, &b); err != nil {
 			return apierr.New(http.StatusBadRequest, "WeiStack.0400", "the request body is not valid JSON")
 		}
-		var set approval.Digest
-		if n, err := hex.Decode(set[:], []byte(b.Set[:min(len(b.Set), 2*len(set))])); err != nil || n != len(set) || len(b.Set) != 2*len(set) {
-			return apierr.New(http.StatusBadRequest, "WeiStack.0400", "set must be the approval's set, as its details give it")
+		shown, err := hex.DecodeString(b.Shown)
+		if err != nil || len(shown) != sha256.Size {
+			return apierr.New(http.StatusBadRequest, "WeiStack.0400", "shown must be the SHA-256 of the approval's details, as they were received")
 		}
 		ctx := r.Context()
 		if _, _, blocked := s.approvalRules(ctx); approve && blocked != "" {
 			return apierr.New(http.StatusConflict, "WeiStack.0409", "%s", blocked)
 		}
-		a, err := s.approvals.Decide(ctx, chi.URLParam(r, "id"), set, approve, approval.HowAdministrator, askerOf(auth.FromContext(ctx), reqctx.From(ctx)))
+		a, ok := s.approvals.Get(chi.URLParam(r, "id"))
+		if !ok {
+			return errNoSuchApproval
+		}
+		if a.State == approval.Pending { // if not, Decide says so
+			details, err := detailsJSON(a)
+			if err != nil {
+				return err
+			}
+			if sum := sha256.Sum256(details); !bytes.Equal(shown, sum[:]) {
+				s.log.WarnContext(ctx, "refused an answer to an approval: it is not for what this server shows", "approval", a.ID)
+				refusedBy(r, audit.ByAdministrator, "not what was shown")
+				return errNotShown
+			}
+		}
+		a, err = s.approvals.Decide(ctx, a.ID, a.Set, approve, approval.HowAdministrator, askerOf(auth.FromContext(ctx), reqctx.From(ctx)))
 		switch {
 		case errors.Is(err, approval.ErrNotFound):
 			return errNoSuchApproval

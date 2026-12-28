@@ -327,8 +327,8 @@ func (e approvalEnv) approve(t *testing.T, out string) {
 	t.Helper()
 	_, id, _ := strings.Cut(out, "waiting as ")
 	id, _, _ = strings.Cut(id, ":")
-	set := jsonField(t, e.must(t, http.StatusOK, http.MethodGet, "/_weistack/approvals/"+id+"/details", ""), "set")
-	e.must(t, http.StatusOK, http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"set":"`+set+`"}`)
+	shown := shownHash(e.must(t, http.StatusOK, http.MethodGet, "/_weistack/approvals/"+id+"/details", ""))
+	e.must(t, http.StatusOK, http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"shown":"`+shown+`"}`)
 }
 
 func (e approvalEnv) await(t *testing.T, path, want string) {

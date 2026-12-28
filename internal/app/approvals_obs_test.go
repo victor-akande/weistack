@@ -29,7 +29,7 @@ func TestOBSCreateBucketWithEncryptionApproval(t *testing.T) {
 		if status != http.StatusForbidden || !strings.Contains(out, approval.CodeNeeded) {
 			t.Fatalf("create %s under %s = %d %s, want 403 %s", tc.bucket, tc.rule, status, out, approval.CodeNeeded)
 		}
-		id, set, targets := b.approvalDetails(out)
+		id, shown, targets := b.approvalDetails(out)
 		want := []string{"obs:bucket:createBucket", "obs:bucket:putEncryptionConfiguration"}
 		if got := targetActions(targets); !slices.Equal(got, want) {
 			t.Fatalf("create %s targets = %v, want %v", tc.bucket, got, want)
@@ -40,7 +40,7 @@ func TestOBSCreateBucketWithEncryptionApproval(t *testing.T) {
 		}
 
 		// Approving once lets the exact same request succeed and applies AES256.
-		b.mustAdmin(http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"set":"`+set+`"}`)
+		b.mustAdmin(http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"shown":"`+shown+`"}`)
 		if status, out = b.do(b.user, http.MethodPut, path, "", "x-obs-server-side-encryption", "AES256"); status != http.StatusOK {
 			t.Fatalf("approved create %s = %d %s, want 200", tc.bucket, status, out)
 		}

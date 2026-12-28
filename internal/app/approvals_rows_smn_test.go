@@ -186,6 +186,31 @@ func TestDeletingATopicNeedsTheSubscriptionRule(t *testing.T) {
 	}
 }
 
+// Once the call is sent for other targets than were shown, the answer to the
+// old ones is refused.
+func TestAnswerAfterTheTargetsChanged(t *testing.T) {
+	t.Parallel()
+	const base = "/smn/v2/" + approvalProject + "/notifications/"
+	e := newApprovalEnv(t, `{"id":"subs","actions":["smn:topic:deleteSubscription"]}`)
+	topic := base + "topics/" + e.topic(t)
+	subscribe := func(address string) {
+		e.must(t, http.StatusCreated, http.MethodPost, topic+"/subscriptions", `{"protocol":"email","endpoint":"`+address+`"}`)
+	}
+	subscribe("one@example.com")
+	path := "/_weistack/approvals/" + waitsAs(e.refused(t, approval.CodeNeeded, http.MethodDelete, topic, ""))
+	details := e.must(t, http.StatusOK, http.MethodGet, path+"/details", "")
+	subscribe("two@example.com")
+	second := e.refused(t, approval.CodeNeeded, http.MethodDelete, topic, "")
+	if out := e.must(t, http.StatusConflict, http.MethodPost, path+"/approve", `{"shown":"`+shownHash(details)+`"}`); !strings.Contains(out, "approvals status shows what waits") {
+		t.Errorf("the answer to the old targets: %s", out)
+	}
+	e.refused(t, approval.CodeWaiting, http.MethodDelete, topic, "")
+	e.approve(t, second)
+	if code, out := e.do(e.user, http.MethodDelete, topic, ""); code != http.StatusOK {
+		t.Fatalf("approved delete: %d %s", code, out)
+	}
+}
+
 func TestSMNRulesTestAndPublishPrompt(t *testing.T) {
 	t.Parallel()
 
