@@ -273,7 +273,7 @@ func formatApprovalHeader(d approvalDetailResp) string {
 	// Bound headers
 	for _, h := range d.Headers {
 		if h.Hidden {
-			fmt.Fprintf(&b, "  %-11s%s: (hidden, sha256 %s)\n", "Header", shown(h.Name), shortHash(h.SHA256, 16))
+			fmt.Fprintf(&b, "  %-11s%s: (hidden, hash %s)\n", "Header", shown(h.Name), shortHash(h.Hash, 16))
 		} else {
 			fmt.Fprintf(&b, "  %-11s%s: %s\n", "Header", shown(h.Name), shown(h.Value))
 		}
@@ -284,7 +284,11 @@ func formatApprovalHeader(d approvalDetailResp) string {
 	case d.Body.Bytes == 0:
 		fmt.Fprintf(&b, "  %-11snone\n", "Body")
 	case d.Body.Kind == "json" || d.Body.Kind == "xml":
-		fmt.Fprintf(&b, "  %-11s%d bytes (%s, sha256 %s):\n", "Body", d.Body.Bytes, d.Body.Kind, shortHash(d.Body.SHA256, 16))
+		hash := "sha256 " + shortHash(d.Body.SHA256, 16)
+		if d.Body.SHA256 == "" { // a value is hidden
+			hash = "hash " + shortHash(d.Body.Hash, 16)
+		}
+		fmt.Fprintf(&b, "  %-11s%d bytes (%s, %s):\n", "Body", d.Body.Bytes, d.Body.Kind, hash)
 		b.WriteString(formatBody(d.Body.Text))
 		if strings.Contains(d.Body.Text, audit.HiddenValue) {
 			fmt.Fprintf(&b, "  %-11sthis body has secret values that are not shown (%s)\n", "Warning", audit.HiddenValue)

@@ -7,6 +7,8 @@ package approval
 import (
 	"bytes"
 	"cmp"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -116,7 +118,25 @@ type Request struct {
 	ByToken bool
 }
 
-// Digest hashes the request. Each field is preceded by its length, so no
+// digestKey is new at every start, and approvals do not outlive one.
+// Without a key, a weak password could be guessed from a hash that is
+// shown or logged, when all else in it is known.
+var digestKey = func() []byte {
+	k := make([]byte, sha256.Size)
+	_, _ = rand.Read(k) // never fails: crypto/rand ends the program instead
+	return k
+}()
+
+// KeyedHash stands for a value that is not shown: two values can be told
+// apart by it, and neither can be guessed.
+func KeyedHash(v []byte) string {
+	m := hmac.New(sha256.New, digestKey)
+	m.Write([]byte("value"))
+	m.Write(v)
+	return hex.EncodeToString(m.Sum(nil))
+}
+
+// Digest hashes the request, with digestKey. Each field is preceded by its length, so no
 // two requests share an encoding. Whatever it covers, a person must be
 // shown: a new field here is a new field in the approval's details.
 func (r Request) Digest() Digest {
@@ -141,7 +161,9 @@ func (r Request) Digest() Digest {
 	}
 	body := sha256.Sum256(r.Body)
 	h.add(string(body[:]))
-	return h.sum()
+	m := hmac.New(sha256.New, digestKey)
+	m.Write(h.b)
+	return Digest(m.Sum(nil))
 }
 
 // unboundHeaders do not change what a request does, and vary between a
@@ -175,11 +197,11 @@ func (r Request) binds(name string) bool {
 // Header is a bound header as a person sees it.
 type Header struct {
 	Name string `json:"name"`
-	// Value is absent when Hidden: it can be a secret, and SHA256 is
-	// given in its place.
+	// Value is absent when Hidden: it can be a secret. Hash, a KeyedHash,
+	// is given in its place.
 	Value  string `json:"value,omitempty"`
 	Hidden bool   `json:"hidden,omitempty"`
-	SHA256 string `json:"sha256,omitempty"`
+	Hash   string `json:"hash,omitempty"`
 }
 
 // ShownHeaders returns every bound header, one entry for each value, by
@@ -193,8 +215,7 @@ func (r Request) ShownHeaders() []Header {
 		for _, v := range values {
 			e := Header{Name: name, Value: v}
 			if secretHeader(name) {
-				sum := sha256.Sum256([]byte(v))
-				e = Header{Name: name, Hidden: true, SHA256: hex.EncodeToString(sum[:])}
+				e = Header{Name: name, Hidden: true, Hash: KeyedHash([]byte(v))}
 			}
 			out = append(out, e)
 		}
@@ -204,7 +225,7 @@ func (r Request) ShownHeaders() []Header {
 }
 
 // secretWords are in the name of a header that can hold a secret. They
-// err on hiding: a person sees the hash of such a value, and that there
+// err on hiding: a person sees a hash of such a value, and that there
 // is one. visibleHeaders are the ones known to hold none.
 var (
 	secretWords = []string{

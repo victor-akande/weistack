@@ -1,6 +1,8 @@
 package app
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -29,9 +31,10 @@ func TestSecretsOfOneOperationAreNotShown(t *testing.T) {
 			`{"protocol":"https","endpoint":"https://example.com/x","extension":{"header":{"x-smn-key":"` + secret + `"}}}`},
 		"a message to sign": {"/kms/v1.0/" + approvalProject + "/kms/sign", `{"key_id":"` + key + `","signing_algorithm":"RSASSA_PSS_SHA_256","message":"` + secret + `"}`},
 	} {
+		sum := fmt.Sprintf("%x", sha256.Sum256([]byte(c.body)))
 		id := waitsAs(e.refused(t, approval.CodeNeeded, http.MethodPost, c.path, c.body))
 		for _, path := range []string{"/_weistack/approvals", "/_weistack/approvals/" + id + "/details"} {
-			if out := e.must(t, http.StatusOK, http.MethodGet, path, ""); strings.Contains(out, secret) || !strings.Contains(out, id) {
+			if out := e.must(t, http.StatusOK, http.MethodGet, path, ""); strings.Contains(out, secret) || strings.Contains(out, sum) || !strings.Contains(out, id) {
 				t.Errorf("%s: %s: %s", name, path, out)
 			}
 		}

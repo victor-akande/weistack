@@ -72,8 +72,8 @@ An event holds:
   not show them: Huawei's traces have no such fields. Events written
   before v0.6 have none;
 - `approval`, only on the `approval.*` events: its `id`, `state` and
-  `digest` (the SHA-256 of what was approved: the request, who sent it
-  and the resources), the `rules` that named the call, its service,
+  `digest` (tells one request from another: a keyed hash of the request
+  and who sent it, with a key that is new at every start), the `rules` that named the call, its service,
   method and path, the resources (`targets`), who asked, and the reason
   it ended;
 - `request` and `response`: the JSON bodies with every secret field

@@ -282,7 +282,7 @@ func setStrings(v reflect.Value, path string, set func(path string, s reflect.Va
 func everyShape() approvalDetailResp {
 	d := waitingApproval()
 	d.EndedAt, d.Region, d.Bucket, d.Query, d.How, d.Reason, d.Rules = "e", "r", "b", "q", "h", "why", []string{"r1", "r2"}
-	d.Headers = []approval.Header{{Name: "Content-Type", Value: "v"}, {Name: "X", Hidden: true, SHA256: "s"}}
+	d.Headers = []approval.Header{{Name: "Content-Type", Value: "v"}, {Name: "X", Hidden: true, Hash: "s"}}
 	d.Body = approvalBodyResp{Bytes: 1, SHA256: "s", Kind: "other"}
 	d.Asker = approvalAskerResp{Name: "n", Session: "s", AccessKeyID: "k", AccountID: "a", AgencyID: "g", UserID: "u", Lineage: []string{"l"}, RootKeyID: "k", RootUserID: "u", RootUserName: "n", SessionPolicy: "p"}
 	made := time.Unix(1, 0)

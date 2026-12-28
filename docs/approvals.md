@@ -38,7 +38,10 @@ start under `-iam=accept`.
 - **Nothing unseen is approved.** A request whose body cannot be shown is
   refused, except OBS object content uploads (which show size, content
   type, and SHA-256). Values that hold secrets are replaced in what you
-  see, and the prompt says so.
+  see, and the prompt says so. Such a value or body has a `hash` in place
+  of its SHA-256. It is made with a key that is new at every start, so a
+  weak password cannot be guessed from it. A body sent to OBS keeps its
+  SHA-256, for you to compare an object with.
 - **Tamper-evident rules storage.** Rules live in `<tls-dir>/authority/`,
   outside the data directory and unreachable through any HTTP API. A
   witness file beside the directory records that rules were used; a

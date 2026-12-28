@@ -152,6 +152,7 @@ type approvalStateResp struct {
 type approvalBodyResp struct {
 	Bytes  int    `json:"bytes"`
 	SHA256 string `json:"sha256,omitempty"`
+	Hash   string `json:"hash,omitempty"`
 	Kind   string `json:"kind"`
 	Text   string `json:"text,omitempty"`
 }

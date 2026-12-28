@@ -1,9 +1,9 @@
 package approval
 
 import (
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/binary"
-	"encoding/hex"
 	"maps"
 	"net/http"
 	"net/textproto"
@@ -151,7 +151,9 @@ func TestDigestFormat(t *testing.T) {
 	count(1)
 	body := sha256.Sum256([]byte("{}"))
 	add("private", string(body[:]))
-	if got, want := r.Digest(), Digest(sha256.Sum256(b)); got != want {
+	m := hmac.New(sha256.New, digestKey)
+	m.Write(b)
+	if got, want := r.Digest(), Digest(m.Sum(nil)); got != want {
 		t.Errorf("digest %s, want %s", got, want)
 	}
 }
@@ -218,13 +220,12 @@ func TestTokenOnASignedRequestIsBound(t *testing.T) {
 
 func TestHeadersAreShownInFull(t *testing.T) {
 	t.Parallel()
-	sum := sha256.Sum256([]byte("secret"))
 	r := Request{Path: "/p", RawQuery: "q=1", Header: http.Header{
 		"X-B": {"2", "1", ""}, "X-A": {"3"}, "X-Subject-Token": {"secret"}, "Date": {"now"},
 	}}
 	want := []Header{
 		{Name: "X-A", Value: "3"}, {Name: "X-B", Value: "2"}, {Name: "X-B", Value: "1"}, {Name: "X-B"},
-		{Name: "X-Subject-Token", Hidden: true, SHA256: hex.EncodeToString(sum[:])},
+		{Name: "X-Subject-Token", Hidden: true, Hash: KeyedHash([]byte("secret"))},
 	}
 	if got := r.ShownHeaders(); !slices.Equal(got, want) {
 		t.Errorf("shown: %+v", got)

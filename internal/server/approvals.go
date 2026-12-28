@@ -386,8 +386,12 @@ type approvalDetails struct {
 
 // shownBody is a request body as a person sees it.
 type shownBody struct {
-	Bytes  int    `json:"bytes"`
+	Bytes int `json:"bytes"`
+	// SHA256 gives way to Hash, an approval.KeyedHash, when Text hides a
+	// value: a weak one could be guessed from it. The body of an OBS call
+	// keeps it, for a person to compare an object with.
 	SHA256 string `json:"sha256,omitempty"`
+	Hash   string `json:"hash,omitempty"`
 	// Kind is none, json (Text has its secrets hidden), xml (Text is the
 	// body) or other (no Text: captureBody allows this only for OBS object
 	// content uploads).
@@ -420,10 +424,14 @@ func stateOf(a approval.Approval) approvalState {
 
 func detailsOf(a approval.Approval) approvalDetails {
 	r, id := a.Request, a.Request.Identity
+	body := showBody(r.Body, a.Secrets)
+	if r.Service != "obs" && strings.Contains(body.Text, audit.HiddenValue) {
+		body.SHA256, body.Hash = "", approval.KeyedHash(r.Body)
+	}
 	d := approvalDetails{
 		approvalState: stateOf(a), Set: a.Set.String(), Rules: a.Rules,
 		Service: r.Service, Region: r.Region, Method: r.Method, Path: r.Path, Bucket: r.Bucket, Query: r.RawQuery,
-		Headers: a.Headers, Body: showBody(r.Body, a.Secrets),
+		Headers: a.Headers, Body: body,
 		Asker: shownAsker{
 			Name: a.Asked.Name, Session: a.Asked.SessionName, AccessKeyID: a.Asked.AccessKeyID,
 			AccountID: id.AccountID, AgencyID: id.AgencyID, UserID: id.UserID, Lineage: id.Lineage,

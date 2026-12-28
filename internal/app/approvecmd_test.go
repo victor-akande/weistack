@@ -40,7 +40,7 @@ func TestApproveText(t *testing.T) {
 		Path:    "/v3/0123/instances/5f1c",
 		Headers: []approval.Header{
 			{Name: "Content-Type", Value: "application/json"},
-			{Name: "X-Subject-Token", Hidden: true, SHA256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
+			{Name: "X-Subject-Token", Hidden: true, Hash: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
 		},
 		Body: approvalBodyResp{Kind: "none"},
 		Asker: approvalAskerResp{
@@ -66,7 +66,7 @@ func TestApproveText(t *testing.T) {
 		"  Started by key HPUA1234 of alice (u-1), limited by session policies fedcba9876543210\n" +
 		"  Call       DELETE /v3/0123/instances/5f1c (rds, ap-southeast-1)\n" +
 		"  Header     Content-Type: application/json\n" +
-		"  Header     X-Subject-Token: (hidden, sha256 0123456789abcdef)\n" +
+		"  Header     X-Subject-Token: (hidden, hash 0123456789abcdef)\n" +
 		"  Body       none\n" +
 		"  Set        aaaaaaaaaaaaaaaa\n" +
 		"\n" +
