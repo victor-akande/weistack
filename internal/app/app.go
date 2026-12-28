@@ -480,6 +480,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		}
 	}
 	ln := listeners[0]
+	srv.ApproveWith(howToApprove(cfg, env, isService, isoSrc, ln.Addr()))
 	servers := []*http.Server{newHTTPServer(srv.Handler(), log)}
 	bound := [][]net.Listener{listeners}
 	defer func() {

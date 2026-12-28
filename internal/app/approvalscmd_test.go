@@ -84,7 +84,7 @@ func TestApprovalsInitCommand(t *testing.T) {
 	t.Parallel()
 	const (
 		ready     = "The approvals record is ready.\n"
-		saved     = "Saved. The rules take effect when the server starts.\n"
+		saved     = "Saved. The server starts without approval rules.\n"
 		question  = "This removes every approval rule. Calls will not wait for a person until you apply rules again.\nType yes to go on:\n"
 		unchanged = "Nothing was changed.\n"
 	)

@@ -21,12 +21,16 @@ type Approval struct {
 
 // approvalNeededHint tells the agent what to do when a call waits for a
 // person. It is fixed text, never taken from the response body, so text
-// that a request can influence stays data.
-const approvalNeededHint = "A person must approve this call. Tell them the command, wait, then make exactly the same call again. You cannot approve it yourself."
+// that a request can influence stays data. The command does come from
+// there, but only in one of the forms that WeiStack gives it.
+const approvalNeededHint = "A person must approve this call. Tell them the command, which is for where WeiStack runs, wait, then make exactly the same call again. You cannot approve it yourself."
 
-// approvalNoIDHint is for an answer without a readable ID, and so without
-// a command to pass on.
-const approvalNoIDHint = `A person must approve this call. Ask them to run "weistack approvals status", which lists what waits, then make exactly the same call again. You cannot approve it yourself.`
+// approvalImageHint is added when the command is the image's own.
+const approvalImageHint = " The command runs inside WeiStack's container."
+
+// approvalNoCommandHint is for an answer without an ID or a command to
+// pass on.
+const approvalNoCommandHint = `A person must approve this call. Ask them to run "weistack approvals status" where WeiStack runs, which lists what waits (with the service: under sudo, by the full path of weistack, and with -service), then make exactly the same call again. You cannot approve it yourself.`
 
 // approvalIDRE matches a whole approval ID so surrounding punctuation is
 // ignored and longer strings are not truncated into an ID.
@@ -34,7 +38,8 @@ var approvalIDRE = regexp.MustCompile(`(?:^|[^a-zA-Z0-9_-])(ap-[a-z2-9]{16})(?:$
 
 // parseApproval recognises WeiStack's 403 approval refusals in any of
 // apierr's envelopes and returns the structured approval block and hint.
-func parseApproval(status int, header http.Header, body []byte) (*Approval, string) {
+// endpoint is the URL that answered.
+func parseApproval(endpoint string, status int, header http.Header, body []byte) (*Approval, string) {
 	if status != http.StatusForbidden {
 		return nil, ""
 	}
@@ -61,11 +66,21 @@ func parseApproval(status int, header http.Header, body []byte) (*Approval, stri
 		}
 	}
 	if state == "needed" || state == "waiting" {
-		if ap.ID == "" {
-			return ap, approvalNoIDHint
+		var ownKeys bool
+		if ap.ID != "" {
+			ap.Command, ownKeys = approval.CommandIn(msg, ap.ID, endpoint)
 		}
-		ap.Command = "sudo weistack approve " + ap.ID + " -service"
-		return ap, approvalNeededHint
+		if ap.Command == "" {
+			return ap, approvalNoCommandHint
+		}
+		hint := approvalNeededHint
+		if strings.HasPrefix(ap.Command, approval.ImageProgram+" ") {
+			hint += approvalImageHint
+		}
+		if ownKeys {
+			hint += " Tell them also: " + approval.KeysNote + "."
+		}
+		return ap, hint
 	}
 	return ap, strings.TrimSpace(header.Get(apierr.HintHeader))
 }

@@ -402,7 +402,7 @@ func TestSeenDirectoryIsGone(t *testing.T) {
 
 var (
 	makeReadable = regexp.MustCompile(`^make (\S+) readable for this user$`)
-	removeByHand = regexp.MustCompile(`^remove (\S+) by hand, and then run "sudo weistack approvals init -reset`)
+	removeByHand = regexp.MustCompile(`^remove (\S+) by hand, and then run "weistack approvals init -reset`)
 )
 
 // TestEveryFixWorks does what the text says, and nothing else.

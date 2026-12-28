@@ -42,15 +42,15 @@ const (
 	hintFull   = "wait until a person has answered some of the waiting requests"
 )
 
-func errNeeded(id string) error {
+func errNeeded(id string, how Command) error {
 	return apierr.New(http.StatusForbidden, CodeNeeded,
-		"This request needs a person's approval. It is waiting as %s: the administrator can approve it with \"sudo weistack approve %s -service\" (without the service: \"weistack approve %s\"). Send the same request again once it is approved.",
-		id, id, id).WithHint(hintNeeded)
+		"This request needs a person's approval. It is waiting as %s: %s. Send the same request again once it is approved.",
+		id, how.said(id)).WithHint(hintNeeded)
 }
 
-func errWaiting(id string) error {
+func errWaiting(id string, how Command) error {
 	return apierr.New(http.StatusForbidden, CodeWaiting,
-		"Approval %s is still waiting for a person. Send the same request again once it is approved.", id).WithHint(hintNeeded)
+		"Approval %s is still waiting for a person: %s. Send the same request again once it is approved.", id, how.said(id)).WithHint(hintNeeded)
 }
 
 func errDenied(id string) error {

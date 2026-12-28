@@ -8,8 +8,10 @@ on:
       - "internal/app/activation.go"
       - "internal/app/approvals*"
       - "internal/app/approve*"
+      - "internal/core/approval/command.go"
       - "internal/core/authority/**"
       - "internal/core/config/**"
+      - "internal/mcp/approval.go"
       - "internal/tlsca/**"
       - "internal/doctor/**"
       - "internal/app/doctor*"
@@ -334,6 +336,8 @@ jobs:
                               "path_params": {"vpc_id": vpc_id}})
               assert deleted["status"] == 403, f"expected 403 WeiStack.0901, got {deleted}"
               assert deleted.get("approval", {}).get("state") == "needed", f"expected approval needed: {deleted}"
+              command = "sudo /usr/local/bin/weistack approve " + deleted["approval"]["id"] + " -service"
+              assert deleted["approval"].get("command") == command, f"expected {command}: {deleted}"
               print(vpc_id, deleted["approval"]["id"])
           finally:
               p.stdin.close()
@@ -1082,6 +1086,8 @@ jobs:
                               "path_params": {"vpc_id": vpc_id}})
               assert deleted["status"] == 403, f"expected 403 WeiStack.0901, got {deleted}"
               assert deleted.get("approval", {}).get("state") == "needed", f"expected approval needed: {deleted}"
+              command = "sudo /usr/local/libexec/weistack/weistack approve " + deleted["approval"]["id"] + " -service"
+              assert deleted["approval"].get("command") == command, f"expected {command}: {deleted}"
               print(vpc_id, deleted["approval"]["id"])
           finally:
               p.stdin.close()

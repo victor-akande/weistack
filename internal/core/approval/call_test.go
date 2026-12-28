@@ -223,9 +223,10 @@ func TestErrorTexts(t *testing.T) {
 		err                 error
 		code, message, hint string
 	}{
-		{errNeeded(id), "WeiStack.0901", `This request needs a person's approval. It is waiting as ` + id + `: the administrator can approve it with "sudo weistack approve ` + id +
-			` -service" (without the service: "weistack approve ` + id + `"). Send the same request again once it is approved.`, retry},
-		{errWaiting(id), "WeiStack.0902", "Approval " + id + " is still waiting for a person. Send the same request again once it is approved.", retry},
+		{errNeeded(id, Command{}), "WeiStack.0901", `This request needs a person's approval. It is waiting as ` + id + `: where WeiStack runs, the administrator can approve it with "weistack approve ` + id +
+			`". Send the same request again once it is approved.`, retry},
+		{errWaiting(id, Command{}), "WeiStack.0902", "Approval " + id + ` is still waiting for a person: where WeiStack runs, the administrator can approve it with "weistack approve ` + id +
+			`". Send the same request again once it is approved.`, retry},
 		{errDenied(id), "WeiStack.0903", "A person denied this request (" + id + "). Do not send it again; ask them what they want instead.",
 			"do not send this request again; ask the person what they want instead"},
 		{errUnavailable(ReasonOff), "WeiStack.0904", unavailable("approvals are off on this server (-approvals=deny)"), never},
@@ -264,10 +265,10 @@ func TestAnswersOfTheStore(t *testing.T) {
 		return c.Allow(t.Context(), del("1"))
 	}
 	id, err := ask("/1", "K1")
-	if !same(err, errNeeded(id)) {
+	if !same(err, errNeeded(id, Command{})) {
 		t.Errorf("first: %v", err)
 	}
-	if again, err := ask("/1", "K1"); again != id || !same(err, errWaiting(id)) {
+	if again, err := ask("/1", "K1"); again != id || !same(err, errWaiting(id, Command{})) {
 		t.Errorf("again: %v", err)
 	}
 	if _, err := ask("/2", "K1"); !same(err, errTooMany(l.PerIdentity)) {

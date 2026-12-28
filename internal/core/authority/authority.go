@@ -69,7 +69,7 @@ type NoRulesError struct{ *RefusedError }
 func (e *NoRulesError) Unwrap() error { return e.RefusedError }
 
 const (
-	reset    = `run "sudo weistack approvals init -reset -service" (without the service: "weistack approvals init -reset"), which removes all rules, and then apply your rules again`
+	reset    = `run "weistack approvals init -reset" (with the service: under sudo, by the full path of weistack, and with -service), which removes all rules, and then apply your rules again`
 	fixReset = "put the file back, or " + reset
 )
 
