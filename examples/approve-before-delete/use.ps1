@@ -24,12 +24,15 @@ function Use-Environment([hashtable]$Set, [scriptblock]$Block) {
     }
 }
 
-# Reads what WeiStack prints as UTF-8, which PowerShell 5.1 does not do.
-function Read-Ws {
+# Runs a block, and reads what its programs print as UTF-8, which PowerShell
+# 5.1 does not do.
+function Use-Utf8([scriptblock]$Block) {
     $old = $null
     try { $old = [Console]::OutputEncoding; [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { $old = $null }
-    try { ws @args } finally { if ($old) { [Console]::OutputEncoding = $old } }
+    try { & $Block } finally { if ($old) { [Console]::OutputEncoding = $old } }
 }
+
+function Read-Ws { $words = $args; Use-Utf8 { ws @words } }
 
 function ws {
     $all = $args + @('-tls-dir', "$WsFolder/state/tls", '-data-dir', "$WsFolder/state/data", '-port', $WsPort)
@@ -50,6 +53,10 @@ function ws_as_agent {
 # One session, in an empty folder. --tools= takes away the shell and the
 # files, so WeiStack's tools are all the agent has. --setting-sources= and
 # --strict-mcp-config keep your own settings and MCP servers out.
+# agent-settings.json keeps out files that the task names as @file, what
+# Claude Code remembers about you, and the state of your git folder.
+# The task goes in on standard input: PowerShell 5.1 does not protect quotes
+# in an argument, so parts of a task could turn into options.
 function agent([Parameter(Mandatory = $true)][string]$Task) {
     if (-not (Get-Command claude -ErrorAction SilentlyContinue)) { Write-Warning 'agent: install Claude Code first'; return }
     $desk = "$WsFolder/state/desk"
@@ -57,10 +64,14 @@ function agent([Parameter(Mandatory = $true)][string]$Task) {
     $server = @{ command = $WsExe; args = @('mcp', 'builder', '-agent-file', (Join-Path $WsFolder 'state/agent.json')) }
     # Set-Content would add a byte-order mark in PowerShell 5.1.
     [IO.File]::WriteAllText("$WsFolder/state/mcp.json", (@{ mcpServers = @{ weistack = $server } } | ConvertTo-Json -Depth 5))
+    Copy-Item "$WsFolder/agent-settings.json" "$WsFolder/state/settings.json"
+    $OutputEncoding = New-Object Text.UTF8Encoding $false
     Push-Location $desk
     try {
-        @() | claude -p $Task --model sonnet --mcp-config '../mcp.json' --strict-mcp-config `
-            '--tools=' --allowedTools mcp__weistack '--setting-sources=' --no-session-persistence
+        Use-Utf8 {
+            $Task | claude -p --model sonnet --mcp-config '../mcp.json' --strict-mcp-config --settings '../settings.json' `
+                '--tools=' --allowedTools mcp__weistack '--setting-sources=' --no-session-persistence
+        }
     } finally { Pop-Location }
 }
 

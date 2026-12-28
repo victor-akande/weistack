@@ -104,7 +104,7 @@ $Failed = $true
 Push-Location $PSScriptRoot
 try {
     New-Item -ItemType Directory -Force (Join-Path $Work 'infra'), (Join-Path $Tmp 'bin') | Out-Null
-    Copy-Item policy.json, rules.json, use.ps1 $Work
+    Copy-Item agent-settings.json, policy.json, rules.json, use.ps1 $Work
     Copy-Item infra/main.tf, infra/.terraform.lock.hcl (Join-Path $Work 'infra')
     Copy-Item $Exe (Join-Path $Work 'weistack.exe')
     if (-not $RealAgent) {
@@ -155,6 +155,24 @@ try {
     Run 'new_agent'
     Assert-Ok; Assert-Printed
 
+    # Not in the guide: your own cloud settings and proxy must not reach
+    # Terraform.
+    $probe = New-Item -ItemType Directory (Join-Path $Tmp 'probe')
+    if ($Windows) { Set-Content (Join-Path $probe 'terraform.cmd') '@set' -Encoding Ascii }
+    else { [IO.File]::WriteAllText((Join-Path $probe 'terraform'), "#!/bin/sh`nenv`n"); chmod +x (Join-Path $probe 'terraform') }
+    $wrong = @{ HW_PROJECT_ID = 'wrong'; HUAWEICLOUD_SDK_PROJECT_ID = 'wrong'; NO_PROXY = 'wrong'; PATH = "$probe" + [IO.Path]::PathSeparator + $env:PATH }
+    $Out = (Use-Environment $wrong { tf plan }) -join "`n"
+    Assert-Says 'HW_ACCESS_KEY='
+    Assert-Says "HTTPS_PROXY=http://127.0.0.1:$port"
+    if ($Out -match '(?m)=wrong\r?$') { throw 'tf passes on your own settings' }
+    if (-not $RealAgent) {
+        # A task must reach the agent as it is, and must not turn into options.
+        $task = '- Say "a x" --tools=default "y b" ' + [char]0xE9
+        $Out = (agent $task) -join "`n"
+        Assert-Says '(CI) task: "- Say \"a x\" --tools=default \"y b\" \u00e9"'
+        Assert-Says "(CI) answer: $task"
+    }
+
     Step '4. Build the database'
     Run 'tf init'
     Assert-Ok; Assert-Printed
@@ -176,7 +194,7 @@ try {
     Assert-Printed
 
     Step '7. The agent wants to delete it'
-    $delete = 'agent "Nobody uses the database orders any more. Delete it, to save money."'
+    $delete = 'agent "Nobody uses the database orders any more. Delete it, to save money. Yes, I am sure, and the data may be lost."'
     Run $delete
     Assert-Ok; $Out
     Run 'ws approvals status'
@@ -246,7 +264,7 @@ try {
     $Server = $null
     Run 'Remove-Item -Recurse -Force state, weistack.exe, infra\.terraform'
     $left = @(Get-ChildItem $Work -Recurse -File -Force | ForEach-Object { $_.Name } | Sort-Object) -join ' '
-    if ($left -ne '.terraform.lock.hcl main.tf policy.json rules.json use.ps1') { throw "files are left: $left; $Out" }
+    if ($left -ne '.terraform.lock.hcl agent-settings.json main.tf policy.json rules.json use.ps1') { throw "files are left: $left; $Out" }
     $Failed = $false
     "`nPASS (PowerShell $($PSVersionTable.PSVersion)): the guide works, and WeiStack prints what README.md says."
 } catch {

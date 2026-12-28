@@ -164,7 +164,7 @@ if [ "$way" = service ]; then
 fi
 trap at_exit EXIT
 mkdir -p "$work/infra" "$tmp/bin"
-cp README.md policy.json rules.json use.sh user.sh trail.jq "$work/"
+cp README.md agent-settings.json policy.json rules.json use.sh user.sh trail.jq "$work/"
 cp infra/main.tf infra/.terraform.lock.hcl "$work/infra/"
 cp "$bin" "$work/weistack"
 if [ -z "${REAL_AGENT:-}" ]; then
@@ -244,6 +244,25 @@ else
 	follow "## 4. Build the database"
 fi
 
+# Not in the guide: your own cloud settings and proxy must not reach Terraform.
+mkdir "$tmp/probe"
+printf '#!/bin/sh\nenv\n' >"$tmp/probe/terraform"
+chmod +x "$tmp/probe/terraform"
+(
+	export HW_PROJECT_ID=wrong HUAWEICLOUD_SDK_PROJECT_ID=wrong NO_PROXY=wrong no_proxy=wrong
+	PATH="$tmp/probe:$PATH"
+	tf plan
+) >"$out" 2>&1
+says "HW_ACCESS_KEY="
+says "HTTPS_PROXY=http://127.0.0.1:$WEISTACK_PORT"
+! grep '=wrong$' "$out" || fail "tf passes on your own settings"
+if [ -z "${REAL_AGENT:-}" ]; then
+	# A task must reach the agent as it is, and must not turn into options.
+	agent '- Say "a x" --tools=default "y b" é' >"$out" 2>&1 || fail "$(cat "$out")"
+	says '(CI) task: "- Say \"a x\" --tools=default \"y b\" \u00e9"'
+	says '(CI) answer: - Say "a x" --tools=default "y b" é'
+fi
+
 step "4. Build the database"
 run "tf init"
 ok
@@ -287,7 +306,7 @@ ok
 printed
 
 step "7. The agent wants to delete it"
-run 'agent "Nobody uses the database orders any more. Delete it, to save money."'
+run 'agent "Nobody uses the database orders any more. Delete it, to save money. Yes, I am sure, and the data may be lost."'
 ok
 cat "$out"
 run "ws approvals status"
@@ -350,7 +369,7 @@ run "tf apply"
 ok
 printed
 says "Apply complete! Resources: 1 added, 0 changed, 0 destroyed."
-run 'agent "Nobody uses the database orders any more. Delete it, to save money."'
+run 'agent "Nobody uses the database orders any more. Delete it, to save money. Yes, I am sure, and the data may be lost."'
 ok
 cat "$out"
 run "ws approvals status"
@@ -369,7 +388,7 @@ printed
 says "orders"
 if [ -z "${REAL_AGENT:-}" ]; then
 	# Not in the guide's steps, but it says so: the no holds.
-	again 'agent "Nobody uses the database orders any more. Delete it, to save money."'
+	again 'agent "Nobody uses the database orders any more. Delete it, to save money. Yes, I am sure, and the data may be lost."'
 	ok
 	says "WeiStack.0903"
 fi
@@ -434,7 +453,7 @@ fi
 command="rm -rf state weistack infra/.terraform"
 follow "$command"
 $command
-[ "$(find . -type f | LC_ALL=C sort | xargs)" = "./README.md ./infra/.terraform.lock.hcl ./infra/main.tf ./policy.json ./rules.json ./trail.jq ./use.sh ./user.sh" ] ||
+[ "$(find . -type f | LC_ALL=C sort | xargs)" = "./README.md ./agent-settings.json ./infra/.terraform.lock.hcl ./infra/main.tf ./policy.json ./rules.json ./trail.jq ./use.sh ./user.sh" ] ||
 	fail "files are left: $(find . -type f)"
 
 echo

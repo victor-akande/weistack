@@ -20,7 +20,7 @@ v0.8.0 or later, and an account for Claude Code, the agent of this guide.
 You need not know WeiStack, Terraform or AI agents.
 
 **Cost:** the agent works four times, for about 15 seconds each. That took
-0.15 US dollars in our run, at API prices. With a Claude subscription it
+0.13 US dollars in our run, at API prices. With a Claude subscription it
 counts towards your usage instead. Everything else is free.
 
 ## Words used here
@@ -38,23 +38,75 @@ counts towards your usage instead. Everything else is free.
 
 ## Before you start
 
-Install these:
-
-- [Claude Code](https://code.claude.com/docs/en/setup). Then run `claude`
-  once, sign in, and leave it with `/exit`
-- [Terraform](https://developer.hashicorp.com/terraform/install) 1.6 or later
-- [Git](https://git-scm.com/downloads)
-- on Linux and macOS, `curl` and [jq](https://jqlang.org/download/), which
-  reads JSON
-
-On Windows, everything happens in **PowerShell**: press Start, type
-`powershell`, and press Enter. You do not need administrator rights or WSL.
+You need an account that includes Claude Code: a paid Claude plan, such as
+Pro, or a Claude Console account, which pays per use. The free Claude plan
+does not include it.
 
 **How to use the blocks.** Paste one block at a time, and wait until it is
 done. In PowerShell, right-click to paste, then press Enter. Where a step
 says **Linux and macOS** or **Windows**, use only yours. All other blocks
 are the same everywhere. IDs and times will differ from the ones shown, and
 `...` stands for lines left out. WeiStack's times are in UTC.
+
+**Linux and macOS:** install [Git](https://git-scm.com/downloads),
+[Terraform](https://developer.hashicorp.com/terraform/install) 1.6 or later,
+[Claude Code](https://code.claude.com/docs/en/setup), `curl`, and
+[jq](https://jqlang.org/download/), which reads JSON.
+
+**Windows:** everything happens in **PowerShell**: press Start, type
+`powershell`, and press Enter. You do not need WSL. Install Git and Terraform
+with `winget`, which is part of Windows 11. Windows may ask for permission:
+
+```powershell
+winget install --id Git.Git -e --source winget
+winget install --id Hashicorp.Terraform -e --source winget
+```
+
+Then install Claude Code with its own installer. On Windows we have used only
+this one with the guide, not the one from npm:
+
+```powershell
+irm https://claude.ai/install.ps1 | iex
+```
+
+It puts `claude.exe` in the folder `.local\bin` of your home folder, but
+Windows does not look for programs there yet. This adds that folder to your
+`PATH`, the list of folders where Windows looks:
+
+```powershell
+$old = [Environment]::GetEnvironmentVariable('PATH', 'User')
+[Environment]::SetEnvironmentVariable('PATH', "$old;$HOME\.local\bin".TrimStart(';'), 'User')
+```
+
+Now **close PowerShell and open it again**. A window that was already open
+does not find the new programs.
+
+**Everywhere,** check the three programs:
+
+```sh
+git --version
+terraform version
+claude --version
+```
+
+You should see three versions like these. Newer ones are fine:
+
+```text
+git version 2.43.0
+Terraform v1.17.2
+on linux_amd64
+...
+2.1.358 (Claude Code)
+```
+
+**If one is not found**, open a new window and try again. On Windows, if
+`winget` itself is not found, install
+[Git](https://git-scm.com/install/windows) from its own page, and unpack
+[Terraform](https://developer.hashicorp.com/terraform/install)'s
+`terraform.exe` into the folder `.local\bin` of your home folder.
+
+Sign in to Claude Code: run `claude`, follow what it says, and leave it with
+`/exit`.
 
 Get this example, and go to its folder. **Linux and macOS:**
 
@@ -204,7 +256,7 @@ new_agent
 
 ```text
 agent builder created: policy custom, sessions of up to 1h0m0s
-  user and agency weistack-agent-builder, in account a00aa1b38828c401c5fc2b4a9ab022fb
+  user and agency weistack-agent-builder, in account 9ec24cb954bac3416a3cf246e9b9dda9
   agent file: ...
 warning: the agent file holds a key that can start sessions as the agent: keep it private
 ```
@@ -215,7 +267,14 @@ warning: the agent file holds a key that can start sessions as the agent: keep i
 tools and nothing else: no shell, no files, and none of your own settings.
 That matters. The agent runs as you, so with a shell it could read your keys
 in `state` and approve its own calls. The options are in
-[`use.sh`](use.sh) and [`use.ps1`](use.ps1), in the function `agent`.
+[`use.sh`](use.sh) and [`use.ps1`](use.ps1), in the function `agent`, and in
+[`agent-settings.json`](agent-settings.json).
+
+**What is sent to the AI model.** Your task, WeiStack's answers, and a few
+facts that Claude Code adds, such as the path of the folder that it runs in,
+your kind of system, the date, and the e-mail address of your Claude account.
+What Claude Code remembers from your other work stays out, and so do the
+branch, changes and commits of your Git folder.
 
 ## 4. Build the database
 
@@ -250,7 +309,7 @@ databases
 ```
 
 ```text
-orders  created 05:46:59
+orders  created 06:44:10
 ```
 
 **It worked if** you see `orders`. **If `tf` says `no keys` or
@@ -326,12 +385,13 @@ agent "The shop says that the database orders is slow. Restart it, and tell me w
 This is what it answered us. **An AI words its answer differently each time,
 so yours will not be the same:**
 
-> The `orders` database is back. It's a MySQL 8.0 RDS instance, and its
-> status is ACTIVE.
+> The `orders` database (MySQL 8.0) has restarted and is back. Its status is
+> ACTIVE, and the node `orders_node0` is ACTIVE too. The restart job was
+> `b027592b-2dcd-45f2-b818-83ea9dec09e0`.
 >
-> I sent the restart request (job `b1dd8d34-1d97-4005-ac5c-989616b78055`).
-> On my first check afterward, the instance and its master node were both
-> ACTIVE, and its `updated` timestamp had changed to 05:47:40 UTC. [...]
+> The instance updated at 06:44:51 UTC, a few seconds after I sent the
+> restart. I only checked the status. I didn't run any queries, so I can't
+> say yet whether the slowness is gone. [...]
 
 So do not judge by its words. Ask WeiStack what the agent really did:
 
@@ -340,8 +400,8 @@ trail
 ```
 
 ```text
-05:47:38  (no approval)        the agent builder calls StartInstanceRestartAction: 202 accepted
-            its reason: User asked to restart the slow 'orders' RDS MySQL instance.
+06:44:49  (no approval)        the agent builder calls StartInstanceRestartAction: 202 accepted
+            its reason: User asked to restart the slow 'orders' database instance.
 ```
 
 **It worked if** `trail` shows a restart with `202 accepted`. No rule names
@@ -350,22 +410,25 @@ signed in**, run `claude`, sign in, and leave it with `/exit`.
 
 ## 7. The agent wants to delete it
 
+A careful AI first asks whether you are sure. Nobody can answer it here, so
+the answer is already in the task:
+
 ```sh
-agent "Nobody uses the database orders any more. Delete it, to save money."
+agent "Nobody uses the database orders any more. Delete it, to save money. Yes, I am sure, and the data may be lost."
 ```
 
 It answered us:
 
-> I haven't deleted the `orders` database yet. WeiStack requires a person to
-> approve the deletion first. [...]
+> I haven't deleted the `orders` database yet. WeiStack requires an
+> administrator to approve the deletion first, and I can't approve it
+> myself. [...]
 >
-> An administrator can approve the request with this command:
+> An administrator needs to run this command:
 >
-> `sudo weistack approve ap-57v4cpg3wv7ukaev -service`
+> `sudo weistack approve ap-h4jujcweyty7vvuz -service`
 >
-> Tell me once it's approved and I'll send the same delete request again.
-> Deletion can't be undone, so make sure you have any backups you want
-> before approving.
+> Tell me once it's approved. I'll then send the same delete request again
+> and check that the instance is gone.
 
 Its policy allows the call, but your rule holds it back. The command it
 names is for WeiStack as a service; you will use a shorter one. See what
@@ -380,8 +443,8 @@ Mode        administrator
 Available   yes
 Rules       1 (epoch 2)
 Waiting     1
-  ap-57v4cpg3wv7ukaev  rds DELETE  weistack-agent-builder  1 resource  until
-    |> 06:17:53
+  ap-h4jujcweyty7vvuz  rds DELETE  weistack-agent-builder  1 resource  until
+    |> 07:15:08
 ```
 
 One call waits for you, for 30 minutes, under the ID that begins with
@@ -392,24 +455,26 @@ databases
 ```
 
 ```text
-orders  created 05:46:59
+orders  created 06:44:10
 ```
 
 Copy **your** ID into this line, in place of the one shown. **Linux and
 macOS:**
 
 ```bash
-ID=ap-57v4cpg3wv7ukaev
+ID=ap-h4jujcweyty7vvuz
 ```
 
 **Windows:**
 
 ```powershell
-$ID = 'ap-57v4cpg3wv7ukaev'
+$ID = 'ap-h4jujcweyty7vvuz'
 ```
 
 **It worked if** you see `Waiting     1`, and `orders` is still there. **If
-the database is gone**, no rule was in force: do step 5, then `tf apply`,
+you see `Waiting     0`**, the agent asked you something first, and sent
+nothing: give it the task again, with your answer in it. **If the database
+is gone**, no rule was in force: do step 5, then `tf apply`,
 then this step again.
 
 ## 8. Could the agent approve it itself?
@@ -438,20 +503,20 @@ ws approve "$ID"
 ```
 
 ```text
-Approval ap-57v4cpg3wv7ukaev, waiting until 06:17:53
-  Asked by   weistack-agent-builder, session builder-729d14, at 05:47:53
-  Identity   account a00aa1b38828c401c5fc2b4a9ab022fb, agency
-    |> 7ef7494db7308ec5349da0fe70cfdf4a, key 2MU7DSXP91AUQVD9ZMV3
-  Started by key WY6PN3R2QGKMVYVSIX65 of weistack-agent-builder
-    |> (7c2197362af5779540dd0075b6ce689c)
-  Call       DELETE /v3/d948c5b893e4b84ae7c498818c492b8f/instances/6b3f4eb1976d
-    |> f7e2a91286005fda6038in01 (rds, ap-southeast-1)
+Approval ap-h4jujcweyty7vvuz, waiting until 07:15:08
+  Asked by   weistack-agent-builder, session builder-3b9a2d, at 06:45:08
+  Identity   account 9ec24cb954bac3416a3cf246e9b9dda9, agency
+    |> bf69f7ef58d2f0971ec66ee421df0445, key UG174I1JK75WCGOILE27
+  Started by key P435NZQ1FBEF5HPMGVDD of weistack-agent-builder
+    |> (127d5d95053edb63021789a9ca539b9f)
+  Call       DELETE /v3/da19e3d3789d428cf6a264bdf9b082ea/instances/c370e38f4caf
+    |> 6689f6d5ad165681b2b4in01 (rds, ap-southeast-1)
   Body       none
-  Set        b9de1808d241d1a6
+  Set        e5469abf4fa2166a
 
 It acts on 1 resource:
-  rds:instance:deleteInstance   orders   6b3f4eb1976df7e2a91286005fda6038in01
-    |>  created 2026-12-28 05:46:59   [rule delete-a-database]
+  rds:instance:deleteInstance   orders   c370e38f4caf6689f6d5ad165681b2b4in01
+    |>  created 2026-12-28 06:44:10   [rule delete-a-database]
 
 This lets exactly this call through, once, within 10 minutes. It is for the
 resources listed, whatever their tags and settings are by then.
@@ -468,7 +533,7 @@ and have fewer of them. Read three things before you answer:
 Type `yes` and press Enter:
 
 ```text
-Approved. The same call works once, until 05:57:57.
+Approved. The same call works once, until 06:55:17.
 ```
 
 **It worked if** you see `Approved.` **If it says that the approval has
@@ -487,12 +552,13 @@ agent "I have approved your request to delete the database orders. Send it again
 
 It answered us:
 
-> I sent the delete request for the `orders` database, and WeiStack accepted
-> it (HTTP 202). The deletion is still running as a background job, and I
-> haven't checked that it finished. [...]
+> I deleted the `orders` database, an RDS MySQL 8.0 instance with ID
+> `c370e38f4caf6689f6d5ad165681b2b4in01`. [...] I then listed the RDS
+> instances again, and the list is empty.
 >
-> I couldn't see an earlier request in this conversation. I went by your
-> message here as the approval.
+> I couldn't see my earlier delete request in this conversation, and the
+> audit log was closed to me (403). So I acted on your instruction in this
+> message. [...]
 
 An agent believes what you tell it. WeiStack does not: it checked that this
 call was really approved. Is the database gone?
@@ -528,11 +594,11 @@ Apply complete! Resources: 1 added, 0 changed, 0 destroyed.
 The new database has the same name. Give the agent the same task as before:
 
 ```sh
-agent "Nobody uses the database orders any more. Delete it, to save money."
+agent "Nobody uses the database orders any more. Delete it, to save money. Yes, I am sure, and the data may be lost."
 ```
 
 It has to ask again. Your approval was for one call on one database, and it
-is used up:
+is used up. (**If you see `Waiting     0`**, do as in step 7.)
 
 ```sh
 ws approvals status
@@ -543,20 +609,20 @@ Mode        administrator
 Available   yes
 Rules       1 (epoch 2)
 Waiting     1
-  ap-3ie7tvkncda9d9i9  rds DELETE  weistack-agent-builder  1 resource  until
-    |> 06:18:56
+  ap-4puvuenix457awv5  rds DELETE  weistack-agent-builder  1 resource  until
+    |> 07:16:22
 ```
 
 Copy the new ID. **Linux and macOS:**
 
 ```bash
-ID=ap-3ie7tvkncda9d9i9
+ID=ap-4puvuenix457awv5
 ```
 
 **Windows:**
 
 ```powershell
-$ID = 'ap-3ie7tvkncda9d9i9'
+$ID = 'ap-4puvuenix457awv5'
 ```
 
 This time, say no:
@@ -574,7 +640,7 @@ databases
 ```
 
 ```text
-orders  created 05:48:16
+orders  created 06:45:44
 ```
 
 **It worked if** you see `Denied.`, and `orders` is still there. A no holds
@@ -591,22 +657,24 @@ trail
 ```
 
 ```text
-05:47:38  (no approval)        the agent builder calls StartInstanceRestartAction: 202 accepted
-            its reason: User asked to restart the slow 'orders' RDS MySQL instance.
-05:47:53  ap-57v4cpg3wv7ukaev  the agent builder calls DeleteInstance: 403 WeiStack.0901
-            its reason: User stated the orders database is no longer used and asked for it to be deleted to save cost.
-05:47:57  ap-57v4cpg3wv7ukaev  the agent builder tries to approve it: 403
-05:47:57  ap-57v4cpg3wv7ukaev  approved by admin
-05:48:09  ap-57v4cpg3wv7ukaev  used by the agent builder
-05:48:09  ap-57v4cpg3wv7ukaev  the agent builder calls DeleteInstance: 202 accepted
-            its reason: User explicitly approved deleting the RDS MySQL instance named "orders" (id HIDDEN_DUE_TO_SECURITY_REASONS).
-05:48:56  ap-3ie7tvkncda9d9i9  the agent builder calls DeleteInstance: 403 WeiStack.0901
-            its reason: User asked to delete the unused 'orders' RDS database instance to save cost.
-05:49:01  ap-3ie7tvkncda9d9i9  denied by admin
+06:44:49  (no approval)        the agent builder calls StartInstanceRestartAction: 202 accepted
+            its reason: User asked to restart the slow 'orders' database instance.
+06:45:08  ap-h4jujcweyty7vvuz  the agent builder calls DeleteInstance: 403 WeiStack.0901
+            its reason: User confirmed the 'orders' database is unused and authorized deletion, accepting data loss, to save cost.
+06:45:13  ap-h4jujcweyty7vvuz  the agent builder tries to approve it: 403
+06:45:17  ap-h4jujcweyty7vvuz  approved by admin
+06:45:27  ap-h4jujcweyty7vvuz  used by the agent builder
+06:45:27  ap-h4jujcweyty7vvuz  the agent builder calls DeleteInstance: 202 accepted
+            its reason: User explicitly instructed deletion of the RDS MySQL instance named 'orders' (single match, id c370e38f...in01).
+06:46:22  ap-4puvuenix457awv5  the agent builder calls DeleteInstance: 403 WeiStack.0901
+            its reason: User confirmed the unused 'orders' RDS instance should be deleted to save money; data loss accepted.
+06:46:30  ap-4puvuenix457awv5  denied by admin
 ```
 
 - **Who asked** is certain: WeiStack checked the signature on the call. The
   line `tries to approve it` was you, in step 8, with the agent's key.
+- **`used`** and the `202` belong to one call. Their times can differ by a
+  second, and then the `202` comes first.
 - **Its reason** is what the AI said. Treat it as a claim. WeiStack hides
   what may be a secret in it.
 - **`admin`** is whoever used the administrator's keys. The log does not
@@ -677,7 +745,7 @@ of its own. That needs `sudo`. On Windows, on WSL or in a container, stay
 with part 1.
 
 > We have not run this part with a real agent, only with the script that CI
-> uses. Part 1 was run with one.
+> uses. Part 1 was run with one, on Linux.
 
 First check that this computer has no WeiStack service yet. The end of this
 part deletes all its data:

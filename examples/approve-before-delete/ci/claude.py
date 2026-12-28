@@ -57,21 +57,26 @@ class MCP:
 
 def options():
     p = argparse.ArgumentParser(allow_abbrev=False)
-    p.add_argument("-p", dest="prompt", required=True)
-    for name in ("--model", "--mcp-config", "--tools", "--allowedTools", "--setting-sources"):
+    p.add_argument("-p", action="store_true", required=True)
+    for name in ("--model", "--mcp-config", "--settings", "--tools", "--allowedTools", "--setting-sources"):
         p.add_argument(name, required=True)
     for name in ("--strict-mcp-config", "--no-session-persistence"):
         p.add_argument(name, action="store_true", required=True)
     o = p.parse_args()
     if o.tools or o.setting_sources or o.allowedTools != "mcp__weistack":
         sys.exit("ci/claude.py: the agent must have WeiStack's tools, and nothing else")
+    with open(o.settings, encoding="utf-8") as f:
+        if json.load(f) != {"permissions": {"deny": ["Read"]}, "autoMemoryEnabled": False, "includeGitInstructions": False}:
+            sys.exit("ci/claude.py: the agent must get no files, no memory and no git status")
     if os.listdir("."):
         sys.exit(f"ci/claude.py: the agent must start in an empty folder, not in {os.getcwd()}")
     with open(o.mcp_config, encoding="utf-8") as f:
         servers = json.load(f)["mcpServers"]
     if list(servers) != ["weistack"]:
         sys.exit(f"ci/claude.py: there must be one MCP server, weistack, not {list(servers)}")
-    return o.prompt, [servers["weistack"]["command"], *servers["weistack"]["args"]]
+    # PowerShell 5.1 may put a byte-order mark first.
+    prompt = sys.stdin.buffer.read().decode("utf-8-sig").rstrip("\r\n")
+    return prompt, [servers["weistack"]["command"], *servers["weistack"]["args"]]
 
 
 def databases(m, reason):
@@ -82,6 +87,12 @@ def databases(m, reason):
 
 
 def work(m, prompt):
+    if "database orders" not in prompt:
+        # The tests check that such a task arrives whole.
+        # Once in ASCII, and once in UTF-8 like a real answer.
+        print("(CI) task: " + json.dumps(prompt), flush=True)
+        sys.stdout.buffer.write(("(CI) answer: " + prompt + "\n").encode())
+        return
     task = "restart" if "estart" in prompt else "delete"
     reason = f"CI replays the task: {task} orders"
     found = databases(m, reason)

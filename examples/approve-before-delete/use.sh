@@ -55,12 +55,13 @@ service)
 	ws_as_agent() { as_agent "$WEISTACK_BIN" "$@"; }
 
 	start_claude() {
-		as_agent sh -c '
+		as_agent env SETTINGS="$(cat agent-settings.json)" sh -c '
 			umask 077
 			mkdir -p "$HOME/desk" && cd "$HOME/desk" || exit
 			printf "{\"mcpServers\": {\"weistack\": {\"command\": \"%s\", \"args\": [\"mcp\", \"builder\", \"-agent-file\", \"%s/agent.json\"]}}}\n" \
 				"$WEISTACK_BIN" "$HOME" >../mcp.json
-			exec "$HOME/.local/bin/claude" "$@"' claude "$@" </dev/null
+			printf "%s\n" "$SETTINGS" >../settings.json
+			exec "$HOME/.local/bin/claude" "$@"' claude "$@"
 	}
 	;;
 terminal)
@@ -80,7 +81,8 @@ terminal)
 		mkdir -p state/desk
 		jq -n --arg bin "$WEISTACK_BIN" --arg key "$PWD/state/agent.json" \
 			'{mcpServers: {weistack: {command: $bin, args: ["mcp", "builder", "-agent-file", $key]}}}' >state/mcp.json || exit
-		cd state/desk && claude "$@" </dev/null
+		cp agent-settings.json state/settings.json || exit
+		cd state/desk && claude "$@"
 	)
 	;;
 *)
@@ -91,9 +93,13 @@ esac && {
 	# One session, in an empty folder. --tools= takes away the shell and the
 	# files, so WeiStack's tools are all the agent has. --setting-sources=
 	# and --strict-mcp-config keep your own settings and MCP servers out.
+	# agent-settings.json keeps out files that the task names as @file, what
+	# Claude Code remembers about you, and the state of your git folder.
+	# The task goes in on standard input: as an argument, a task that begins
+	# with - or has quotes in it could turn into options.
 	agent() {
 		[ $# = 1 ] || { echo 'usage: agent "TASK"' >&2; return 2; }
-		start_claude -p "$1" --model sonnet --mcp-config ../mcp.json --strict-mcp-config \
+		printf '%s\n' "$1" | start_claude -p --model sonnet --mcp-config ../mcp.json --strict-mcp-config --settings ../settings.json \
 			--tools= --allowedTools mcp__weistack --setting-sources= --no-session-persistence
 	}
 
