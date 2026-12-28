@@ -138,7 +138,7 @@ func TestApprovalListerDeleteSecurityGroupAtGate(t *testing.T) {
 	if x := byID[denyRule.ID]; x.Name != "in deny udp 53 from 192.0.2.0/24, of group web" {
 		t.Errorf("denyRule entry = %+v", x)
 	}
-	if x := byID[dbRule.ID]; x.Name != "in tcp 5432 from group web, of group database" {
+	if x := byID[dbRule.ID]; x.Name != "in tcp 5432 from group web, of another group, database ("+db.ID+")" {
 		t.Errorf("dbRule entry = %+v", x)
 	}
 	var egressNames []string
@@ -148,7 +148,7 @@ func TestApprovalListerDeleteSecurityGroupAtGate(t *testing.T) {
 		}
 	}
 	slices.Sort(egressNames)
-	if !slices.Equal(egressNames, []string{"out any to 0.0.0.0/0, of group web", "out any to ::/0, of group web"}) {
+	if !slices.Equal(egressNames, []string{"out any to 0.0.0.0/0, priority 100, of group web", "out any to ::/0, priority 100, of group web"}) {
 		t.Errorf("egress rule names = %v", egressNames)
 	}
 
@@ -209,13 +209,55 @@ func TestApprovalListerDeleteSecurityGroupPropagatesStoreErrors(t *testing.T) {
 	}{
 		{"target group get", "get", kindSecGroup, web.ID},
 		{"rules list", "list", kindSecGroupRule, ""},
-		{"referencing group name get", "get", kindSecGroup, db.ID},
 	} {
 		fs.setFail(tc.op, tc.kind, tc.id, boom)
 		got, err := list(ctx, w, approval.Request{}, target)
 		fs.setFail("", "", "", nil)
 		if !errors.Is(err, boom) || got != nil {
 			t.Errorf("%s: got (%+v, %v), want (nil, %v)", tc.name, got, err, boom)
+		}
+	}
+
+	// Another group's name is only for display: without it, its ID is shown,
+	// and the group can still be deleted.
+	fs.setFail("get", kindSecGroup, db.ID, boom)
+	defer fs.setFail("", "", "", nil)
+	got, err := list(ctx, w, approval.Request{}, target)
+	if err != nil || !slices.ContainsFunc(got, func(x approval.Target) bool {
+		return x.Name == "in tcp 5432 from group web, of another group, "+db.ID
+	}) {
+		t.Errorf("without the other group's name: got %+v, err %v", got, err)
+	}
+	if err := e.svc.DeleteSecurityGroup(ctx, testTenant, web.ID); err != nil {
+		t.Errorf("delete without the other group's name: %v", err)
+	}
+}
+
+// TestSecurityGroupRuleNames: rules that differ look different, also when
+// two groups have one name.
+func TestSecurityGroupRuleNames(t *testing.T) {
+	t.Parallel()
+	s := func(v string) *string { return &v }
+	c := secGroupCascade{groupID: "g1", labels: map[string]string{"g1": "web", "g2": "web (g2)"}}
+	rule := func(change func(*SecurityGroupRule)) SecurityGroupRule {
+		r := SecurityGroupRule{SecurityGroupID: "g1", Direction: "ingress", Ethertype: "IPv4", Action: "allow", Priority: 1, Enabled: true, Protocol: s("tcp"), Multiport: s("22")}
+		change(&r)
+		return r
+	}
+	for want, r := range map[string]SecurityGroupRule{
+		"in tcp 22 from 0.0.0.0/0, of group web":                        rule(func(*SecurityGroupRule) {}),
+		"in tcp 22 from 0.0.0.0/0, priority 50, disabled, of group web": rule(func(r *SecurityGroupRule) { r.Priority, r.Enabled = 50, false }),
+		"in tcp 22 from ::/0, of group web":                             rule(func(r *SecurityGroupRule) { r.Ethertype = "IPv6" }),
+		"in tcp 22 from group web, of group web":                        rule(func(r *SecurityGroupRule) { r.RemoteGroupID = s("g1") }),
+		"in ipv6 tcp 22 from group web, of group web":                   rule(func(r *SecurityGroupRule) { r.RemoteGroupID, r.Ethertype = s("g1"), "IPv6" }),
+		"in tcp 22 from group web (g2), of group web":                   rule(func(r *SecurityGroupRule) { r.RemoteGroupID = s("g2") }),
+		"in tcp 22 from group web, of another group, web (g2)":          rule(func(r *SecurityGroupRule) { r.SecurityGroupID, r.RemoteGroupID = "g2", s("g1") }),
+		"out deny any to address group a1, of group web": rule(func(r *SecurityGroupRule) {
+			r.Direction, r.Action, r.Protocol, r.Multiport, r.RemoteAddressGroupID = "egress", "deny", nil, nil, s("a1")
+		}),
+	} {
+		if got := c.ruleName(r); got != want {
+			t.Errorf("got  %s\nwant %s", got, want)
 		}
 	}
 }

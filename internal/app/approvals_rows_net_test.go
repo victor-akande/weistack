@@ -161,7 +161,7 @@ func TestDeletingAGroupNeedsTheRuleRule(t *testing.T) {
 			}
 			got2 := e.waiting(t)
 			if !slices.ContainsFunc(got2, func(x approval.Target) bool {
-				return x.ID == lateRule && x.Name == "in tcp 5432 from group web, of group database"
+				return x.ID == lateRule && x.Name == "in tcp 5432 from group web, of another group, database ("+db+")"
 			}) {
 				t.Fatalf("second waiting targets missing late rule: %+v", got2)
 			}
@@ -469,6 +469,55 @@ func TestNetRulesTest(t *testing.T) {
 	} {
 		if strings.Contains(got, "cannot be approved: "+action) {
 			t.Errorf("%s still marked cannot be approved:\n%s", action, got)
+		}
+	}
+}
+
+// TestNatUpdateSaysWhatItLetsGo: the person sees which EIPs a rule gives up,
+// and an EIP that the rule gets after the approval is not given up with them.
+func TestNatUpdateSaysWhatItLetsGo(t *testing.T) {
+	t.Parallel()
+	e := newApprovalEnv(t, "")
+	n := e.nat(t)
+	keep, keepAddr := e.eipAt(t, "192.0.2.40")
+	drop, dropAddr := e.eipAt(t, "192.0.2.42")
+	_, lateAddr := e.eipAt(t, "192.0.2.43")
+	snat := natPath + "/snat_rules/" + jsonField(t, e.must(t, http.StatusCreated, http.MethodPost, natPath+"/snat_rules",
+		`{"snat_rule":{"nat_gateway_id":"`+n.gateway+`","network_id":"`+n.subnet+`","floating_ip_id":"`+keep+`,`+drop+`"}}`), "snat_rule", "id")
+	d1, d1Addr := e.eipAt(t, "192.0.2.50")
+	d2, _ := e.eipAt(t, "192.0.2.51")
+	d3, _ := e.eipAt(t, "192.0.2.52")
+	dnat := natPath + "/dnat_rules/" + jsonField(t, e.must(t, http.StatusCreated, http.MethodPost, natPath+"/dnat_rules", `{"dnat_rule":`+n.dnat(d1)+`}`), "dnat_rule", "id")
+	e.finish(t)
+
+	snatTo := func(addrs string) string {
+		return `{"snat_rule":{"nat_gateway_id":"` + n.gateway + `","public_ip_address":"` + addrs + `"}}`
+	}
+	dnatTo := func(id string) string {
+		return `{"dnat_rule":{"nat_gateway_id":"` + n.gateway + `","floating_ip_id":"` + id + `"}}`
+	}
+	for _, c := range []struct{ name, path, body, shown, change, undo string }{
+		{"snat keeps one", snat, snatTo(keepAddr), "takes no other EIP, lets go of " + dropAddr, snatTo(keepAddr + "," + dropAddr + "," + lateAddr), snatTo(keepAddr + "," + dropAddr)},
+		{"snat takes another", snat, snatTo(lateAddr), keepAddr + ", " + dropAddr, snatTo(keepAddr), ""},
+		{"dnat takes another", dnat, dnatTo(d2), d1Addr, dnatTo(d3), ""},
+	} {
+		e.rules.use(t, `{"id":"r","actions":["nat:snatRules:update","nat:dnatRules:update"]}`)
+		asked := e.refused(t, approval.CodeNeeded, http.MethodPut, c.path, c.body)
+		if !slices.ContainsFunc(e.waiting(t), func(x approval.Target) bool { return x.Name == c.shown }) {
+			t.Errorf("%s: %q is not shown in %+v", c.name, c.shown, e.waiting(t))
+		}
+		e.approve(t, asked)
+		// Somebody else changes what the rule holds.
+		if code, out := e.do(e.admin, http.MethodPut, c.path, c.change); code != http.StatusOK {
+			t.Fatalf("%s: change: %d %s", c.name, code, out)
+		}
+		again := e.refused(t, approval.CodeNeeded, http.MethodPut, c.path, c.body)
+		if waitsAs(again) == waitsAs(asked) {
+			t.Errorf("%s: the old approval still counts", c.name)
+		}
+		if c.undo != "" {
+			e.rules.use(t, "")
+			e.must(t, http.StatusOK, http.MethodPut, c.path, c.undo)
 		}
 	}
 }

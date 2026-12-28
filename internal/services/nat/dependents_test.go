@@ -219,6 +219,12 @@ func TestApprovalListersAtGate(t *testing.T) {
 			t.Fatalf("same EIP: got %+v, err %v", got, err)
 		}
 
+		// Another EIP in its place: the old one is let go.
+		got, err = list(ctx, w, approval.Request{Body: []byte(`{"snat_rule":{"nat_gateway_id":"` + gw.ID + `","public_ip_address":"` + addr2 + `"}}`)}, target)
+		if err != nil || len(got) != 2 || got[0].ID != eip2 || got[1].URN != of || got[1].Action != "" || got[1].Effect != approval.EffectReleased || got[1].Name != addr1 || got[1].Hash == "" {
+			t.Fatalf("replace eip1: got %+v, err %v", got, err)
+		}
+
 		// Description-only update -> "takes no other EIP".
 		got, err = list(ctx, w, approval.Request{Body: []byte(`{"snat_rule":{"nat_gateway_id":"` + gw.ID + `","description":"renamed"}}`)}, target)
 		if err != nil || len(got) != 1 || got[0].Action != "" || got[0].Name != "takes no other EIP" || got[0].Hash == "" {
@@ -315,8 +321,17 @@ func TestApprovalListersAtGate(t *testing.T) {
 
 		// Change EIP -> lists eip3.
 		got, err = list(ctx, w, approval.Request{Body: []byte(`{"dnat_rule":{"nat_gateway_id":"` + gw.ID + `","floating_ip_id":"` + eip3 + `"}}`)}, target)
-		if err != nil || len(got) != 1 || got[0].ID != eip3 || got[0].URN != eip.PublicIPURN(w.Region, w.AccountID, eip3) {
+		if err != nil || len(got) != 2 || got[0].ID != eip3 || got[0].URN != eip.PublicIPURN(w.Region, w.AccountID, eip3) {
 			t.Fatalf("change EIP: got %+v, err %v", got, err)
+		}
+		if x := got[1]; x.URN != of || x.Of != of || x.Action != "" || x.Effect != approval.EffectReleased || x.Name != addr2 || x.Hash == "" {
+			t.Fatalf("change EIP: the one let go = %+v, want %s", x, addr2)
+		}
+
+		// An EIP that does not exist: nothing may vouch for the request.
+		got, err = list(ctx, w, approval.Request{Body: []byte(`{"dnat_rule":{"nat_gateway_id":"` + gw.ID + `","floating_ip_id":"gone"}}`)}, target)
+		if err != nil || len(got) != 1 || got[0].ID != "" || got[0].Hash != "" {
+			t.Fatalf("unknown EIP: got %+v, err %v", got, err)
 		}
 
 		// Keep same EIP or description-only -> "takes no other EIP".
@@ -417,7 +432,12 @@ func TestApprovalListersPropagateStoreErrors(t *testing.T) {
 
 func confirmContext(t *testing.T, ruleAction string) context.Context {
 	t.Helper()
-	rules, err := approval.ParseRules([]byte(`{"version":1,"rules":[{"id":"r","actions":["` + ruleAction + `"]}]}`))
+	return confirmContextOn(t, ruleAction, "*")
+}
+
+func confirmContextOn(t *testing.T, ruleAction, resource string) context.Context {
+	t.Helper()
+	rules, err := approval.ParseRules([]byte(`{"version":1,"rules":[{"id":"r","actions":["` + ruleAction + `"],"resources":["` + resource + `"]}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -578,13 +598,18 @@ func TestConfirmNATUnderLockBeforeWrites(t *testing.T) {
 		ip1, ip2, ip3 := "192.168.23.10", "192.168.23.11", "192.168.24.10"
 		p80, p81, p82, p8080, p8081, p8082 := 80, 81, 82, 8080, 8081, 8082
 
-		_, _, err = e.svc.batchCreateDnatRules(confirmContext(t, actionAttachEIP), gwTestTenant, []createDnatRuleOption{
-			{NatGatewayID: gw1.ID, PrivateIP: &ip1, Protocol: "tcp", InternalServicePort: &p80, ExternalServicePort: &p8080, FloatingIPID: eip1},
-			{NatGatewayID: gw1.ID, PrivateIP: &ip2, Protocol: "tcp", InternalServicePort: &p81, ExternalServicePort: &p8081, FloatingIPID: eip2},
-			{NatGatewayID: gw2.ID, PrivateIP: &ip3, Protocol: "tcp", InternalServicePort: &p82, ExternalServicePort: &p8082, FloatingIPID: eip3},
-		})
-		if !isApprovalNeeded(err) {
-			t.Fatalf("batchCreateDnatRules = %v, want 0901", err)
+		// Also with a rule on only one of them, whichever it is.
+		for _, resource := range []string{
+			"*", eip.PublicIPURN(gwTestRegion, "*", eip1), eip.PublicIPURN(gwTestRegion, "*", eip2), eip.PublicIPURN(gwTestRegion, "*", eip3),
+		} {
+			_, _, err = e.svc.batchCreateDnatRules(confirmContextOn(t, actionAttachEIP, resource), gwTestTenant, []createDnatRuleOption{
+				{NatGatewayID: gw1.ID, PrivateIP: &ip1, Protocol: "tcp", InternalServicePort: &p80, ExternalServicePort: &p8080, FloatingIPID: eip1},
+				{NatGatewayID: gw1.ID, PrivateIP: &ip2, Protocol: "tcp", InternalServicePort: &p81, ExternalServicePort: &p8081, FloatingIPID: eip2},
+				{NatGatewayID: gw2.ID, PrivateIP: &ip3, Protocol: "tcp", InternalServicePort: &p82, ExternalServicePort: &p8082, FloatingIPID: eip3},
+			})
+			if !isApprovalNeeded(err) {
+				t.Fatalf("batchCreateDnatRules with a rule on %s = %v, want 0901", resource, err)
+			}
 		}
 		for _, id := range []string{eip1, eip2, eip3} {
 			if st := e.eipStatus(t, id); st != "DOWN" {
@@ -659,7 +684,8 @@ func TestConfirmNATUnderLockBeforeWrites(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.settle(t)
-		eip1, _ := e.createEIPAt(t, "ord-bw1", "192.0.2.29")
+		eip1, addr1 := e.createEIPAt(t, "ord-bw1", "192.0.2.29")
+		eip2, _ := e.createEIPAt(t, "ord-bw2", "192.0.2.30")
 		privIP := "192.168.26.10"
 		p0 := 0
 		if _, _, err := e.svc.createDnatRule(ctx, gwTestTenant, createDnatRuleOption{
@@ -677,6 +703,16 @@ func TestConfirmNATUnderLockBeforeWrites(t *testing.T) {
 		var ae *apierr.Error
 		if !errors.As(err, &ae) || ae.Code != "NAT.0409" {
 			t.Fatalf("createSnatRule conflict = %v, want NAT.0409 before Confirm", err)
+		}
+		// The same for an update that names it.
+		rule, _, err := e.svc.createSnatRule(ctx, gwTestTenant, createSnatRuleOption{NatGatewayID: gw.ID, NetworkID: &netID, FloatingIPID: eip2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.settle(t)
+		_, _, err = e.svc.updateSnatRule(confirmContext(t, actionUpdateSnatRule), gwTestTenant, rule.ID, updateSnatRuleOption{NatGatewayID: gw.ID, PublicIPAddress: &addr1})
+		if !errors.As(err, &ae) || ae.Code != "NAT.0409" {
+			t.Fatalf("updateSnatRule conflict = %v, want NAT.0409 before Confirm", err)
 		}
 	})
 }
@@ -861,4 +897,28 @@ func TestNATUpdateAddressSwapAndRaces(t *testing.T) {
 		wg.Wait()
 		_ = eip2
 	})
+}
+
+// TestChangeOfPinsWhatIsHeld: the hash tells apart what the rule holds now
+// and after the update, whatever the names show.
+func TestChangeOfPinsWhatIsHeld(t *testing.T) {
+	t.Parallel()
+	e := newRollbackNATEnv(t)
+	w := approval.Where{Region: gwTestRegion, ProjectID: gwTestTenant.ProjectID}
+	seen := map[string]string{}
+	for name, c := range map[string]struct{ now, after []string }{
+		"same":        {[]string{"a"}, []string{"a"}},
+		"held more":   {[]string{"a", "b"}, []string{"a"}},
+		"keeps other": {[]string{"a", "b"}, []string{"b"}},
+		"keeps both":  {[]string{"a", "b"}, []string{"a", "b"}},
+	} {
+		got := e.svc.changeOf(t.Context(), w, "urn", "rule", c.now, c.after, false)
+		if len(got) != 1 || got[0].Hash == "" {
+			t.Fatalf("%s: got %+v", name, got)
+		}
+		if other, ok := seen[got[0].Hash]; ok {
+			t.Errorf("%s and %s have the same hash", name, other)
+		}
+		seen[got[0].Hash] = name
+	}
 }

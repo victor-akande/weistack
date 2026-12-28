@@ -72,15 +72,35 @@ func unread(of string, actions ...string) []approval.Target {
 	return out
 }
 
-func noOtherEIPEntries(of, ruleID, hash string) []approval.Target {
-	return []approval.Target{{
-		URN:    of,
-		Of:     of,
-		Effect: approval.EffectUses,
-		ID:     ruleID,
-		Name:   "takes no other EIP",
-		Hash:   hash,
-	}}
+// changeOf is an entry about the rule itself: whether an update takes
+// another EIP, and which it lets go of. What the rule holds now and after the
+// update is in the hash, so a change of either needs a new approval. An
+// update that only takes EIPs has none.
+func (s *Service) changeOf(ctx context.Context, w approval.Where, of, ruleID string, now, after []string, takes bool) []approval.Target {
+	var gone []string
+	for _, id := range now {
+		if slices.Contains(after, id) {
+			continue
+		}
+		// The address is only for display: without it the ID says enough.
+		addr, _, err := s.eips.PublicIPAddress(ctx, tenantOf(w), id)
+		if err != nil || addr == "" {
+			addr = id
+		}
+		gone = append(gone, addr)
+	}
+	entry := approval.Target{URN: of, Of: of, ID: ruleID, Hash: approval.HashOf("now", strings.Join(now, ","), "after", strings.Join(after, ","))}
+	switch {
+	case takes && len(gone) == 0:
+		return nil
+	case takes:
+		entry.Effect, entry.Name = approval.EffectReleased, strings.Join(gone, ", ")
+	case len(gone) == 0:
+		entry.Effect, entry.Name = approval.EffectUses, "takes no other EIP"
+	default:
+		entry.Effect, entry.Name = approval.EffectUses, "takes no other EIP, lets go of "+strings.Join(gone, ", ")
+	}
+	return []approval.Target{entry}
 }
 
 type eipAttachLister interface {
@@ -160,13 +180,13 @@ type snatUpdatePlan struct {
 }
 
 // planUpdateSnat resolves public_ip_address to EIP IDs and lists only the
-// EIPs that cur does not already hold. When the update brings no new EIP,
-// one entry says "takes no other EIP". An address that nobody has produces
+// EIPs that cur does not already hold, and says what it lets go of. When the
+// update brings no new EIP, one entry says so. An address that nobody has gives
 // an unpinned refusal marker. It takes no lock.
 func (s *Service) planUpdateSnat(ctx context.Context, w approval.Where, t Tenant, cur snatRule, opt updateSnatRuleOption, of string) (snatUpdatePlan, error) {
 	if opt.PublicIPAddress == nil {
 		return snatUpdatePlan{
-			entries: noOtherEIPEntries(of, cur.ID, approval.HashOf("none")),
+			entries: s.changeOf(ctx, w, of, cur.ID, cur.FloatingIPIDs, cur.FloatingIPIDs, false),
 		}, nil
 	}
 	if *opt.PublicIPAddress == "" {
@@ -219,23 +239,23 @@ func (s *Service) planUpdateSnat(ctx context.Context, w approval.Where, t Tenant
 		}
 		attached = append(attached, entry)
 	}
-	if len(attached) == 0 {
-		hashParts := append([]string{"keep"}, eipIDs...)
-		return snatUpdatePlan{
-			eipIDs:  eipIDs,
-			entries: noOtherEIPEntries(of, cur.ID, approval.HashOf(hashParts...)),
-		}, nil
-	}
-	return snatUpdatePlan{eipIDs: eipIDs, entries: attached}, nil
+	change := s.changeOf(ctx, w, of, cur.ID, cur.FloatingIPIDs, eipIDs, len(attached) > 0)
+	return snatUpdatePlan{eipIDs: eipIDs, entries: append(attached, change...)}, nil
 }
 
-// planUpdateDnat lists the new EIP when opt changes cur's floating_ip_id,
-// or one entry saying "takes no other EIP" otherwise. It takes no lock.
+// planUpdateDnat lists the new EIP and the one let go when opt changes cur's
+// floating_ip_id, or one entry saying "takes no other EIP" otherwise. It takes
+// no lock.
 func (s *Service) planUpdateDnat(ctx context.Context, w approval.Where, cur dnatRule, opt updateDnatRuleOption, of string) ([]approval.Target, error) {
 	if opt.FloatingIPID == nil || *opt.FloatingIPID == "" || *opt.FloatingIPID == cur.FloatingIPID {
-		return noOtherEIPEntries(of, cur.ID, approval.HashOf("keep", cur.FloatingIPID)), nil
+		held := []string{cur.FloatingIPID}
+		return s.changeOf(ctx, w, of, cur.ID, held, held, false), nil
 	}
-	return s.eipAttachEntriesByID(ctx, w, []string{*opt.FloatingIPID}, of)
+	entries, err := s.eipAttachEntriesByID(ctx, w, []string{*opt.FloatingIPID}, of)
+	if err != nil || len(entries) != 1 || entries[0].ID == "" {
+		return entries, err // not found: no hash may vouch for the request
+	}
+	return append(entries, s.changeOf(ctx, w, of, cur.ID, []string{cur.FloatingIPID}, []string{*opt.FloatingIPID}, true)...), nil
 }
 
 func uniqueDnatOptionEIPIDs(opts []createDnatRuleOption) []string {
