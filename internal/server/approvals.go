@@ -179,7 +179,7 @@ func captureBody(r *http.Request, obs bool) (out *http.Request, body []byte, uns
 	if obs && obsObjectContent(r) {
 		return out, body, ""
 	}
-	if kind := showBody(body).Kind; kind != "json" && (!obs || kind != "xml") {
+	if kind := showBody(body, nil).Kind; kind != "json" && (!obs || kind != "xml") {
 		return out, nil, approval.ReasonUnreadable
 	}
 	return out, body, ""
@@ -423,7 +423,7 @@ func detailsOf(a approval.Approval) approvalDetails {
 	d := approvalDetails{
 		approvalState: stateOf(a), Set: a.Set.String(), Rules: a.Rules,
 		Service: r.Service, Region: r.Region, Method: r.Method, Path: r.Path, Bucket: r.Bucket, Query: r.RawQuery,
-		Headers: a.Headers, Body: showBody(r.Body),
+		Headers: a.Headers, Body: showBody(r.Body, a.Secrets),
 		Asker: shownAsker{
 			Name: a.Asked.Name, Session: a.Asked.SessionName, AccessKeyID: a.Asked.AccessKeyID,
 			AccountID: id.AccountID, AgencyID: id.AgencyID, UserID: id.UserID, Lineage: id.Lineage,
@@ -440,7 +440,9 @@ func detailsOf(a approval.Approval) approvalDetails {
 	return d
 }
 
-func showBody(b []byte) shownBody {
+// showBody hides the values under every secret name, and those at the paths
+// that secrets has for this operation.
+func showBody(b []byte, secrets []string) shownBody {
 	if len(b) == 0 {
 		return shownBody{Kind: "none"}
 	}
@@ -449,7 +451,7 @@ func showBody(b []byte) shownBody {
 	if dup, ok := approval.DuplicateKeys(b); ok {
 		// With a repeated field, a person and the handler could read
 		// two different things.
-		if text, ok := audit.Strip(b, audit.SideRequest, nil); ok && !dup {
+		if text, ok := audit.Strip(b, audit.SideRequest, secrets); ok && !dup {
 			v.Kind, v.Text = "json", text
 		}
 		return v
