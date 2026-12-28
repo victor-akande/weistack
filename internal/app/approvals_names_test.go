@@ -166,13 +166,14 @@ func TestUnpinnedCallsAreRefused(t *testing.T) {
 		})
 	})
 
+	// A server's lister pins the key pair.
 	t.Run("server", func(t *testing.T) {
 		t.Parallel()
 		e := newApprovalEnv(t, `{"id":"r","actions":["ecs:cloudServers:createServers"]}`)
 		vpc, subnet := e.network(t)
 		e.must(t, http.StatusOK, http.MethodPost, "/kms/v3/"+p+"/keypairs", `{"keypair":{"name":"web"}}`)
 		unchanged(t, e, func() {
-			for _, more := range []string{"", `,"key_name":"web"`} {
+			for _, more := range []string{`,"key_name":"web"`, `,"key_name":"other"`} { // the first is the administrator's own
 				e.refused(t, approval.CodeUnavailable, http.MethodPost, "/ecs/v1/"+p+"/cloudservers", serverBody(vpc, subnet, more))
 			}
 		})

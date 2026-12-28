@@ -16,6 +16,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/cmk"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
+	"github.com/victor-akande/weistack/internal/core/policy"
 	"github.com/victor-akande/weistack/internal/core/quota"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
@@ -82,10 +83,11 @@ type plan struct {
 	image   ims.Image
 	az      string
 	subnets []vpc.Subnet // one per NIC
-	groups  []string
+	groups  []string     // nil: the default group
 	rootGB  int
 	tags    []string
-	// rootKey and dataKeys are the KMS keys of encrypted disks.
+	// rootKey and dataKeys are the KMS keys of encrypted disks, or
+	// keyToMake.
 	rootKey  string
 	dataKeys []string
 	// publicIP is the elastic IP to attach to each server's first NIC.
@@ -317,16 +319,7 @@ func (s *Service) validate(ctx context.Context, t Tenant, opt CreateServerOption
 		p.subnets = append(p.subnets, subnet)
 	}
 
-	// Security groups: the project's default group when none is given.
-	if len(opt.SecurityGroups) == 0 {
-		defaults, err := s.network.ListSecurityGroups(ctx, t.vpc(), vpc.ListSecurityGroupsFilter{Names: []string{"default"}})
-		if err != nil {
-			return p, err
-		}
-		for _, g := range defaults {
-			p.groups = append(p.groups, g.ID)
-		}
-	}
+	// Security groups. Without any, CreateServers takes the default one.
 	for _, g := range opt.SecurityGroups {
 		if _, err := s.network.GetSecurityGroup(ctx, t.vpc(), g.ID); isAPIError(err) {
 			return p, errNetworkInvalid("The security group %s does not exist.", g.ID)
@@ -344,26 +337,30 @@ func (s *Service) validate(ctx context.Context, t Tenant, opt CreateServerOption
 	if p.tags, err = buildTags(opt); err != nil {
 		return p, err
 	}
-	if opt.PublicIP != nil && s.eips != nil {
-		if opt.PublicIP.ID != "" && opt.PublicIP.EIP != nil {
-			return p, errInvalidRequest("publicip.id and publicip.eip cannot be set at the same time")
+	if s.eips != nil {
+		if p.publicIP, err = serverIP(opt.PublicIP); err != nil {
+			return p, err
 		}
-		sip := eip.ServerIP{
-			ID:                opt.PublicIP.ID,
-			ReleaseWithServer: opt.PublicIP.DeleteOnTermination,
-		}
-		if opt.PublicIP.EIP != nil {
-			sip.Type = opt.PublicIP.EIP.IPType
-			if opt.PublicIP.EIP.Bandwidth != nil {
-				sip.Size = opt.PublicIP.EIP.Bandwidth.Size
-				sip.ShareType = opt.PublicIP.EIP.Bandwidth.ShareType
-				sip.ChargeMode = opt.PublicIP.EIP.Bandwidth.ChargeMode
-				sip.BandwidthID = opt.PublicIP.EIP.Bandwidth.ID
-			}
-		}
-		p.publicIP = &sip
 	}
 	return p, nil
+}
+
+// serverIP is what a publicip asks for, and nil without one.
+func serverIP(req *CreatePublicIP) (*eip.ServerIP, error) {
+	if req == nil {
+		return nil, nil
+	}
+	if req.ID != "" && req.EIP != nil {
+		return nil, errInvalidRequest("publicip.id and publicip.eip cannot be set at the same time")
+	}
+	ip := &eip.ServerIP{ID: req.ID, ReleaseWithServer: req.DeleteOnTermination}
+	if req.EIP != nil {
+		ip.Type = req.EIP.IPType
+		if bw := req.EIP.Bandwidth; bw != nil {
+			ip.Size, ip.ShareType, ip.ChargeMode, ip.BandwidthID = bw.Size, bw.ShareType, bw.ChargeMode, bw.ID
+		}
+	}
+	return ip, nil
 }
 
 func enterpriseProject(opt CreateServerOption) string {
@@ -415,6 +412,10 @@ func (s *Service) CreateServers(ctx context.Context, t Tenant, opt CreateServerO
 	if want := p.count * p.flavor.VCPUs; !s.quotas.Allows(quota.ECSCores, usedCPUs, want) {
 		quota.Refuse(ctx, quota.ECSCores)
 		return Job{}, nil, errQuota("vCPU", want, usedCPUs, s.quotas.Get(quota.ECSCores))
+	}
+
+	if err = s.confirmCreate(ctx, t, &p); err != nil {
+		return Job{}, nil, err
 	}
 
 	now := s.now().UTC().Format(timeLayout)
@@ -1037,9 +1038,13 @@ func vmState(status string) (state string, power int) {
 	return strings.ToLower(status), 0
 }
 
+// keyToMake stands for the project's evs/default key while it has none.
+const keyToMake = policy.UnknownValue
+
 // diskKey checks the KMS key of a disk the request encrypts
 // (__system__encrypted "1"): the one __system__cmkid names, or the
-// account's evs/default key. It returns "" for a disk not encrypted.
+// project's evs/default key. It makes none, and returns keyToMake for one
+// that is still to be made, and "" for a disk not encrypted.
 func (s *Service) diskKey(ctx context.Context, t Tenant, m *VolumeMetadata) (string, error) {
 	if m == nil || m.Encrypted == "" || m.Encrypted == "0" {
 		if m != nil && m.CMKID != "" {
@@ -1053,10 +1058,21 @@ func (s *Service) diskKey(ctx context.Context, t Tenant, m *VolumeMetadata) (str
 	if s.keys == nil {
 		return "", errInvalidRequest("encrypted disks need KMS")
 	}
-	id, err := s.keys.Check(ctx, t.Region, t.ProjectID, m.CMKID, "evs")
+	if m.CMKID == "" {
+		if id, err := cmk.ConditionID(ctx, s.keys, t.Region, t.ProjectID, "", "evs"); err != nil || id == keyToMake {
+			return id, err
+		}
+	}
+	return s.checkKey(ctx, t, m.CMKID)
+}
+
+// checkKey returns the ID of a key for a disk. Without a name it is the
+// project's evs/default key, which it makes if there is none.
+func (s *Service) checkKey(ctx context.Context, t Tenant, name string) (string, error) {
+	id, err := s.keys.Check(ctx, t.Region, t.ProjectID, name, "evs")
 	switch {
 	case errors.Is(err, cmk.ErrNotFound), errors.Is(err, cmk.ErrDisabled):
-		return "", errInvalidRequest("The KMS key %s does not exist or is not enabled.", m.CMKID)
+		return "", errInvalidRequest("The KMS key %s does not exist or is not enabled.", name)
 	case err != nil:
 		return "", err
 	}

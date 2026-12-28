@@ -97,10 +97,13 @@ const (
 // creates are the actions that make something new. Their target does not
 // exist yet, so there is nothing to pin. Each says what else its request
 // can name. One that names a resource by a name, an alias or an address
-// (a server's key_name, a tracker's bucket) does not belong here: that
-// could come to mean another one before the approval is used.
+// (a tracker's bucket) does not belong here, unless its lister pins that
+// one (a server's key_name): the name could come to mean another resource
+// before the approval is used.
 var creates = map[string]string{
 	"csms:secret:create": namesByID,
+
+	"ecs:cloudServers:createServers": "it names a key pair by its name, and its lister pins that one and the default security group",
 
 	"eip:bandwidths:create": namesNothing,
 	"eip:publicIps:create":  namesByID,

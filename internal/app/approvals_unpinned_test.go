@@ -416,12 +416,3 @@ func TestKeyPairsThatCannotBePinned(t *testing.T) {
 	e.refused(t, approval.CodeUnavailable, http.MethodPost, kps+"/batch-associate", `{"batch_keypairs":[`+bind("web", server)+`,`+bind("web", "0123456789abcdef")+`]}`)
 	e.refused(t, approval.CodeNeeded, http.MethodPost, kps+"/associate", bind("web", server))
 }
-
-// A new server can take an EIP that exists, and nothing lists it yet. The
-// other ways to attach one are in the cases of their rows.
-func TestServerWithAnEIPIsRefused(t *testing.T) {
-	t.Parallel()
-	e := newApprovalEnv(t, `{"id":"r","actions":["eip:publicIps:associateInstance"]}`)
-	id, _ := e.eip(t)
-	e.refused(t, approval.CodeUnavailable, http.MethodPost, "/ecs/v1/"+approvalProject+"/cloudservers", `{"server":{"name":"web","publicip":{"id":"`+id+`"}}}`)
-}

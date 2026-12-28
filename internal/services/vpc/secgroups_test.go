@@ -236,6 +236,12 @@ func TestDefaultSecurityGroup(t *testing.T) {
 	if len(groups) != 1 {
 		t.Fatalf("default group duplicated: %d groups", len(groups))
 	}
+	other := Tenant{Region: testTenant.Region, ProjectID: "another"}
+	for _, first := range []bool{true, false} {
+		if g, made, err := e.svc.EnsureDefaultSecurityGroup(t.Context(), other); err != nil || made != first || len(g) != 1 || g[0].ID == "" {
+			t.Fatalf("made: %v, want %v: %+v %v", made, first, g, err)
+		}
+	}
 	info, _ := e.svc.GetSecurityGroup(t.Context(), testTenant, groups[0].ID)
 	if len(info.SecurityGroupRules) != 4 {
 		t.Fatalf("default group has %d rules, want 4", len(info.SecurityGroupRules))
