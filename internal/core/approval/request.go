@@ -214,7 +214,7 @@ func (r Request) ShownHeaders() []Header {
 		}
 		for _, v := range values {
 			e := Header{Name: name, Value: v}
-			if secretHeader(name) {
+			if secretHeader(name) || r.Service != "obs" && sumHeader(name) {
 				e = Header{Name: name, Hidden: true, Hash: KeyedHash([]byte(v))}
 			}
 			out = append(out, e)
@@ -242,15 +242,24 @@ var (
 		"X-Obs-Server-Side-Encryption-Kms-Key-Id":                   true,
 		"X-Obs-Sse-Kms-Key-Project-Id":                              true,
 	}
-	joiners = strings.NewReplacer("-", "", "_", "", ".", "")
+	// sumWords are in the name of a header that can hold a plain hash of the
+	// body. What is hidden in the body could be guessed from it.
+	sumWords = []string{"md5", "digest", "checksum", "sha", "crc", "hash"}
+	joiners  = strings.NewReplacer("-", "", "_", "", ".", "")
 )
 
 func secretHeader(name string) bool {
 	if visibleHeaders[name] {
 		return false
 	}
+	return namedWith(name, secretWords)
+}
+
+func sumHeader(name string) bool { return namedWith(name, sumWords) }
+
+func namedWith(name string, words []string) bool {
 	n := joiners.Replace(strings.ToLower(name))
-	return slices.ContainsFunc(secretWords, func(w string) bool { return strings.Contains(n, w) })
+	return slices.ContainsFunc(words, func(w string) bool { return strings.Contains(n, w) })
 }
 
 // ShownSize is how much of r a person has to read beside its body.

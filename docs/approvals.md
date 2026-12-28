@@ -40,8 +40,11 @@ start under `-iam=accept`.
   type, and SHA-256). Values that hold secrets are replaced in what you
   see, and the prompt says so. Such a value or body has a `hash` in place
   of its SHA-256. It is made with a key that is new at every start, so a
-  weak password cannot be guessed from it. A body sent to OBS keeps its
-  SHA-256, for you to compare an object with.
+  weak password cannot be guessed from it. So has a header with a checksum
+  of the body, such as `Content-MD5`. A body sent to OBS keeps its SHA-256
+  and such headers, for you to compare an object with: if it is a small JSON
+  object with a field such as `password`, whose value is hidden, that value
+  can be guessed from them.
 - **Tamper-evident rules storage.** Rules live in `<tls-dir>/authority/`,
   outside the data directory and unreachable through any HTTP API. A
   witness file beside the directory records that rules were used; a
