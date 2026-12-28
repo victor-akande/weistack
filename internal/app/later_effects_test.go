@@ -19,6 +19,9 @@ import (
 type laterEffect struct {
 	action  string
 	prepare func(t *testing.T, e approvalEnv) laterCall
+	// unconfirmed says that the handler does not ask approval.Confirm, so
+	// nothing notices a change after the gate.
+	unconfirmed bool
 }
 
 type laterCall struct {
@@ -40,7 +43,9 @@ type laterChange struct {
 }
 
 // laterEffects are by the kind in the registry of effects.
-var laterEffects = map[string]laterEffect{"ecs.server.delete": serverDelete, "evs.volume.delete": volumeDelete}
+var laterEffects = map[string]laterEffect{
+	"ecs.server.delete": serverDelete, "evs.volume.delete": volumeDelete, "smn.message.deliver": messageDeliver,
+}
 
 // rowsPending are the kinds without a row yet, and the action of the calls
 // that start them. Such a call is refused when a rule names it, except
@@ -48,15 +53,9 @@ var laterEffects = map[string]laterEffect{"ecs.server.delete": serverDelete, "ev
 var rowsPending = map[string]string{
 	"kps.keypair.associate":    "kps:SSHKeyPair:bind",
 	"kps.keypair.disassociate": "kps:SSHKeyPair:unbind",
-	"smn.message.deliver":      "smn:topic:publish",
 }
 
 var recheckedOnly = map[string]bool{"kps.keypair.disassociate": true}
-
-// needsClock are pending kinds whose calls are already approvable, and whose
-// row waits for the shared clock in internal/app before the harness can hold
-// delivery across approval, acceptance and restart.
-var needsClock = map[string]bool{"smn.message.deliver": true}
 
 // A person approves what is there when they answer. What changes before the
 // use needs a new answer, and what changes between the use and the effect
@@ -77,13 +76,8 @@ func TestLaterEffectsActOnlyOnWhatWasApproved(t *testing.T) {
 		if !declared[kind] {
 			t.Errorf("rowsPending has %s, which nothing pins", kind)
 		}
-		if server.WhyNotApprovable(action) == "" && !recheckedOnly[kind] && !needsClock[kind] {
+		if server.WhyNotApprovable(action) == "" && !recheckedOnly[kind] {
 			t.Errorf("%s can be approved, and %s has no row", action, kind)
-		}
-	}
-	for kind := range needsClock {
-		if rowsPending[kind] == "" {
-			t.Errorf("needsClock has %s, which is not in rowsPending", kind)
 		}
 	}
 	for kind, eff := range laterEffects {
@@ -116,7 +110,10 @@ func (eff laterEffect) run(t *testing.T, plant func(*approvalEnv) map[string]app
 		t.Fatal("no changes")
 	}
 	for name := range first.changes {
-		for _, moment := range []string{"while it waits", "when it is approved", "when it is accepted", "when it is accepted, with a restart"} {
+		for _, moment := range []string{"while it waits", "when it is approved", "after the gate", "when it is accepted", "when it is accepted, with a restart"} {
+			if eff.unconfirmed && moment == "after the gate" {
+				continue
+			}
 			t.Run(name+" "+moment, func(t *testing.T) {
 				t.Parallel()
 				e, c := start(t)
@@ -132,10 +129,28 @@ func (eff laterEffect) run(t *testing.T, plant func(*approvalEnv) map[string]app
 					e.approve(t, asked)
 				}
 				if !strings.HasPrefix(moment, "when it is accepted") {
-					change.do(t, e)
-					e.finish(t)
-					before := e.resources(t)
-					again := e.refused(t, approval.CodeNeeded, c.method, c.path, c.body)
+					var before map[string]inventory.Resource
+					do := func() {
+						change.do(t, e)
+						e.finish(t)
+						before = e.resources(t)
+					}
+					if moment == "after the gate" {
+						// The gate has its answer, and the handler asks again.
+						e.asked.mu.Lock()
+						e.asked.then = map[string]func(){eff.action: do}
+						e.asked.mu.Unlock()
+					} else {
+						do()
+					}
+					code, again := e.do(e.user, c.method, c.path, c.body)
+					if before == nil {
+						// Nothing asks a lister for this action, or not here.
+						t.Fatalf("the change after the gate did not happen: %d %s", code, again)
+					}
+					if code != http.StatusForbidden || !strings.Contains(again, approval.CodeNeeded) {
+						t.Fatalf("%s %s = %d %s, want 403 %s", c.method, c.path, code, again, approval.CodeNeeded)
+					}
 					if waitsAs(again) == waitsAs(asked) {
 						t.Errorf("the approval %s is for what a person did not see", waitsAs(asked))
 					}
@@ -181,7 +196,7 @@ func TestLaterEffectsAreTried(t *testing.T) {
 		return ids
 	}
 	laterEffect{
-		action: action,
+		action: action, unconfirmed: true,
 		prepare: func(t *testing.T, e approvalEnv) laterCall {
 			db := e.database(t)
 			return laterCall{method: http.MethodDelete, path: rdsPath + "/instances/" + db, changes: map[string]laterChange{

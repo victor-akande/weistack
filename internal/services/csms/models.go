@@ -35,8 +35,9 @@ const (
 	defaultTagLimit  = 10
 	maxTagLimit      = 1000
 
-	minRecoveryDays     = 7
-	maxRecoveryDays     = 30
+	minRecoveryDays = 7
+	// MaxRecoveryDays is the longest wait before a secret is deleted.
+	MaxRecoveryDays     = 30
 	defaultRecoveryDays = 30
 
 	defaultPasswordLen = 32

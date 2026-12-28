@@ -98,7 +98,9 @@ func (b *dataBackups) Write(ctx context.Context, w io.Writer) error {
 	if err := b.audit.Flush(ctx); err != nil {
 		return fmt.Errorf("backup: flushing the audit log: %w", err)
 	}
-	_, err := backup.Write(w, backupSource(b.cfg, b.db.Snapshot, b.audit.LastSeq()))
+	src := backupSource(b.cfg, b.db.Snapshot, b.audit.LastSeq())
+	src.Now = b.now
+	_, err := backup.Write(w, src)
 	return err
 }
 

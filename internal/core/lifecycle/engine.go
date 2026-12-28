@@ -112,6 +112,9 @@ func New(opts Options) *Engine {
 // Delay returns the configured transition delay.
 func (e *Engine) Delay() time.Duration { return e.delay }
 
+// Clock returns the clock that the engine goes by.
+func (e *Engine) Clock() Clock { return e.clock }
+
 // Schedule runs t after the configured delay.
 func (e *Engine) Schedule(t Task) { e.ScheduleAfter(e.delay, t) }
 

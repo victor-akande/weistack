@@ -33,7 +33,7 @@ const (
 // anchored in st, otherwise in a temporary directory removed at exit, as
 // OBS bodies are. The returned function removes that directory, once the
 // log is closed.
-func openAudit(cfg config.Config, vlt *vault.Vault, st store.Store, log *slog.Logger) (*audit.Log, func(), error) {
+func openAudit(cfg config.Config, vlt *vault.Vault, st store.Store, log *slog.Logger, now func() time.Time) (*audit.Log, func(), error) {
 	dir := filepath.Join(cfg.DataDir, auditDir)
 	cleanup := func() {}
 	var anchors audit.AnchorStore
@@ -54,6 +54,7 @@ func openAudit(cfg config.Config, vlt *vault.Vault, st store.Store, log *slog.Lo
 		Anchors:       anchors,
 		AcceptLoss:    cfg.AuditAcceptLoss,
 		Logger:        log,
+		Now:           now,
 	})
 	if err != nil {
 		cleanup()

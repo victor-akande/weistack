@@ -67,6 +67,8 @@ type dispatcher struct {
 	heap       deliveryHeap
 	seq        uint64
 	wakeup     chan struct{}
+	busy       int           // taken from the heap, and not yet dealt with
+	changed    chan struct{} // closed and replaced when less is left to do
 
 	started bool
 	cancel  context.CancelFunc
@@ -77,6 +79,7 @@ func newDispatcher() *dispatcher {
 	return &dispatcher{
 		inQueue: make(map[deliveryKey]struct{}),
 		wakeup:  make(chan struct{}, 1),
+		changed: make(chan struct{}),
 	}
 }
 
@@ -145,7 +148,56 @@ func (d *dispatcher) finish(key deliveryKey) {
 	}
 }
 
+// done says that a delivery taken from the heap is dealt with: it is
+// recorded, and if it has to be tried again, it is back in the heap.
+func (d *dispatcher) done() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.busy--
+	d.notifyLocked()
+}
+
+func (d *dispatcher) notifyLocked() {
+	close(d.changed)
+	d.changed = make(chan struct{})
+}
+
+// WaitIdle blocks until no delivery is due at the current clock time and
+// no worker is busy, or until ctx is done. Retries due later do not keep it
+// waiting. It is for tests, between Start and its stop.
+func (s *Service) WaitIdle(ctx context.Context) error {
+	d := s.dispatcher()
+	for {
+		d.mu.Lock()
+		idle := d.busy == 0 && (d.heap.Len() == 0 || d.heap[0].at.After(s.clock.Now()))
+		changed := d.changed
+		d.mu.Unlock()
+		if idle {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("smn: waiting for idle: %w", ctx.Err())
+		case <-changed:
+		}
+	}
+}
+
 func (d *dispatcher) start(ctx context.Context, s *Service) func() {
+	workerCtx, cancel := context.WithCancel(ctx)
+	dueCh := make(chan deliveryKey, deliveryWorkers*16)
+
+	d.mu.Lock()
+	if d.started {
+		d.mu.Unlock()
+		cancel()
+		return func() {}
+	}
+	d.started = true
+	d.cancel = cancel
+	d.mu.Unlock()
+
+	// Only now: a stop that was not over yet would have cleared the queue.
 	if scopes, err := s.store.Scopes(ctx, kindDelivery); err == nil {
 		for _, sc := range scopes {
 			recs, listErr := store.Of[Delivery](s.store, sc).List(ctx, nil)
@@ -159,19 +211,6 @@ func (d *dispatcher) start(ctx context.Context, s *Service) func() {
 			d.mu.Unlock()
 		}
 	}
-
-	workerCtx, cancel := context.WithCancel(ctx)
-	dueCh := make(chan deliveryKey, deliveryWorkers*16)
-
-	d.mu.Lock()
-	if d.started {
-		d.mu.Unlock()
-		cancel()
-		return func() {}
-	}
-	d.started = true
-	d.cancel = cancel
-	d.mu.Unlock()
 
 	d.wg.Add(1 + deliveryWorkers)
 	go func() {
@@ -191,6 +230,13 @@ func (d *dispatcher) start(ctx context.Context, s *Service) func() {
 			cancel()
 			d.wg.Wait()
 			d.mu.Lock()
+			// What was cut off, or still waits, stays in the store. The next
+			// start reads it from there. An enqueue that is not done yet
+			// keeps its part of pending.
+			d.busy = 0
+			d.pending = max(d.pending-len(d.inQueue), 0)
+			d.heap = nil
+			clear(d.inQueue)
 			d.started = false
 			d.cancel = nil
 			d.mu.Unlock()
@@ -214,8 +260,11 @@ func (d *dispatcher) runScheduler(ctx context.Context, s *Service, dueCh chan<- 
 			it := heap.Pop(&d.heap).(*deliveryItem)
 			if _, ok := d.inQueue[it.key]; ok {
 				due = append(due, it.key)
+			} else {
+				d.notifyLocked()
 			}
 		}
+		d.busy += len(due)
 		if len(due) == 0 && d.heap.Len() > 0 {
 			nextAt = d.heap[0].at
 			hasNext = true
@@ -261,6 +310,7 @@ func (d *dispatcher) runWorker(ctx context.Context, s *Service, dueCh <-chan del
 			return
 		case key := <-dueCh:
 			s.deliverOne(ctx, d, key)
+			d.done()
 		}
 	}
 }

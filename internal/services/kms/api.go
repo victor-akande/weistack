@@ -301,7 +301,7 @@ func (s *Service) handleScheduleDeletion(w http.ResponseWriter, r *http.Request,
 	switch {
 	case !b.PendingDays.set:
 		return errMissing
-	case b.PendingDays.bad || b.PendingDays.v < minPendingDays || b.PendingDays.v > maxPendingDays:
+	case b.PendingDays.bad || b.PendingDays.v < minPendingDays || b.PendingDays.v > MaxPendingDays:
 		return errPendingDays
 	}
 	at := s.now().UTC().Truncate(time.Millisecond).AddDate(0, 0, b.PendingDays.v)

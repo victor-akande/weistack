@@ -219,7 +219,7 @@ func (s *Service) handleDeleteSecretForSchedule(w http.ResponseWriter, r *http.R
 	days := defaultRecoveryDays
 	if req.RecoveryWindowInDays != nil {
 		days = *req.RecoveryWindowInDays
-		if days < minRecoveryDays || days > maxRecoveryDays {
+		if days < minRecoveryDays || days > MaxRecoveryDays {
 			return errParam
 		}
 	}
