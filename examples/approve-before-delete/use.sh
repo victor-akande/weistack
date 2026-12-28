@@ -1,21 +1,25 @@
 # shellcheck shell=bash disable=SC2016
 # Run this in your terminal, from examples/approve-before-delete:
 #
-#   . ./use.sh service       WeiStack is installed as a service
-#   . ./use.sh terminal      WeiStack runs in another terminal, without sudo
+#   . ./use.sh terminal      WeiStack runs in another terminal
+#   . ./use.sh service       WeiStack is installed as a service (part 2)
 #
 # It defines these commands, the same for both. It works in bash and zsh.
+# use.ps1 is the same for Windows PowerShell.
 #
-#   ws ...        WeiStack's own command, as its administrator (you)
-#   tf ...        terraform, with the administrator's keys
-#   new_agent     makes the agent, and gives it its key file
-#   agent TASK    the agent does a task: look, restart, delete, approve ID
-#   as_agent ...  (service only) runs a command as the agent's own user
+#   ws ...           WeiStack's own command, as its administrator (you)
+#   tf ...           terraform, with the administrator's keys
+#   new_agent        makes the agent's identity, and gives it its key file
+#   agent "TASK"     gives the task to a real AI agent, Claude Code
+#   databases        lists the databases that WeiStack has
+#   trail            what the agent did, from WeiStack's audit log
+#   ws_as_agent ...  WeiStack's own command, with the agent's key, not yours
+#   as_agent ...     (service only) runs a command as the agent's own user
 #
 # The administrator's keys never stay in your shell and never go to a file.
 
 # An alias with one of these names would change the definitions below.
-unalias ws tf new_agent agent as_agent 2>/dev/null || true
+unalias ws tf new_agent agent databases trail ws_as_agent as_agent start_claude 2>/dev/null || true
 case "${1:-}" in
 service)
 	if [ "$(uname -s)" = Darwin ]; then
@@ -47,7 +51,17 @@ service)
 		return 1
 	}
 
-	agent() { as_agent sh -c 'exec /usr/bin/python3 - "$HOME/agent.json" "$@"' agent "$@" <agent.py; }
+	# The agent's user has no administrator's keys, so this finds none.
+	ws_as_agent() { as_agent "$WEISTACK_BIN" "$@"; }
+
+	start_claude() {
+		as_agent sh -c '
+			umask 077
+			mkdir -p "$HOME/desk" && cd "$HOME/desk" || exit
+			printf "{\"mcpServers\": {\"weistack\": {\"command\": \"%s\", \"args\": [\"mcp\", \"builder\", \"-agent-file\", \"%s/agent.json\"]}}}\n" \
+				"$WEISTACK_BIN" "$HOME" >../mcp.json
+			exec "$HOME/.local/bin/claude" "$@"' claude "$@" </dev/null
+	}
 	;;
 terminal)
 	WEISTACK_BIN="$PWD/weistack"
@@ -55,13 +69,40 @@ terminal)
 
 	ws() { "$WEISTACK_BIN" "$@" -tls-dir state/tls -data-dir state/data -port "$WEISTACK_PORT"; }
 	new_agent() { ws agent create builder -policy-file policy.json -out state/agent.json; }
-	agent() { WEISTACK_BIN="$WEISTACK_BIN" python3 agent.py state/agent.json "$@"; }
+	ws_as_agent() (
+		WEISTACK_ADMIN_ACCESS_KEY="$(jq -r .access_key state/agent.json)"
+		WEISTACK_ADMIN_SECRET_KEY="$(jq -r .secret_key state/agent.json)"
+		export WEISTACK_ADMIN_ACCESS_KEY WEISTACK_ADMIN_SECRET_KEY
+		"$WEISTACK_BIN" "$@" -port "$WEISTACK_PORT"
+	)
+	start_claude() (
+		command -v claude >/dev/null || { echo "agent: install Claude Code first" >&2; exit 1; }
+		mkdir -p state/desk
+		jq -n --arg bin "$WEISTACK_BIN" --arg key "$PWD/state/agent.json" \
+			'{mcpServers: {weistack: {command: $bin, args: ["mcp", "builder", "-agent-file", $key]}}}' >state/mcp.json || exit
+		cd state/desk && claude "$@" </dev/null
+	)
 	;;
 *)
-	echo "usage: . ./use.sh service|terminal" >&2
+	echo "usage: . ./use.sh terminal|service" >&2
 	false
 	;;
 esac && {
+	# One session, in an empty folder. --tools= takes away the shell and the
+	# files, so WeiStack's tools are all the agent has. --setting-sources=
+	# and --strict-mcp-config keep your own settings and MCP servers out.
+	agent() {
+		[ $# = 1 ] || { echo 'usage: agent "TASK"' >&2; return 2; }
+		start_claude -p "$1" --model sonnet --mcp-config ../mcp.json --strict-mcp-config \
+			--tools= --allowedTools mcp__weistack --setting-sources= --no-session-persistence
+	}
+
+	databases() {
+		ws admin GET 'inventory?type=rds.instances' |
+			jq -r 'if .count == 0 then "no databases" else .resources[] | "\(.name)  created \(.created[11:19])" end'
+	}
+	trail() { ws audit tail -n 1000 -output json | jq -rf trail.jq; }
+
 	# Requests to *.myhuaweicloud.com go to WeiStack, whose certificates are
 	# signed by its own CA. Only `init` talks to the internet: it downloads.
 	tf() (
@@ -89,5 +130,5 @@ esac && {
 		command terraform -chdir=infra "$@"
 	)
 	export WEISTACK_BIN WEISTACK_PORT
-	echo "ready: ws, tf, new_agent and agent"
+	echo "ready: ws, tf, new_agent, agent, databases and trail"
 }

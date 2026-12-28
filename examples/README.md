@@ -12,7 +12,7 @@ first; it takes ten minutes.
 | 3 | [SSH keys and secrets, operated and audited](keys-and-secrets/README.md) | keep key pairs in KPS and an app's token in CSMS, rotate it, and check who can read it | what 2 needs | v0.7.0 | yes |
 | 4 | [An AI agent's session, audited end to end](agent-audit/README.md) | give an agent credentials that expire, and reconstruct what it did from CTS | Linux; Terraform, KooCLI, Python | v0.7.0 | yes |
 | 5 | [AI agents run staging safely, and on the record](agents-on-the-record/README.md) | keep agents away from the administrator's keys, record what changes, and be alerted to a dangerous one | Linux or macOS; Python, `jq` | v0.7.1 | yes |
-| 6 | [Approve before delete](approve-before-delete/README.md) | let an agent work, but have a person approve before it deletes a database, and see who approved | Linux or macOS; Terraform, Python, `jq` | v0.8.0 | yes |
+| 6 | [Approve before delete](approve-before-delete/README.md) | let a real AI agent work, but approve yourself before it deletes a database, and see who approved | Linux, macOS or Windows; Terraform, Claude Code and an account for it | v0.8.0 | yes, with a script in place of the model |
 | 7 | [The night Johannesburg went dark](region-failover/README.md) | run a shop in two regions, lose one, fail over by hand, and measure the downtime and the lost orders | Linux or macOS; Terraform, Python, `jq` | v0.8.0 | yes |
 | 8 | [Codex as an agent, from read-only to tag-confined to throttled](codex-agent/README.md) | confine a real AI agent to its team's resources, and stop it when it keeps trying | the Codex CLI and a model | v0.7.0 | no: it needs a model |
 | 9 | [Three Antigravity agents, one change, one revoked](antigravity-agent/README.md) | have three real agents build, review and fix a change, and revoke one mid-task | the Antigravity CLI and a model | v0.7.0 | no: it needs a model |
@@ -23,9 +23,10 @@ first; it takes ten minutes.
 **WeiStack** is the earliest release whose commands the guide uses.
 
 **Not sure which?** For Terraform and a team, start with 2. For AI agents,
-start with 5 or 6: they need few tools, no model, and can be followed
-without installing anything. For a gentle first look in 15 minutes, start
-with 10, 11 or 12: three Christmas stories, each of which stands on its own.
+start with 6, which has a real agent and runs on Windows too, or with 5,
+which needs few tools and no model. For a gentle first look in 15 minutes,
+start with 10, 11 or 12: three Christmas stories, each of which stands on
+its own.
 
 The examples that CI runs have a `test.sh` (`test.ps1` for the PowerShell
 one) that does every step and checks it. Read it when a step does not do
