@@ -120,6 +120,22 @@ func TestConfig(t *testing.T) {
 	}
 	t.Cleanup(func() { _, _ = i3.DeleteAgency(&iam.DeleteAgencyRequest{AgencyId: agency.Agency.Id}) })
 
+	// A VPC: recorded, renamed, recorded. It is there before the recorder,
+	// which also captures by itself soon after a change: whichever capture
+	// is the first, it finds the VPC.
+	v := vpcAs(t, ak, sk)
+	created, err := v.CreateVpc(&vpc.CreateVpcRequest{Body: &vpc.CreateVpcRequestBody{Vpc: &vpc.CreateVpcOption{
+		Name: ptr("sdk-config-vpc"), Cidr: ptr("10.20.0.0/16"),
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Vpc.Id
+	eventually(t, "the VPC to be OK", func() bool {
+		got, err := v.ShowVpc(&vpc.ShowVpcRequest{VpcId: id})
+		return err == nil && got.Vpc.Status.Value() == "OK"
+	})
+
 	put := &rms.CreateTrackerConfigRequest{Body: &rms.TrackerConfigBody{
 		Channel:    &rms.ChannelConfigBody{Obs: &rms.TrackerObsChannelConfigBody{BucketName: bucket, RegionId: region}},
 		Selector:   &rms.SelectorConfigBody{AllSupported: false, ResourceTypes: []string{"vpc.vpcs"}},
@@ -134,19 +150,6 @@ func TestConfig(t *testing.T) {
 		t.Fatalf("ShowTrackerConfig = %+v, %v", shown, err)
 	}
 
-	// A VPC: created, recorded, renamed, recorded.
-	v := vpcAs(t, ak, sk)
-	created, err := v.CreateVpc(&vpc.CreateVpcRequest{Body: &vpc.CreateVpcRequestBody{Vpc: &vpc.CreateVpcOption{
-		Name: ptr("sdk-config-vpc"), Cidr: ptr("10.20.0.0/16"),
-	}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := created.Vpc.Id
-	eventually(t, "the VPC to be OK", func() bool {
-		got, err := v.ShowVpc(&vpc.ShowVpcRequest{VpcId: id})
-		return err == nil && got.Vpc.Status.Value() == "OK"
-	})
 	configCapture(t)
 
 	// The first capture after the bucket is set writes a snapshot to it
