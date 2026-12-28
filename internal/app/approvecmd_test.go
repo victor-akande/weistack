@@ -112,7 +112,7 @@ func TestApproveText(t *testing.T) {
 				"It acts on 1 resource:",
 				"obs:object:deleteObject   reports/2026.pdf   [rule objects]",
 				"in bucket     acme-data, created 2027-01-02 08:00:00",
-				"this one      48213 bytes, written 2027-01-02 09:58:31, sha256 9f2c41aa07be",
+				"this one      48213 bytes, written 2027-01-02 09:58:31, version 9f2c41aa07be",
 			},
 		},
 		{
@@ -142,8 +142,8 @@ func TestApproveText(t *testing.T) {
 			},
 			wants: []string{
 				"It acts on 2 resources, 1 of them named by a rule:",
-				"replaces      48213 bytes, written 2027-01-02 09:58:31, sha256 9f2c41aa07be",
-				"now           51002 bytes, written 2027-01-02 10:01:12, sha256 77d0e1b3c924",
+				"replaces      48213 bytes, written 2027-01-02 09:58:31, version 9f2c41aa07be",
+				"now           51002 bytes, written 2027-01-02 10:01:12, version 77d0e1b3c924",
 			},
 		},
 		{
@@ -217,6 +217,35 @@ func TestApproveText(t *testing.T) {
 				"uses          key pair deploy, sha256 c01dfe92ab10",
 				"also attached EIP 203.0.113.10   77aa   [no rule]",
 			},
+		},
+		{
+			name: "create server, and what it makes first",
+			targets: []approval.Target{
+				{Action: "ecs:cloudServers:createServers", Rules: []string{"servers"}},
+				{For: "ecs:cloudServers:createServers", Effect: approval.EffectCreated, Name: "security group default", Hash: "0a0b0c0d0e0f0000"},
+				{For: "ecs:cloudServers:createServers", Effect: approval.EffectUses, Name: "image not there", Hash: "1a1b1c1d1e1f0000"},
+			},
+			wants: []string{
+				"It acts on 3 resources, 1 of them named by a rule:",
+				"also made     security group default\n",
+				"uses          image not there, sha256 1a1b1c1d1e1f",
+			},
+		},
+		{
+			name: "create EIP on a server's port",
+			targets: []approval.Target{
+				{Action: "eip:publicIps:create", URN: "eip:r:a:publicip:*", Rules: []string{"eips"}},
+				{Action: "eip:publicIps:associateInstance", For: "eip:publicIps:create", Of: "eip:r:a:publicip:*", URN: "eip:r:a:publicip:*", ID: "port-1", Name: "server web-1", Hash: "85ad75061da00000", Effect: approval.EffectAttached},
+			},
+			wants: []string{"server web-1, sha256 85ad75061da0   [no rule]"},
+		},
+		{
+			name: "put object under a new key",
+			targets: []approval.Target{
+				{Action: "obs:object:putObject", URN: "obs:::object:acme-data/new.pdf", ID: "acme-data/new.pdf", Rules: []string{"uploads"}},
+				{For: "obs:object:putObject", Of: "obs:::object:acme-data/new.pdf", URN: "obs:::object:acme-data/new.pdf", Effect: approval.EffectUses, Name: "nothing: this makes a new object", Hash: "4745e620ea6a0000"},
+			},
+			wants: []string{"now           nothing: this makes a new object\n"},
 		},
 		{
 			name: "force delete load balancer",

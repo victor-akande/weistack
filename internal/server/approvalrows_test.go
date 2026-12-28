@@ -67,7 +67,6 @@ func TestWhyNotApprovable(t *testing.T) {
 		"evs:volumes:delete":             "",
 		"eip:publicIps:update":           "",
 		"elb:pools:delete":               "",
-		"obs:object:deleteObject":        "WeiStack cannot tell whether it is still the same object",
 		"nat:snatRules:update":           "",
 		"kps:SSHKeyPair:bind":            listed["kps:SSHKeyPair:bind"],
 		"iam:policies:createVersionV5":   "when it changes the version of a policy that applies, WeiStack cannot list it",
@@ -77,6 +76,9 @@ func TestWhyNotApprovable(t *testing.T) {
 		"no:such:action":                 "",
 		"vpc:vpcs:delete":                "",
 		"kms:cmk:scheduleDeletion":       "",
+		"obs:object:deleteObject":        "",
+		"obs:object:putObject":           "obs:object:putObject with a body over 16 KiB or in chunks, or with a query other than x-id=PutObject and a body that is not JSON or XML, because WeiStack cannot show it to a person",
+		"obs:object:getObject":           "obs:object:getObject, except as the source of a copy, because it reads whatever is there",
 	} {
 		if got := WhyNotApprovable(action); got != want {
 			t.Errorf("%s: %q, want %q", action, got, want)

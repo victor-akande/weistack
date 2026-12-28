@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/auth"
 	"github.com/victor-akande/weistack/internal/core/quota"
 	"github.com/victor-akande/weistack/internal/core/store"
@@ -140,12 +141,14 @@ func (s *Service) ListBuckets(ctx context.Context, owner string) ([]Bucket, erro
 	return out, nil
 }
 
-// DeleteBucket removes an empty bucket.
+// DeleteBucket removes an empty bucket. While it has s.mu for writing, no
+// object is written or removed.
 func (s *Service) DeleteBucket(ctx context.Context, owner, name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if _, err := s.bucketFor(ctx, owner, name); err != nil {
+	b, err := s.bucketFor(ctx, owner, name)
+	if err != nil {
 		return err
 	}
 	// OBS also refuses to delete a bucket that holds parts of uploads in
@@ -156,6 +159,9 @@ func (s *Service) DeleteBucket(ctx context.Context, owner, name string) error {
 		} else if held {
 			return errBucketNotEmpty
 		}
+	}
+	if err := approval.Confirm(ctx, actionDeleteBucket, []string{BucketURN(name)}, bucketEntries(b)); err != nil {
+		return err
 	}
 	return s.buckets().Delete(ctx, name)
 }

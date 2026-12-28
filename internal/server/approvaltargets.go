@@ -85,7 +85,7 @@ var noTargetKinds = map[string]string{
 	"elb:availabilityZone": "fixed", "elb:flavor": "fixed", "elb:l7rule": "random ID", "eps:enterpriseProject": "random ID",
 	"smn:template": "random ID", "vpc:port": "random ID",
 	"smn:application": "", "smn:subscription_user": "", // no route serves them
-	"obs:object": "", // see listed
+	"obs:object": "", // its lister's hash pins it: see pinTarget
 }
 
 // What the body of a request that makes something can refer to.
@@ -304,6 +304,9 @@ func pinTarget(ctx context.Context, snap inventory.Snapshot, account string, t *
 		found := snap.Select(inventory.Filter{Type: inventory.OBSBuckets, ID: bucket})
 		if len(found) != 1 {
 			return nil, false, approval.ErrMissing
+		}
+		if t.For != "" { // a closer look: its target brings the bucket
+			return nil, true, nil
 		}
 		t.Name = cmp.Or(t.Name, key)
 		return []approval.Target{seen(found[0], t)}, true, nil

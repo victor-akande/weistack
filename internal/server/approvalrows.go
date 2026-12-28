@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/victor-akande/weistack/internal/core/actions"
 	"github.com/victor-akande/weistack/internal/core/approval"
 )
 
@@ -29,6 +28,9 @@ type approvalRows struct {
 	// holds are the calls whose lister gives other actions, for a rule to
 	// match. A lister that gives one that is not here is an error.
 	holds map[string]taken
+	// partly are the actions of which some calls can be approved and some
+	// cannot: what follows the action's name to say which, and why.
+	partly map[string]string
 }
 
 // approvalGroups are all rows. An action is in one group's.
@@ -80,17 +82,21 @@ var (
 
 	// alsoHolds are the actions that listers give, by the action checked.
 	alsoHolds = allRows.holds
+
+	// partlyApprovable are the actions of which only some calls can be
+	// approved. It is for telling a rule's author.
+	partlyApprovable = allRows.partly
 )
 
 // joinRows puts the groups together. Two groups with one action are an
 // error, and so is an action that is both listed and not.
 func joinRows(groups map[string]approvalRows) (approvalRows, error) {
-	all := approvalRows{along: map[string]taken{}, listed: map[string]string{}, refused: map[string]string{}, holds: map[string]taken{}}
+	all := approvalRows{along: map[string]taken{}, listed: map[string]string{}, refused: map[string]string{}, holds: map[string]taken{}, partly: map[string]string{}}
 	group := map[string]string{}
 	for _, name := range slices.Sorted(maps.Keys(groups)) {
 		g := groups[name]
 		for _, action := range slices.Concat(slices.Collect(maps.Keys(g.along)), slices.Collect(maps.Keys(g.listed)),
-			slices.Collect(maps.Keys(g.refused)), slices.Collect(maps.Keys(g.holds))) {
+			slices.Collect(maps.Keys(g.refused)), slices.Collect(maps.Keys(g.holds)), slices.Collect(maps.Keys(g.partly))) {
 			if other := group[action]; other != "" && other != name {
 				return approvalRows{}, fmt.Errorf("server: the approval rows of %s and %s both have %s", other, name, action)
 			}
@@ -105,6 +111,7 @@ func joinRows(groups map[string]approvalRows) (approvalRows, error) {
 		maps.Copy(all.listed, g.listed)
 		maps.Copy(all.refused, g.refused)
 		maps.Copy(all.holds, g.holds)
+		maps.Copy(all.partly, g.partly)
 	}
 	return all, nil
 }
@@ -157,8 +164,9 @@ func takenList(table map[string]taken) []Taken {
 func (k taken) always() bool { return k.inBody == nil && k.when == nil }
 
 // WhyNotApprovable returns why no call of action can be approved, or why
-// some cannot, for the author of a rule on it: "it" is the call. It
-// returns "" when each can.
+// some cannot, for the author of a rule on it: "it" is the call. When only
+// some cannot, it starts with the action, to say which, or with "when it".
+// It returns "" when each can.
 func WhyNotApprovable(action string) string {
 	if why := notApprovable[action]; why != "" {
 		return why
@@ -166,14 +174,10 @@ func WhyNotApprovable(action string) string {
 	if why := listed[action]; why != "" {
 		return why
 	}
-	a, ok := actions.Lookup(action)
-	service, _, _ := strings.Cut(action, ":")
-	switch {
-	case !ok:
-		return ""
-	case service+":"+a.Resource == "obs:object":
-		return "WeiStack cannot tell whether it is still the same object"
-	case readsWhatever[action]:
+	if which := partlyApprovable[action]; which != "" {
+		return action + which
+	}
+	if readsWhatever[action] {
 		return whyRead
 	}
 	row, ok := takesAlong[action]

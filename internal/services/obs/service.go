@@ -80,8 +80,9 @@ type Service struct {
 	// objectMu and uploadMu.
 	mu sync.RWMutex
 	// objectMu serialises changes to object records, so that each change
-	// knows the body it replaces. It is held only while a record is read
-	// and written, and is taken after mu.
+	// knows the body it replaces, and so that nothing comes between the
+	// question whether a change was approved and the change. It is held
+	// only while records are read and written, and is taken after mu.
 	objectMu sync.Mutex
 	// uploadMu serialises changes to multipart upload records. It is
 	// held only while a record is read and written, never while a body

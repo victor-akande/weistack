@@ -297,7 +297,7 @@ func TestUnclearTargetFailsClosed(t *testing.T) {
 		{Type: inventory.EIPPublicIPs, ID: "e-1", Name: "203.0.113.10", AccountID: "a", RegionID: "r"},
 	}}
 	object := approval.Target{Action: "obs:object:deleteObject", URN: "obs:::object:b/k"}
-	current := approval.Target{For: object.Action, Of: object.URN, Effect: approval.EffectDeleted, Hash: "1"}
+	current := approval.Target{For: object.Action, URN: object.URN, Of: object.URN, Effect: approval.EffectDeleted, Hash: "1"}
 	for name, tt := range map[string]struct {
 		ctx  context.Context
 		ts   []approval.Target

@@ -114,7 +114,7 @@ func (u *urns) Allow(_ context.Context, checks ...approval.Check) (string, error
 var nested = map[string]string{
 	"elb:member": "its own ID, in its pool (targetKinds)",
 	"elb:l7rule": "a random ID, not in the inventory (noTargetKinds)",
-	"obs:object": "a lister's hash (listed)",
+	"obs:object": "a lister's hash (pinTarget)",
 }
 
 // A URN with a path of two parts is not the ID of anything. So each such

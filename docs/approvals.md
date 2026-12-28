@@ -291,12 +291,53 @@ Creating a policy version with `set_as_default` is refused with
 
 ### Objects (OBS)
 
-A rule on `obs:object:deleteObject` does not stop `obs:object:putObject`
-from overwriting an object; name both to hold back overwrites as well.
-Requests on OBS objects that match a rule are refused with
-`WeiStack.0904`. So is any other OBS request whose body is not one JSON
-or XML document of at most 16 KiB (such as a bucket configuration or
-batch delete).
+Another object can take the place of one while a person looks at it, so
+an approval is for the object that is under the key now. One written
+since, even with the same bytes, needs a new approval. A person is shown
+the bucket, with its creation time, and:
+
+| Call | What is shown with it |
+| --- | --- |
+| Delete an object, or a batch of them (`obs:object:deleteObject`) | for each key, the size and the time of the object that is deleted, or that nothing is there |
+| Upload an object (`obs:object:putObject`) | the object that is replaced, or that nothing is there; and the size, content type and SHA-256 of the new one |
+| Copy an object (`obs:object:putObject`, and `obs:object:getObject` for its source) | the object that is replaced, or that nothing is there; and the source. Both are shown, whichever of the two actions a rule names |
+| Start a multipart upload (`obs:object:putObject`) | that nothing is replaced yet |
+| Upload a part (`obs:object:putObject`) | the upload, and the size of the part that is replaced, if any |
+| Finish a multipart upload (`obs:object:putObject`) | the object that is replaced, and the upload with the number of parts used, their size, and how many other parts are dropped |
+| Delete a bucket (`obs:bucket:deleteBucket`) | the bucket; one made again under its name needs a new approval |
+
+- A rule on `obs:object:deleteObject` does not stop
+  `obs:object:putObject` from overwriting an object; name both to hold
+  back overwrites as well. Every upload then waits for a person, also one
+  to a new key.
+- Beside an object stands a `version`. It changes with each write, and is
+  not the SHA-256 of the content.
+- A copy needs a new approval when its source or the object that it
+  replaces has changed. A rule on `obs:object:putObject` is enough for
+  that. One on `obs:object:getObject` also refuses every plain read.
+- An upload with SSE-KMS needs two approvals: one for the object, and
+  then one that also has the key (`kms:cmk:createDataKey`). When the
+  project has no default key yet, and the upload names none, it is refused
+  with `WeiStack.0904` even after its approval. The administrator makes
+  the key with one such upload.
+- A batch delete is approved as a whole, before the first object goes. It
+  can have at most 50 keys, because each counts twice towards the limit
+  of 100 targets.
+- These are refused with `WeiStack.0904` when a rule names them, and only
+  the administrator can make them: an upload over 16 KiB; one that is sent
+  in chunks (`aws-chunked`); one that is not a JSON or XML document and
+  has a query, other than the `x-id=PutObject` of the AWS SDKs; a part
+  over 16 KiB, or one that is not a JSON or XML document; reading an
+  object, other than as the source of a copy; listing the parts of a multipart
+  upload; aborting one; and a call that names a bucket, a copy source, an
+  upload or a part that is not there. So a multipart upload with any
+  other part cannot be approved from start to end.
+- Any other OBS request that a rule names is refused when its body is not
+  one JSON or XML document of at most 16 KiB, such as a bucket
+  configuration or a batch delete.
+- What Config writes to its bucket is not held back by a rule on
+  `obs:object:putObject`; name `rms:trackerConfig:put` too to gate where
+  Config writes.
 
 ### Publishing and topics (SMN)
 

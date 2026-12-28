@@ -76,7 +76,7 @@ func (s *Service) WriteObject(ctx context.Context, account, bucket, key string, 
 	case err == nil && (now.owner() != b.owner() || s.bucketAccount(now.owner()) != owner || now.ID != b.ID):
 		err = ErrNotAccountBucket
 	case err == nil:
-		err = s.putObject(ctx, bucket, obj)
+		err = s.putObject(ctx, bucket, obj, nil)
 	}
 	if err != nil {
 		s.discard(ctx, blob)
