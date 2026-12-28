@@ -73,8 +73,16 @@ type Service struct {
 	// configs answers reads of bucket configuration; see config.go.
 	configs map[string]handlerFunc
 
-	// mu serialises bucket creation and deletion, which check then write.
-	mu sync.Mutex
+	// mu serialises bucket creation, deletion and adoption, which check
+	// then write. Whoever reads or changes what a bucket holds has it for
+	// reading (inBucket), so that the bucket stays the same one meanwhile.
+	// It is never held while a body is transferred, and is taken before
+	// objectMu and uploadMu.
+	mu sync.RWMutex
+	// objectMu serialises changes to object records, so that each change
+	// knows the body it replaces. It is held only while a record is read
+	// and written, and is taken after mu.
+	objectMu sync.Mutex
 	// uploadMu serialises changes to multipart upload records. It is
 	// held only while a record is read and written, never while a body
 	// is transferred.

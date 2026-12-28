@@ -149,6 +149,13 @@ as Terraform's `huaweicloud_obs_bucket`, therefore work.
   and delimiters are percent-encoded, slashes kept.
 - A bucket can only be deleted when it holds no objects and no multipart
   uploads in progress (`BucketNotEmpty`).
+- A request acts on the bucket it was checked against. If that bucket is
+  deleted before the request's body has arrived, the answer is `404
+  NoSuchBucket`, even if a bucket was made again under the same name, by the
+  same owner or another.
+- A new bucket is empty. Objects or uploads that an earlier release left
+  under its name after a bucket was deleted are removed when it is created,
+  and the log says how many.
 - One request uploads at most 5 GB (`EntityTooLarge`); larger objects are
   uploaded in parts.
 

@@ -319,6 +319,33 @@ func TestUseAfterClose(t *testing.T) {
 	})
 }
 
+func TestAny(t *testing.T) {
+	t.Parallel()
+	eachStore(t, func(t *testing.T, s Store) {
+		want := func(sc Scope, want bool) {
+			t.Helper()
+			if got, err := s.Any(ctx, sc); err != nil || got != want {
+				t.Errorf("Any(%s) = %v, %v; want %v", sc, got, err, want)
+			}
+		}
+		longer := scope
+		longer.Kind += ".other"
+		want(scope, false)
+		mustCreate(t, s, longer, "a", "one")
+		want(scope, false)
+		mustCreate(t, s, scope, "a", "one")
+		want(scope, true)
+		if err := s.Delete(ctx, scope, "a"); err != nil {
+			t.Fatal(err)
+		}
+		want(scope, false)
+		want(longer, true)
+		if _, err := s.Any(ctx, Scope{}); !errors.Is(err, ErrInvalidScope) {
+			t.Errorf("Any of an invalid scope: %v", err)
+		}
+	})
+}
+
 func TestScopes(t *testing.T) {
 	t.Parallel()
 	eachStore(t, func(t *testing.T, s Store) {

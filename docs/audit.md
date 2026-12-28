@@ -93,13 +93,14 @@ keys, secret values or object data.
 | `policy` | An identity policy or permission; `policy` and `statement` name it |
 | `session_policy` | The session policy of temporary credentials |
 | `grant` | A resource-based permission (a KMS grant) |
-| `self` | A user reading itself (its details, groups or projects) |
+| `self` | A user acting on what is its own: reading itself (its details, groups or projects), or its access keys |
 | `public` | A route that needs no permission |
 | `foreign_project` | The project belongs to another account |
 | `refused` | A rule of the operation itself, such as an agency's trust |
 | `authentication` | The signature or token was missing or wrong |
 | `host_guard` | The Host-header guard (an unknown host name, a cross-site request to the admin API), or an admin operation from another machine (`-lan`) |
 | `endpoint_guard` | An outbound endpoint WeiStack will not send to, such as an SMN subscription to a refused address |
+| `unchecked` | WeiStack itself: the operation did not check its permission, so it was refused with `500 WeiStack.0500`. This is a bug: please report it |
 | `quota` | A quota; the detail names it |
 | `data_budget` | The data limit |
 | `fault` | An injected fault; the detail names the rule |

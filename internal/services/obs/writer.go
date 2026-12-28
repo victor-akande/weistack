@@ -73,7 +73,7 @@ func (s *Service) WriteObject(ctx context.Context, account, bucket, key string, 
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		err = ErrBucketGone
-	case err == nil && (now.owner() != b.owner() || s.bucketAccount(now.owner()) != owner || !now.Created.Equal(b.Created)):
+	case err == nil && (now.owner() != b.owner() || s.bucketAccount(now.owner()) != owner || now.ID != b.ID):
 		err = ErrNotAccountBucket
 	case err == nil:
 		err = s.putObject(ctx, bucket, obj)

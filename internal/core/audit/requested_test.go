@@ -26,3 +26,25 @@ func TestRequestedName(t *testing.T) {
 		}
 	}
 }
+
+func TestClip(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		in    string
+		limit int
+		want  string
+	}{
+		"short":                {"abc", 3, "abc"},
+		"cut":                  {"abcd", 3, "abc"},
+		"inside a character":   {"ab\u20ac", 4, "ab"},
+		"after a character":    {"ab\u20acd", 5, "ab\u20ac"},
+		"inside four bytes":    {"a\U0001f600", 4, "a"},
+		"inside the first":     {"\u20ac", 2, ""},
+		"not UTF-8 keeps most": {strings.Repeat("\x80", 100), 50, strings.Repeat("\x80", 50)},
+		"nothing":              {"abc", 0, ""},
+	} {
+		if got := Clip(c.in, c.limit); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}

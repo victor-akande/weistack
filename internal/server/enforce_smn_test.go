@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/config"
 )
 
@@ -18,6 +19,7 @@ func (smnService) Name() string    { return "smn" }
 func (smnService) Version() string { return "v2" }
 
 func (smnService) Routes(r chi.Router) {
+	r.Use(authz.Public())
 	ok := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
 	r.Get(smnConfirmPath, ok)
 	r.Get(smnUnsubscribePath, ok)

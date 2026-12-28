@@ -2,13 +2,15 @@ package kps
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/victor-akande/weistack/internal/services/ecs"
 )
 
 // NovaCreate implements ecs.Keypairs. A Nova create always makes a user-scope
-// key pair in KPS's shared store.
-func (s *Service) NovaCreate(ctx context.Context, region, projectID string, req ecs.NovaCreateKeypairInput) (ecs.NovaKeypairOutput, error) {
+// key pair in KPS's shared store. Sealing it with a KMS key needs the same KMS
+// permissions as creating it through KPS; a denial is in ECS's envelope.
+func (s *Service) NovaCreate(r *http.Request, region, projectID string, req ecs.NovaCreateKeypairInput) (ecs.NovaKeypairOutput, error) {
 	act := createKeypairAction{
 		Name:      req.Name,
 		Type:      req.Type,
@@ -30,7 +32,7 @@ func (s *Service) NovaCreate(ctx context.Context, region, projectID string, req 
 		act.KeyProtection = prot
 	}
 
-	kp, privPEM, err := s.createKeypair(ctx, nil, Tenant{Region: region, ProjectID: projectID}, act, kmsChecked{})
+	kp, privPEM, err := s.createKeypair(r.Context(), r, Tenant{Region: region, ProjectID: projectID}, act, kmsChecked{})
 	if err != nil {
 		return ecs.NovaKeypairOutput{}, err
 	}

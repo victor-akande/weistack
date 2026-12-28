@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/victor-akande/weistack/internal/core/identity"
 	"github.com/victor-akande/weistack/internal/core/store"
@@ -78,4 +79,31 @@ func TestWriteObject(t *testing.T) {
 	if err := e.svc.WriteObject(ctx, acct.ID, "logs", strings.Repeat("k", maxKeyBytes+1), []byte("x"), "", false); err == nil {
 		t.Error("an over-long key was written")
 	}
+}
+
+// A delivery does not reach a bucket that the same account deleted and made
+// again, at the same moment, while the body was being stored.
+func TestWriteObjectDoesNotReachARemadeBucket(t *testing.T) {
+	t.Parallel()
+	acct := identity.Account{ID: "0123456789abcdef0123456789abcdef", Name: identity.AccountName}
+	keys := identity.NewDirectory(acct, identity.Credentials{AccessKey: "ADMINKEY000000000000", SecretKey: "s"})
+	e := newEnvDir(t, store.NewMemory(), t.TempDir(), keys)
+	const admin = "OBS ADMINKEY000000000000:c2ln"
+	mustStatus(t, e.as(t, admin, http.MethodPut, "/logs"), http.StatusOK)
+	stored := false
+	e.svc.now = func() time.Time { // called once the body is stored
+		if !stored {
+			stored = true
+			mustStatus(t, e.as(t, admin, http.MethodDelete, "/logs"), http.StatusNoContent)
+			mustStatus(t, e.as(t, admin, http.MethodPut, "/logs"), http.StatusOK)
+		}
+		return testEpoch
+	}
+	if err := e.svc.WriteObject(t.Context(), acct.ID, "logs", "k", []byte("late"), "", false); !errors.Is(err, ErrNotAccountBucket) {
+		t.Errorf("err = %v, want %v", err, ErrNotAccountBucket)
+	}
+	if got := e.as(t, admin, http.MethodGet, "/logs/k"); !stored || got.Status != http.StatusNotFound {
+		t.Errorf("the new bucket's object = %d", got.Status)
+	}
+	wantBlobs(t, e, 0)
 }

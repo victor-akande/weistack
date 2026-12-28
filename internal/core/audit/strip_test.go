@@ -185,3 +185,25 @@ func onPath(p []string, paths []string) bool {
 	}
 	return false
 }
+
+// encoding/json fills a field from every spelling of its name that differs
+// only by Unicode's simple case folding, so each of them is hidden.
+func TestStripHidesEverySpellingThatDecodes(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"adminPass", "ADMINPASS", "adminPaſs", "adminpaſſ"} {
+		var v struct {
+			AdminPass string `json:"adminPass"`
+		}
+		if err := json.Unmarshal([]byte(`{"`+name+`":"hunter2"}`), &v); err != nil || v.AdminPass != "hunter2" {
+			t.Fatalf("%s does not decode: %v", name, err)
+		}
+		if out, ok := Strip([]byte(`{"s":{"`+name+`":"hunter2"}}`), SideRequest, nil); !ok || strings.Contains(out, "hunter2") {
+			t.Errorf("%s: %s", name, out)
+		}
+	}
+	for _, name := range []string{"message_key", "meſſage_\u212aey"} {
+		if out, ok := Strip([]byte(`{"a":{"`+name+`":"hunter2"}}`), SideRequest, []string{"request.a.message_key"}); !ok || strings.Contains(out, "hunter2") {
+			t.Errorf("by its path, %s: %s", name, out)
+		}
+	}
+}

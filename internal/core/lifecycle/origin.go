@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 )
 
@@ -28,6 +29,9 @@ type Origin struct {
 	// Region and ProjectID are the tenant the task acts in.
 	Region    string
 	ProjectID string
+	// unchecked says the request scheduled the task before its permission
+	// was decided: the engine drops it.
+	unchecked bool
 }
 
 type originKey struct{}
@@ -50,6 +54,7 @@ func OriginFrom(ctx context.Context) Origin {
 			AccountID: d.AccountID,
 			Region:    info.Region,
 			ProjectID: d.ProjectID,
+			unchecked: authz.Unchecked(ctx) != nil,
 		}
 	}
 	if o, ok := ctx.Value(originKey{}).(Origin); ok {

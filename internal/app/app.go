@@ -789,6 +789,8 @@ func buildServices(
 	st store.Store, data *budget.Budget, engine *lifecycle.Engine, gen *ids.Generator, log *slog.Logger, directory *identity.Directory,
 	vlt *vault.Vault, trail audit.Reader, sink audit.Sink,
 ) ([]server.Service, map[string][]inventory.Reporter, error) {
+	// No request writes before its permission is decided.
+	st = authz.GuardStore(st)
 	clock := engine.Clock()
 	// KMS keys encrypt for OBS, ECS disks and RDS: it comes first.
 	kmsSvc, err := kms.New(kms.Deps{

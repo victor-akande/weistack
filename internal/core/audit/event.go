@@ -56,6 +56,7 @@ const (
 	ByRate             = "rate"              // an AI agent over -agent-rate
 	ByApproval         = "approval"          // a person must approve the call, or refused it
 	ByAuditUnavailable = "audit_unavailable" // the audit log cannot be written, so a change is refused
+	ByUnchecked        = "unchecked"         // the operation did not check its permission, a bug in WeiStack
 )
 
 // Ratings, as CTS's trace_rating.

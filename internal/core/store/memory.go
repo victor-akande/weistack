@@ -73,6 +73,17 @@ func (m *Memory) List(ctx context.Context, scope Scope) ([]Record, error) {
 	return sortedRecords(m.scopes[key]), nil
 }
 
+// Any implements Store.
+func (m *Memory) Any(ctx context.Context, scope Scope) (bool, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	key, err := m.ready(ctx, scope)
+	if err != nil {
+		return false, err
+	}
+	return len(m.scopes[key]) > 0, nil
+}
+
 func sortedRecords(entries map[string]*memEntry) []Record {
 	out := make([]Record, 0, len(entries))
 	for id, e := range entries {

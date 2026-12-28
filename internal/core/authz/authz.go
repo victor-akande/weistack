@@ -11,6 +11,9 @@
 //   - Each route declares its action with [Action] (or [Public] for the
 //     documented operations that need no permission), and handlers that
 //     learn their action from the body call [Check].
+//
+// A request whose permission nothing has decided fails: it can neither
+// write nor be answered with success (pending.go).
 package authz
 
 import (
@@ -96,10 +99,17 @@ type Gate struct {
 	projectOf    func(accountID, region string) string
 	approver     Approver
 
-	mu        sync.Mutex
-	grants    map[Scope]Grants
+	mu     sync.Mutex
+	grants map[Scope]Grants
+	// consulted says the request's permission is decided; until then the
+	// gate is pending (pending.go).
 	consulted bool
-	checked   []string
+	// deferred says the route leaves the check to its handler.
+	deferred bool
+	// reported says the request acted before its check, and is logged.
+	reported bool
+	checked  []string
+	service  *ServiceOptions
 }
 
 // GateOptions configure a Gate.
@@ -148,9 +158,8 @@ func NewGate(o GateOptions) *Gate {
 	}
 }
 
-// Consulted reports whether a route checked the request or declared it
-// public. A request that reaches a handler unconsulted is a route
-// without a declared action, which tests forbid.
+// Consulted reports whether the request's permission is decided: it was
+// checked, or needs none. A deferred route's handler decides it.
 func (g *Gate) Consulted() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -163,6 +172,20 @@ func (g *Gate) markConsulted() {
 	g.mu.Unlock()
 }
 
+// Deferred reports whether the route leaves the check to its handler.
+func (g *Gate) Deferred() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.deferred
+}
+
+// serviceOptions are those of the route that served the request, or nil.
+func (g *Gate) serviceOptions() *ServiceOptions {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.service
+}
+
 // Checked returns the actions the request was checked for, in order.
 func (g *Gate) Checked() []string {
 	g.mu.Lock()
@@ -172,7 +195,6 @@ func (g *Gate) Checked() []string {
 
 func (g *Gate) markChecked(name string) {
 	g.mu.Lock()
-	g.consulted = true
 	g.checked = append(g.checked, name)
 	g.mu.Unlock()
 }
@@ -322,6 +344,11 @@ func Service(o ServiceOptions) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			reqctx.From(r.Context()).SetAuthzService(o.Name)
+			if g := GateFrom(r.Context()); g != nil {
+				g.mu.Lock()
+				g.service = &o
+				g.mu.Unlock()
+			}
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), serviceKey{}, &o)))
 		})
 	}
@@ -379,6 +406,15 @@ func Fixed(typ, path string) ResourceFunc {
 func IsCaller(r *http.Request, userID string) bool {
 	g := GateFrom(r.Context())
 	return g != nil && userID != "" && g.principal.UserID == userID
+}
+
+// Own records that r's caller acts on what is its own, which needs no
+// permission, so that no action is checked.
+func Own(r *http.Request) {
+	if g := GateFrom(r.Context()); g != nil {
+		g.markConsulted()
+		decide(r, audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.BySelf})
+	}
 }
 
 // SelfOr is Action for operations a user may perform on itself without
@@ -452,11 +488,17 @@ func Action(name string, resources ...ResourceFunc) func(http.Handler) http.Hand
 }
 
 // Public returns middleware for routes that need no permission, as
-// Huawei documents for signing in or changing one's own password.
+// Huawei documents for signing in or changing one's own password. The
+// project in the path must still be one of the caller's account's.
 func Public() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if g := GateFrom(r.Context()); g != nil {
+				if err := g.ownProject(r); err != nil {
+					g.markConsulted()
+					write(w, r, err)
+					return
+				}
 				g.markConsulted()
 			}
 			decide(r, audit.Decision{Outcome: audit.OutcomeNotChecked, By: audit.ByPublic})
@@ -544,10 +586,20 @@ func CheckEach(r *http.Request, items ...Item) ([]error, error) {
 			checks = append(checks, *c)
 		}
 	}
-	if !anyAllowed {
-		return errs, nil
+	var err error
+	if anyAllowed {
+		err = approve(r, checks...)
 	}
-	return errs, approve(r, checks...)
+	if ownItem(items) {
+		decided(r, err)
+	}
+	return errs, err
+}
+
+// ownItem reports whether one of items is a permission of the request's own
+// service: what it needs of another service does not decide it.
+func ownItem(items []Item) bool {
+	return slices.ContainsFunc(items, func(it Item) bool { return it.Service == "" && !it.RulesOnly })
 }
 
 // CheckAll evaluates every item and asks once for all of them. A policy
@@ -578,16 +630,23 @@ func CheckAll(r *http.Request, items ...Item) error {
 			c, err = evaluate(r, a, it.Resources, in, it.Tags, it.Keys)
 		}
 		if err != nil {
+			if ownItem(items) {
+				decided(r, err)
+			}
 			return err
 		}
 		if c != nil {
 			checks = append(checks, *c)
 		}
 	}
-	if len(checks) == 0 {
-		return nil
+	var err error
+	if len(checks) > 0 {
+		err = approve(r, checks...)
 	}
-	return approve(r, checks...)
+	if ownItem(items) {
+		decided(r, err)
+	}
+	return err
 }
 
 // ruleOnlyCheck builds an approval check for an action that counts toward
@@ -624,47 +683,49 @@ func ruleOnlyCheck(r *http.Request, a actions.Action, res []Resource, in *Scope)
 	return &approval.Check{Action: a, URNs: slices.Concat(urns, uris)}, nil
 }
 
-// Defer marks a request whose route leaves the check to its handler
-// (with Check), once the body says which action it is.
-func Defer() func(http.Handler) http.Handler { return Public() }
+// Defer returns middleware for a route that leaves the check to its
+// handler (with Check), once the body says which action it is. The gate
+// stays pending until then: a handler that forgets its check can neither
+// write nor answer.
+func Defer() func(http.Handler) http.Handler { return DeferActions() }
 
 // DeferActions is Defer for a route whose handler checks one of several
 // actions, chosen by the body (ECS's BatchAction is start, stop or
-// reboot). Like DeferAction, without a gate it records them all, so the
-// operations catalogue names each and an agent searching for "reboot"
-// finds the route (#221); with a gate it records nothing, and the
-// handler's own check records the action it took.
+// reboot). Without a gate it records them all, so the operations
+// catalogue, built by running each route's middleware with no gate, names
+// each and an agent searching for "reboot" finds the route (#221); with a
+// gate it records nothing, and the handler's own check records the action
+// it took.
 func DeferActions(names ...string) func(http.Handler) http.Handler {
+	return deferred(true, names...)
+}
+
+// DeferAction is Defer for a route with one action, which its handler
+// checks with CheckRequest (#178, Rule H).
+func DeferAction(name string) func(http.Handler) http.Handler { return deferred(false, name) }
+
+// deferred marks the gate, or without one records the actions. byPublic
+// keeps the decision that audit events of -iam=accept have always had for
+// a route with several actions.
+func deferred(byPublic bool, names ...string) func(http.Handler) http.Handler {
 	as := make([]string, len(names))
 	for i, n := range names {
 		as[i] = actions.MustLookup(n).Name
 	}
-	public := Public()
 	return func(next http.Handler) http.Handler {
-		next = public(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if GateFrom(r.Context()) == nil {
+			if g := GateFrom(r.Context()); g != nil {
+				g.mu.Lock()
+				g.deferred = true
+				g.mu.Unlock()
+			} else {
 				info := reqctx.From(r.Context())
 				for _, a := range as {
 					info.AddAction(a)
 				}
-			}
-			next.ServeHTTP(w, r)
-		})
-	}
-}
-
-// DeferAction is Defer for a route with one action, which its handler
-// checks with CheckRequest (#178, Rule H). Without a gate it records the
-// action, as Action would, so the operations catalogue, built by running
-// each route's middleware with no gate, still names the route's action;
-// the handler's own record of it is kept once.
-func DeferAction(name string) func(http.Handler) http.Handler {
-	a := actions.MustLookup(name)
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if GateFrom(r.Context()) == nil {
-				reqctx.From(r.Context()).AddAction(a.Name)
+				if byPublic {
+					decide(r, audit.Decision{Outcome: audit.OutcomeNotChecked, By: audit.ByPublic})
+				}
 			}
 			next.ServeHTTP(w, r)
 		})
@@ -684,10 +745,22 @@ func write(w http.ResponseWriter, r *http.Request, err error) {
 // waits for a person.
 func checkIn(r *http.Request, a actions.Action, res []Resource, in *Scope, tags []RequestTag, keys map[string][]string) error {
 	c, err := evaluate(r, a, res, in, tags, keys)
-	if err != nil || c == nil {
-		return err
+	if err == nil && c != nil {
+		err = approve(r, *c)
 	}
-	return approve(r, *c)
+	if in == nil {
+		decided(r, err)
+	}
+	return err
+}
+
+// decided ends the gate's pending state after a check of the request's own
+// service: policy has answered, and so has the approver if it was asked. A
+// check that failed decides nothing.
+func decided(r *http.Request, err error) {
+	if err == nil || apierr.From(err).Status < http.StatusInternalServerError {
+		GateFrom(r.Context()).markConsulted()
+	}
 }
 
 // approve asks for approval of checks that evaluate allowed.
@@ -730,10 +803,12 @@ func allowWithoutPolicy(r *http.Request, g *Gate, a actions.Action, res []Resour
 		scope.ProjectID = chi.URLParam(r, "project_id")
 	}
 	if checkProject && g.foreignProject(scope) {
+		g.markConsulted()
 		return g.deny(ctx, o, a, nil, audit.ByForeignProject, "the project belongs to another account")
 	}
 	decide(r, audit.Decision{Outcome: audit.OutcomeAllowed, By: by})
 	if g.principal.Admin && g.principal.Session == nil {
+		g.markConsulted()
 		return nil
 	}
 	if len(res) == 0 {
@@ -748,7 +823,9 @@ func allowWithoutPolicy(r *http.Request, g *Gate, a actions.Action, res []Resour
 		}
 		urns = append(urns, g.urn(o, scope, x))
 	}
-	return approve(r, approval.Check{Action: a, URNs: slices.Concat(urns, uris)})
+	err := approve(r, approval.Check{Action: a, URNs: slices.Concat(urns, uris)})
+	decided(r, err)
+	return err
 }
 
 // evaluate authorizes a in scope, or, when scope is nil, in the scope of
@@ -904,6 +981,7 @@ func Refuse(r *http.Request, name, reason string, resources ...Resource) error {
 	for _, x := range resources {
 		urns = append(urns, g.urn(o, scope, x))
 	}
+	g.markConsulted()
 	return g.deny(ctx, o, a, urns, audit.ByRefusal, reason)
 }
 
@@ -953,6 +1031,26 @@ func (g *Gate) foreignProject(scope Scope) bool {
 	}
 	owner, ok := g.projectOwner(scope.ProjectID, scope.Region)
 	return !ok || owner != g.principal.AccountID
+}
+
+// ownProject refuses a request that needs no permission when its path
+// names a project of another account. Such a request has no action, so the
+// denial names its operation.
+func (g *Gate) ownProject(r *http.Request) error {
+	ctx := r.Context()
+	project := chi.URLParam(r, "project_id")
+	if project == "" {
+		return nil
+	}
+	info := reqctx.From(ctx)
+	o := serviceFrom(ctx)
+	if o == nil {
+		return apierr.Internal(fmt.Errorf("authz: project of %s checked outside a service", info.Operation()))
+	}
+	if !g.foreignProject(Scope{Service: o.Name, Region: info.Region, ProjectID: project, Global: o.Global}) {
+		return nil
+	}
+	return g.deny(ctx, o, actions.Action{Name: info.Operation()}, nil, audit.ByForeignProject, "the project belongs to another account")
 }
 
 // deny logs a denial for a reason no policy decided (another account's

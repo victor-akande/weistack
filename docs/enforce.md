@@ -430,8 +430,9 @@ applies to that request too.
   ([Config](services/rms.md)).
 - **Some resources named in request bodies.** Operations are checked on
   the resources their path names, and those that take tag condition keys
-  (see "Tag conditions"), act on key pairs, or attach a policy are
-  checked on the ones their body names too. An IAM 5.0 user, group,
+  (see "Tag conditions"), act on key pairs, change or delete CTS's
+  trackers and notifications, or attach a policy are
+  checked on the ones their body or query names too. An IAM 5.0 user, group,
   policy or agency being created is checked on its name
   (`iam::<account-id>:user:<name>`), and a user or group being renamed on
   both names. Any other resource being created, and any other one only

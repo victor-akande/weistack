@@ -1,7 +1,9 @@
 package cts
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"net/http"
 	"regexp"
 	"slices"
@@ -22,7 +24,12 @@ import (
 // for notifications, so every refusal is 400 CTS.0003, and deleting IDs
 // that do not exist succeeds.
 
-const kindNotification = "cts.notification"
+const (
+	kindNotification = "cts.notification"
+
+	actionUpdateNotification = "cts:notification:update"
+	actionDeleteNotification = "cts:notification:delete"
+)
 
 // Limits (user guide, "Configuring Key Event Notifications"; the SDK's
 // model comments).
@@ -270,6 +277,24 @@ func checkFilter(f *notifyFilter) error {
 	return nil
 }
 
+// checkNotifications checks the action on the notifications the request
+// names.
+func checkNotifications(r *http.Request, action string, ids ...string) error {
+	return checkEach(r, action, "notification", ids...)
+}
+
+// notificationIDRE is the form of the IDs that notifications get.
+var notificationIDRE = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+
+// auditNotification names, in the request's audit event, the notification
+// that the caller sent the ID of. Anything else that was sent is left out: it
+// may be of any size, and nothing has been checked yet.
+func auditNotification(ctx context.Context, id string) {
+	if notificationIDRE.MatchString(id) {
+		reqctx.From(ctx).SetResource(id, "")
+	}
+}
+
 // handleCreateNotification is POST /v3/{project_id}/notifications. A
 // new notification is enabled.
 func (s *Service) handleCreateNotification(w http.ResponseWriter, r *http.Request, t tenant) error {
@@ -305,15 +330,22 @@ func (s *Service) handleCreateNotification(w http.ResponseWriter, r *http.Reques
 }
 
 // handleUpdateNotification is PUT /v3/{project_id}/notifications: the
-// notification notification_id names, replaced by the body.
+// notification notification_id names, replaced by the body. The caller
+// needs the permission on that ID, whether or not it exists; an ID is
+// never used again, so nothing can take its place after the check.
 func (s *Service) handleUpdateNotification(w http.ResponseWriter, r *http.Request, t tenant) error {
 	ctx := r.Context()
 	var b notificationBody
 	if err := httpx.DecodeJSON(r, &b); err != nil {
-		return invalid("send a JSON object with notification_id, notification_name, operation_type and status")
+		return cmp.Or(checkNotifications(r, actionUpdateNotification),
+			error(invalid("send a JSON object with notification_id, notification_name, operation_type and status")))
 	}
 	if b.NotificationID == nil || *b.NotificationID == "" {
-		return invalid("notification_id is required")
+		return cmp.Or(checkNotifications(r, actionUpdateNotification), error(invalid("notification_id is required")))
+	}
+	auditNotification(ctx, *b.NotificationID) // denied or not
+	if err := checkNotifications(r, actionUpdateNotification, *b.NotificationID); err != nil {
+		return err
 	}
 	if b.Status == nil || (*b.Status != statusEnabled && *b.Status != statusDisabled) {
 		return invalid("status is enabled or disabled")
@@ -344,22 +376,35 @@ func (s *Service) handleUpdateNotification(w http.ResponseWriter, r *http.Reques
 }
 
 // handleDeleteNotification is DELETE /v3/{project_id}/notifications?
-// notification_id=a,b. IDs that name no notification are skipped.
+// notification_id=a,b. IDs that name no notification are skipped. The
+// caller needs the permission on every ID it names, or nothing is deleted.
 func (s *Service) handleDeleteNotification(w http.ResponseWriter, r *http.Request, t tenant) error {
 	ctx := r.Context()
 	raw := r.URL.Query().Get("notification_id")
+	var ids []string
+	for _, id := range strings.Split(raw, ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 1 {
+		auditNotification(ctx, ids[0]) // denied or not
+	}
+	if err := checkNotifications(r, actionDeleteNotification, ids...); err != nil {
+		return err
+	}
 	if raw == "" {
 		return invalid("notification_id names the notifications to delete, separated by commas")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, id := range strings.Split(raw, ",") {
-		if id = strings.TrimSpace(id); id == "" {
+	for _, id := range ids {
+		n, err := s.notifications(t).Get(ctx, id)
+		if errors.Is(err, store.ErrNotFound) {
 			continue
 		}
-		n, err := s.notifications(t).Get(ctx, id)
 		if err != nil {
-			continue
+			return readFailed(err)
 		}
 		reqctx.From(ctx).SetResource(n.ID, n.Name)
 		if err := s.notifications(t).Delete(ctx, id); err != nil {

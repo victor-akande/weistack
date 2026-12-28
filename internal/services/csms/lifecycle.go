@@ -280,7 +280,6 @@ func (s *Service) handleRestoreSecret(w http.ResponseWriter, r *http.Request, t 
 		return errNotScheduled
 	}
 
-	s.engine.Cancel(sec.ID)
 	sec.State = stateEnabled
 	sec.ScheduledDeleteAt = 0
 	sec.UpdatedAt = s.nowMillis()
@@ -288,6 +287,7 @@ func (s *Service) handleRestoreSecret(w http.ResponseWriter, r *http.Request, t 
 		s.mu.Unlock()
 		return err
 	}
+	s.engine.Cancel(sec.ID)
 	s.mu.Unlock()
 
 	return httpx.WriteJSON(w, http.StatusOK, secretResponse{

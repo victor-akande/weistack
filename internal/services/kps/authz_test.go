@@ -15,6 +15,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/auth"
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/cmk"
@@ -170,6 +171,39 @@ func assertKPSDenied(t *testing.T, e *env, status int, raw []byte, wantAction st
 	}
 }
 
+// novaCreate imports a key pair sealed with a KMS key as ECS's Nova route
+// does, for a user holding prov; nil enforces nothing. Without a key ID the
+// key is kps/default.
+func novaCreate(e *env, prov authz.Provider, name, keyID, public, private string) (ecs.NovaKeypairOutput, error) {
+	var (
+		out ecs.NovaKeypairOutput
+		err error
+	)
+	enc := &ecs.NovaEncryptionInput{Type: "kms", KMSKeyID: keyID}
+	if keyID == "" {
+		enc.KMSKeyName = "kps/default"
+	}
+	route := authz.Service(authz.ServiceOptions{Name: "ecs"})(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		out, err = e.svc.NovaCreate(r, testRegion, testProject, ecs.NovaCreateKeypairInput{
+			Name: name, PublicKey: public,
+			KeyProtection: &ecs.NovaKeyProtectionInput{
+				PrivateKey: private, Encryption: enc,
+			},
+		})
+	}))
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	ctx := reqctx.With(req.Context(), &reqctx.Info{RequestID: "req-nova", Service: "ecs", Region: testRegion})
+	if prov != nil {
+		acct := e.dir.Account()
+		ctx = authz.WithGate(ctx, authz.NewGate(authz.GateOptions{
+			Principal: identity.Principal{AccountID: acct.ID, UserID: "u-nova"}, Account: acct.ID,
+			Provider: prov, Sealer: e.vault, Log: e.svc.log,
+		}))
+	}
+	route.ServeHTTP(httptest.NewRecorder(), req.WithContext(ctx))
+	return out, err
+}
+
 func TestKMSDependencyPermissions(t *testing.T) {
 	e := newEnv(t)
 
@@ -246,6 +280,52 @@ func TestKMSDependencyPermissions(t *testing.T) {
 	}
 
 	kpsFullDoc := `{"Version":"5.0","Statement":[{"Effect":"Allow","Action":["kps:*:*"]}]}`
+
+	// Every permission is checked before a data key is made, which would
+	// make kps/default: a refused request leaves no new key.
+	t.Run("refusal_makes_no_default_key", func(t *testing.T) {
+		kpsAnd := func(kms string) authz.Provider {
+			return newScopedGrants(t, kpsFullDoc, `{"Version":"5.0","Statement":[`+kms+`]}`)
+		}
+		noList := kpsAnd(`{"Effect":"Allow","Action":["kms:cmk:createDataKey"]}`)
+		sealed := func(name string, enc encryptionWire) createKeypairRequest {
+			return createKeypairRequest{Keypair: &createKeypairAction{
+				Name: name, PublicKey: pubSeed, KeyProtection: &keyProtectionWire{PrivateKey: privSeed, Encryption: &enc},
+			}}
+		}
+		inDefault := encryptionWire{Type: "kms", KMSKeyName: "kps/default"}
+		for _, c := range []struct {
+			name, path string
+			prov       authz.Provider
+			body       any
+		}{
+			{"create", "", noList, sealed("no-default", inDefault)},
+			{"import", "/private-key/import", noList, importPrivateKeyRequest{Keypair: &importPrivateKeyAction{
+				Name: "imp-default", KeyProtection: &keyProtectionWire{PrivateKey: privSeed, Encryption: &inDefault},
+			}}},
+			{"batch", "/batch-import", noList, []createKeypairRequest{sealed("no-default", inDefault)}},
+			// The second key pair is refused, so the first is not made either.
+			{"batch, second refused", "/batch-import", kpsAnd(`{"Effect":"Allow","Action":["kms:cmk:createDataKey","kms:cmk:list"]},` +
+				`{"Effect":"Deny","Action":["kms:cmk:createDataKey"],"Resource":["` + key2URN + `"]}`),
+				[]createKeypairRequest{sealed("no-default", inDefault), sealed("no-default-2", encryptionWire{Type: "kms", KMSKeyID: key2})}},
+		} {
+			if st, out := doAs("u-refused", c.prov, http.MethodPost, "/v3/{project}/keypairs"+c.path, mustJSON(t, c.body)); st != http.StatusForbidden {
+				t.Errorf("%s = %d %s, want 403", c.name, st, out)
+			}
+			if _, err := e.kms.ResolveAlias(t.Context(), testRegion, "kps/default"); !errors.Is(err, cmk.ErrNotFound) {
+				t.Fatalf("%s: the refused request made kps/default: %v", c.name, err)
+			}
+		}
+		if _, err := novaCreate(e, noList, "no-default", "", pubSeed, privSeed); apierr.From(err).Status != http.StatusForbidden {
+			t.Errorf("nova create = %v, want 403", err)
+		}
+		if _, err := e.kms.ResolveAlias(t.Context(), testRegion, "kps/default"); !errors.Is(err, cmk.ErrNotFound) {
+			t.Errorf("nova create: the refused request made kps/default: %v", err)
+		}
+		if _, err := e.svc.keypairs(testTenant).Get(t.Context(), "no-default"); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("a refused key pair was stored: %v", err)
+		}
+	})
 
 	t.Run("kps_full_without_kms_permissions", func(t *testing.T) {
 		prov := newScopedGrants(t, kpsFullDoc, "")
@@ -569,7 +649,7 @@ func TestKMSDependencyPermissions(t *testing.T) {
 		assertKPSDenied(t, e, st, out, "kms:cmk:decryptDataKey", key2URN)
 	})
 
-	t.Run("accept_mode_and_nova_bypass", func(t *testing.T) {
+	t.Run("accept_mode", func(t *testing.T) {
 		// Accept mode (no Gate in request context) allows all KMS-protected operations.
 		st, out := e.call(t, http.MethodPost, "/v3/{project}/keypairs", mustJSON(t, createKeypairRequest{
 			Keypair: &createKeypairAction{
@@ -624,17 +704,33 @@ func TestKMSDependencyPermissions(t *testing.T) {
 			t.Fatalf("accept BatchExportPrivateKey(kms) = %d %s, want 200", st, out)
 		}
 
-		// NovaCreate passes nil *http.Request and does not require KMS dependency permissions.
-		novaOut, err := e.svc.NovaCreate(context.Background(), testRegion, testProject, ecs.NovaCreateKeypairInput{
-			Name:      "nova-kms-kp",
-			PublicKey: pubSeed,
-			KeyProtection: &ecs.NovaKeyProtectionInput{
-				PrivateKey: privSeed,
-				Encryption: &ecs.NovaEncryptionInput{Type: "kms", KMSKeyID: key1},
-			},
-		})
-		if err != nil || novaOut.Name != "nova-kms-kp" {
-			t.Fatalf("NovaCreate(kms) = %+v, %v", novaOut, err)
+		if _, err := novaCreate(e, nil, "nova-accept", key1, pubSeed, privSeed); err != nil {
+			t.Fatalf("accept NovaCreate(kms) = %v", err)
+		}
+	})
+
+	// A key pair made through ECS's Nova route needs the same permissions on
+	// the KMS key as one made through KPS.
+	t.Run("nova_create_scoped", func(t *testing.T) {
+		const list = `{"Effect":"Allow","Action":["kms:cmk:list"]}`
+		statement := func(effect, resource string) string {
+			return `{"Effect":"` + effect + `","Action":["kms:cmk:createDataKey"],"Resource":["` + resource + `"]}`
+		}
+		for name, doc := range map[string]string{
+			"allow-1": list + "," + statement("Allow", key1URN),
+			"deny-2":  list + "," + statement("Allow", "*") + "," + statement("Deny", key2URN),
+		} {
+			prov := newScopedGrants(t, "", `{"Version":"5.0","Statement":[`+doc+`]}`)
+			_, err := novaCreate(e, prov, name+"-refused", key2, pubSeed, privSeed)
+			if got := apierr.From(err); err == nil || got.Status != http.StatusForbidden || got.Code != "WeiStack.0403" {
+				t.Errorf("%s: NovaCreate with key 2 = %v, want 403 WeiStack.0403", name, err)
+			}
+			if _, err := e.svc.keypairs(testTenant).Get(t.Context(), name+"-refused"); !errors.Is(err, store.ErrNotFound) {
+				t.Errorf("%s: the refused key pair was stored: %v", name, err)
+			}
+			if _, err := novaCreate(e, prov, name+"-made", key1, pubSeed, privSeed); err != nil {
+				t.Errorf("%s: NovaCreate with key 1 = %v", name, err)
+			}
 		}
 	})
 }

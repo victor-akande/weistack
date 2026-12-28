@@ -113,15 +113,12 @@ func setTags(k *tracker, add []tag) error {
 	return nil
 }
 
-// updateTags changes the tags of the tracker the route names. The
-// system tracker exists from the start, so its tags can be set before
-// anything else asked for it.
+// updateTags changes the tags of the tracker the route names. A system
+// tracker not made yet has no ID a caller could name, and is not made
+// here: the caller may not be allowed to change anything.
 func (s *Service) updateTags(ctx context.Context, r *http.Request, t tenant, id, action string, requestTags func([]tag) []authz.RequestTag, fn func(*tracker) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := s.systemTracker(ctx, t); err != nil {
-		return readFailed(err)
-	}
 	_, err := s.trackers(t).Update(ctx, id, func(cur *tracker) error {
 		resourceTags := make([]authz.Tag, len(cur.Tags))
 		for i, item := range cur.Tags {

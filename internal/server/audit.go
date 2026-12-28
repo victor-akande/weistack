@@ -87,10 +87,10 @@ func (s *Server) recordEvent(r *http.Request, sw *statusWriter, req *bodyCapture
 			Operation:    info.Operation(),
 			Actions:      d.Actions,
 			Method:       r.Method,
-			Path:         r.URL.Path,
+			Path:         audit.Clip(r.URL.Path, audit.MaxPath),
 			Route:        d.Route,
-			ResourceID:   d.ResourceID,
-			ResourceName: d.ResourceName,
+			ResourceID:   audit.Clip(d.ResourceID, audit.MaxResource),
+			ResourceName: audit.Clip(d.ResourceName, audit.MaxResource),
 		},
 		Result: audit.Result{
 			Status:    status,

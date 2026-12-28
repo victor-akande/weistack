@@ -43,7 +43,7 @@ func (f *fakeKeypairs) Exists(_ context.Context, region, projectID, name string)
 	return ok, nil
 }
 
-func (f *fakeKeypairs) NovaCreate(_ context.Context, region, projectID string, req NovaCreateKeypairInput) (NovaKeypairOutput, error) {
+func (f *fakeKeypairs) NovaCreate(_ *http.Request, region, projectID string, req NovaCreateKeypairInput) (NovaKeypairOutput, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 

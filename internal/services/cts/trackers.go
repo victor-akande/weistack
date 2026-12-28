@@ -1,6 +1,7 @@
 package cts
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -51,6 +52,9 @@ const (
 	typeSystem = "system"
 	typeData   = "data"
 	systemName = "system"
+
+	actionUpdateTracker = "cts:tracker:update"
+	actionDeleteTracker = "cts:tracker:delete"
 
 	statusEnabled  = "enabled"
 	statusDisabled = "disabled"
@@ -216,27 +220,50 @@ func (s *Service) setSystemWindows(ctx context.Context, t tenant, fn func([]wind
 // first time the project's trackers are used (D4). It is nil once
 // deleted. The caller holds s.mu.
 func (s *Service) systemTracker(ctx context.Context, t tenant) (*tracker, error) {
-	list, err := s.trackers(t).List(ctx, func(k tracker) bool { return k.Type == typeSystem })
-	if err != nil || len(list) > 0 {
-		if len(list) > 0 {
-			return &list[0], nil
-		}
-		return nil, err
+	k, unmade, err := s.findSystemTracker(ctx, t)
+	if err != nil || !unmade {
+		return k, err
 	}
-	// A visibility with no tracker is one that was deleted.
-	if _, err := s.visibilities(t).Get(ctx, systemID); err == nil {
-		return nil, nil
-	} else if !errors.Is(err, store.ErrNotFound) {
-		return nil, err
-	}
-	k := tracker{
+	k = &tracker{
 		ID: s.gen.UUID(), Type: typeSystem, Name: systemName, DomainID: s.accountID(ctx),
 		ProjectID: t.ProjectID, Region: t.Region, Created: s.now().UTC(), Status: statusEnabled,
 	}
-	if err := s.trackers(t).Create(ctx, k.ID, k); err != nil {
+	if err := s.trackers(t).Create(ctx, k.ID, *k); err != nil {
 		return nil, err
 	}
-	return &k, nil
+	return k, nil
+}
+
+// findSystemTracker is systemTracker without its side effect: unmade says
+// that the project's system tracker is still to be created. The caller
+// holds s.mu.
+func (s *Service) findSystemTracker(ctx context.Context, t tenant) (k *tracker, unmade bool, err error) {
+	list, err := s.trackers(t).List(ctx, func(k tracker) bool { return k.Type == typeSystem })
+	if err != nil {
+		return nil, false, err
+	}
+	if len(list) > 0 {
+		return &list[0], false, nil
+	}
+	// A visibility with no tracker is one that was deleted.
+	_, err = s.visibilities(t).Get(ctx, systemID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, true, nil
+	}
+	return nil, false, err
+}
+
+// checkTrackers checks the action on the trackers found, leaving out nil,
+// one that was not. A system tracker not made yet has no ID, and is
+// checked as every tracker.
+func checkTrackers(r *http.Request, action string, found ...*tracker) error {
+	var ids []string
+	for _, k := range found {
+		if k != nil {
+			ids = append(ids, k.ID)
+		}
+	}
+	return checkEach(r, action, "tracker", ids...)
 }
 
 // dataTracker returns the project's data tracker named name, or nil.
@@ -700,36 +727,52 @@ func (s *Service) handleCreateTracker(w http.ResponseWriter, r *http.Request, t 
 }
 
 // handleUpdateTracker is PUT /v3/{project_id}/tracker. It answers 200
-// with no body, as documented.
+// with no body, as documented. The caller needs the permission on the
+// tracker the body names; s.mu is held from the lookup to the change.
 func (s *Service) handleUpdateTracker(w http.ResponseWriter, r *http.Request, t tenant) error {
 	ctx := r.Context()
 	var b trackerBody
 	if err := httpx.DecodeJSON(r, &b); err != nil {
-		return invalid("send a JSON object with tracker_type and tracker_name")
+		return cmp.Or(checkTrackers(r, actionUpdateTracker), error(invalid("send a JSON object with tracker_type and tracker_name")))
 	}
 	typ, name, err := typeAndName(&b)
 	if err != nil {
-		return err
+		return cmp.Or(checkTrackers(r, actionUpdateTracker), err)
 	}
-	if b.Status != nil && *b.Status != statusEnabled && *b.Status != statusDisabled {
-		return errStatus
-	}
+	badStatus := b.Status != nil && *b.Status != statusEnabled && *b.Status != statusDisabled
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var k *tracker
+	unmade := false
 	if typ == typeSystem {
-		k, err = s.systemTracker(ctx, t)
+		k, unmade, err = s.findSystemTracker(ctx, t)
 	} else {
 		k, err = s.dataTracker(ctx, t, name)
 	}
 	if err != nil {
 		return readFailed(err)
 	}
+	if k != nil {
+		reqctx.From(ctx).SetResource(k.ID, k.Name) // denied or not
+	} else if unmade {
+		reqctx.From(ctx).SetResource("", systemName) // it has no ID yet
+	}
+	if err := checkTrackers(r, actionUpdateTracker, k); err != nil {
+		return err
+	}
+	if badStatus {
+		return errStatus
+	}
+	if unmade {
+		if k, err = s.systemTracker(ctx, t); err != nil {
+			return readFailed(err)
+		}
+		reqctx.From(ctx).SetResource(k.ID, k.Name)
+	}
 	if k == nil {
 		return errTrackerNotFound
 	}
-	reqctx.From(ctx).SetResource(k.ID, k.Name)
 	before := *k
 	before.DataEvents = slices.Clone(k.DataEvents)
 	c, err := s.apply(ctx, k, &b, false)
@@ -840,7 +883,9 @@ func (s *Service) listTrackers(ctx context.Context, t tenant) ([]tracker, error)
 // handleDeleteTracker is DELETE /v3/{project_id}/trackers?tracker_name=
 // &tracker_type=. The type defaults to data; with no name, every data
 // tracker goes. Deleting the system tracker hides the traces recorded
-// from then on until it is created again.
+// from then on until it is created again. The caller needs the permission
+// on every tracker that would go, or none does; s.mu is held from the
+// lookup to the last delete.
 func (s *Service) handleDeleteTracker(w http.ResponseWriter, r *http.Request, t tenant) error {
 	ctx := r.Context()
 	q := r.URL.Query()
@@ -849,22 +894,35 @@ func (s *Service) handleDeleteTracker(w http.ResponseWriter, r *http.Request, t 
 		typ = typeData
 	}
 	if typ != typeSystem && typ != typeData {
-		return errTrackerType
+		return cmp.Or(checkTrackers(r, actionDeleteTracker), error(errTrackerType))
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if typ == typeSystem {
 		if name != "" && name != systemName {
-			return errSystemName
+			return cmp.Or(checkTrackers(r, actionDeleteTracker), error(errSystemName))
 		}
-		k, err := s.systemTracker(ctx, t)
+		k, unmade, err := s.findSystemTracker(ctx, t)
 		if err != nil {
 			return readFailed(err)
+		}
+		if k != nil {
+			reqctx.From(ctx).SetResource(k.ID, k.Name) // denied or not
+		} else if unmade {
+			reqctx.From(ctx).SetResource("", systemName) // it has no ID yet
+		}
+		if err := checkTrackers(r, actionDeleteTracker, k); err != nil {
+			return err
+		}
+		if unmade {
+			if k, err = s.systemTracker(ctx, t); err != nil {
+				return readFailed(err)
+			}
+			reqctx.From(ctx).SetResource(k.ID, k.Name)
 		}
 		if k == nil {
 			return errTrackerNotFound
 		}
-		reqctx.From(ctx).SetResource(k.ID, k.Name)
 		// The window closes before the tracker goes, so a crash between
 		// leaves a tracker that shows nothing new, never a deleted one
 		// that does.
@@ -882,11 +940,18 @@ func (s *Service) handleDeleteTracker(w http.ResponseWriter, r *http.Request, t 
 	if err != nil {
 		return readFailed(err)
 	}
-	if name != "" {
-		if len(victims) == 0 {
-			return errTrackerNotFound
-		}
-		reqctx.From(ctx).SetResource(victims[0].ID, victims[0].Name)
+	found := make([]*tracker, len(victims))
+	for i := range victims {
+		found[i] = &victims[i]
+	}
+	if name != "" && len(victims) > 0 {
+		reqctx.From(ctx).SetResource(victims[0].ID, victims[0].Name) // denied or not
+	}
+	if err := checkTrackers(r, actionDeleteTracker, found...); err != nil {
+		return err
+	}
+	if name != "" && len(victims) == 0 {
+		return errTrackerNotFound
 	}
 	for _, k := range victims {
 		if err := s.trackers(t).Delete(ctx, k.ID); err != nil && !errors.Is(err, store.ErrNotFound) {

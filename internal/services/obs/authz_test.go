@@ -14,6 +14,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/authz"
+	"github.com/victor-akande/weistack/internal/core/cmk"
 	"github.com/victor-akande/weistack/internal/core/identity"
 	"github.com/victor-akande/weistack/internal/core/ids"
 	"github.com/victor-akande/weistack/internal/core/policy"
@@ -31,6 +32,12 @@ func (p policyProvider) Grants(context.Context, identity.Principal, authz.Scope)
 // authzEnv serves OBS's routes to a caller holding doc.
 func authzEnv(t *testing.T, doc string) func(method, path, body string, headers ...string) *httptest.ResponseRecorder {
 	t.Helper()
+	return authzEnvKeys(t, doc, nil)
+}
+
+// authzEnvKeys is authzEnv with a KMS.
+func authzEnvKeys(t *testing.T, doc string, keys cmk.Keys) func(method, path, body string, headers ...string) *httptest.ResponseRecorder {
+	t.Helper()
 	var sources []policy.Source
 	if doc != "" {
 		p, err := policy.Parse([]byte(doc))
@@ -41,7 +48,7 @@ func authzEnv(t *testing.T, doc string) func(method, path, body string, headers 
 	}
 	st := store.NewMemory()
 	t.Cleanup(func() { _ = st.Close() })
-	svc, err := New(Deps{Store: st, IDs: ids.NewSeeded(3), Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), DataDir: t.TempDir()})
+	svc, err := New(Deps{Store: st, IDs: ids.NewSeeded(3), Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), DataDir: t.TempDir(), Keys: keys})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,6 +159,42 @@ func TestAuthorizationObjects(t *testing.T) {
 	out := w.Body.String()
 	if !strings.Contains(out, "<Deleted><Key>allowed1</Key>") || !strings.Contains(out, "<Key>other</Key><Code>AccessDenied</Code>") {
 		t.Errorf("batch delete result = %s", out)
+	}
+}
+
+// countingKeys is a KMS that counts the data keys it makes: making one makes
+// the service's default key, too.
+type countingKeys struct {
+	fakeKeys
+	made int
+}
+
+func (k *countingKeys) NewDataKey(ctx context.Context, region, keyID, service string) (cmk.DataKey, error) {
+	k.made++
+	return k.fakeKeys.NewDataKey(ctx, region, keyID, service)
+}
+
+// A copy that may not read its encrypted source is refused before a data
+// key is made for the target.
+func TestRefusedCopyMakesNoDataKey(t *testing.T) {
+	t.Parallel()
+	keys := &countingKeys{}
+	call := authzEnvKeys(t, `{"Version":"5.0","Statement":[{"Effect":"Allow","Action":["obs:*:*","kms:cmk:createDataKey"]}]}`, keys)
+	for _, c := range []struct {
+		path    string
+		headers []string
+		want    int
+	}{
+		{"/bkt", nil, http.StatusOK},
+		{"/bkt/sealed", []string{"x-obs-server-side-encryption", "kms"}, http.StatusOK},
+		{"/bkt/copy", []string{"x-obs-server-side-encryption", "kms", "x-obs-copy-source", "/bkt/sealed"}, http.StatusForbidden},
+	} {
+		if w := call(http.MethodPut, c.path, "", c.headers...); w.Code != c.want {
+			t.Fatalf("PUT %s = %d %s, want %d", c.path, w.Code, w.Body, c.want)
+		}
+	}
+	if keys.made != 1 {
+		t.Errorf("%d data keys were made, want 1: the source's", keys.made)
 	}
 }
 

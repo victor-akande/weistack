@@ -95,9 +95,10 @@ func (s *Service) resolveKMSKeyForAuthz(r *http.Request, region, keyID string) (
 	return authz.Item{Action: "kms:cmk:createDataKey", Service: "kms", Resources: []authz.Resource{{URN: resolved}}}, resolved, true
 }
 
-// newVersionDataKey validates that keyID (or "" for csms/default) is a usable
-// KMS key for the caller's project, returning its resolved key ID and checking
-// kms:cmk:createDataKey unless the resolved key matches checkedKeyURN.
+// newVersionDataKey makes a data key under keyID (or "" for csms/default),
+// which must be a usable KMS key of the caller's project, and returns the ID
+// of the key used. The caller needs kms:cmk:createDataKey on it, which is
+// checked unless the key is the one of checkedKeyURN.
 func (s *Service) newVersionDataKey(r *http.Request, region, keyID, checkedKeyURN string) (resolvedKeyID string, plain, sealed []byte, err error) {
 	if s.keys == nil {
 		return "", nil, nil, errNotImplemented("KMS encryption without KMS")
@@ -138,24 +139,22 @@ func (s *Service) newVersionDataKey(r *http.Request, region, keyID, checkedKeyUR
 	return kmsKeyIDFromURN(dk.KeyURN), dk.Plain, dk.Sealed, nil
 }
 
-// checkUsableKMSKey validates kms_key_id on UpdateSecret (where no new version
-// is created immediately, so only key usability is verified).
-func (s *Service) checkUsableKMSKey(r *http.Request, region, keyID string) (string, error) {
-	if s.keys == nil {
-		return "", errNotImplemented("KMS encryption without KMS")
-	}
-	if keyID != "" && !kmsKeyIDRE.MatchString(keyID) {
-		return "", errParamKMSKeyID
-	}
-	dk, err := s.keys.NewDataKey(r.Context(), region, keyID, kmsServiceName)
-	if err != nil {
+// checkUsableKMSKey validates kms_key_id on UpdateSecret, where no new version
+// is created immediately, and returns the ID of a key to store, or "" when it
+// is the one the secret has. A new key must be one the caller could seal a
+// version with, so it needs the same permission. The secret's own key needs
+// none, as naming it changes nothing, but must still be usable.
+func (s *Service) checkUsableKMSKey(r *http.Request, t Tenant, current, keyID string) (string, error) {
+	if keyID == current && s.keys != nil {
+		_, err := s.keys.Check(r.Context(), t.Region, t.ProjectID, keyID, kmsServiceName)
 		if errors.Is(err, cmk.ErrNotFound) || errors.Is(err, cmk.ErrDisabled) {
 			return "", errParamKMSKeyID
 		}
 		return "", err
 	}
-	clear(dk.Plain)
-	return kmsKeyIDFromURN(dk.KeyURN), nil
+	resolvedKeyID, plain, _, err := s.newVersionDataKey(r, t.Region, keyID, "")
+	clear(plain)
+	return resolvedKeyID, err
 }
 
 // openVersionDataKey checks kms:cmk:decryptDataKey unless the key URN matches

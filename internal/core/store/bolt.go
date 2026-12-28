@@ -142,6 +142,23 @@ func (b *Bolt) List(ctx context.Context, scope Scope) ([]Record, error) {
 	return out, mapBoltErr(err)
 }
 
+// Any implements Store.
+func (b *Bolt) Any(ctx context.Context, scope Scope) (bool, error) {
+	key, err := prepare(ctx, scope)
+	if err != nil {
+		return false, err
+	}
+	found := false
+	err = b.db.View(func(tx *bolt.Tx) error {
+		if bkt := tx.Bucket(key); bkt != nil {
+			k, _ := bkt.Cursor().First()
+			found = k != nil
+		}
+		return nil
+	})
+	return found, mapBoltErr(err)
+}
+
 func bucketRecords(bkt *bolt.Bucket) ([]Record, error) {
 	out := make([]Record, 0, bkt.Stats().KeyN)
 	err := bkt.ForEach(func(k, v []byte) error {

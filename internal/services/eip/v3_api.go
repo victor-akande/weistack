@@ -264,6 +264,7 @@ func (s *Service) bindPublicIPLocked(ctx context.Context, t Tenant, pip *publicI
 		pip.PortID = port.ID
 		pip.PrivateIP = port.IP
 		pip.Status = StatusActive
+		pip.ReleaseWithPort = false // it was for the server it was made with
 	}
 	return nil
 }
@@ -276,6 +277,7 @@ func unbindPublicIPLocked(pip *publicIP) error {
 		pip.PortID = ""
 		pip.PrivateIP = ""
 		pip.Status = StatusDown
+		pip.ReleaseWithPort = false
 	}
 	return nil
 }
@@ -327,6 +329,7 @@ func (s *Service) disassociatePublicIP(ctx context.Context, t Tenant, id string)
 		pip.PortID = ""
 		pip.PrivateIP = ""
 		pip.Status = StatusDown
+		pip.ReleaseWithPort = false
 		pip.UpdatedAt = s.nowUTC()
 		if err := s.publicips(t).Put(ctx, pip.ID, pip); err != nil {
 			return publicIP{}, err

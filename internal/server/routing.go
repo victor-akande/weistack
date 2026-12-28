@@ -11,7 +11,6 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
-	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 )
 
@@ -150,7 +149,7 @@ func (s *Server) dispatch(m *mounted, w http.ResponseWriter, r *http.Request, re
 			return
 		}
 		r, ask := s.beginApproval(r)
-		m.handler.ServeHTTP(w, r.WithContext(authz.WithGate(r.Context(), s.gate(r, ask))))
+		s.gate(r, ask).Serve(m.handler, w, r)
 		return
 	}
 	m.handler.ServeHTTP(w, r)

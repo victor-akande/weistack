@@ -293,6 +293,7 @@ func (r readOnly) Get(ctx context.Context, sc store.Scope, id string) (store.Rec
 func (r readOnly) List(ctx context.Context, sc store.Scope) ([]store.Record, error) {
 	return r.s.List(ctx, sc)
 }
+func (r readOnly) Any(ctx context.Context, sc store.Scope) (bool, error)       { return r.s.Any(ctx, sc) }
 func (r readOnly) Dump(ctx context.Context) (map[string][]store.Record, error) { return r.s.Dump(ctx) }
 func (r readOnly) Scopes(ctx context.Context, kind string) ([]store.Scope, error) {
 	return r.s.Scopes(ctx, kind)

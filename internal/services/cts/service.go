@@ -148,18 +148,19 @@ func (s *Service) Routes(r chi.Router) {
 	r.With(reqctx.Op("ListTraceResources"), act("cts:trace:listResource")).Get("/v3/{domain_id}/resources", s.handle(s.handleListTraceResources))
 
 	// Trackers. The bucket check names the account, and Huawei files it
-	// under cts:tracker:list.
+	// under cts:tracker:list. An update or a delete is checked by its
+	// handler, on the trackers it changes (checkEach).
 	r.With(reqctx.Op("CreateTracker"), act("cts:tracker:create")).Post("/v3/{project_id}/tracker", s.handle(s.handleCreateTracker))
-	r.With(reqctx.Op("UpdateTracker"), act("cts:tracker:update")).Put("/v3/{project_id}/tracker", s.handle(s.handleUpdateTracker))
+	r.With(reqctx.Op("UpdateTracker"), authz.DeferAction("cts:tracker:update")).Put("/v3/{project_id}/tracker", s.handle(s.handleUpdateTracker))
 	r.With(reqctx.Op("ListTrackers"), act("cts:tracker:list")).Get("/v3/{project_id}/trackers", s.handle(s.handleListTrackers))
-	r.With(reqctx.Op("DeleteTracker"), act("cts:tracker:delete")).Delete("/v3/{project_id}/trackers", s.handle(s.handleDeleteTracker))
+	r.With(reqctx.Op("DeleteTracker"), authz.DeferAction("cts:tracker:delete")).Delete("/v3/{project_id}/trackers", s.handle(s.handleDeleteTracker))
 	r.With(reqctx.Op("ListQuotas"), act("cts:quota:get")).Get("/v3/{project_id}/quotas", s.handle(s.handleListQuotas))
 	r.With(reqctx.Op("CheckObsBuckets"), act("cts:tracker:list")).Post("/v3/{domain_id}/checkbucket", s.handle(s.handleCheckObsBuckets))
 
 	// Key event notifications: stored, not delivered until SMN exists (D6).
 	r.With(reqctx.Op("CreateNotification"), act("cts:notification:create")).Post("/v3/{project_id}/notifications", s.handle(s.handleCreateNotification))
-	r.With(reqctx.Op("UpdateNotification"), act("cts:notification:update")).Put("/v3/{project_id}/notifications", s.handle(s.handleUpdateNotification))
-	r.With(reqctx.Op("DeleteNotification"), act("cts:notification:delete")).Delete("/v3/{project_id}/notifications", s.handle(s.handleDeleteNotification))
+	r.With(reqctx.Op("UpdateNotification"), authz.DeferAction("cts:notification:update")).Put("/v3/{project_id}/notifications", s.handle(s.handleUpdateNotification))
+	r.With(reqctx.Op("DeleteNotification"), authz.DeferAction("cts:notification:delete")).Delete("/v3/{project_id}/notifications", s.handle(s.handleDeleteNotification))
 	r.With(reqctx.Op("ListNotifications"), act("cts:notification:list")).Get("/v3/{project_id}/notifications/{notification_type}", s.handle(s.handleListNotifications))
 
 	// Tracker tags; cts-tracker is the only resource type CTS documents.
@@ -178,6 +179,22 @@ func (s *Service) Routes(r chi.Router) {
 type tenant struct {
 	Region    string
 	ProjectID string
+}
+
+// checkEach reports whether the caller may perform the action on every
+// one of the resources of type typ, for an operation whose path does not
+// name what it changes. With no IDs, because the request is malformed or
+// names nothing that exists, it checks every resource of the type, so
+// that only a caller with the permission learns so.
+func checkEach(r *http.Request, action, typ string, ids ...string) error {
+	if len(ids) == 0 {
+		ids = []string{"*"}
+	}
+	res := make([]authz.Resource, len(ids))
+	for i, id := range ids {
+		res[i] = authz.Resource{Type: typ, Path: id}
+	}
+	return authz.Check(r, action, res...)
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, t tenant) error

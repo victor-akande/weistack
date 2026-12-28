@@ -407,6 +407,7 @@ func (s *Service) updatePublicIP(ctx context.Context, t Tenant, id string, spec 
 			pip.PortID = port.ID
 			pip.PrivateIP = port.IP
 			pip.Status = StatusActive
+			pip.ReleaseWithPort = false // it was for the server it was made with
 		}
 	} else if doUnbind {
 		if pip.Status == StatusPendingCreate {
@@ -416,6 +417,7 @@ func (s *Service) updatePublicIP(ctx context.Context, t Tenant, id string, spec 
 			pip.PortID = ""
 			pip.PrivateIP = ""
 			pip.Status = StatusDown
+			pip.ReleaseWithPort = false
 		}
 	}
 
@@ -461,10 +463,10 @@ func (s *Service) deletePublicIP(ctx context.Context, t Tenant, id string) error
 		return err
 	}
 
-	s.engine.Cancel(pip.ID)
 	if err := s.publicips(t).Delete(ctx, pip.ID); err != nil {
 		return err
 	}
+	s.engine.Cancel(pip.ID)
 	rctx, cancel := reqctx.Rollback(ctx)
 	defer cancel()
 	if err := s.releaseAddress(rctx, t.Region, pip.Address); err != nil {

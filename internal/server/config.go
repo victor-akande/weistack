@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/inventory"
 	"github.com/victor-akande/weistack/internal/core/recorder"
@@ -48,7 +49,7 @@ func (s *Server) newRecorder(opts Options) (*recorder.Recorder, error) {
 		reserved = s.dir.Account().ID
 	}
 	return recorder.New(recorder.Options{
-		Store:             opts.Store,
+		Store:             authz.GuardStore(opts.Store),
 		Source:            recorder.InventorySource(s.inventory, s.log),
 		IDs:               opts.IDs,
 		Logger:            s.log,

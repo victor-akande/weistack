@@ -47,6 +47,8 @@ var paramNameRE = regexp.MustCompile(`\{([^}:]+)`)
 // that too.
 var resolvedFirst = map[string]bool{
 	"csms:secret:batchCreateOrDeleteTags": true, "csms:secret:createTag": true,
+	"cts:notification:delete": true, "cts:notification:update": true,
+	"cts:tracker:delete": true, "cts:tracker:update": true,
 	"ecs:cloudServers:deleteServers":     true,
 	"iam:credentials:deleteCredentialV5": true, "iam:credentials:updateCredentialV5": true,
 	"iam:policies:deleteVersionV5": true, "iam:policies:setDefaultVersionV5": true,
@@ -66,7 +68,7 @@ var resolvedFirst = map[string]bool{
 // is a decision, and a rule's author can be told.
 func TestEveryRouteIsPinnedOrRefused(t *testing.T) {
 	used, refused := map[string]bool{}, map[string]bool{}
-	probeRoutesWith(t, "{}", everything{}, func() authz.Approver { return &unnamed{} }, func(p probe) {
+	probeRoutesWith(t, probeOptions{body: "{}", grants: everything{}, approver: func() authz.Approver { return &unnamed{} }}, func(p probe) {
 		name := p.service + " " + p.method + " " + p.route
 		var params []string
 		for _, m := range paramNameRE.FindAllStringSubmatch(p.route, -1) {
@@ -119,7 +121,7 @@ var nested = map[string]string{
 // kind that the real routes make is a decision.
 func TestURNsThatNameTheirHolder(t *testing.T) {
 	used := map[string]bool{}
-	probeRoutesWith(t, "{}", everything{}, func() authz.Approver { return &urns{} }, func(p probe) {
+	probeRoutesWith(t, probeOptions{body: "{}", grants: everything{}, approver: func() authz.Approver { return &urns{} }}, func(p probe) {
 		for _, raw := range p.approver.(*urns).all {
 			u, ok := authz.ParseURN(raw)
 			if !ok || !strings.Contains(u.Path, "/") {
@@ -174,7 +176,7 @@ var resolvedReads = map[string]bool{
 // its routes, can never be approved. This finds those reads.
 func TestReadsThatNameNothingAreKnown(t *testing.T) {
 	unpinned, pinned := map[string]bool{}, map[string]bool{}
-	probeRoutesWith(t, "{}", everything{}, func() authz.Approver { return &allChecks{} }, func(p probe) {
+	probeRoutesWith(t, probeOptions{body: "{}", grants: everything{}, approver: func() authz.Approver { return &allChecks{} }}, func(p probe) {
 		var params []string
 		for _, m := range paramNameRE.FindAllStringSubmatch(p.route, -1) {
 			params = append(params, m[1])

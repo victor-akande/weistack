@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"unicode"
 )
 
 // MaxBodyBytes is the largest request or response body an event keeps.
@@ -49,7 +50,7 @@ var secretNames = []string{
 var secretSet = func() map[string]bool {
 	m := make(map[string]bool, len(secretNames))
 	for _, n := range secretNames {
-		m[strings.ToLower(n)] = true
+		m[FoldKey(n)] = true
 	}
 	return m
 }()
@@ -57,9 +58,24 @@ var secretSet = func() map[string]bool {
 // SecretNames returns the field names hidden in every operation.
 func SecretNames() []string { return append([]string(nil), secretNames...) }
 
+// FoldKey maps the names encoding/json treats as one to one string: each
+// letter becomes the smallest of those that differ from it only in case.
+// strings.ToLower is not enough: "ſ" also stands for "s".
+func FoldKey(s string) string {
+	return strings.Map(func(r rune) rune {
+		for {
+			next := unicode.SimpleFold(r)
+			if next <= r {
+				return next
+			}
+			r = next
+		}
+	}, s)
+}
+
 // IsSecretName reports whether a field of this name is hidden in every
 // operation.
-func IsSecretName(name string) bool { return secretSet[strings.ToLower(name)] }
+func IsSecretName(name string) bool { return secretSet[FoldKey(name)] }
 
 // Body sides, the first element of a secret path.
 const (
@@ -129,7 +145,7 @@ func compilePaths(side string, paths []string) *pathNode {
 			for strings.HasSuffix(part, "[]") {
 				part = strings.TrimSuffix(part, "[]")
 			}
-			key := strings.ToLower(part)
+			key := FoldKey(part)
 			if n.next == nil {
 				n.next = map[string]*pathNode{}
 			}
@@ -153,7 +169,7 @@ func hide(v any, n *pathNode) any {
 		for k, child := range t {
 			var at *pathNode
 			if n != nil {
-				at = n.next[strings.ToLower(k)]
+				at = n.next[FoldKey(k)]
 			}
 			if IsSecretName(k) || (at != nil && at.secret) {
 				t[k] = HiddenValue

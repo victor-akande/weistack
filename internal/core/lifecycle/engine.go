@@ -119,10 +119,14 @@ func (e *Engine) Clock() Clock { return e.clock }
 func (e *Engine) Schedule(t Task) { e.ScheduleAfter(e.delay, t) }
 
 // ScheduleAfter runs t after d. Tasks due at the same instant run in the
-// order they were scheduled.
+// order they were scheduled. A task of a request whose permission is not
+// decided does not run at all.
 func (e *Engine) ScheduleAfter(d time.Duration, t Task) {
 	if t.Run == nil {
 		panic("lifecycle: Task.Run is nil")
+	}
+	if t.Origin.unchecked {
+		return
 	}
 	if d < 0 {
 		d = 0

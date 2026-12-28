@@ -70,7 +70,7 @@ func withAllListers(listers map[string]approval.Lister) map[string]approval.List
 	return out
 }
 
-func newEnforceEnv(t *testing.T, mode string, with ...func(*Options)) *enforceEnv {
+func newEnforceEnv(t testing.TB, mode string, with ...func(*Options)) *enforceEnv {
 	t.Helper()
 	cfg, err := config.Load([]string{"-iam", mode}, func(string) string { return "" }, io.Discard)
 	if err != nil {

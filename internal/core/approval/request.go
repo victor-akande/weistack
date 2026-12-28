@@ -17,8 +17,8 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 
+	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/identity"
 )
 
@@ -312,7 +312,7 @@ func DuplicateKeys(b []byte) (dup, ok bool) {
 			top--
 		} else {
 			if top >= 0 && stack[top].keys != nil && stack[top].isName {
-				name := foldKey(tok.(string))
+				name := audit.FoldKey(tok.(string))
 				dup = dup || stack[top].keys[name]
 				stack[top].keys[name] = true
 				stack[top].isName = false
@@ -334,20 +334,6 @@ func DuplicateKeys(b []byte) (dup, ok bool) {
 		}
 		return dup, true
 	}
-}
-
-// foldKey maps the names encoding/json treats as one to one string: each
-// letter becomes the smallest of those that differ from it only in case.
-func foldKey(s string) string {
-	return strings.Map(func(r rune) rune {
-		for {
-			next := unicode.SimpleFold(r)
-			if next <= r {
-				return next
-			}
-			r = next
-		}
-	}, s)
 }
 
 // State is where an approval is.

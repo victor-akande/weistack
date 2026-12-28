@@ -298,7 +298,7 @@ func (s *Service) handleCreateBucket(c *call) error {
 	if withSSE {
 		e := bucketSSE{Algorithm: enc.Algorithm, DataAlgorithm: enc.DataAlgorithm, KeyID: enc.KeyID,
 			ProjectID: c.r.Header.Get("x-obs-sse-kms-key-project-id")}
-		if err := s.setBucketEncryption(c, &e); err != nil {
+		if err := s.setBucketEncryption(c, b, &e); err != nil {
 			return err
 		}
 	}

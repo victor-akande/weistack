@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"golang.org/x/crypto/ssh"
@@ -45,12 +44,6 @@ func verifyKeyPairMatch(pubKeyStr, privPEM string) error {
 		return errKeyMismatch
 	}
 	return nil
-}
-
-func kmsKeyResource(urn string) authz.Resource {
-	region, rest, _ := strings.Cut(urn, ":")
-	account, id, _ := strings.Cut(rest, ":key/")
-	return authz.Resource{URN: "kms:" + region + ":" + account + ":KeyId:" + id}
 }
 
 func (s *Service) resolveKMSKeyID(ctx context.Context, t Tenant, enc *encryptionWire) (string, error) {
@@ -103,6 +96,30 @@ func (s *Service) resolveKMSCreateAuthz(ctx context.Context, t Tenant, enc *encr
 	return keyID, resolvedURN, true, nil
 }
 
+// checkKMSKey checks what sealing with a KMS key needs, on the key that
+// NewDataKey would use, except for what checked has already. It makes
+// nothing, neither a data key nor the default key, so that a refused
+// request changes nothing.
+func (s *Service) checkKMSKey(ctx context.Context, r *http.Request, t Tenant, keyID string, checked kmsChecked) error {
+	resolver, ok := s.keys.(cmk.Resolver)
+	if !ok {
+		return errEncryptFailed
+	}
+	urn, err := resolver.Resolve(ctx, t.Region, keyID, "kps")
+	if err != nil {
+		return errEncryptFailed
+	}
+	if !checked.keyURNs[urn] {
+		if err := authz.CheckDependency(r, "kms", "kms:cmk:createDataKey", authz.Resource{URN: urn}); err != nil {
+			return err
+		}
+	}
+	if checked.list {
+		return nil
+	}
+	return authz.CheckDependency(r, "kms", "kms:cmk:list")
+}
+
 func (s *Service) sealPrivateKey(ctx context.Context, r *http.Request, t Tenant, kp *Keypair, privatePEM string, enc *encryptionWire, checked kmsChecked) error {
 	if enc == nil {
 		return errParam
@@ -131,49 +148,18 @@ func (s *Service) sealPrivateKey(ctx context.Context, r *http.Request, t Tenant,
 		keyID := checked.keyID
 		if !checked.hasKeyID {
 			var err error
-			keyID, err = s.resolveKMSKeyID(ctx, t, enc)
-			if err != nil {
+			if keyID, err = s.resolveKMSKeyID(ctx, t, enc); err != nil {
 				return err
 			}
 		}
-		checkedURNs := checked.keyURNs
-		checkedList := checked.list
-		if r != nil {
-			if resolver, ok := s.keys.(cmk.Resolver); ok {
-				resolved, resolveErr := resolver.Resolve(ctx, t.Region, keyID, "kps")
-				if resolveErr != nil {
-					return errEncryptFailed
-				}
-				if !checkedURNs[resolved] {
-					if err := authz.CheckDependency(r, "kms", "kms:cmk:createDataKey", authz.Resource{URN: resolved}); err != nil {
-						return err
-					}
-					if checkedURNs == nil {
-						checkedURNs = map[string]bool{}
-					}
-					checkedURNs[resolved] = true
-				}
-			}
+		if err := s.checkKMSKey(ctx, r, t, keyID, checked); err != nil {
+			return err
 		}
 		dk, err := s.keys.NewDataKey(ctx, t.Region, keyID, "kps")
 		if err != nil {
 			return errEncryptFailed
 		}
 		defer clear(dk.Plain)
-
-		if r != nil {
-			actualRes := kmsKeyResource(dk.KeyURN)
-			if !checkedURNs[actualRes.URN] {
-				if err := authz.CheckDependency(r, "kms", "kms:cmk:createDataKey", actualRes); err != nil {
-					return err
-				}
-			}
-			if !checkedList {
-				if err := authz.CheckDependency(r, "kms", "kms:cmk:list"); err != nil {
-					return err
-				}
-			}
-		}
 
 		if len(dk.Sealed) == 0 || len(dk.Sealed) > maxSealedDataKeyLen {
 			return errEncryptFailed
@@ -211,12 +197,10 @@ func (s *Service) openPrivateKey(ctx context.Context, r *http.Request, t Tenant,
 		if s.keys == nil {
 			return "", errEncryptFailed
 		}
-		if r != nil {
-			res := authz.Resource{URN: "kms:" + t.Region + ":" + s.accountID(ctx) + ":KeyId:" + kp.KMSKeyID}
-			if !checkedKeyURNs[res.URN] {
-				if err := authz.CheckDependency(r, "kms", "kms:cmk:decryptDataKey", res); err != nil {
-					return "", err
-				}
+		res := authz.Resource{URN: "kms:" + t.Region + ":" + s.accountID(ctx) + ":KeyId:" + kp.KMSKeyID}
+		if !checkedKeyURNs[res.URN] {
+			if err := authz.CheckDependency(r, "kms", "kms:cmk:decryptDataKey", res); err != nil {
+				return "", err
 			}
 		}
 		if len(kp.SealedKey) < 4 {

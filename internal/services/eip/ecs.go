@@ -217,9 +217,7 @@ func (s *Service) PortsRemoved(ctx context.Context, t vpc.Tenant, portIDs []stri
 				continue
 			}
 		}
-		if pip.Status == StatusPendingCreate {
-			s.engine.Cancel(pip.ID)
-		}
+		creating := pip.Status == StatusPendingCreate
 		pip.PortID = ""
 		pip.PrivateIP = ""
 		pip.Status = StatusDown
@@ -227,6 +225,10 @@ func (s *Service) PortsRemoved(ctx context.Context, t vpc.Tenant, portIDs []stri
 		pip.UpdatedAt = now
 		if err := s.publicips(t).Put(ctx, pip.ID, pip); err != nil {
 			s.log.ErrorContext(ctx, "unbinding EIP for removed port failed", "publicip_id", pip.ID, "error", err)
+			continue
+		}
+		if creating {
+			s.engine.Cancel(pip.ID)
 		}
 	}
 }
@@ -248,11 +250,11 @@ func (s *Service) AddressesByPort(ctx context.Context, t vpc.Tenant) (map[string
 }
 
 func (s *Service) forceReleasePublicIP(ctx context.Context, t Tenant, pip publicIP, now time.Time) {
-	s.engine.Cancel(pip.ID)
 	if err := s.publicips(t).Delete(ctx, pip.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
 		s.log.ErrorContext(ctx, "deleting EIP for removed port failed", "publicip_id", pip.ID, "error", err)
 		return
 	}
+	s.engine.Cancel(pip.ID)
 	if err := s.releaseAddress(ctx, t.Region, pip.Address); err != nil {
 		s.log.ErrorContext(ctx, "releasing EIP address for removed port failed", "publicip_id", pip.ID, "error", err)
 	}

@@ -145,8 +145,9 @@ Operations that seal or open private keys with `encryption.type = "kms"`
 also check KMS dependencies (evaluating key-level actions against
 `kms:<region>:<account-id>:KeyId:<key-id>`):
 
-- `CreateKeypair`, `ImportPrivateKey` and `BatchImportKeypair` require
-  `kms:cmk:createDataKey` on the KMS key and `kms:cmk:list`;
+- `CreateKeypair`, `ImportPrivateKey`, `BatchImportKeypair` and
+  `NovaCreateKeypair` require `kms:cmk:createDataKey` on the KMS key and
+  `kms:cmk:list`;
 - `ExportPrivateKey` and `BatchExportPrivateKey` require
   `kms:cmk:decryptDataKey` on each KMS-protected key pair's KMS key.
 

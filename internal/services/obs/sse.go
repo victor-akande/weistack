@@ -356,7 +356,8 @@ func (s *Service) handleGetBucketEncryption(c *call) error {
 }
 
 func (s *Service) handlePutBucketEncryption(c *call) error {
-	if _, err := s.bucketFor(c.r.Context(), c.owner, c.target.Bucket); err != nil {
+	b, err := s.bucketFor(c.r.Context(), c.owner, c.target.Bucket)
+	if err != nil {
 		return err
 	}
 	var cfg sseConfiguration
@@ -382,7 +383,7 @@ func (s *Service) handlePutBucketEncryption(c *call) error {
 	default:
 		return errInvalidArgument("KMSDataEncryption must be AES256 or SM4")
 	}
-	if err := s.setBucketEncryption(c, &e); err != nil {
+	if err := s.setBucketEncryption(c, b, &e); err != nil {
 		return err
 	}
 	c.w.WriteHeader(http.StatusOK)
@@ -390,23 +391,27 @@ func (s *Service) handlePutBucketEncryption(c *call) error {
 }
 
 func (s *Service) handleDeleteBucketEncryption(c *call) error {
-	if _, err := s.bucketFor(c.r.Context(), c.owner, c.target.Bucket); err != nil {
+	b, err := s.bucketFor(c.r.Context(), c.owner, c.target.Bucket)
+	if err != nil {
 		return err
 	}
-	if err := s.setBucketEncryption(c, nil); err != nil {
+	if err := s.setBucketEncryption(c, b, nil); err != nil {
 		return err
 	}
 	c.w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 
-func (s *Service) setBucketEncryption(c *call, e *bucketSSE) error {
-	_, err := s.buckets().Update(c.r.Context(), c.target.Bucket, func(b *Bucket) error {
-		b.Encryption = e
+func (s *Service) setBucketEncryption(c *call, b Bucket, e *bucketSSE) error {
+	ctx := c.r.Context()
+	return s.inBucket(ctx, c.owner, b, func() error {
+		_, err := s.buckets().Update(ctx, b.Name, func(b *Bucket) error {
+			b.Encryption = e
+			return nil
+		})
+		if err != nil {
+			return fmt.Errorf("obs: setting bucket encryption: %w", err)
+		}
 		return nil
 	})
-	if err != nil {
-		return fmt.Errorf("obs: setting bucket encryption: %w", err)
-	}
-	return nil
 }

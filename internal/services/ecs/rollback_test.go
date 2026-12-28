@@ -472,3 +472,39 @@ func TestAttachAndDetachVolumeCancelRollsBackPendingState(t *testing.T) {
 	}
 	e.settle(t)
 }
+
+// delete_on_termination is about the server that the EIP was made with, and
+// not about the next one it is bound to.
+func TestReboundEIPOutlivesTheNextServer(t *testing.T) {
+	e, cs, _, _ := newRollbackEnv(t, store.NewMemory())
+	n := e.mustNetwork(t, testTenant, "192.168.1.0/24")
+	e.mustServer(t, n, "publicip", `{"eip": {"iptype": "5_bgp", "bandwidth": {"size": 5, "sharetype": "PER"}}, "delete_on_termination": true}`)
+	e.settle(t)
+	_, out := e.callVPC(t, http.MethodGet, "/v1/{project}/publicips", "")
+	ips := decodeInto[struct {
+		PublicIPs []struct {
+			ID string `json:"id"`
+		} `json:"publicips"`
+	}](t, out).PublicIPs
+	if len(ips) != 1 {
+		t.Fatalf("%s", out)
+	}
+	path := "/v1/{project}/publicips/" + ips[0].ID
+	if code, out := e.callVPC(t, http.MethodPut, path, `{"publicip":{"port_id":""}}`); code != http.StatusOK {
+		t.Fatalf("unbind: %d %s", code, out)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cs.arm(func(op string, scope store.Scope) {
+		if op == "create" && scope.Kind == kindJob {
+			cs.arm(nil)
+			cancel()
+		}
+	})
+	if w := e.send(ctx, serversPath, n.serverBody("name", `"x"`, "publicip", `{"id":"`+ips[0].ID+`"}`)); w.Code < 400 {
+		t.Fatalf("the create was not cut: %d %s", w.Code, w.Body)
+	}
+	if code, out := e.callVPC(t, http.MethodGet, path, ""); code != http.StatusOK {
+		t.Errorf("a rolled back create took the EIP along: %d %s", code, out)
+	}
+}

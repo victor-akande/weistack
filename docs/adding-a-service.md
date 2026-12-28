@@ -56,6 +56,10 @@ service's "Identity Policy-based Authorization" table and checked on the
 operation's API page. A route whose action depends on its body declares
 `authz.Defer()` and calls `authz.Check` once it knows; one Huawei documents
 as needing no permission declares `authz.Public()`.
+Under `-iam=enforce` a request whose permission nothing has decided cannot
+write to the store and is answered `500 WeiStack.0500`, so a handler checks
+before it acts. One that lets callers act on what is their own calls
+`authz.Own` on that path.
 `internal/app/authz_coverage_test.go` fails for a route that declares
 nothing.
 

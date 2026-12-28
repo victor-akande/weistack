@@ -383,7 +383,7 @@ func (s *Service) handleUpdateSecret(w http.ResponseWriter, r *http.Request, t T
 
 	var resolvedKeyID string
 	if b.KMSKeyID != nil && *b.KMSKeyID != "" {
-		resolvedKeyID, err = s.checkUsableKMSKey(r, t.Region, *b.KMSKeyID)
+		resolvedKeyID, err = s.checkUsableKMSKey(r, t, cur.KMSKeyID, *b.KMSKeyID)
 		if err != nil {
 			return err
 		}
@@ -445,7 +445,6 @@ func (s *Service) handleDeleteSecret(w http.ResponseWriter, r *http.Request, t T
 			return err
 		}
 		secID = sec.ID
-		s.engine.Cancel(sec.ID)
 
 		prefix := sec.Name + "/"
 		verScope := store.Scope{Region: t.Region, ProjectID: t.ProjectID, Kind: kindVersion}
@@ -467,6 +466,7 @@ func (s *Service) handleDeleteSecret(w http.ResponseWriter, r *http.Request, t T
 			}
 			return err
 		}
+		s.engine.Cancel(sec.ID)
 		return nil
 	}()
 	if err != nil {

@@ -98,7 +98,7 @@ var paramRE = regexp.MustCompile(`\{[^}]+\}`)
 type probe struct {
 	service, version string
 	method, route    string
-	gate             *authz.Gate
+	gate             *authz.Gate // nil when probed without one
 	approver         authz.Approver
 	info             *reqctx.Info
 	res              *httptest.ResponseRecorder
@@ -117,20 +117,42 @@ func probeRoutes(t *testing.T, body string, visit func(probe)) {
 // answers.
 func probeRoutesAs(t *testing.T, body string, grants authz.Provider, visit func(probe)) {
 	t.Helper()
-	probeRoutesWith(t, body, grants, func() authz.Approver { return nil }, visit)
+	probeRoutesWith(t, probeOptions{body: body, grants: grants}, visit)
 }
 
-// probeRoutesWith is probeRoutesAs with an approver for each request.
-func probeRoutesWith(t *testing.T, body string, grants authz.Provider, approver func() authz.Approver, visit func(probe)) {
+// probeOptions say how probeRoutesWith calls each route.
+type probeOptions struct {
+	body string
+	// grants is what the principal holds; nil calls the routes without a
+	// gate, as -iam=accept does.
+	grants authz.Provider
+	// sealer takes the explanations of denials; nil uses the vault.
+	sealer authz.Sealer
+	// param is the value of a path parameter, by name; nil gives every
+	// parameter the value p1.
+	param func(name string) string
+	// approver makes the approver of each request; nil makes none.
+	approver func() authz.Approver
+}
+
+// probeRoutesWith is probeRoutes with every choice open.
+func probeRoutesWith(t *testing.T, o probeOptions, visit func(probe)) {
 	t.Helper()
-	b := newRouteBench(t, grants)
-	b.approver = approver
+	if o.param == nil {
+		o.param = func(string) string { return "p1" }
+	}
+	b := newRouteBench(t, o.grants)
+	b.approver = o.approver
+	if o.sealer != nil {
+		b.sealer = o.sealer
+	}
 	for _, mr := range b.routes {
 		if mr.service == "obs" && mr.method != http.MethodGet {
 			continue // one catch-all route
 		}
-		path := paramRE.ReplaceAllString(strings.ReplaceAll(mr.route, "/*", "/bucket/key"), "p1")
-		visit(b.call(mr, path, strings.NewReader(body)))
+		path := paramRE.ReplaceAllStringFunc(strings.ReplaceAll(mr.route, "/*", "/bucket/key"),
+			func(p string) string { return o.param(strings.Trim(p, "{}")) })
+		visit(b.call(mr, path, strings.NewReader(o.body)))
 	}
 }
 
@@ -151,14 +173,18 @@ type routeBench struct {
 	principal identity.Principal
 	// known says that services see the principal as the signer of the
 	// request, not only the authorization gate.
-	known  bool
+	known bool
+	// grants is what the principal holds; nil calls the routes without a
+	// gate.
 	grants authz.Provider
 	// approver makes the approver of each request; nil makes none.
 	approver func() authz.Approver
 	vault    *vault.Vault
-	log      *slog.Logger
-	region   string
-	engine   *lifecycle.Engine
+	// sealer takes the explanations of denials; the vault, by default.
+	sealer authz.Sealer
+	log    *slog.Logger
+	region string
+	engine *lifecycle.Engine
 	// routes are in order of service and path.
 	routes []benchRoute
 }
@@ -193,7 +219,7 @@ func newRouteBench(t *testing.T, grants authz.Provider) *routeBench {
 	}
 	sort.Slice(services, func(i, j int) bool { return services[i].Name() < services[j].Name() })
 
-	b := &routeBench{account: acct, principal: identity.Principal{AccountID: acct.ID, UserID: "u1", UserName: "nobody"}, grants: grants, vault: vlt, log: log, region: cfg.Region, engine: engine}
+	b := &routeBench{account: acct, principal: identity.Principal{AccountID: acct.ID, UserID: "u1", UserName: "nobody"}, grants: grants, vault: vlt, sealer: vlt, log: log, region: cfg.Region, engine: engine}
 	inv := inventory.New(inventory.Options{})
 	rec, err := recorder.New(recorder.Options{Store: st, Source: recorder.InventorySource(inv, log), Logger: log})
 	if err != nil {
@@ -249,16 +275,23 @@ func (b *routeBench) call(mr benchRoute, path string, body io.Reader) probe {
 	if b.approver != nil {
 		ap = b.approver()
 	}
-	gate := authz.NewGate(authz.GateOptions{
-		Principal: b.principal,
-		Account:   b.account.ID, Provider: b.grants, Sealer: b.vault, Log: b.log, Approver: ap,
-	})
 	req := httptest.NewRequest(mr.method, path, body)
 	req.Header.Set("Content-Type", "application/json")
 	info := &reqctx.Info{RequestID: "r", Service: mr.service, Region: b.region}
 	ctx := auth.WithIdentity(reqctx.With(req.Context(), info), auth.Identity{Scheme: auth.SchemeNone, Known: b.known, Principal: b.principal})
+	var gate *authz.Gate
+	if b.grants != nil {
+		gate = authz.NewGate(authz.GateOptions{
+			Principal: b.principal,
+			Account:   b.account.ID, Provider: b.grants, Sealer: b.sealer, Log: b.log, Approver: ap,
+		})
+	}
 	w := httptest.NewRecorder()
-	mr.router.ServeHTTP(w, req.WithContext(authz.WithGate(ctx, gate)))
+	if req = req.WithContext(ctx); gate != nil {
+		gate.Serve(mr.router, w, req)
+	} else {
+		mr.router.ServeHTTP(w, req)
+	}
 	return probe{service: mr.service, version: mr.version, method: mr.method, route: mr.route, gate: gate, approver: ap, info: info, res: w}
 }
 
@@ -267,7 +300,7 @@ func TestEveryRouteIsAuthorized(t *testing.T) {
 	probeRoutes(t, "{}", func(p probe) {
 		name := p.service + " " + p.method + " " + p.route
 		seen[name] = true
-		if !p.gate.Consulted() {
+		if !p.gate.Consulted() && !p.gate.Deferred() {
 			t.Errorf("%s: no action declared", name)
 			return
 		}

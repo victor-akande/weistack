@@ -194,3 +194,39 @@ func TestKPSKMSOneApprovalOnceAndSameBody(t *testing.T) {
 		t.Fatalf("standalone kms:cmk:list = %d %s, want 403 %s", status, out, approval.CodeUnavailable)
 	}
 }
+
+// A batch item whose KMS key does not exist fails alone. It is not sealed
+// with the default key instead, which would be made for it.
+func TestBatchImportWithAnUnknownKMSKey(t *testing.T) {
+	t.Parallel()
+	b := newApprovalBench(t)
+	keyID := jsonField(t, b.adminOp("kms.CreateKey", `{"key_alias":"batch-key"}`, ""), "key_info", "key_id")
+	keys := func() string {
+		return b.mustAdmin(http.MethodPost, "/kms/v1.0/"+approvalProject+"/kms/list-keys", `{}`)
+	}
+	before := keys()
+	item := func(name, key string) string {
+		return `{"keypair":{"name":"` + name + `","key_protection":{"encryption":{"type":"kms","kms_key_id":"` + key + `"}}}}`
+	}
+	status, out := b.do(b.user, http.MethodPost, "/kms/v3/"+approvalProject+"/keypairs/batch-import",
+		"["+item("good", keyID)+","+item("bad", "00000000-0000-4000-8000-000000000000")+"]")
+	var got struct {
+		Failed []struct {
+			Name string `json:"keypair_name"`
+		} `json:"failed_keypairs"`
+		Succeeded []struct {
+			Keypair struct {
+				Name string `json:"name"`
+			} `json:"keypair"`
+		} `json:"succeeded_keypairs"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); status != http.StatusOK || err != nil {
+		t.Fatalf("batch import = %d %v", status, err)
+	}
+	if len(got.Failed) != 1 || got.Failed[0].Name != "bad" || len(got.Succeeded) != 1 || got.Succeeded[0].Keypair.Name != "good" {
+		t.Errorf("failed %+v, succeeded %+v; want bad and good", got.Failed, got.Succeeded)
+	}
+	if after := keys(); after != before {
+		t.Errorf("the keys changed\nbefore: %s\nafter:  %s", before, after)
+	}
+}

@@ -324,7 +324,7 @@ func TestImports(t *testing.T) {
 	if err != nil {
 		t.Fatalf("go list: %v", err)
 	}
-	allowed := []string{"actions", "agents", "apierr", "identity", "policy"}
+	allowed := []string{"actions", "agents", "apierr", "audit", "identity", "policy"}
 	for _, imp := range strings.Fields(string(out)) {
 		name, own := strings.CutPrefix(imp, module)
 		if own && !slices.Contains(allowed, strings.TrimPrefix(name, "internal/core/")) ||
