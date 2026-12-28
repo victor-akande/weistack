@@ -99,8 +99,11 @@ on linux_amd64
 2.1.358 (Claude Code)
 ```
 
-**If one is not found**, open a new window and try again. On Windows, if
-`winget` itself is not found, install
+**If one is not found**, open a new window and try again. On Linux and macOS,
+if it is `claude`, its installer has printed under `Setup notes` how to add its
+folder to your `PATH`. Do that, or see
+[Verify your PATH](https://code.claude.com/docs/en/troubleshoot-install#verify-your-path)
+in its documentation. On Windows, if `winget` itself is not found, install
 [Git](https://git-scm.com/install/windows) from its own page, and unpack
 [Terraform](https://developer.hashicorp.com/terraform/install)'s
 `terraform.exe` into the folder `.local\bin` of your home folder.
@@ -879,8 +882,8 @@ stands in for Claude Code and makes the same calls; the guide itself uses a
 real agent. [`test.sh`](test.sh) and [`test.ps1`](test.ps1) run the commands
 above in this order, and compare WeiStack's answers with the ones printed
 here. They do not check what the AI says, and leave out the downloads, the
-sign-in and `cd`. They take each `ID` from WeiStack, and a free port. Do
-step 1 first; it takes about three minutes. **Linux and macOS:**
+installation, the sign-in and `cd`. They take each `ID` from WeiStack, and a
+free port. Do step 1 first; it takes about three minutes. **Linux and macOS:**
 
 ```bash
 WEISTACK=./weistack ./test.sh terminal     # part 1; needs Python 3.9 or later

@@ -258,8 +258,8 @@ says "HTTPS_PROXY=http://127.0.0.1:$WEISTACK_PORT"
 ! grep '=wrong$' "$out" || fail "tf passes on your own settings"
 if [ -z "${REAL_AGENT:-}" ]; then
 	# A task must reach the agent as it is, and must not turn into options.
-	agent '- Say "a x" --tools=default "y b" é' >"$out" 2>&1 || fail "$(cat "$out")"
-	says '(CI) task: "- Say \"a x\" --tools=default \"y b\" \u00e9"'
+	agent $'- Say "a x" --tools=default "y b" é\nand a second line' >"$out" 2>&1 || fail "$(cat "$out")"
+	says '(CI) task: "- Say \"a x\" --tools=default \"y b\" \u00e9\nand a second line"'
 	says '(CI) answer: - Say "a x" --tools=default "y b" é'
 fi
 

@@ -167,9 +167,9 @@ try {
     if ($Out -match '(?m)=wrong\r?$') { throw 'tf passes on your own settings' }
     if (-not $RealAgent) {
         # A task must reach the agent as it is, and must not turn into options.
-        $task = '- Say "a x" --tools=default "y b" ' + [char]0xE9
+        $task = '- Say "a x" --tools=default "y b" ' + [char]0xE9 + "`nand a second line"
         $Out = (agent $task) -join "`n"
-        Assert-Says '(CI) task: "- Say \"a x\" --tools=default \"y b\" \u00e9"'
+        Assert-Says '(CI) task: "- Say \"a x\" --tools=default \"y b\" \u00e9\nand a second line"'
         Assert-Says "(CI) answer: $task"
     }
 
