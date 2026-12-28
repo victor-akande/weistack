@@ -362,7 +362,7 @@ func (s *Server) send(ctx context.Context, req *mcp.CallToolRequest, op Operatio
 		}
 	}
 	if !out.Truncated {
-		if ap, hint := parseApproval(status, header, got); ap != nil {
+		if ap, hint := parseApproval(s.caller.base, status, header, got); ap != nil {
 			out.Approval = ap
 			if hint != "" {
 				out.Hint = hint

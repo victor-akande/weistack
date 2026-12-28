@@ -4,8 +4,8 @@ Approval rules hold back selected calls until a person approves them.
 When IAM policy allows a request and a rule matches it, WeiStack refuses
 the call with `403 WeiStack.0901` and keeps the request in memory. The
 administrator inspects the exact request and targets and approves it with
-`weistack approve` (or `sudo weistack approve ID -service` with the
-system service). The caller then sends the exact same request again, and
+`weistack approve`; the refusal says the exact command for where WeiStack
+runs. The caller then sends the exact same request again, and
 WeiStack lets it through once.
 
 Rules require `-iam=enforce`. A server with rules in force refuses to
@@ -203,8 +203,14 @@ sudo /usr/local/bin/weistack approvals status -service
 sudo /usr/local/bin/weistack approve ap-7k2m9qxw4tzb6c3d -service
 ```
 
-Without the service, drop `sudo` and `-service`, and pass the same
+On macOS, the program is `/usr/local/libexec/weistack/weistack`. Without the
+service, run `weistack` without `sudo` and `-service`, and pass the same
 `-tls-dir` and `-port` flags the server uses.
+
+Times are in UTC. A user who cannot read the administrator's keys gets
+`no administrator keys that this user can read in DIR`, with the command to
+run instead. `weistack approvals init -reset` ends with
+`No approval rules are in force now.` when a server runs.
 
 With `-approvals=deny` (or `WEISTACK_APPROVALS=deny`), every call that
 matches a rule is answered immediately with `403 WeiStack.0904` and no
@@ -238,10 +244,25 @@ envelope, with `X-WeiStack-Hint`.
 | Code | Meaning |
 | --- | --- |
 | `WeiStack.0901` | Approval needed; the message includes the approval ID and the `approve` command. Retry the exact same request once approved |
-| `WeiStack.0902` | Approval is still waiting for a person |
+| `WeiStack.0902` | Approval is still waiting for a person; the message includes the same command |
 | `WeiStack.0903` | A person denied this request; the same request is refused for 10 minutes |
 | `WeiStack.0904` | Approval cannot be given here (see reasons below); only the administrator can make the call |
 | `WeiStack.0905` | Too many requests waiting for approval (20 per caller identity, 100 server-wide) |
+
+The command in `WeiStack.0901` and `WeiStack.0902` is for the machine where
+WeiStack runs, which may not be the caller's:
+
+| WeiStack runs | Command |
+| --- | --- |
+| from a terminal, on Linux, macOS or Windows | `weistack approve ID`, with `-host` and `-port` if they are not the default ones |
+| as the Linux service | `sudo /usr/local/bin/weistack approve ID -service` |
+| as the macOS service | `sudo /usr/local/libexec/weistack/weistack approve ID -service` |
+| in WeiStack's container image | `/weistack approve ID`, in the container: `docker exec -it CONTAINER /weistack approve ID` |
+
+For the service it names the installed program by its full path, wherever
+that is, because `sudo` may not find it by its name. If a WeiStack without
+the service was started with `-tls-dir` or with the administrator's keys, the
+message says to add them, but not what they are.
 
 Closed list of `WeiStack.0904` reasons:
 

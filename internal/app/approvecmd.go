@@ -7,8 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +24,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/policy"
 	coreprintable "github.com/victor-akande/weistack/internal/core/printable"
 	"github.com/victor-akande/weistack/internal/server"
+	"github.com/victor-akande/weistack/internal/service"
 )
 
 const approveUsage = "usage: weistack approve ID [-deny] [flags]"
@@ -30,6 +35,54 @@ var emptySessionPolicyHash = func() string {
 	sum := sha256.Sum256(nil)
 	return hex.EncodeToString(sum[:])
 }()
+
+var executable = os.Executable // changed by tests
+
+// howToApprove is the command that approves a call on this server, which
+// listens on addr. isService is isInstalledService's answer.
+func howToApprove(cfg config.Config, env Env, isService bool, src isolationSource, addr net.Addr) approval.Command {
+	if isService {
+		if m, err := src.readMarker(service.MarkerPath); err == nil && m.Binary != "" {
+			return approval.Command{Service: m.Binary}
+		}
+	}
+	// What docker exec runs gets the container's variables, as this did.
+	given := func(name, value string) bool {
+		return value != "" && (!cfg.InContainer || env.Getenv(config.EnvPrefix+name) != value)
+	}
+	c := approval.Command{
+		OwnKeys: given("TLS_DIR", cfg.TLSDir) || given("ADMIN_ACCESS_KEY", cfg.AdminAccessKey) || given("ADMIN_SECRET_KEY", cfg.AdminSecretKey),
+	}
+	if exe, err := executable(); cfg.InContainer && err == nil {
+		c.Image = exe == approval.ImageProgram
+	}
+	if host := clientHost(cfg); host != config.DefaultHost && host != "localhost" {
+		c.Flags = append(c.Flags, "-host "+host)
+	}
+	if a, ok := addr.(*net.TCPAddr); ok && a.Port != config.DefaultPort {
+		c.Flags = append(c.Flags, "-port "+strconv.Itoa(a.Port))
+	}
+	return c
+}
+
+// noAdminKeys says what to do when err is that this user has no
+// administrator's keys, or may not read them. WeiStack may well be running,
+// as another user. command is what was asked for, without its flags.
+func noAdminKeys(cfg config.Config, env Env, command string, err error) error {
+	if !errors.Is(err, errNoExistingAdmin) && !errors.Is(err, fs.ErrPermission) {
+		return err
+	}
+	if env.inService() {
+		return dataError(fmt.Errorf("%w: start the service first", errNoExistingAdmin))
+	}
+	way := "if WeiStack is running, give the -tls-dir that it was started with, as the user who started it; if not, start it first"
+	if sys := newServiceSystem(); sys.GOOS != "windows" {
+		if m, err := sys.ReadMarker(service.MarkerPath); err == nil && m.Binary != "" {
+			way = fmt.Sprintf("for the service, run: sudo %s %s -service; for a WeiStack started from a terminal, give the -tls-dir that it was started with, as the user who started it", m.Binary, command)
+		}
+	}
+	return dataError(fmt.Errorf("no administrator keys that this user can read in %s: %s", tlsDir(cfg), way))
+}
 
 // approveCommand implements "weistack approve ID [-deny]".
 func approveCommand(ctx context.Context, env Env) error {
@@ -60,10 +113,11 @@ func approveCommand(ctx context.Context, env Env) error {
 
 	c, err := newApprovalsClient(cfg, env)
 	if err != nil {
-		if errors.Is(err, errNoExistingAdmin) {
-			return dataError(errors.New("no administrator keys found: start WeiStack first, or give -tls-dir"))
+		command := "approve " + shown(id)
+		if deny {
+			command += " -deny"
 		}
-		return err
+		return noAdminKeys(cfg, env, command, err)
 	}
 
 	escapedID := url.PathEscape(id)

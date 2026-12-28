@@ -48,6 +48,8 @@ type CallOptions struct {
 	// runs for every check while there are rules. Nil has none. An error
 	// refuses the call, but see UnlistedError.
 	Dependents func(context.Context, Request, Target) ([]Target, error)
+	// Command is how the administrator approves the call.
+	Command Command
 }
 
 // NewCall returns the call of one request.
@@ -194,9 +196,9 @@ func (c *Call) decide(ctx context.Context, targets []Target) (string, error) {
 		c.used = &a
 		return a.ID, nil
 	case OutcomeNew:
-		return a.ID, c.refuse(errNeeded(a.ID))
+		return a.ID, c.refuse(errNeeded(a.ID, c.o.Command))
 	case OutcomeWaiting:
-		return a.ID, c.refuse(errWaiting(a.ID))
+		return a.ID, c.refuse(errWaiting(a.ID, c.o.Command))
 	case OutcomeDenied:
 		return a.ID, c.refuse(errDenied(a.ID))
 	case OutcomeTooMany:

@@ -224,6 +224,7 @@ type Server struct {
 	// approvals holds the calls that wait for a person; nil without an
 	// ApprovalSource.
 	approvals      *approval.Store
+	approveWith    approval.Command
 	approvalSource ApprovalSource
 	listers        map[string]approval.Lister
 	approvalMu     sync.Mutex

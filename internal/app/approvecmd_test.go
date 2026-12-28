@@ -60,8 +60,8 @@ func TestApproveText(t *testing.T) {
 	}
 
 	want := "" +
-		"Approval ap-7k2m9qxw4tzb6c3d, waiting until 10:42:10\n" +
-		"  Asked by   weistack-agent-builder, session mcp-3f2a, at 10:12:10\n" +
+		"Approval ap-7k2m9qxw4tzb6c3d, waiting until 10:42:10 UTC\n" +
+		"  Asked by   weistack-agent-builder, session mcp-3f2a, at 10:12:10 UTC\n" +
 		"  Identity   account acct-1, agency agency-1, key TEMP1234\n" +
 		"  Started by key HPUA1234 of alice (u-1), limited by session policies fedcba9876543210\n" +
 		"  Call       DELETE /v3/0123/instances/5f1c (rds, ap-southeast-1)\n" +
@@ -570,7 +570,7 @@ func TestV08SaysNothingOfPasskeys(t *testing.T) {
 	checkText("rules apply", out+errOut)
 
 	_, out, errOut = approvals(t, tls, "", "status")
-	checkText("approvals status", out+errOut)
+	checkText("approvals status", strings.ReplaceAll(out+errOut, tls, "DIR")) // the directory has the test's name
 
 	_, _, errOut = approvals(t, tls, "", "-h")
 	checkText("approvals help", errOut)

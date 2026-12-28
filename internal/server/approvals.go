@@ -68,6 +68,11 @@ func (s *Server) newApprovals(src ApprovalSource, listers map[string]approval.Li
 	return nil
 }
 
+// ApproveWith sets how the administrator approves a call here, for the
+// answers to calls that wait. It is known once the server listens, and must
+// be set before the server serves.
+func (s *Server) ApproveWith(c approval.Command) { s.approveWith = c }
+
 // unknownRules stand in for rules that a server without any cannot read:
 // they name every call, so that each is refused.
 var unknownRules = func() *approval.Rules {

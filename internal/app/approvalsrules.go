@@ -301,7 +301,7 @@ func approvalsRulesApply(ctx context.Context, env Env, args []string) error {
 		})
 	}
 	if env.Stdout != nil {
-		_, err = io.WriteString(env.Stdout, formatRulesResult(inForce, silent, note))
+		_, err = io.WriteString(env.Stdout, formatRulesResult(len(parsed.Rules), inForce, silent, note))
 		return err
 	}
 	return nil
@@ -398,8 +398,8 @@ func formatRulesPlan(a approval.Analysis, added, removed, changed []string) stri
 }
 
 // formatRulesResult is what apply did.
-func formatRulesResult(inForce bool, silent, note string) string {
-	s := formatInForce(inForce, silent)
+func formatRulesResult(rules int, inForce bool, silent, note string) string {
+	s := formatInForce(rules, inForce, silent)
 	if note != "" {
 		s += note + "\n"
 	}

@@ -149,6 +149,7 @@ func (a *approver) newCall(rules *approval.Rules, blocked string) *approval.Call
 	return approval.NewCall(approval.CallOptions{
 		Store: a.s.approvals, Rules: rules, Principal: id.Principal, Request: req, Asked: askerOf(id, info),
 		Secrets: trace.Secrets, Blocked: blocked, Describe: a.s.describeTargets, Dependents: a.s.dependents(a.unshown == ""),
+		Command: a.s.approveWith,
 	})
 }
 

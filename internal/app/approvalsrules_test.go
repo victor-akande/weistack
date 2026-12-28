@@ -113,15 +113,18 @@ func TestRulesApplyText(t *testing.T) {
 
 	const saved = "Saved. The rules take effect when the server starts.\n"
 	for _, tt := range []struct {
+		rules        int
 		inForce      bool
 		silent, note string
 		want         string
 	}{
-		{true, "", "a note", "In force now.\na note\n"},
-		{false, "", "", saved},
-		{false, "http://127.0.0.1:1", "", "No server answered on http://127.0.0.1:1.\n" + saved},
+		{1, true, "", "a note", "In force now.\na note\n"},
+		{1, false, "", "", saved},
+		{2, false, "http://127.0.0.1:1", "", "No server answered on http://127.0.0.1:1.\n" + saved},
+		{0, true, "", "", "No approval rules are in force now.\n"},
+		{0, false, "", "", "Saved. The server starts without approval rules.\n"},
 	} {
-		if got := formatRulesResult(tt.inForce, tt.silent, tt.note); got != tt.want {
+		if got := formatRulesResult(tt.rules, tt.inForce, tt.silent, tt.note); got != tt.want {
 			t.Errorf("formatRulesResult = %q, want %q", got, tt.want)
 		}
 	}
@@ -206,7 +209,7 @@ func TestApprovalsRulesCommandsOffline(t *testing.T) {
 
 	// status on a stopped server reads from disk.
 	code, out, errOut = approvals(t, tls, "", "status")
-	if code != exitOK || errOut != "" || !strings.Contains(out, "Mode        administrator\n") || !strings.Contains(out, "Available   no (no administrator keys found)") {
+	if code != exitOK || errOut != "" || !strings.Contains(out, "Mode        administrator\n") || !strings.Contains(out, "Available   no (no administrator keys that this user can read in ") {
 		t.Fatalf("status offline: exit %d, out %q, err %q", code, out, errOut)
 	}
 }
@@ -312,9 +315,9 @@ func TestApprovalsRulesAndStatusRunningServer(t *testing.T) {
 		t.Fatalf("status with pending: exit %d, out %q, err %q", code, out, errOut)
 	}
 
-	// init -reset while server is running -> "In force now."
+	// init -reset while the server is running: no rule is left.
 	code, out, errOut = runCmd("yes\n", "init", "-reset")
-	if code != exitOK || errOut != "" || !strings.Contains(out, "In force now.\n") {
+	if code != exitOK || errOut != "" || !strings.HasSuffix(out, "\nNo approval rules are in force now.\n") {
 		t.Fatalf("init -reset live: exit %d, out %q, err %q", code, out, errOut)
 	}
 	if got := approvalRules(t, tls); got != nil {

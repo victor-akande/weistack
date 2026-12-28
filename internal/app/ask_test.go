@@ -599,7 +599,7 @@ func TestRulesAreSavedAndNotInForce(t *testing.T) {
 					t.Errorf("apply does not say what it did: %q", out)
 				}
 				code, out, errOut = runWith(t.Context(), Env{}, strings.NewReader("yes\n"), append([]string{"approvals", "init", "-reset"}, flags...)...)
-				if code != exitData || !strings.Contains(errOut, "every rule is removed on disk, but that is not in force yet") || strings.Contains(out, "In force now") {
+				if code != exitData || !strings.Contains(errOut, "every rule is removed on disk, but that is not in force yet") || strings.Contains(out, "in force now") {
 					t.Errorf("reset, %s: exit %d, %q, %q", output, code, out, errOut)
 				}
 			}

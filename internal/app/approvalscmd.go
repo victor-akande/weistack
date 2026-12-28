@@ -195,7 +195,7 @@ func approvalsInit(ctx context.Context, env Env, args []string) error {
 		if jsonOut {
 			return writeJSON(env.Stdout, map[string]any{"epoch": epoch, "in_force": inForce})
 		}
-		_, err = io.WriteString(out, formatInForce(inForce, silent))
+		_, err = io.WriteString(out, formatInForce(0, inForce, silent))
 		return err
 	}
 	if err := authority.Init(o); err != nil {
@@ -382,11 +382,14 @@ func savedError(saved string, err error) error {
 
 // formatInForce says since when, or from when, the saved rules count.
 // silent is the address where no server answered, if one was asked.
-func formatInForce(inForce bool, silent string) string {
-	const saved = "Saved. The rules take effect when the server starts.\n"
+func formatInForce(rules int, inForce bool, silent string) string {
+	now, saved := "In force now.\n", "Saved. The rules take effect when the server starts.\n"
+	if rules == 0 {
+		now, saved = "No approval rules are in force now.\n", "Saved. The server starts without approval rules.\n"
+	}
 	switch {
 	case inForce:
-		return "In force now.\n"
+		return now
 	case silent != "":
 		return "No server answered on " + silent + ".\n" + saved
 	}
@@ -475,7 +478,7 @@ func approvalsStatus(ctx context.Context, env Env, args []string) error {
 // none answers or there are no keys to ask with.
 func fetchApprovalsStatus(ctx context.Context, cfg config.Config, env Env) (approvalListResp, error) {
 	c, err := newApprovalsClient(cfg, env)
-	why := errNoExistingAdmin.Error()
+	var why string
 	if err == nil {
 		var list approvalListResp
 		callErr := c.call(ctx, http.MethodGet, "/_weistack/approvals", nil, &list)
@@ -490,8 +493,12 @@ func fetchApprovalsStatus(ctx context.Context, cfg config.Config, env Env) (appr
 			return approvalListResp{}, callErr
 		}
 		why = "no server answered on " + c.base
-	} else if !errors.Is(err, errNoExistingAdmin) {
-		return approvalListResp{}, err
+	} else {
+		told := noAdminKeys(cfg, env, "approvals status", err)
+		if !errors.Is(err, errNoExistingAdmin) {
+			return approvalListResp{}, told
+		}
+		why = told.Error()
 	}
 	return offlineApprovalsStatus(cfg, env, why), nil
 }
@@ -600,7 +607,7 @@ func countActedResources(ts []approval.Target) int {
 
 func formatShortTime(ts string) string {
 	if t, err := time.Parse(time.RFC3339, ts); err == nil {
-		return t.UTC().Format("15:04:05")
+		return t.UTC().Format("15:04:05 UTC")
 	}
 	return shown(ts)
 }
