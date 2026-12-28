@@ -138,6 +138,8 @@ func TestUnpinnedCallsAreRefused(t *testing.T) {
 		}
 	})
 
+	// The calls that name what a tracker or a notification uses are in
+	// TestUnfoundNamesOfTrackersCannotBeApproved.
 	t.Run("tracker", func(t *testing.T) {
 		t.Parallel()
 		e := newApprovalEnv(t, `{"id":"r","actions":["cts:tracker:delete"]}`)
@@ -146,21 +148,6 @@ func TestUnpinnedCallsAreRefused(t *testing.T) {
 			for _, query := range []string{"", "?tracker_name=system", "?tracker_type=data"} {
 				e.refused(t, approval.CodeUnavailable, http.MethodDelete, "/cts/v3/"+p+"/trackers"+query, "")
 			}
-		})
-	})
-
-	// The tracker and the notification are known by ID, but the bucket or
-	// the topic that the body names is not.
-	t.Run("tracker and notification updates", func(t *testing.T) {
-		t.Parallel()
-		e := newApprovalEnv(t, `{"id":"r","actions":["cts:tracker:update","cts:notification:update"]}`)
-		e.must(t, http.StatusOK, http.MethodGet, "/cts/v3/"+p+"/trackers", "")
-		made := e.must(t, http.StatusCreated, http.MethodPost, "/cts/v3/"+p+"/notifications", `{"notification_name":"n1","operation_type":"complete"}`)
-		id := jsonField(t, made, "notification_id")
-		unchanged(t, e, func() {
-			e.refused(t, approval.CodeUnavailable, http.MethodPut, "/cts/v3/"+p+"/tracker", `{"tracker_type":"system","tracker_name":"system","status":"disabled"}`)
-			e.refused(t, approval.CodeUnavailable, http.MethodPut, "/cts/v3/"+p+"/notifications",
-				`{"notification_id":"`+id+`","notification_name":"n1","operation_type":"complete","status":"disabled"}`)
 		})
 	})
 

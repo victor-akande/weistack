@@ -70,7 +70,7 @@ func TestWhyNotApprovable(t *testing.T) {
 		"nat:snatRules:update":           "",
 		"kps:SSHKeyPair:bind":            listed["kps:SSHKeyPair:bind"],
 		"iam:policies:createVersionV5":   "when it changes the version of a policy that applies, WeiStack cannot list it",
-		"cts:tracker:create":             notApprovable["cts:tracker:create"],
+		"cts:tracker:create":             "",
 		"vpc:vpcs:list":                  whyRead,
 		"rds:instance:restart":           "",
 		"no:such:action":                 "",
@@ -205,7 +205,7 @@ func TestListersFitTheRows(t *testing.T) {
 	list := func(_ context.Context, _ approval.Where, _ approval.Request, x approval.Target) ([]approval.Target, error) {
 		return approval.Nothing(x), nil
 	}
-	const action = "cts:tracker:create" // nothing lists it yet
+	const action = "iam:policies:createVersionV5" // nothing lists it
 	row := map[string]taken{action: {actions: []string{"obs:bucket:createBucket"}}}
 	for name, tt := range map[string]struct {
 		rows    approvalRows

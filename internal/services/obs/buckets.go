@@ -46,31 +46,43 @@ func (b Bucket) owner() string {
 	return b.Owner
 }
 
-// CreateBucket creates a bucket owned by owner in region.
-func (s *Service) CreateBucket(ctx context.Context, owner, region, name string) (Bucket, error) {
+// CanCreateBucket returns the error that CreateBucket would give now, nil
+// if it would make the bucket. full says that the error is the quota's; the
+// caller records it if the request is refused for it. It writes nothing and
+// takes no lock.
+func (s *Service) CanCreateBucket(ctx context.Context, owner, name string) (full bool, err error) {
 	if !validBucketName(name) {
-		return Bucket{}, errInvalidBucketName
+		return false, errInvalidBucketName
 	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	existing, err := s.buckets().Get(ctx, name)
 	switch {
 	case err == nil && existing.owner() == owner:
-		return Bucket{}, errBucketOwnedByYou
+		return false, errBucketOwnedByYou
 	case err == nil:
-		return Bucket{}, errBucketExists
+		return false, errBucketExists
 	case !errors.Is(err, store.ErrNotFound):
-		return Bucket{}, err
+		return false, err
 	}
 	owned, err := s.buckets().List(ctx, func(b Bucket) bool { return b.owner() == owner })
 	if err != nil {
-		return Bucket{}, err
+		return false, err
 	}
 	if !s.quotas.Allows(quota.OBSBuckets, len(owned), 1) {
+		return true, errTooManyBuckets
+	}
+	return false, nil
+}
+
+// CreateBucket creates a bucket owned by owner in region.
+func (s *Service) CreateBucket(ctx context.Context, owner, region, name string) (Bucket, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	full, err := s.CanCreateBucket(ctx, owner, name)
+	if full {
 		quota.Refuse(ctx, quota.OBSBuckets)
-		return Bucket{}, errTooManyBuckets
+	}
+	if err != nil {
+		return Bucket{}, err
 	}
 	b := Bucket{Name: name, ID: s.ids.UUID(), Owner: owner, Region: region, Created: s.now().UTC()}
 	if err := s.storeNewBucket(ctx, b); err != nil {

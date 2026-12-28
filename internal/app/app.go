@@ -939,14 +939,6 @@ func buildServices(
 	if err != nil {
 		return nil, nil, err
 	}
-	// CTS reads the audit log; it never writes to it.
-	ctsSvc, err := cts.New(cts.Deps{
-		Store: st, Logger: log, Log: trail, Vault: vlt, Accounts: directory,
-		IDs: gen, Quotas: cfg.Quotas, Buckets: ctsBuckets{obsSvc}, Keys: kmsSvc, Now: clock.Now,
-	})
-	if err != nil {
-		return nil, nil, err
-	}
 	var smnAllow []*hostpattern.Pattern
 	for _, raw := range cfg.SMNAllow {
 		p, err := hostpattern.Compile(raw)
@@ -957,6 +949,14 @@ func buildServices(
 	}
 	smnSvc, err := smn.New(smn.Deps{
 		Store: st, IDs: gen, Logger: log, Vault: vlt, Quotas: cfg.Quotas, Directory: directory, Allow: smnAllow, Clock: clock,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	// CTS reads the audit log; it never writes to it.
+	ctsSvc, err := cts.New(cts.Deps{
+		Store: st, Logger: log, Log: trail, Vault: vlt, Accounts: directory,
+		IDs: gen, Quotas: cfg.Quotas, Buckets: ctsBuckets{obsSvc}, Topics: smnSvc, Keys: kmsSvc, Now: clock.Now,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -1016,9 +1016,17 @@ func (b ctsBuckets) BucketAccount(ctx context.Context, name string) (string, boo
 	return b.obs.BucketAccount(ctx, name)
 }
 
+func (b ctsBuckets) CanCreateBucket(ctx context.Context, owner, name string) (bool, error) {
+	return b.obs.CanCreateBucket(ctx, owner, name)
+}
+
 func (b ctsBuckets) CreateBucket(ctx context.Context, owner, region, name string) error {
 	_, err := b.obs.CreateBucket(ctx, owner, region, name)
 	return err
+}
+
+func (b ctsBuckets) BucketEntry(ctx context.Context, name, of string) (approval.Target, bool, error) {
+	return b.obs.BucketEntry(ctx, name, of)
 }
 
 // objectDataDir returns the directory for OBS object bodies and a

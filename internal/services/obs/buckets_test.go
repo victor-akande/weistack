@@ -1,6 +1,7 @@
 package obs
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,6 +10,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/victor-akande/weistack/internal/core/quota"
+	"github.com/victor-akande/weistack/internal/core/store"
 )
 
 func TestResolveAddressing(t *testing.T) {
@@ -328,4 +332,39 @@ func TestDataDirectory(t *testing.T) {
 	if _, err := New(Deps{}); err == nil {
 		t.Fatal("New succeeded without dependencies")
 	}
+}
+
+// CanCreateBucket gives CreateBucket's answer, makes nothing, and waits for
+// no lock.
+func TestCanCreateBucketAnswersAsCreateBucket(t *testing.T) {
+	t.Parallel()
+	const limit = 2
+	e := newQuotaEnv(t, store.NewMemory(), quota.For(map[quota.Key]int{quota.OBSBuckets: limit}))
+	const mine, other = "AKALICE", "AKBOB"
+	for name, owner := range map[string]string{"mine": mine, "theirs": other} {
+		if _, err := e.svc.CreateBucket(t.Context(), owner, "cn-north-4", name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	can := func(name string) (bool, error) {
+		e.svc.mu.Lock()
+		defer e.svc.mu.Unlock()
+		return e.svc.CanCreateBucket(t.Context(), mine, name)
+	}
+	check := func(name string, full bool, want error) {
+		t.Helper()
+		if got, err := can(name); got != full || !errors.Is(err, want) || (err == nil) != (want == nil) {
+			t.Errorf("%s: %t, %v, want %t, %v", name, got, err, full, want)
+		}
+		if _, err := e.svc.CreateBucket(t.Context(), mine, "cn-north-4", name); !errors.Is(err, want) || (err == nil) != (want == nil) {
+			t.Errorf("CreateBucket of %s: %v, want %v", name, err, want)
+		}
+	}
+	for _, name := range []string{"two..dots", "192.168.1.1", "ends-"} {
+		check(name, false, errInvalidBucketName)
+	}
+	check("mine", false, errBucketOwnedByYou)
+	check("theirs", false, errBucketExists)
+	check("new", false, nil)
+	check("one-more", true, errTooManyBuckets)
 }

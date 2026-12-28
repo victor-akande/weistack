@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
@@ -27,6 +28,7 @@ import (
 const (
 	kindNotification = "cts.notification"
 
+	actionCreateNotification = "cts:notification:create"
 	actionUpdateNotification = "cts:notification:update"
 	actionDeleteNotification = "cts:notification:delete"
 )
@@ -280,7 +282,7 @@ func checkFilter(f *notifyFilter) error {
 // checkNotifications checks the action on the notifications the request
 // names.
 func checkNotifications(r *http.Request, action string, ids ...string) error {
-	return checkEach(r, action, "notification", ids...)
+	return checkEach(r, action, notificationResource, ids...)
 }
 
 // notificationIDRE is the form of the IDs that notifications get.
@@ -295,6 +297,29 @@ func auditNotification(ctx context.Context, id string) {
 	}
 }
 
+// planCreateNotification checks a create against what is stored, and
+// returns the notification to store, without its ID. It writes nothing and
+// takes no lock.
+func (s *Service) planCreateNotification(ctx context.Context, t tenant, b *notificationBody) (*notification, error) {
+	n := &notification{
+		Status: statusEnabled, ProjectID: t.ProjectID, Region: t.Region, DomainID: s.accountID(ctx), Created: s.now().UTC(),
+	}
+	if err := b.fill(n); err != nil {
+		return nil, err
+	}
+	all, err := s.notifications(t).List(ctx, nil)
+	if err != nil {
+		return nil, readFailed(err)
+	}
+	if slices.ContainsFunc(all, func(o notification) bool { return o.Name == n.Name }) {
+		return nil, invalid("a notification named " + n.Name + " exists")
+	}
+	if len(all) >= maxNotifications {
+		return nil, invalid("a project has at most 100 key event notifications")
+	}
+	return n, nil
+}
+
 // handleCreateNotification is POST /v3/{project_id}/notifications. A
 // new notification is enabled.
 func (s *Service) handleCreateNotification(w http.ResponseWriter, r *http.Request, t tenant) error {
@@ -303,30 +328,56 @@ func (s *Service) handleCreateNotification(w http.ResponseWriter, r *http.Reques
 	if err := httpx.DecodeJSON(r, &b); err != nil {
 		return invalid("send a JSON object with notification_name and operation_type")
 	}
-	n := notification{
-		ID: s.gen.UUID(), Status: statusEnabled, ProjectID: t.ProjectID, Region: t.Region,
-		DomainID: s.accountID(ctx), Created: s.now().UTC(),
-	}
-	if err := b.fill(&n); err != nil {
-		return err
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	all, err := s.notifications(t).List(ctx, nil)
+	n, err := s.planCreateNotification(ctx, t, &b)
 	if err != nil {
-		return readFailed(err)
+		return err
 	}
-	if slices.ContainsFunc(all, func(o notification) bool { return o.Name == n.Name }) {
-		return invalid("a notification named " + n.Name + " exists")
+	if approval.Asked(ctx) {
+		entries, err := s.notificationEntries(ctx, s.whereOf(ctx, t), nil, n, "")
+		if err != nil {
+			return readFailed(err)
+		}
+		if err := approval.Confirm(ctx, actionCreateNotification, []string{""}, entries); err != nil {
+			return err
+		}
 	}
-	if len(all) >= maxNotifications {
-		return invalid("a project has at most 100 key event notifications")
-	}
-	if err := s.notifications(t).Create(ctx, n.ID, n); err != nil {
+	n.ID = s.gen.UUID()
+	if err := s.notifications(t).Create(ctx, n.ID, *n); err != nil {
 		return writeFailed(err)
 	}
 	reqctx.From(ctx).SetResource(n.ID, n.Name)
-	return httpx.WriteJSON(w, http.StatusCreated, notificationViewOf(&n))
+	return httpx.WriteJSON(w, http.StatusCreated, notificationViewOf(n))
+}
+
+// planUpdateNotification checks an update, and returns the notification it
+// names, if there is one, and the one to store in its place. It writes
+// nothing and takes no lock.
+func (s *Service) planUpdateNotification(ctx context.Context, t tenant, b *notificationBody) (old, n *notification, err error) {
+	if b.NotificationID == nil || *b.NotificationID == "" {
+		return nil, nil, invalid("notification_id is required")
+	}
+	if b.Status == nil || (*b.Status != statusEnabled && *b.Status != statusDisabled) {
+		return nil, nil, invalid("status is enabled or disabled")
+	}
+	all, err := s.notifications(t).List(ctx, nil)
+	if err != nil {
+		return nil, nil, readFailed(err)
+	}
+	i := slices.IndexFunc(all, func(o notification) bool { return o.ID == *b.NotificationID })
+	if i < 0 {
+		return nil, nil, invalid("no notification has the ID " + *b.NotificationID)
+	}
+	old, next := &all[i], all[i]
+	if err := b.fill(&next); err != nil {
+		return old, nil, err
+	}
+	if slices.ContainsFunc(all, func(o notification) bool { return o.ID != next.ID && o.Name == next.Name }) {
+		return old, nil, invalid("a notification named " + next.Name + " exists")
+	}
+	next.Status = *b.Status
+	return old, &next, nil
 }
 
 // handleUpdateNotification is PUT /v3/{project_id}/notifications: the
@@ -347,32 +398,30 @@ func (s *Service) handleUpdateNotification(w http.ResponseWriter, r *http.Reques
 	if err := checkNotifications(r, actionUpdateNotification, *b.NotificationID); err != nil {
 		return err
 	}
-	if b.Status == nil || (*b.Status != statusEnabled && *b.Status != statusDisabled) {
-		return invalid("status is enabled or disabled")
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	all, err := s.notifications(t).List(ctx, nil)
+	old, n, err := s.planUpdateNotification(ctx, t, &b)
+	if old != nil {
+		reqctx.From(ctx).SetResource(old.ID, old.Name)
+	}
 	if err != nil {
-		return readFailed(err)
-	}
-	i := slices.IndexFunc(all, func(o notification) bool { return o.ID == *b.NotificationID })
-	if i < 0 {
-		return invalid("no notification has the ID " + *b.NotificationID)
-	}
-	n := all[i]
-	reqctx.From(ctx).SetResource(n.ID, n.Name)
-	if err := b.fill(&n); err != nil {
 		return err
 	}
-	if slices.ContainsFunc(all, func(o notification) bool { return o.ID != n.ID && o.Name == n.Name }) {
-		return invalid("a notification named " + n.Name + " exists")
+	if approval.Asked(ctx) {
+		where := s.whereOf(ctx, t)
+		of := NotificationURN(where.Region, where.AccountID, old.ID)
+		entries, err := s.notificationEntries(ctx, where, old, n, of)
+		if err != nil {
+			return readFailed(err)
+		}
+		if err := approval.Confirm(ctx, actionUpdateNotification, []string{of}, entries); err != nil {
+			return err
+		}
 	}
-	n.Status = *b.Status
-	if err := s.notifications(t).Put(ctx, n.ID, n); err != nil {
+	if err := s.notifications(t).Put(ctx, n.ID, *n); err != nil {
 		return writeFailed(err)
 	}
-	return httpx.WriteJSON(w, http.StatusOK, notificationViewOf(&n))
+	return httpx.WriteJSON(w, http.StatusOK, notificationViewOf(n))
 }
 
 // handleDeleteNotification is DELETE /v3/{project_id}/notifications?
@@ -398,7 +447,15 @@ func (s *Service) handleDeleteNotification(w http.ResponseWriter, r *http.Reques
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var victims []notification
+	var urns []string
+	where := s.whereOf(ctx, t)
+	seen := map[string]bool{}
 	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
 		n, err := s.notifications(t).Get(ctx, id)
 		if errors.Is(err, store.ErrNotFound) {
 			continue
@@ -406,8 +463,17 @@ func (s *Service) handleDeleteNotification(w http.ResponseWriter, r *http.Reques
 		if err != nil {
 			return readFailed(err)
 		}
+		victims = append(victims, n)
+		urns = append(urns, NotificationURN(where.Region, where.AccountID, n.ID))
+	}
+	if len(victims) > 0 {
+		if err := approval.Confirm(ctx, actionDeleteNotification, urns, nil); err != nil {
+			return err
+		}
+	}
+	for _, n := range victims {
 		reqctx.From(ctx).SetResource(n.ID, n.Name)
-		if err := s.notifications(t).Delete(ctx, id); err != nil {
+		if err := s.notifications(t).Delete(ctx, n.ID); err != nil {
 			return writeFailed(err)
 		}
 	}

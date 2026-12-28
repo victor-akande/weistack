@@ -265,6 +265,9 @@ func TestTrackerQuota(t *testing.T) {
 			if !strings.Contains(string(out), "CTS.0200") {
 				t.Errorf("over the limit: %s", out)
 			}
+			if d := e.lastDecision(t); d.By != audit.ByQuota || d.Detail != string(quota.CTSDataTracker) {
+				t.Errorf("over the limit: the audit log says %+v", d)
+			}
 		}
 		if status != want {
 			t.Fatalf("tracker %d = %d %s", i, status, out)
