@@ -69,6 +69,17 @@ func Uninstall(ctx context.Context, s *System, opts UninstallOptions) (*Uninstal
 		return nil, nil, err
 	}
 
+	hasApprovalsDropIn := false
+	if m.Platform == PlatformSystemd {
+		if _, lerr := s.Lstat(LinuxApprovalsDropIn); lerr == nil {
+			hasApprovalsDropIn = true
+		}
+	}
+	hasApprovalsWitness := false
+	if _, lerr := s.Lstat(ApprovalsPath); lerr == nil {
+		hasApprovalsWitness = true
+	}
+
 	removePaths := append([]string(nil), m.Files...)
 	keptPaths := []string{}
 	if opts.Purge {
@@ -78,6 +89,12 @@ func Uninstall(ctx context.Context, s *System, opts UninstallOptions) (*Uninstal
 		if m.LogDir != "" {
 			removePaths = append(removePaths, m.LogDir)
 		}
+		if hasApprovalsDropIn {
+			removePaths = append(removePaths, LinuxApprovalsDropIn)
+		}
+		if hasApprovalsWitness {
+			removePaths = append(removePaths, ApprovalsPath)
+		}
 		removePaths = append(removePaths, MarkerPath)
 	} else {
 		if m.StateDir != "" {
@@ -85,6 +102,12 @@ func Uninstall(ctx context.Context, s *System, opts UninstallOptions) (*Uninstal
 		}
 		if m.LogDir != "" {
 			keptPaths = append(keptPaths, m.LogDir)
+		}
+		if hasApprovalsDropIn {
+			keptPaths = append(keptPaths, LinuxApprovalsDropIn)
+		}
+		if hasApprovalsWitness {
+			keptPaths = append(keptPaths, ApprovalsPath)
 		}
 		keptPaths = append(keptPaths, MarkerPath)
 	}
@@ -424,12 +447,36 @@ func Uninstall(ctx context.Context, s *System, opts UninstallOptions) (*Uninstal
 			}
 		}
 
-		switch m.Platform {
-		case PlatformSystemd:
-			if err := runTool(ctx, s, userdelPath, m.User); err != nil {
+		// These two go before the user: if one of them cannot be removed, the
+		// user is still there, and the purge can be run again.
+		if m.Platform == PlatformSystemd {
+			removedDropIn, err := s.RemoveApprovalsDropIn(hasApprovalsDropIn || hasApprovalsWitness)
+			if err != nil {
 				return nil, nil, err
 			}
-			res.UserDeleted = true
+			if removedDropIn {
+				res.Removed = append(res.Removed, LinuxApprovalsDropIn)
+				if err := runTool(ctx, s, systemctlPath, "daemon-reload"); err != nil {
+					return nil, nil, err
+				}
+			}
+		}
+		removedWitness, err := s.RemoveApprovalsWitness()
+		if err != nil {
+			return nil, nil, err
+		}
+		if removedWitness {
+			res.Removed = append(res.Removed, ApprovalsPath)
+		}
+
+		switch m.Platform {
+		case PlatformSystemd:
+			// The user is gone already when an earlier purge stopped after this.
+			if _, stderr, err := s.Run(ctx, userdelPath, m.User); err == nil {
+				res.UserDeleted = true
+			} else if !strings.Contains(string(stderr), "does not exist") {
+				return nil, nil, toolError([]string{userdelPath, m.User}, stderr, err)
+			}
 		case PlatformLaunchd:
 			if err := runTool(ctx, s, dsclPath, ".", "-delete", "/Users/"+m.User); err != nil {
 				return nil, nil, err

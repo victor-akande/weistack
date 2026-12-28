@@ -126,6 +126,24 @@ func verifyIsolation(cfg config.Config, src isolationSource) (server.IsolationVi
 	return view, dataDir
 }
 
+// isInstalledService reports whether this server is the installed service:
+// it runs as the marker's user, on the TLS directory that the unit gives it.
+// It does not look at the data directory. The service's user can put a
+// symlink there, and an administrator may have moved the data that way.
+func isInstalledService(cfg config.Config, src isolationSource) bool {
+	if src == nil || src.goos() == "windows" {
+		return false
+	}
+	marker, err := src.readMarker(service.MarkerPath)
+	if err != nil || marker.UID == 0 || marker.StateDir == "" {
+		return false
+	}
+	if uid := src.euid(); uid <= 0 || uint64(uid) != uint64(marker.UID) {
+		return false
+	}
+	return filepath.Clean(tlsDir(cfg)) == filepath.Join(marker.StateDir, "tls")
+}
+
 // isUnderDir reports whether dir is equal to or inside base. Both paths must
 // be absolute.
 func isUnderDir(dir, base string) bool {

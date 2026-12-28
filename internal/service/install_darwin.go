@@ -238,6 +238,11 @@ func installPlatform(
 			{Path: DarwinPlistPath, Owner: "root", Group: "wheel", Mode: "0644", Content: string(plistBytes)},
 			{Path: MarkerPath, Owner: "root", Group: "wheel", Mode: "0644", Content: string(markerBytes)},
 		}
+		if !s.HasApprovalsWitness() && s.approvalsRecordIn(DarwinStateDir) {
+			planned = append(planned, PlannedFile{
+				Path: ApprovalsPath, Owner: "root", Group: "wheel", Mode: "0644", Content: approvalsWitnessContent,
+			})
+		}
 		cmds := [][]string{}
 		if !userExists {
 			plannedID := darwinMinUID

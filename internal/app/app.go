@@ -257,11 +257,15 @@ func Run(ctx context.Context, env Env) error {
 	return serve(ctx, cfg, env)
 }
 
+// Injectable hooks for tests.
+var newServerIsolationSource = newRealIsolationSource
+
 func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 	log := newLoggerForEnv(cfg, env)
 
-	isoSrc := newRealIsolationSource()
+	isoSrc := newServerIsolationSource()
 	cfg, iso := startupIsolation(cfg, isoSrc)
+	isService := isInstalledService(cfg, isoSrc)
 	iso, err = prepareDataDir(cfg, iso, isoSrc, log)
 	if err != nil {
 		return dataError(err)
@@ -308,9 +312,15 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 
 	// The approval rules in force, from the directory of the
 	// administrator's credentials. Without any it writes nothing.
-	approvals, err := authority.Open(authority.Options{TLSDir: tlsDir(cfg), Log: log})
+	// Only the installed service looks at root's witness.
+	ao := authorityOptions(cfg, isService)
+	ao.Log = log
+	approvals, err := authority.Open(ao)
 	if err != nil {
 		return dataError(err)
+	}
+	if isService {
+		warnMissingRootWitness(ao)
 	}
 
 	// Faults injected through the admin API reach the lifecycle engine

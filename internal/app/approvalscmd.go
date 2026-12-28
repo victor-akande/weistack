@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/core/identity"
 	"github.com/victor-akande/weistack/internal/core/sigcheck"
+	"github.com/victor-akande/weistack/internal/service"
 )
 
 const approvalsUsage = "usage: weistack approvals init [-reset] [flags]\n" +
@@ -37,7 +39,36 @@ var (
 	// approvalCallTimeout is for one request, and not for the time a
 	// person takes to read.
 	approvalCallTimeout = 30 * time.Second
+	// approvalsRootWitness is root's witness path when running as the
+	// installed service. Variable for tests.
+	approvalsRootWitness = service.ApprovalsPath
 )
+
+// authorityOptions builds authority.Options for cfg, attaching root's
+// witness only when running as the installed service (server or -service
+// child).
+func authorityOptions(cfg config.Config, isService bool) authority.Options {
+	o := authority.Options{TLSDir: tlsDir(cfg)}
+	if isService {
+		o.RootWitness = approvalsRootWitness
+	}
+	return o
+}
+
+// warnMissingRootWitness says so when the installed service has an approvals
+// record that root does not know of: nothing would then notice that the
+// record is removed, and on Linux an older version would start.
+func warnMissingRootWitness(o authority.Options) {
+	if _, err := os.Lstat(o.RootWitness); !errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	for _, name := range []string{authority.DirName, authority.WitnessName} {
+		if _, err := os.Lstat(filepath.Join(o.TLSDir, name)); err == nil {
+			o.Log.Warn("approvals are in use, but the service's safeguards for them are missing: run weistack service install again, as root", "missing", o.RootWitness)
+			return
+		}
+	}
+}
 
 // approvalsCommand manages the approval rules on this machine and shows
 // the approvals status.
@@ -54,14 +85,13 @@ func approvalsCommand(ctx context.Context, env Env) error {
 	case "rules":
 		return approvalsRules(ctx, env, args[1:])
 	case "check":
-		// It only proves that this binary knows approvals, for a service
-		// manager to ask before it starts the server. The server itself
-		// decides about the record, so nothing is read here, and no
-		// setting can make it fail.
+		// For a service manager to ask before it starts the server. An
+		// older version does not know the command, and fails. The server
+		// itself decides about the record, and no setting can make this fail.
 		if len(args) > 1 {
 			return usageError(fmt.Errorf("weistack approvals check takes no arguments; unexpected argument %q", args[1]))
 		}
-		return nil
+		return checkServiceRunsThis(newServiceSystem())
 	case "-h", "-help", "--help":
 		if env.Stderr != nil {
 			fmt.Fprintln(env.Stderr, approvalsUsage)
@@ -70,6 +100,44 @@ func approvalsCommand(ctx context.Context, env Env) error {
 	default:
 		return usageError(fmt.Errorf("%s; unexpected argument %q", approvalsUsage, args[0]))
 	}
+}
+
+// checkServiceRunsThis fails when the installed service runs another binary
+// than this one. The drop-in names this binary by its path, and an older
+// version that is installed from another path rewrites the unit and the
+// marker, but not the drop-in. Without a marker that can be read it says
+// nothing: this check must never stop a healthy service.
+func checkServiceRunsThis(sys *service.System) error {
+	m, err := sys.ReadMarker(service.MarkerPath)
+	if err != nil || m.Binary == "" {
+		return nil //nolint:nilerr // see above
+	}
+	exe, err := sys.Executable()
+	if err != nil {
+		return nil //nolint:nilerr // see above
+	}
+	if resolved, err := sys.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	want := m.Binary
+	if resolved, err := sys.EvalSymlinks(want); err == nil {
+		want = resolved
+	}
+	if exe == want {
+		return nil
+	}
+	this, err := os.Stat(exe)
+	if err != nil {
+		return nil //nolint:nilerr // see above
+	}
+	if other, err := os.Stat(want); err == nil && os.SameFile(this, other) {
+		return nil
+	}
+	return dataError(fmt.Errorf("the service now runs %s, and this check is %s: "+
+		"the service was installed again from another path, perhaps by an older version without approval rules; "+
+		"to go on with this version, run: sudo %s service install; "+
+		"to run without approval rules on purpose, remove %s, and then run: sudo systemctl daemon-reload",
+		m.Binary, exe, exe, service.LinuxApprovalsDropIn))
 }
 
 // approvalsInit makes the approvals record, or with -reset a new one
@@ -97,7 +165,7 @@ func approvalsInit(ctx context.Context, env Env, args []string) error {
 	if out == nil {
 		out = io.Discard
 	}
-	o := authority.Options{TLSDir: tlsDir(cfg)}
+	o := authorityOptions(cfg, env.inService())
 	if env.Stderr != nil {
 		o.Log = slog.New(slog.NewTextHandler(env.Stderr, nil))
 	}
@@ -423,17 +491,17 @@ func fetchApprovalsStatus(ctx context.Context, cfg config.Config, env Env) (appr
 	} else if !errors.Is(err, errNoExistingAdmin) {
 		return approvalListResp{}, err
 	}
-	return offlineApprovalsStatus(cfg, why), nil
+	return offlineApprovalsStatus(cfg, env, why), nil
 }
 
-func offlineApprovalsStatus(cfg config.Config, why string) approvalListResp {
+func offlineApprovalsStatus(cfg config.Config, env Env, why string) approvalListResp {
 	out := approvalListResp{
 		Mode:      "administrator",
 		Available: false,
 		Reason:    why,
 		Approvals: []approvalDetailResp{},
 	}
-	o := authority.Options{TLSDir: tlsDir(cfg)}
+	o := authorityOptions(cfg, env.inService())
 	a, err := authority.Open(o)
 	if err != nil {
 		out.Reason = err.Error()
@@ -561,5 +629,9 @@ func parseBoolFlag(value, name string) (bool, error) {
 	}
 }
 
-// downgradeNote is printed after rules apply when there are rules.
-const downgradeNote = "Note: WeiStack v0.7 and older do not know approval rules. If you go back to one, it runs without them and does not say so."
+// These notes are printed after rules apply when there are rules: the second
+// for the installed Linux service, which has the drop-in.
+const (
+	downgradeNote        = "Note: WeiStack v0.7 and older do not know approval rules. If you go back to one, it runs without them and does not say so."
+	downgradeNoteSystemd = "Note: WeiStack v0.7 and older do not know approval rules. If you go back to one, the service does not start, unless you remove " + service.LinuxApprovalsDropIn + "."
+)

@@ -229,6 +229,78 @@ Under `-service`, WeiStack refuses:
 - writing `backup - -service` or `agent create -service` directly to a
   terminal stdout.
 
+### Approvals witness, missing record, and systemd drop-in
+
+If you never use approval rules, the service writes no approvals files and
+its unit files do not change. Once `approvals init -service` or
+`approvals rules apply - -service` saves an authority record under
+`<state>/tls/`:
+
+- **Root's witness (`/etc/weistack/approvals.json`, `0644`, owned by
+  root):** records that approvals are in use on this service. The service
+  user cannot remove it. If `<state>/tls/authority/` and
+  `<state>/tls/authority.created` are removed while this file exists, the
+  installed service refuses to start (`the approvals record is missing`).
+- **Linux systemd drop-in
+  (`/etc/systemd/system/weistack.service.d/approvals.conf`, `0644`, owned
+  by root):** runs `ExecStartPre=<binary> approvals check` before starting
+  the service (reloaded without restarting the running service).
+  WeiStack v0.7 and older do not know `approvals`, so the check fails and
+  the service does not start silently without your rules. The check also
+  fails when `/etc/weistack/service.json` names another binary than the one
+  in the drop-in: then an older version was installed from another path. Its
+  message in the journal says how to go on.
+
+`service install` writes the drop-in again when one of the two files is
+there. It also looks for a record in `<state>/tls/`, for example after you
+copied the state directory to a new machine, and then writes both files. A
+service that has a record but no `/etc/weistack/approvals.json` logs a
+warning at its start: run `service install` again.
+
+**Repairing a missing approvals record:** if you have your own copy of the
+state directory, put `<state>/tls/authority/` and
+`<state>/tls/authority.created` back from it, with their owner and modes. An
+archive of `weistack backup` does not help: it leaves `authority/` out.
+Without a copy, reset the record. This command asks you to type `yes`, so
+run it on its own:
+
+```bash
+sudo /usr/local/bin/weistack approvals init -reset -service
+```
+
+Then apply your rules again, and restart the service:
+
+```bash
+sudo /usr/local/bin/weistack approvals rules apply - -service < rules.json
+sudo systemctl restart weistack.service
+```
+
+On macOS, replace `/usr/local/bin/weistack` with
+`/usr/local/libexec/weistack/weistack` and restart with
+`sudo launchctl kickstart -k system/com.weistack.weistack`.
+
+**Going back to WeiStack v0.7 on purpose (Linux):** to run an older
+version without approvals, remove the drop-in and reload systemd:
+
+```bash
+sudo rm /etc/systemd/system/weistack.service.d/approvals.conf
+sudo systemctl daemon-reload
+```
+
+`service uninstall -purge` of v0.7 does not know the two files and leaves
+them. If you install this version again after that, the service does not
+start, because its record is missing. Before that install, remove both files:
+
+```bash
+sudo rm -f /etc/weistack/approvals.json /etc/systemd/system/weistack.service.d/approvals.conf
+sudo systemctl daemon-reload
+```
+
+On macOS there is only `/etc/weistack/approvals.json`.
+
+See [approvals](approvals.md#going-back-to-v07) for what the drop-in does
+and does not cover.
+
 ## 7. Secret outputs (`-out FILE` and pipelines)
 
 Backup archives hold the vault key, and agent files hold the agent's
@@ -414,9 +486,12 @@ sudo /usr/local/bin/weistack service uninstall -purge -yes
 
 `-purge` requires `-yes` (without `-yes`, it exits `2` and lists every path
 that would be removed). It removes the units or plist, the state directory,
-the log directory (macOS), the service user and group, and finally
-`/etc/weistack/service.json`. Removal never follows symlinks, and the binary
-is always left in place for you to remove yourself.
+the log directory (macOS), the service user and group,
+`/etc/weistack/approvals.json` and `/etc/systemd/system/weistack.service.d/approvals.conf`
+(removing `/etc/systemd/system/weistack.service.d` if it is then empty)
+when approvals have been used, and finally `/etc/weistack/service.json`.
+Removal never follows symlinks, and the binary is always left in place for
+you to remove yourself.
 
 ### What `-purge` refuses
 

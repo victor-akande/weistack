@@ -44,6 +44,10 @@ func (e Env) inService() bool {
 	return false
 }
 
+func (e Env) onSystemd() bool {
+	return false
+}
+
 func (e Env) serviceStep() (step, stamp string, ok bool) {
 	return "", "", false
 }

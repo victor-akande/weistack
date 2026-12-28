@@ -275,6 +275,9 @@ func approvalsRulesApply(ctx context.Context, env Env, args []string) error {
 	note := ""
 	if len(parsed.Rules) > 0 {
 		note = downgradeNote
+		if env.onSystemd() {
+			note = downgradeNoteSystemd
+		}
 	}
 
 	if jsonOut {
