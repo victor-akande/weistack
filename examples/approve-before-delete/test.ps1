@@ -122,6 +122,9 @@ try {
     }
     Set-Location $Work
     $env:TF_CLI_ARGS_init = $env:TF_CLI_ARGS_apply = $env:TF_CLI_ARGS_destroy = '-no-color'
+    # In a UTF-8 window, as in CI, PowerShell 5.1 sends a byte-order mark before
+    # an answer that is piped, and Terraform then does not see `yes`.
+    try { $OldInput = [Console]::InputEncoding; [Console]::InputEncoding = New-Object Text.UTF8Encoding $false } catch { $OldInput = $null }
 
     Step 'Before you start'
     Run 'mkdir state'
@@ -278,6 +281,7 @@ try {
     }
     Pop-Location
     $env:PATH = $OldPath
+    if ($OldInput) { [Console]::InputEncoding = $OldInput }
     Remove-Item Env:\WEISTACK_PORT, Env:\TF_CLI_ARGS_init, Env:\TF_CLI_ARGS_apply, Env:\TF_CLI_ARGS_destroy -ErrorAction SilentlyContinue
     foreach ($name in $Before.Keys) { [Environment]::SetEnvironmentVariable($name, $Before[$name]) }
     Remove-Item $Tmp -Recurse -Force -ErrorAction SilentlyContinue
