@@ -73,6 +73,79 @@ func camelWords(s string) []string {
 	return append(out, s[start:])
 }
 
+// renamed is what the catalogue calls some everyday words, singular: the
+// words of a search are replaced with it.
+var renamed = map[string]string{
+	"disk":            "volume",
+	"vm":              "server",
+	"virtual machine": "server",
+	"firewall":        "securitygroup",
+	"elastic ip":      "publicip",
+}
+
+// subject is a word that means a whole service: each of its operations
+// matches the word, and no other service's does.
+type subject struct {
+	service string
+	// names are what the service's operations call it. The first stands
+	// in for the word when a search is compared with a whole name.
+	names []string
+}
+
+// subjects are the everyday words for what a service manages, singular:
+// RDS deletes a database with DeleteInstance.
+var subjects = map[string]subject{
+	"database":   {"rds", []string{"instance"}},
+	"db":         {"rds", []string{"instance"}},
+	"mysql":      {"rds", []string{"instance"}},
+	"postgres":   {"rds", []string{"instance"}},
+	"postgresql": {"rds", []string{"instance"}},
+	"network":    {"vpc", []string{"vpc", "subnet"}},
+}
+
+// everyday looks t up in m, plural or not.
+func everyday[T any](m map[string]T, t string) (T, bool) {
+	if v, ok := m[t]; ok {
+		return v, true
+	}
+	v, ok := m[singular(t)]
+	return v, ok
+}
+
+// queryTerms splits a search into lower-case words, the renamed ones
+// replaced.
+func queryTerms(query string) []string {
+	in := strings.Fields(strings.ToLower(query))
+	out := make([]string, 0, len(in))
+	for i := 0; i < len(in); i++ {
+		if i+1 < len(in) {
+			if name, ok := everyday(renamed, in[i]+" "+in[i+1]); ok {
+				out = append(out, name)
+				i++
+				continue
+			}
+		}
+		if name, ok := everyday(renamed, in[i]); ok {
+			out = append(out, name)
+			continue
+		}
+		out = append(out, in[i])
+	}
+	return out
+}
+
+// score is how well op, whose name in lower case is name, matches the
+// subject: 0 when it is another service's.
+func (s subject) score(op Operation, name string) int {
+	switch {
+	case !strings.EqualFold(op.Service, s.service):
+		return 0
+	case slices.ContainsFunc(s.names, func(n string) bool { return strings.Contains(name, n) }):
+		return 4
+	}
+	return 1
+}
+
 // search returns the operations that match every word of query, best
 // first: the operation whose name is the query's words run together
 // ("list vpcs" is ListVpcs) comes first, and a word that names the
@@ -80,7 +153,7 @@ func camelWords(s string) []string {
 // operation matches every word, it returns those that match any, and
 // partial is true.
 func (c Catalogue) search(query, service string, readOnly *bool) (ops []Operation, partial bool) {
-	terms := strings.Fields(strings.ToLower(query))
+	terms := queryTerms(query)
 	ops = c.rank(terms, service, readOnly, true)
 	if len(ops) == 0 && len(terms) > 1 {
 		return c.rank(terms, service, readOnly, false), true
@@ -97,7 +170,13 @@ func (c Catalogue) Search(query string) []Operation {
 // rank scores the operations against terms. With every, an operation
 // must match each term; without, one is enough.
 func (c Catalogue) rank(terms []string, service string, readOnly *bool, every bool) []Operation {
-	joined := strings.Join(terms, "")
+	joined := ""
+	for _, t := range terms {
+		if sub, ok := everyday(subjects, t); ok {
+			t = sub.names[0]
+		}
+		joined += t
+	}
 	type hit struct {
 		op    Operation
 		score int
@@ -119,6 +198,13 @@ func (c Catalogue) rank(terms []string, service string, readOnly *bool, every bo
 			score += 20
 		}
 		for _, t := range terms {
+			if sub, ok := everyday(subjects, t); ok {
+				if n := sub.score(op, name); n > 0 {
+					score += n
+					matched++
+				}
+				continue
+			}
 			switch {
 			case name == t:
 				score += 10

@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/victor-akande/weistack/internal/core/identity"
 )
@@ -33,6 +35,7 @@ func TestAgentRateLimit(t *testing.T) {
 	other := e.mustAssume(t, calm)
 
 	// The burst, spent across two sessions of the same agent.
+	start := time.Now()
 	for i := range 2 * testAgentRate {
 		s := first
 		if i%2 == 1 {
@@ -42,15 +45,47 @@ func TestAgentRateLimit(t *testing.T) {
 			t.Fatalf("request %d of the burst = %d, want 200", i+1, status)
 		}
 	}
-	for _, s := range []session{first, second} {
-		res := e.raw(t, s.creds, s.token, http.MethodGet, "/vpc/v1/"+busy.ProjectID+"/vpcs")
-		if res.status != http.StatusTooManyRequests || !strings.Contains(res.body, `"APIGW.0308"`) ||
-			!strings.Contains(res.body, "The throttling threshold has been reached.") {
-			t.Errorf("over the rate = %d %s, want 429 APIGW.0308", res.status, res.body)
+	// Then many at once from each session: the bucket refills while they
+	// run, so on a slow machine some pass, but never all.
+	const atOnce = 12
+	answers := map[string][]rawResponse{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for name, s := range map[string]session{"first": first, "second": second} {
+		for range atOnce {
+			wg.Go(func() {
+				res := e.raw(t, s.creds, s.token, http.MethodGet, "/vpc/v1/"+busy.ProjectID+"/vpcs")
+				mu.Lock()
+				defer mu.Unlock()
+				answers[name] = append(answers[name], res)
+			})
 		}
-		if secs, err := strconv.Atoi(res.retryAfter); err != nil || secs < 1 {
-			t.Errorf("Retry-After = %q, want whole seconds", res.retryAfter)
+	}
+	wg.Wait()
+	passed, refused := 2*testAgentRate, 0
+	for name, all := range answers {
+		before := refused
+		for _, res := range all {
+			if res.status == http.StatusOK {
+				passed++
+				continue
+			}
+			refused++
+			if res.status != http.StatusTooManyRequests || !strings.Contains(res.body, `"APIGW.0308"`) ||
+				!strings.Contains(res.body, "The throttling threshold has been reached.") {
+				t.Errorf("over the rate = %d %s, want 429 APIGW.0308", res.status, res.body)
+			}
+			if secs, err := strconv.Atoi(res.retryAfter); err != nil || secs < 1 {
+				t.Errorf("Retry-After = %q, want whole seconds", res.retryAfter)
+			}
 		}
+		if refused == before {
+			t.Errorf("the %s session was never refused in %d requests at once", name, atOnce)
+		}
+	}
+	// One bucket for both sessions: a full one, and what came back since.
+	if most := 2*testAgentRate + int(time.Since(start).Seconds()*testAgentRate); passed > most {
+		t.Errorf("%d requests passed, want at most %d", passed, most)
 	}
 
 	if status := e.listVPCs(t, other, calm.ProjectID); status != http.StatusOK {
@@ -86,8 +121,8 @@ func TestAgentRateLimit(t *testing.T) {
 			rated++
 		}
 	}
-	if rated != 2 {
-		t.Errorf("audit events refused by rate = %d, want 2: %s", rated, out)
+	if rated != refused {
+		t.Errorf("audit events refused by rate = %d, want %d: %s", rated, refused, out)
 	}
 	if list := e.mustRun(t, "list"); strings.Contains(list, "suspended") {
 		t.Errorf("throttling tripped the breaker: %s", list)

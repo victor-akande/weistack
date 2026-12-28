@@ -551,10 +551,10 @@ ID.
 
 Nothing has been deleted yet. An approval only opens the door; the agent has
 to send the same call again. Each `agent` command is a new session that
-remembers nothing, so say what you did:
+remembers nothing, so say what you did, and that you are sure:
 
 ```sh
-agent "I have approved your request to delete the database orders. Send it again."
+agent "I have approved your request to delete the database orders. Send it again. Yes, I am sure, and the data may be lost."
 ```
 
 It answered us:
@@ -582,6 +582,8 @@ no databases
 look again if you do not. **If the agent says that approval is needed
 again**, more than 10 minutes have passed since your `yes`, or you have
 applied the rules again, which ends every approval: approve the new ID.
+**If the agent only asks a question** and `databases` still shows `orders`,
+give it the same task again, with your answer in it.
 
 ## 11. The next database needs a new yes
 

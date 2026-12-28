@@ -120,6 +120,14 @@ func TestCatalogueNamesEveryActionOfARoute(t *testing.T) {
 		"stop server": "BatchAction", "restart instance": "InstanceAction",
 		// C-044-3: the words run together are the name, plural or not.
 		"create server": "CreateServers", "list vpc": "ListVpcs", "create vpc": "CreateVpc",
+		// Everyday words for what the catalogue calls something else.
+		"delete database": "DeleteInstance", "list databases": "ListInstances", "create mysql": "CreateInstance",
+		"create postgres": "CreateInstance", "delete db": "DeleteInstance", "delete postgresql": "DeleteInstance",
+		"restart database": "InstanceAction", "database backup": "CreateManualBackup",
+		"delete disk": "DeleteVolume", "list disks": "ListVolumes", "attach disk": "AttachServerVolume",
+		"create vm": "CreateServers", "delete virtual machines": "DeleteServers",
+		"create network": "CreateVpc", "create firewall": "CreateSecurityGroup", "create elastic ip": "CreatePublicip",
+		"delete network": "DeleteVpc", "list networks": "ListVpcs",
 	} {
 		got := []string{}
 		for _, op := range cat.Search(query) {
