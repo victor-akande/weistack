@@ -10,7 +10,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/approval"
 )
 
-func (b *approvalBench) approvalDetails(out string) (id, set string, targets []approval.Target) {
+func (b *approvalBench) approvalDetails(out string) (id, shown string, targets []approval.Target) {
 	b.t.Helper()
 	_, id, ok := strings.Cut(out, "waiting as ")
 	if !ok {
@@ -19,13 +19,12 @@ func (b *approvalBench) approvalDetails(out string) (id, set string, targets []a
 	id, _, _ = strings.Cut(id, ":")
 	raw := b.mustAdmin(http.MethodGet, "/_weistack/approvals/"+id+"/details", "")
 	var d struct {
-		Set     string            `json:"set"`
 		Targets []approval.Target `json:"targets"`
 	}
 	if err := json.Unmarshal([]byte(raw), &d); err != nil {
 		b.t.Fatalf("unmarshal details: %v: %s", err, raw)
 	}
-	return id, d.Set, d.Targets
+	return id, shownHash(raw), d.Targets
 }
 
 func targetActions(ts []approval.Target) []string {
@@ -61,7 +60,7 @@ func TestKPSKMSOneApprovalOnceAndSameBody(t *testing.T) {
 	if status != http.StatusForbidden || !strings.Contains(out, approval.CodeNeeded) {
 		t.Fatalf("create first = %d %s, want 403 %s", status, out, approval.CodeNeeded)
 	}
-	id, set, targets := b.approvalDetails(out)
+	id, shown, targets := b.approvalDetails(out)
 	wantActions := []string{"kps:SSHKeyPair:create", "kms:cmk:createDataKey", "kms:cmk:list"}
 	if got := targetActions(targets); !slices.Equal(got, wantActions) {
 		t.Fatalf("create targets = %v, want %v", got, wantActions)
@@ -69,7 +68,7 @@ func TestKPSKMSOneApprovalOnceAndSameBody(t *testing.T) {
 	if !targets[1].Found || targets[1].ID != keyID {
 		t.Errorf("create KMS target not pinned: %+v", targets[1])
 	}
-	b.mustAdmin(http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"set":"`+set+`"}`)
+	b.mustAdmin(http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"shown":"`+shown+`"}`)
 
 	// Different body must not use the approval.
 	if status, out = b.do(b.user, http.MethodPost, base+"/keypairs", otherBody); status != http.StatusForbidden || !strings.Contains(out, approval.CodeNeeded) {
@@ -105,12 +104,12 @@ func TestKPSKMSOneApprovalOnceAndSameBody(t *testing.T) {
 	if status != http.StatusForbidden || !strings.Contains(out, approval.CodeNeeded) {
 		t.Fatalf("import first = %d %s, want 403 %s", status, out, approval.CodeNeeded)
 	}
-	id, set, targets = b.approvalDetails(out)
+	id, shown, targets = b.approvalDetails(out)
 	wantImp := []string{"kps:SSHKeyPair:importPrivateKey", "kms:cmk:createDataKey", "kms:cmk:list"}
 	if got := targetActions(targets); !slices.Equal(got, wantImp) {
 		t.Fatalf("import targets = %v, want %v", got, wantImp)
 	}
-	b.mustAdmin(http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"set":"`+set+`"}`)
+	b.mustAdmin(http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"shown":"`+shown+`"}`)
 	if status, out = b.do(b.user, http.MethodPost, base+"/keypairs/private-key/import", impOther); status != http.StatusForbidden || !strings.Contains(out, approval.CodeNeeded) {
 		t.Fatalf("import different body = %d %s, want 403 %s", status, out, approval.CodeNeeded)
 	}
@@ -129,12 +128,12 @@ func TestKPSKMSOneApprovalOnceAndSameBody(t *testing.T) {
 	if status != http.StatusForbidden || !strings.Contains(out, approval.CodeNeeded) {
 		t.Fatalf("export first = %d %s, want 403 %s", status, out, approval.CodeNeeded)
 	}
-	id, set, targets = b.approvalDetails(out)
+	id, shown, targets = b.approvalDetails(out)
 	wantExp := []string{"kps:SSHKeyPair:exportPrivateKey", "kms:cmk:decryptDataKey"}
 	if got := targetActions(targets); !slices.Equal(got, wantExp) {
 		t.Fatalf("export targets = %v, want %v", got, wantExp)
 	}
-	b.mustAdmin(http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"set":"`+set+`"}`)
+	b.mustAdmin(http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"shown":"`+shown+`"}`)
 	if status, out = b.do(b.user, http.MethodPost, base+"/keypairs/private-key/export", expOther); status != http.StatusForbidden || !strings.Contains(out, approval.CodeNeeded) {
 		t.Fatalf("export different body = %d %s, want 403 %s", status, out, approval.CodeNeeded)
 	}
@@ -148,8 +147,8 @@ func TestKPSKMSOneApprovalOnceAndSameBody(t *testing.T) {
 	// The key's own rule asks once too, and not again when the key is used.
 	b.rules.set(t, "kms:cmk:decryptDataKey")
 	_, out = b.do(b.user, http.MethodPost, base+"/keypairs/private-key/export", expBody)
-	id, set, _ = b.approvalDetails(out)
-	b.mustAdmin(http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"set":"`+set+`"}`)
+	id, shown, _ = b.approvalDetails(out)
+	b.mustAdmin(http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"shown":"`+shown+`"}`)
 	if status, out = b.do(b.user, http.MethodPost, base+"/keypairs/private-key/export", expBody); status != http.StatusOK {
 		t.Fatalf("export approved under the key's rule = %d %s, want 200", status, out)
 	}
@@ -161,11 +160,11 @@ func TestKPSKMSOneApprovalOnceAndSameBody(t *testing.T) {
 	if status != http.StatusForbidden || !strings.Contains(out, approval.CodeNeeded) {
 		t.Fatalf("batch export first = %d %s, want 403 %s", status, out, approval.CodeNeeded)
 	}
-	id, set, targets = b.approvalDetails(out)
+	id, shown, targets = b.approvalDetails(out)
 	if got := targetActions(targets); !slices.Contains(got, "kps:SSHKeyPair:exportPrivateKey") || !slices.Contains(got, "kms:cmk:decryptDataKey") {
 		t.Fatalf("batch export targets = %v", got)
 	}
-	b.mustAdmin(http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"set":"`+set+`"}`)
+	b.mustAdmin(http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"shown":"`+shown+`"}`)
 	if status, out = b.do(b.user, http.MethodPost, base+"/keypairs/private-key/batch-export", batchExpBody); status != http.StatusOK {
 		t.Fatalf("batch export approved = %d %s, want 200", status, out)
 	}
@@ -180,11 +179,11 @@ func TestKPSKMSOneApprovalOnceAndSameBody(t *testing.T) {
 	if status != http.StatusForbidden || !strings.Contains(out, approval.CodeNeeded) {
 		t.Fatalf("batch import first = %d %s, want 403 %s", status, out, approval.CodeNeeded)
 	}
-	id, set, targets = b.approvalDetails(out)
+	id, shown, targets = b.approvalDetails(out)
 	if got := targetActions(targets); !slices.Equal(got, wantActions) {
 		t.Fatalf("batch import targets = %v, want %v", got, wantActions)
 	}
-	b.mustAdmin(http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"set":"`+set+`"}`)
+	b.mustAdmin(http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"shown":"`+shown+`"}`)
 	if status, out = b.do(b.user, http.MethodPost, base+"/keypairs/batch-import", batchImpBody); status != http.StatusOK {
 		t.Fatalf("batch import approved = %d %s, want 200", status, out)
 	}

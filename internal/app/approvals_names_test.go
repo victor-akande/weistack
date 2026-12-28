@@ -449,7 +449,7 @@ func TestTwoUsersOfOneAgencyShareNoApproval(t *testing.T) {
 			t.Errorf("%s: the root key is %q", name, got)
 		}
 		if jsonField(t, details, "state") == "pending" {
-			e.must(t, http.StatusOK, http.MethodPost, "/_weistack/approvals/"+hers+"/approve", `{"set":"`+jsonField(t, details, "set")+`"}`)
+			e.must(t, http.StatusOK, http.MethodPost, "/_weistack/approvals/"+hers+"/approve", `{"shown":"`+shownHash(details)+`"}`)
 		}
 		his := way(bob)
 		if code, out := his.do(e, http.MethodDelete, target, ""); code != http.StatusForbidden || strings.Contains(out, hers) {

@@ -69,7 +69,7 @@ type Recorder func(ctx context.Context, event string, a Approval, by Asker, flus
 // Errors of a person's answer.
 var (
 	ErrNotFound = errors.New("no such approval")
-	ErrEnded    = errors.New("the approval is not waiting any more")
+	ErrEnded    = errors.New("the approval is not waiting any more, and nothing was decided now: weistack approvals status shows what waits")
 	ErrChanged  = errors.New("the request is not the one that was shown")
 	ErrRecord   = errors.New("the audit log could not be written")
 	// ErrUnclear and ErrMissing are Describe's: a target could be more

@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -81,12 +83,18 @@ func (r *ruled) wantHeld(t *testing.T, when, code string) string {
 	return out
 }
 
+// shownHash is what an answer to an approval says was shown.
+func shownHash(details string) string {
+	sum := sha256.Sum256([]byte(details))
+	return hex.EncodeToString(sum[:])
+}
+
 func (r *ruled) approve(t *testing.T, out string) {
 	t.Helper()
 	_, id, _ := strings.Cut(out, "waiting as ")
 	id, _, _ = strings.Cut(id, ":")
-	set := jsonField(t, r.admin.mustDo(t, http.MethodGet, "/_weistack/approvals/"+id+"/details", "", http.StatusOK), "set")
-	r.admin.mustDo(t, http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"set":"`+set+`"}`, http.StatusOK)
+	shown := shownHash(r.admin.mustDo(t, http.MethodGet, "/_weistack/approvals/"+id+"/details", "", http.StatusOK))
+	r.admin.mustDo(t, http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"shown":"`+shown+`"}`, http.StatusOK)
 }
 
 func applyRules(t *testing.T, tls, rules string) (epoch string) {

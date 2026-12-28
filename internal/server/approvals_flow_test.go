@@ -304,6 +304,12 @@ func waitsAs(t *testing.T, call func() (int, string)) string {
 	return id
 }
 
+// answerTo is the body of an answer to what details show.
+func answerTo(details []byte) string {
+	sum := sha256.Sum256(details)
+	return `{"shown":"` + hex.EncodeToString(sum[:]) + `"}`
+}
+
 // answer is the administrator's answer, through the API.
 func (e *hookEnv) answer(t *testing.T, c caller, id, what string) (int, string) {
 	t.Helper()
@@ -311,7 +317,11 @@ func (e *hookEnv) answer(t *testing.T, c caller, id, what string) (int, string) 
 	if !ok {
 		t.Fatalf("no approval %s", id)
 	}
-	return e.do(c, http.MethodPost, "/_weistack/approvals/"+id+"/"+what, `{"set":"`+a.Set.String()+`"}`)
+	details, err := detailsJSON(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e.do(c, http.MethodPost, "/_weistack/approvals/"+id+"/"+what, answerTo(details))
 }
 
 func (e *hookEnv) approve(t *testing.T, id string) {
@@ -959,8 +969,10 @@ func TestOnlyTheAdministratorsOwnKeyApproves(t *testing.T) {
 	away := rootCaller
 	away.network = true
 	id := e.ask(t, alice, "db1")
+	const base = "/_weistack/approvals"
+	_, details := e.do(rootCaller, http.MethodGet, base+"/"+id+"/details", "")
+	answer := answerTo([]byte(details))
 	a, _ := e.srv.approvals.Get(id)
-	answer, base := `{"set":"`+a.Set.String()+`"}`, "/_weistack/approvals"
 	routes := []struct{ method, path, body string }{
 		{http.MethodPost, base + "/" + id + "/approve", answer},
 		{http.MethodPost, base + "/" + id + "/deny", answer},
@@ -988,7 +1000,7 @@ func TestOnlyTheAdministratorsOwnKeyApproves(t *testing.T) {
 	if got := e.state(t, id); got != approval.Pending {
 		t.Fatalf("it is %s", got)
 	}
-	for _, bad := range []string{``, `{}`, `{"set":"zz"}`, `{"set":"` + a.Set.String() + `00"}`} {
+	for _, bad := range []string{``, `{}`, `{"shown":"zz"}`, strings.Replace(answer, `"}`, `00"}`, 1), `{"set":"` + a.Set.String() + `"}`} {
 		if code, _ := e.do(rootCaller, http.MethodPost, routes[0].path, bad); code != http.StatusBadRequest {
 			t.Errorf("answer %q: %d, want 400", bad, code)
 		}
@@ -1003,6 +1015,58 @@ func TestOnlyTheAdministratorsOwnKeyApproves(t *testing.T) {
 	}
 	if code, _ := e.do(rootCaller, http.MethodPost, routes[1].path, answer); code != http.StatusConflict {
 		t.Errorf("an answer after the answer: %d, want 409", code)
+	}
+}
+
+// While a call waits, its details stay the same to the byte, whoever sends
+// it again and however long it takes, so an answer to them always counts.
+// An answer to anything else decides nothing.
+func TestAnAnswerCountsOnlyForWhatWasShown(t *testing.T) {
+	t.Parallel()
+	for what, want := range map[string]approval.State{"approve": approval.Approved, "deny": approval.Denied} {
+		e := newHookEnv(t, deleteRule)
+		send := func() (int, string) {
+			return e.do(alice, http.MethodDelete, dbPath+"db1?b=2&a=1", `{"z":1,"password":"p","a":{"y":2,"x":3}}`,
+				"Content-Type", "application/json", "X-Zeta", "1", "X-Alpha", "2", "X-Alpha", "1", "X-Subject-Token", "t")
+		}
+		id := waitsAs(t, send)
+		other := e.ask(t, alice, "db2")
+		path := "/_weistack/approvals/" + id
+		_, first := e.do(rootCaller, http.MethodGet, path+"/details", "")
+		_, others := e.do(rootCaller, http.MethodGet, "/_weistack/approvals/"+other+"/details", "")
+		for range 20 {
+			e.clock.Add(60)
+			if _, out := send(); !strings.Contains(out, approval.CodeWaiting) {
+				t.Fatalf("sent again: %s", out)
+			}
+			if _, now := e.do(rootCaller, http.MethodGet, path+"/details", ""); now != first {
+				t.Fatalf("the details changed:\n%s\n%s", first, now)
+			}
+		}
+		for name, shown := range map[string]string{
+			"another call":    others,
+			"another method":  strings.Replace(first, `"method":"DELETE"`, `"method":"GET"`, 1),
+			"a field missing": strings.Replace(first, `"method":"DELETE",`, "", 1),
+			"a field twice":   strings.TrimSuffix(first, "}") + `,"method":"GET"}`,
+			"nothing":         "",
+		} {
+			if shown == first {
+				t.Fatalf("%s: nothing is different", name)
+			}
+			code, out := e.do(rootCaller, http.MethodPost, path+"/"+what, answerTo([]byte(shown)))
+			if code != http.StatusConflict || !strings.Contains(out, "the call still waits: run weistack approve with this ID and without -deny") {
+				t.Errorf("%s, %s: %d %s, want 409", what, name, code, out)
+			}
+			if d, want := e.sink.last(t).Decision, (audit.Decision{Outcome: audit.OutcomeRefused, By: audit.ByAdministrator, Detail: "not what was shown"}); d != want {
+				t.Errorf("%s, %s: the audit log has %+v, want %+v", what, name, d, want)
+			}
+			if got := e.state(t, id); got != approval.Pending {
+				t.Fatalf("%s, %s: it is %s", what, name, got)
+			}
+		}
+		if code, out := e.do(rootCaller, http.MethodPost, path+"/"+what, answerTo([]byte(first))); code != http.StatusOK || e.state(t, id) != want {
+			t.Errorf("%s what was shown: %d %s, and it is %s", what, code, out, e.state(t, id))
+		}
 	}
 }
 

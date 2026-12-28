@@ -1,9 +1,11 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -121,16 +123,17 @@ func approveCommand(ctx context.Context, env Env) error {
 	}
 
 	escapedID := url.PathEscape(id)
-	var details approvalDetailResp
-	if err := c.call(ctx, http.MethodGet, "/_weistack/approvals/"+escapedID+"/details", nil, &details); err != nil {
+	details, sum, err := c.details(ctx, escapedID)
+	if err != nil {
 		return err
 	}
+	answer := map[string]string{"shown": sum}
 
 	jsonOut := cfg.Output == config.OutputJSON
 
 	if deny {
 		var state approvalStateResp
-		if err := c.call(ctx, http.MethodPost, "/_weistack/approvals/"+escapedID+"/deny", map[string]string{"set": details.Set}, &state); err != nil {
+		if err := c.call(ctx, http.MethodPost, "/_weistack/approvals/"+escapedID+"/deny", answer, &state); err != nil {
 			return err
 		}
 		if jsonOut {
@@ -177,7 +180,7 @@ func approveCommand(ctx context.Context, env Env) error {
 	}
 
 	var state approvalStateResp
-	if err := c.call(ctx, http.MethodPost, "/_weistack/approvals/"+escapedID+"/approve", map[string]string{"set": details.Set}, &state); err != nil {
+	if err := c.call(ctx, http.MethodPost, "/_weistack/approvals/"+escapedID+"/approve", answer, &state); err != nil {
 		if c.expired(ctx, escapedID, details.ExpiresAt, err) {
 			return errApprovalExpired()
 		}
@@ -190,6 +193,25 @@ func approveCommand(ctx context.Context, env Env) error {
 		fmt.Fprintf(env.Stdout, "Approved. The same call works once, until %s.\n", formatShortTime(state.ExpiresAt))
 	}
 	return nil
+}
+
+// details reads an approval, and gives the SHA-256 of what it read. The
+// answer carries it, and counts only for exactly that.
+func (c *approvalsClient) details(ctx context.Context, escapedID string) (d approvalDetailResp, sum string, err error) {
+	var raw json.RawMessage
+	if err := c.call(ctx, http.MethodGet, "/_weistack/approvals/"+escapedID+"/details", nil, &raw); err != nil {
+		return d, "", err
+	}
+	if len(raw) == 0 || string(raw) == "null" {
+		return d, "", dataError(errors.New("the answer was empty, so nothing was decided: check that the command reaches the right WeiStack (-host and -port)"))
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields() // it could not be shown
+	if err := dec.Decode(&d); err != nil {
+		return d, "", dataError(fmt.Errorf("this weistack cannot show all of the server's answer, so nothing was decided: use the same version as the server (%w)", err))
+	}
+	h := sha256.Sum256(raw)
+	return d, hex.EncodeToString(h[:]), nil
 }
 
 func errApprovalExpired() error {

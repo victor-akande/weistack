@@ -28,6 +28,12 @@ start under `-iam=accept`.
   request is refused (`WeiStack.0903`) for 10 minutes. Everything lives
   in memory, so stopping or restarting WeiStack ends every waiting and
   approved request.
+- **What you read is what you approve.** `weistack approve` sends a hash of
+  the details it received with your answer, and the answer counts only for
+  exactly those. If WeiStack has anything else under that ID, it answers
+  `409`, decides nothing, and the call still waits. `-deny` sends the hash
+  too, but does not show the call. In both cases, run `weistack approve ID`
+  without `-deny`, and read what it shows before you answer.
 - **Escaped display.** `weistack approve` escapes control characters,
   bidirectional marks, zero-width and other invisible characters, unusual
   spaces, line and paragraph separators, and invalid UTF-8 bytes in values
@@ -235,6 +241,11 @@ Where an older version starts, calls that waited for a person go through.
 Your rules stay in `<tls-dir>/authority/`, and count again once you return
 to a version that knows them. See [service](service.md#approvals-witness-missing-record-and-systemd-drop-in)
 for how to remove the drop-in on purpose.
+
+Once the [audit log](audit.md) has events of approvals, v0.7's
+`weistack audit verify` calls it edited (`the record was edited`), because
+v0.7 does not know those events. That alone does not mean that anything is
+wrong with the log: check it with the newer version.
 
 ## Errors
 

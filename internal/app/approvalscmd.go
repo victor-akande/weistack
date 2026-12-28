@@ -350,7 +350,7 @@ func (c *approvalsClient) call(ctx context.Context, method, path string, body, o
 		if msg == "" {
 			msg = fmt.Sprintf("%s %s returned %s: %s", method, path, res.Status, bytes.TrimSpace(got))
 		}
-		return apiError(res.StatusCode, got, res.Header.Get(apierr.HintHeader), errors.New(msg))
+		return apiError(res.StatusCode, got, shown(res.Header.Get(apierr.HintHeader)), errors.New(shown(msg)))
 	}
 	if out != nil && len(bytes.TrimSpace(got)) > 0 {
 		if err := json.Unmarshal(got, out); err != nil {
@@ -419,7 +419,7 @@ func waitForServerEpoch(ctx context.Context, cfg config.Config, env Env, wantEpo
 			return true, "", nil
 		case err == nil:
 			answered = true
-			if err = errors.New(list.Reason); list.Reason == "" {
+			if err = errors.New(shown(list.Reason)); list.Reason == "" {
 				err = errors.New("it still has the older ones")
 			}
 		case ctx.Err() != nil:

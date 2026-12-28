@@ -254,8 +254,8 @@ Every header can be read by pages in a browser (CORS).
 | `GET /_weistack/metrics` | Prometheus metrics (only with `-metrics`) |
 | `GET /_weistack/approvals` | The calls that wait for a person's approval, and those decided lately, with the number of rules in force and whether calls can be approved now |
 | `GET /_weistack/approvals/{id}` | The state of one approval, for whoever made the call: `pending`, `approved`, `denied`, `expired`, `invalidated` or `used` |
-| `GET /_weistack/approvals/{id}/details` | One approval in full: the request as it was received, who sent it, the resources it acts on, and its `set` |
-| `POST /_weistack/approvals/{id}/approve`, `.../deny` | Decide, `{"set": "..."}` with the `set` from the details, so that what you read is what you decide on. An approval lets the same request through once |
+| `GET /_weistack/approvals/{id}/details` | One approval in full: the request as it was received, who sent it, and the resources it acts on |
+| `POST /_weistack/approvals/{id}/approve`, `.../deny` | Decide, `{"shown": "..."}` with the SHA-256, in hex, of the body of `details` exactly as you received it. The answer counts only for what was shown: if WeiStack has anything else under that ID, it answers `409` and decides nothing. An approval lets the same request through once |
 | `GET`, `POST`, `DELETE /_weistack/faults` | List, add and clear injected faults; `DELETE /_weistack/faults/{id}` removes one (see [Injecting faults](faults.md)) |
 
 Under `-iam=enforce`, and always over `-lan`, every endpoint but `health`,

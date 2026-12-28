@@ -241,8 +241,8 @@ func (b *approvalBench) approve(out string) {
 		b.t.Fatalf("no approval ID in %s", out)
 	}
 	id, _, _ = strings.Cut(id, ":")
-	set := jsonField(b.t, b.mustAdmin(http.MethodGet, "/_weistack/approvals/"+id+"/details", ""), "set")
-	b.mustAdmin(http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"set":"`+set+`"}`)
+	shown := shownHash(b.mustAdmin(http.MethodGet, "/_weistack/approvals/"+id+"/details", ""))
+	b.mustAdmin(http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"shown":"`+shown+`"}`)
 }
 
 func (b *approvalBench) expand(s string) string {
