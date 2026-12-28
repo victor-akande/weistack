@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/approval"
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/pagination"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
@@ -115,6 +117,16 @@ func (s *Service) createDnatRule(ctx context.Context, t Tenant, opt createDnatRu
 		return dnatRule{}, "", err
 	}
 
+	w := authz.Where(ctx, t.Region, t.ProjectID)
+	urn := dnatRuleURN(w.Region, w.AccountID, "*")
+	entries, err := s.eipAttachEntriesByID(ctx, w, []string{rule.FloatingIPID}, urn)
+	if err != nil {
+		return dnatRule{}, "", err
+	}
+	if err := approval.Confirm(ctx, actionCreateDnatRule, []string{urn}, entries); err != nil {
+		return dnatRule{}, "", err
+	}
+
 	addr, err := s.eips.HoldForNAT(ctx, t, rule.FloatingIPID, gw.ID)
 	if err != nil {
 		return dnatRule{}, "", mapEIPHoldError(rule.FloatingIPID, err)
@@ -203,6 +215,16 @@ func (s *Service) batchCreateDnatRules(ctx context.Context, t Tenant, opts []cre
 	}
 
 	// Hold every EIP before persisting any rule so failures roll back cleanly.
+	w := authz.Where(ctx, t.Region, t.ProjectID)
+	urn := dnatRuleURN(w.Region, w.AccountID, "*")
+	entries, err := s.eipAttachEntriesByID(ctx, w, uniqueDnatRuleEIPIDs(rules), urn)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := approval.Confirm(ctx, actionCreateDnatRule, []string{urn}, entries); err != nil {
+		return nil, nil, err
+	}
+
 	addrs := make([]string, len(rules))
 	heldByGW := make(map[string][]string)
 	rollbackHolds := func() {
@@ -398,6 +420,16 @@ func (s *Service) updateDnatRule(ctx context.Context, t Tenant, id string, opt u
 		return dnatRule{}, "", err
 	}
 	if err := checkDnatConflicts(merged, existingDnats, existingSnats); err != nil {
+		return dnatRule{}, "", err
+	}
+
+	w := authz.Where(ctx, t.Region, t.ProjectID)
+	urn := dnatRuleURN(w.Region, w.AccountID, cur.ID)
+	entries, err := s.planUpdateDnat(ctx, w, cur, opt, urn)
+	if err != nil {
+		return dnatRule{}, "", err
+	}
+	if err := approval.Confirm(ctx, actionUpdateDnatRule, []string{urn}, entries); err != nil {
 		return dnatRule{}, "", err
 	}
 

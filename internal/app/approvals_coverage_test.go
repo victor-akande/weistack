@@ -340,10 +340,6 @@ func expectedCode(routePattern, _, body, action string) string {
 		if strings.Contains(lowerBody, `"port_id"`) || strings.Contains(lowerBody, `"associate_instance_type"`) || strings.Contains(lowerBody, `"associate_instance_id"`) {
 			return approval.CodeUnavailable
 		}
-	case "nat:dnatRules:update":
-		if strings.Contains(lowerBody, `"floating_ip_id"`) || strings.Contains(lowerBody, `"global_eip_id"`) {
-			return approval.CodeUnavailable
-		}
 	}
 	return approval.CodeNeeded
 }

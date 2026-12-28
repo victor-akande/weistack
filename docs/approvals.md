@@ -367,7 +367,41 @@ does:
 
 ### Security groups and NAT (VPC and NAT)
 
-Deleting a security group when a rule names security group rules, and
-creating or updating NAT SNAT/DNAT rules when a rule names EIP attachment
-or the SNAT rule update itself, are refused with
-`WeiStack.0904`.
+A person is shown everything that these calls delete or attach, and a
+rule on any of it holds the call back, as a rule on the call itself
+does:
+
+| Call | What is shown with it |
+| --- | --- |
+| Delete a security group (`vpc:securityGroups:delete`, v1 or v3) | its own rules and other groups' rules that name it as `remote_group_id` (`vpc:securityGroupRules:delete`), each shown with direction, protocol, port, remote and group, such as `in tcp 22 from 0.0.0.0/0, of group web`. Another group is shown with its ID, because names can repeat |
+| Create an SNAT rule (`nat:snatRules:create`) or DNAT rule (`nat:dnatRules:create`, single or batch) | each EIP that the call holds (`eip:publicIps:associateInstance`) |
+| Update an SNAT rule (`nat:snatRules:update`) or DNAT rule (`nat:dnatRules:update`) | each EIP that the rule does not hold already (`eip:publicIps:associateInstance`), or `takes no other EIP`; and the addresses that the rule lets go of |
+
+- Updating an SNAT rule resolves each address in `public_ip_address` to
+  its EIP ID and holds that exact ID; if the EIP is deleted and its
+  address is given to a new EIP before the approval is used, WeiStack
+  asks for a new approval and holds nothing. A list that WeiStack
+  cannot resolve (an address that no EIP has, one named twice, none, or
+  too many) is refused with `WeiStack.0904` when a rule matches.
+- When the EIPs that a NAT rule holds change after the approval of an
+  update, the update needs a new approval.
+- An EIP that an update lets go of stays attached while another rule of
+  the gateway uses it: what is shown is about the rule, not the gateway.
+- An approval to attach an EIP that something else holds is used up, and
+  the call then fails: the person sees the EIP, not that it is in use.
+- Updates that attach no new EIP (such as changing only the description
+  or keeping the same EIPs) are not held back by a rule on
+  `eip:publicIps:associateInstance`.
+- A batch DNAT creation across one or more gateways confirms all EIPs
+  together before holding any; when refused, no EIP is held and no rule
+  is created.
+- Requests with `global_eip_id` answer `501` before any approval hold on
+  EIP attachment.
+- An approval rule can limit itself to one security group rule, with the
+  resource `vpc:<region>:<account>:securityGroupRule:<rule_id>`, or to one
+  EIP, with `vpc:<region>:<account>:publicip:<eip_id>`.
+- Letting go of an EIP when a NAT rule is deleted or switched to another
+  EIP is not held back by a rule on
+  `eip:publicIps:disassociateInstance`; name `nat:snatRules:delete`,
+  `nat:snatRules:update`, `nat:dnatRules:delete` or
+  `nat:dnatRules:update` to hold those back.

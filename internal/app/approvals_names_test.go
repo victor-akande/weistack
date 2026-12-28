@@ -169,10 +169,18 @@ func TestUnpinnedCallsAreRefused(t *testing.T) {
 		vpc, subnet := e.network(t)
 		rule, gateway := e.snatRule(t, vpc, subnet)
 		_, address := e.eip(t)
+		path := "/nat/v2/" + p + "/snat_rules/" + rule
 		unchanged(t, e, func() {
-			e.refused(t, approval.CodeUnavailable, http.MethodPut, "/nat/v2/"+p+"/snat_rules/"+rule,
-				`{"snat_rule":{"nat_gateway_id":"`+gateway+`","public_ip_address":"`+address+`"}}`)
+			// An address that no EIP has cannot be pinned.
+			e.refused(t, approval.CodeUnavailable, http.MethodPut, path,
+				`{"snat_rule":{"nat_gateway_id":"`+gateway+`","public_ip_address":"203.0.113.99"}}`)
 		})
+		body := `{"snat_rule":{"nat_gateway_id":"` + gateway + `","public_ip_address":"` + address + `"}}`
+		asked := e.refused(t, approval.CodeNeeded, http.MethodPut, path, body)
+		e.approve(t, asked)
+		if code, out := e.do(e.user, http.MethodPut, path, body); code != http.StatusOK || !strings.Contains(out, address) {
+			t.Errorf("approved SNAT update: %d %s", code, out)
+		}
 	})
 }
 
