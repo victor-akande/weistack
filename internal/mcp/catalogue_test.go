@@ -26,6 +26,31 @@ func TestSearchRanksTheNamedOperationFirst(t *testing.T) {
 	}
 }
 
+func TestSearchKnowsEverydayWords(t *testing.T) {
+	t.Parallel()
+	cat := Catalogue{Operations: []Operation{
+		{Service: "kms", Operation: "CreateDatakey", Path: "/v1.0/{project_id}/kms/create-datakey"},
+		{Service: "kms", Operation: "ListResourceInstances", Path: "/v1.0/{project_id}/kms/resource_instances/action"},
+		{Service: "rds", Operation: "ListDatastores", Path: "/v3/{project_id}/datastores/{database_name}"},
+		{Service: "rds", Operation: "CreateInstance", Path: "/v3/{project_id}/instances"},
+		{Service: "rds", Operation: "DeleteInstance", Path: "/v3/{project_id}/instances/{instance_id}"},
+	}}
+	ops, partial := cat.search("create database", "", nil)
+	if partial || len(ops) != 1 || ops[0].Operation != "CreateInstance" {
+		t.Errorf("create database = %v (partial %v), want CreateInstance alone", ops, partial)
+	}
+	// Every operation of RDS is about a database; none of KMS is.
+	ops, partial = cat.search("Databases", "", nil)
+	if partial || len(ops) != 3 {
+		t.Errorf("databases = %v (partial %v), want the 3 of rds", ops, partial)
+	}
+	for _, op := range ops {
+		if op.Service != "rds" {
+			t.Errorf("databases found %s %s", op.Service, op.Operation)
+		}
+	}
+}
+
 func TestQueryValues(t *testing.T) {
 	t.Parallel()
 	q, err := queryValues(map[string]any{"limit": float64(10), "ok": true, "name": "a", "id": []any{"x", float64(2)}})
