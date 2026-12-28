@@ -240,7 +240,17 @@ func (s *Service) handleCreateVolume(w http.ResponseWriter, r *http.Request, t T
 	}
 
 	where := authz.Where(r.Context(), t.Region, t.ProjectID)
-	if err := approval.Confirm(r.Context(), actionCreateVolume, []string{""}, s.attachEntries(where, body.ServerID, "")); err != nil {
+	entries, err := s.createEntries(r.Context(), where, &body, "")
+	if err == nil {
+		err = approval.Confirm(r.Context(), actionCreateVolume, []string{""}, entries)
+	}
+	if err == nil && base.KMSKeyID == keyToMake {
+		base.KMSKeyID, err = s.checkKey(r.Context(), t, "")
+		for i := range vols {
+			vols[i].KMSKeyID = base.KMSKeyID
+		}
+	}
+	if err != nil {
 		s.mu.Unlock()
 		return err
 	}

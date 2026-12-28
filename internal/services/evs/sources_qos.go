@@ -7,6 +7,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/cmk"
+	"github.com/victor-akande/weistack/internal/core/policy"
 	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/services/ims"
 )
@@ -192,8 +193,32 @@ func validateCreateQoS(volumeType string, iops, throughput *int) (createQoSResul
 	}
 }
 
+// keyToMake stands for the project's evs/default key while it has none. A
+// create makes it only when nothing can refuse the call any more.
+const keyToMake = policy.UnknownValue
+
+// makesKey reports whether a volume create with this metadata makes the
+// project's evs/default key.
+func (s *Service) makesKey(ctx context.Context, t Tenant, meta map[string]string) (bool, error) {
+	if s.keys == nil || meta[metaEncryptedKey] != "1" || meta[metaCMKIDKey] != "" {
+		return false, nil
+	}
+	id, err := cmk.ConditionID(ctx, s.keys, t.Region, t.ProjectID, "", "evs")
+	return id == keyToMake, err
+}
+
+// checkKey returns the ID of a volume's KMS key. Without a name it is the
+// project's evs/default key, which it makes if there is none.
+func (s *Service) checkKey(ctx context.Context, t Tenant, name string) (string, error) {
+	id, err := s.keys.Check(ctx, t.Region, t.ProjectID, name, "evs")
+	if errors.Is(err, cmk.ErrNotFound) || errors.Is(err, cmk.ErrDisabled) {
+		return "", errKeyNotEnabled
+	}
+	return id, err
+}
+
 // validateCreateMetadata validates encryption and passthrough system keys in
-// metadata and returns the resolved KMS key, passthrough flag, and caller-only metadata.
+// metadata and returns the resolved KMS key (or keyToMake), passthrough flag, and caller-only metadata.
 func (s *Service) validateCreateMetadata(ctx context.Context, t Tenant, meta map[string]string, hasSource bool) (createMetadataResult, error) {
 	var out createMetadataResult
 	if len(meta) == 0 {
@@ -216,14 +241,15 @@ func (s *Service) validateCreateMetadata(ctx context.Context, t Tenant, meta map
 		if s.keys == nil {
 			return createMetadataResult{}, errKeyNotEnabled
 		}
-		keyID, err := s.keys.Check(ctx, t.Region, t.ProjectID, cmkid, "evs")
-		switch {
-		case errors.Is(err, cmk.ErrNotFound), errors.Is(err, cmk.ErrDisabled):
-			return createMetadataResult{}, errKeyNotEnabled
-		case err != nil:
+		makes, err := s.makesKey(ctx, t, meta)
+		if err != nil {
 			return createMetadataResult{}, err
 		}
-		out.KMSKeyID = keyID
+		if makes {
+			out.KMSKeyID = keyToMake
+		} else if out.KMSKeyID, err = s.checkKey(ctx, t, cmkid); err != nil {
+			return createMetadataResult{}, err
+		}
 	}
 
 	if pt, hasPT := meta[metaPassthroughKey]; hasPT {
