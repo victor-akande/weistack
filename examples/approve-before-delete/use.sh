@@ -28,7 +28,8 @@ service)
 	ws() { sudo "$WEISTACK_BIN" "$@" -service; }
 
 	# From /, because the agent's user may not be able to open this folder.
-	as_agent() { (cd / && sudo -H -u agent-builder env WEISTACK_BIN="$WEISTACK_BIN" "$@"); }
+	# XDG_CONFIG_HOME, which some sudo setups pass on, would name yours.
+	as_agent() { (cd / && sudo -H -u agent-builder env -u XDG_CONFIG_HOME WEISTACK_BIN="$WEISTACK_BIN" "$@"); }
 
 	# The key goes through a pipe into a file that only the agent's user can
 	# read. If it cannot be saved, the new agent is revoked again.
