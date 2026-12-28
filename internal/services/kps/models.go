@@ -41,6 +41,10 @@ type Task struct {
 	// permission to unbind it was checked: the task unbinds no other. Nil
 	// when nothing was checked.
 	Bound *string `json:",omitempty"`
+	// KeySHA256, in a bind, is the SHA-256 of the public key that the key
+	// pair had when the bind was accepted: the task binds no other. Nil in
+	// a task of v0.7, which binds whatever has the name.
+	KeySHA256 *string `json:",omitempty"`
 }
 
 // Wire types mirroring huaweicloud-sdk-go-v3 services/kps/v3/model.

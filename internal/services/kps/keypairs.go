@@ -17,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/pagination"
@@ -258,11 +259,20 @@ func (s *Service) listKeypairs(ctx context.Context, t Tenant, marker string, lim
 	return page, nextMarker, prevMarker, nil
 }
 
-func (s *Service) deleteKeypair(ctx context.Context, t Tenant, name string) error {
-	if _, err := s.getKeypair(ctx, t, name); err != nil {
+// deleteKeypair deletes a key pair. action and urn are what the route
+// checked. The lock is held from the read on, so that what is deleted is
+// what was confirmed, and no bind is between reading it and using it.
+func (s *Service) deleteKeypair(ctx context.Context, t Tenant, name, action, urn string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	kp, err := s.getKeypair(ctx, t, name)
+	if err != nil {
 		return err
 	}
-	err := s.keypairs(t).Delete(ctx, name)
+	if err := approval.Confirm(ctx, action, []string{urn}, deleteEntries(kp, urn)); err != nil {
+		return err
+	}
+	err = s.keypairs(t).Delete(ctx, name)
 	if errors.Is(err, store.ErrNotFound) {
 		return errNotFound
 	}
@@ -502,7 +512,8 @@ func (s *Service) handleUpdateKeypairDescription(w http.ResponseWriter, r *http.
 
 func (s *Service) handleDeleteKeypair(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	name := chi.URLParam(r, "keypair_name")
-	if err := s.deleteKeypair(r.Context(), t, name); err != nil {
+	where := authz.Where(r.Context(), t.Region, t.ProjectID)
+	if err := s.deleteKeypair(r.Context(), t, name, actionDelete, KeyPairURN(where.Region, where.AccountID, name)); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

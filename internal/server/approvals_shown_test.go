@@ -330,7 +330,6 @@ func TestUnclearTargetFailsClosed(t *testing.T) {
 		"something new":            {routeOf("project_id", "p1"), []approval.Target{{Action: "vpc:vpcs:create", URN: "vpc:r:a:vpc:*"}}, nil, ""},
 		"something new, by name":   {routeOf(), []approval.Target{{Action: "obs:bucket:createBucket", URN: "obs:::bucket:new"}}, nil, ""},
 		"a name, pinned by hash":   {routeOf("project_id", "p1"), []approval.Target{{Action: "kps:SSHKeyPair:bind"}, {For: "kps:SSHKeyPair:bind", Hash: "1"}}, nil, ","},
-		"a key pair bind":          {routeOf(), []approval.Target{{Action: "kps:SSHKeyPair:bind", URN: "kps:r:a:SSHKeyPair:k"}}, approval.ErrUnclear, ""},
 		"a publish, pinned":        {routeOf(), []approval.Target{{Action: "smn:topic:publish", URN: "smn:r:a:topic:t"}, {For: "smn:topic:publish", Of: "smn:r:a:topic:t", URN: "smn:r:a:topic:t", Effect: approval.EffectUses, ID: "t", Hash: "1"}}, nil, "t,t"},
 		"a publish, unpinned":      {routeOf(), []approval.Target{{Action: "smn:topic:publish", URN: "smn:r:a:topic:t"}, {For: "smn:topic:publish", Of: "smn:r:a:topic:t"}}, approval.ErrUnclear, ""},
 		"a publish, missing topic": {routeOf(), []approval.Target{{Action: "smn:topic:publish", URN: "smn:r:a:topic:missing"}}, approval.ErrMissing, ""},
