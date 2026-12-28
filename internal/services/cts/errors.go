@@ -35,6 +35,7 @@ var (
 	errTrackerNotFound    = apierr.New(http.StatusNotFound, "CTS.0214", "The tracker does not exist.")
 	errBucketExists       = apierr.New(http.StatusBadRequest, "CTS.0215", "The OBS bucket already exists.")
 	errBucketCreateFailed = apierr.New(http.StatusBadRequest, "CTS.0216", "Failed to create a bucket.")
+	errBucketQuota        = apierr.New(http.StatusBadRequest, "CTS.0216", "Failed to create a bucket.") // OBS's bucket quota is reached
 	errFilePrefix         = apierr.New(http.StatusBadRequest, "CTS.0218", "The value of file_prefix_name is in an incorrect format.")
 	errDataEventEmpty     = apierr.New(http.StatusBadRequest, "CTS.0219", "The operation type cannot be empty.")
 	errKMSIDEmpty         = apierr.New(http.StatusBadRequest, "CTS.0221", "The KMS ID is empty.")

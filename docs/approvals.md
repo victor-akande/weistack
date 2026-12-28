@@ -337,8 +337,39 @@ addresses.
 
 ### Trackers and notifications (CTS)
 
-Creating, updating, and deleting CTS trackers and notifications are
-refused with `WeiStack.0904` when matched by a rule.
+A person can approve these calls. An approval is for the tracker, the
+notification, the bucket and the topic that there were when it was given.
+One made again under the same name needs a new approval.
+
+| Call | What is shown with it |
+| --- | --- |
+| Create a tracker (`cts:tracker:create`) | the new tracker's name, the OBS bucket it follows, and the bucket its traces go to |
+| Update a tracker (`cts:tracker:update`) | the tracker (or `no system tracker yet`), the bucket it follows, and the bucket its traces go to, also when the request does not name them; a bucket that is no longer there, or no longer this account's, is shown so. A bucket that its traces stop going to is `also released` |
+| Create or update a notification (`cts:notification:create`, `cts:notification:update`) | the notification and its SMN topic. A topic that it stops using is `also released` |
+| Delete trackers or notifications (`cts:tracker:delete`, `cts:notification:delete`) | each one that goes, whether the request names it, its type, or nothing (every data tracker) |
+
+- A tracker with `is_obs_created` makes its bucket. A rule on
+  `obs:bucket:createBucket` holds that call back too, and the new bucket
+  is shown as `also made`. If somebody else makes the bucket first, the
+  approval cannot be used for it.
+- A project's system tracker is stored the first time somebody looks at
+  the trackers or changes them. An update approved before that needs a new
+  approval after it. A call that is held back makes neither the tracker nor
+  the bucket.
+- Fields that CTS ignores are shown in the request's body like the others.
+  A data tracker is made enabled and without encryption, whatever
+  `status`, `is_support_trace_files_encryption` and `kms_id` say.
+- CTS stores the names of buckets and topics. After the call, the tracker
+  or notification uses whatever has that name.
+- A call that names something WeiStack cannot find is refused with
+  `WeiStack.0904`: a bucket that does not exist or is another account's, a
+  topic that the project does not have, or a FunctionGraph function
+  (`urn:fss:...`). So is a call that CTS itself would refuse, such as one
+  for a tracker that does not exist, or for a new bucket whose name OBS
+  does not take or that is beyond the bucket quota. So is deleting a system
+  tracker that is not stored yet.
+- The users and groups in `notify_user_list` are only shown as part of the
+  request's body. WeiStack does not check that they exist.
 
 ### Key pairs and server creation (KPS and ECS)
 

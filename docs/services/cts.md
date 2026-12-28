@@ -111,7 +111,7 @@ A project has one management tracker, `system`, and up to
 
 - **The system tracker exists from the start**, enabled, as if CTS had
   been switched on. It is stored the first time the project's trackers
-  are used (listed, created, changed or tagged), with an ID and creation
+  are listed, or changed by a call that succeeds, with an ID and creation
   time that then stay the same. Terraform's `huaweicloud_cts_tracker` finds
   it and updates it. It can be disabled, and deleted
   (`tracker_type=system`); creating it again gives a new one.

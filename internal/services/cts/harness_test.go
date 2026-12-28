@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/core/identity"
@@ -139,7 +140,10 @@ type fakeBuckets struct {
 	mu      sync.Mutex
 	account string // the account buckets made through CTS belong to
 	buckets map[string]string
+	created map[string]time.Time
 	fail    bool // CreateBucket fails
+	full    bool // the bucket quota is reached
+	entries int  // how often BucketEntry was called
 }
 
 func (f *fakeBuckets) add(name, account string) {
@@ -166,6 +170,26 @@ func (f *fakeBuckets) BucketAccount(_ context.Context, name string) (string, boo
 	defer f.mu.Unlock()
 	a, ok := f.buckets[name]
 	return a, ok, nil
+}
+
+func (f *fakeBuckets) BucketEntry(_ context.Context, name, of string) (approval.Target, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.entries++
+	_, ok := f.buckets[name]
+	return approval.Target{Of: of, Effect: approval.EffectUses, ID: name, Name: "bucket " + name, Created: f.created[name]}, ok, nil
+}
+
+func (f *fakeBuckets) CanCreateBucket(_ context.Context, _, name string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch _, ok := f.buckets[name]; {
+	case f.full:
+		return true, errors.New("too many buckets")
+	case ok, strings.Contains(name, ".."):
+		return false, errors.New("no such name")
+	}
+	return false, nil
 }
 
 func (f *fakeBuckets) CreateBucket(_ context.Context, _, _, name string) error {

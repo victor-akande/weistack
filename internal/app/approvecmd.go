@@ -479,7 +479,7 @@ func formatApprovalTargets(ts []approval.Target) string {
 func countRuledResources(ts []approval.Target) int {
 	n := 0
 	for _, t := range ts {
-		if t.Refused || isSelfTargetEntry(t) || isBucketDetailEntry(t) {
+		if t.Refused || isSelfTargetEntry(t) || isMadeEntry(t) || isBucketDetailEntry(t) {
 			continue
 		}
 		if len(t.Rules) > 0 {
@@ -596,7 +596,10 @@ func formatDependentTarget(dep approval.Target) string {
 			line = "created " + dep.Created.UTC().Format("2006-01-02 15:04:05")
 		}
 	}
-	if dep.Hash != "" {
+	// The hash of a thing that is not there yet tells a person nothing. An
+	// entry with an ID is of a thing that is, such as an EIP's port.
+	unmade := dep.Effect == approval.EffectCreated || (dep.ID == "" && dep.URN != "" && policy.NamesNone(dep.URN))
+	if dep.Hash != "" && !unmade {
 		h := "sha256 " + shortHash(dep.Hash, 12)
 		if line != "" {
 			line += ", " + h

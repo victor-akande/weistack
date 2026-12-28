@@ -219,6 +219,27 @@ func TestApproveText(t *testing.T) {
 			},
 		},
 		{
+			name: "create server, and what it makes first",
+			targets: []approval.Target{
+				{Action: "ecs:cloudServers:createServers", Rules: []string{"servers"}},
+				{For: "ecs:cloudServers:createServers", Effect: approval.EffectCreated, Name: "security group default", Hash: "0a0b0c0d0e0f0000"},
+				{For: "ecs:cloudServers:createServers", Effect: approval.EffectUses, Name: "image not there", Hash: "1a1b1c1d1e1f0000"},
+			},
+			wants: []string{
+				"It acts on 3 resources, 1 of them named by a rule:",
+				"also made     security group default\n",
+				"uses          image not there, sha256 1a1b1c1d1e1f",
+			},
+		},
+		{
+			name: "create EIP on a server's port",
+			targets: []approval.Target{
+				{Action: "eip:publicIps:create", URN: "eip:r:a:publicip:*", Rules: []string{"eips"}},
+				{Action: "eip:publicIps:associateInstance", For: "eip:publicIps:create", Of: "eip:r:a:publicip:*", URN: "eip:r:a:publicip:*", ID: "port-1", Name: "server web-1", Hash: "85ad75061da00000", Effect: approval.EffectAttached},
+			},
+			wants: []string{"server web-1, sha256 85ad75061da0   [no rule]"},
+		},
+		{
 			name: "force delete load balancer",
 			targets: []approval.Target{
 				{Action: "elb:loadbalancers:delete", URN: "elb:r:a:loadbalancer:10ab", ID: "10ab", Name: "front", Found: true},

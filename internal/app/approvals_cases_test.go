@@ -543,7 +543,7 @@ func approvalEventsCases(b *approvalBench) {
 	b.mustAdmin(http.MethodPut, "/obs/events-bkt", "")
 
 	// CTS trackers, notifications, tags.
-	b.checkOp("cts.CreateTracker", `{"tracker_type":"data","tracker_name":"tr1","data_bucket":{"data_bucket_name":"events-bkt","data_event":["WRITE"]}}`, withRunAfter0904())
+	b.checkOp("cts.CreateTracker", `{"tracker_type":"data","tracker_name":"tr1","data_bucket":{"data_bucket_name":"events-bkt","data_event":["WRITE"]}}`)
 	b.checkOp("cts.UpdateTracker", `{"tracker_type":"data","tracker_name":"tr1"}`)
 	trackers := parseJSONMap(b.t, b.adminOp("cts.ListTrackers", "", ""))
 	b.vars["resource_id"] = trackers["trackers"].([]any)[0].(map[string]any)["id"].(string)
@@ -552,11 +552,11 @@ func approvalEventsCases(b *approvalBench) {
 	b.checkOp("cts.DeleteResourceTag", "")
 	b.checkOp("cts.BatchCreateResourceTags", `{"tags":[{"key":"k2","value":"v2"}]}`)
 	b.checkOp("cts.BatchDeleteResourceTags", `{"tags":[{"key":"k2","value":"v2"}]}`)
-	b.checkOp("cts.DeleteTracker", "", withQuery("?tracker_type=data&tracker_name=tr1"), withRunAfter0904())
+	b.checkOp("cts.DeleteTracker", "", withQuery("?tracker_type=data&tracker_name=tr1"))
 
-	b.keep("notif_id", b.checkOp("cts.CreateNotification", `{"notification_name":"n1","operation_type":"complete"}`, withRunAfter0904()), "notification_id")
+	b.keep("notif_id", b.checkOp("cts.CreateNotification", `{"notification_name":"n1","operation_type":"complete"}`), "notification_id")
 	b.checkOp("cts.UpdateNotification", `{"notification_id":"$notif_id","notification_name":"n1","operation_type":"complete","status":"disabled"}`)
-	b.checkOp("cts.DeleteNotification", "", withQuery("?notification_id=$notif_id"), withRunAfter0904())
+	b.checkOp("cts.DeleteNotification", "", withQuery("?notification_id=$notif_id"))
 
 	// SMN topics, attributes, subscriptions, templates, publish, tags.
 	b.keep("topic_urn", b.checkOp("smn.CreateTopic", `{"name":"top1"}`), "topic_urn")

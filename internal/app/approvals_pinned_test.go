@@ -44,11 +44,12 @@ var paramNameRE = regexp.MustCompile(`\{([^}:]+)`)
 // resolvedFirst are actions whose route finds the resource before the
 // check, by an ID in the path or the body, and names it. The test calls
 // them with an ID of nothing, so that they name none. Approvals refuse
-// that too.
+// that too. A tracker or a notification that is made has no ID: its lister
+// finds what the body names, and pins that.
 var resolvedFirst = map[string]bool{
 	"csms:secret:batchCreateOrDeleteTags": true, "csms:secret:createTag": true,
-	"cts:notification:delete": true, "cts:notification:update": true,
-	"cts:tracker:delete": true, "cts:tracker:update": true,
+	"cts:notification:create": true, "cts:notification:delete": true, "cts:notification:update": true,
+	"cts:tracker:create": true, "cts:tracker:delete": true, "cts:tracker:update": true,
 	"ecs:cloudServers:deleteServers":     true,
 	"iam:credentials:deleteCredentialV5": true, "iam:credentials:updateCredentialV5": true,
 	"iam:policies:deleteVersionV5": true, "iam:policies:setDefaultVersionV5": true,

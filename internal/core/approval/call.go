@@ -220,6 +220,14 @@ func (c *Call) Refused() error {
 	return c.fail
 }
 
+// Asked reports whether there are rules that Confirm could hold ctx's
+// request back for. Without, a handler need not read what only Confirm
+// looks at.
+func Asked(ctx context.Context) bool {
+	c, _ := ctx.Value(callKey{}).(*Call)
+	return c != nil
+}
+
 // Confirm compares what a handler is about to act on, read under its own
 // lock and before its first write, with what the gate saw for action. If
 // they differ, and the call was approved or a rule names something new,

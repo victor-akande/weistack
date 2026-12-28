@@ -22,6 +22,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/auth"
 	"github.com/victor-akande/weistack/internal/core/authz"
@@ -54,9 +55,22 @@ type Buckets interface {
 	// BucketAccount reports whether a bucket exists and the account that
 	// owns it ("" when its owner's account is unknown).
 	BucketAccount(ctx context.Context, name string) (account string, ok bool, err error)
+	// CanCreateBucket returns the error that CreateBucket would give now.
+	// full says that it is the bucket quota's. It takes no lock.
+	CanCreateBucket(ctx context.Context, owner, name string) (full bool, err error)
 	// CreateBucket creates a private bucket in region, owned by owner
 	// (auth.Identity.Owner), as is_obs_created asks.
 	CreateBucket(ctx context.Context, owner, region, name string) error
+	// BucketEntry is a bucket's entry in the approval of a call on the
+	// target of. ok is false when there is no such bucket.
+	BucketEntry(ctx context.Context, name, of string) (entry approval.Target, ok bool, err error)
+}
+
+// Topics is WeiStack's SMN as the approval of a notification sees it.
+type Topics interface {
+	// TopicEntry is the entry of the topic that topicURN names now. ok is
+	// false when the project has none such.
+	TopicEntry(ctx context.Context, w approval.Where, topicURN, of string) (entry approval.Target, ok bool, err error)
 }
 
 // Deriver derives a key for a purpose from the data directory's vault
@@ -81,6 +95,8 @@ type Deps struct {
 	Quotas quota.Limits
 	// Buckets is OBS. Nil means no bucket exists.
 	Buckets Buckets
+	// Topics is SMN. Nil means no topic exists.
+	Topics Topics
 	// Keys are KMS's, to check a tracker's kms_id. Nil accepts any ID.
 	Keys cmk.Keys
 	// Now defaults to time.Now.
@@ -98,6 +114,7 @@ type Service struct {
 	gen      *ids.Generator
 	quotas   quota.Limits
 	buckets  Buckets
+	topics   Topics
 	keys     cmk.Keys
 	// ns derives stable IDs (LTS groups and streams) from tracker IDs.
 	ns []byte
@@ -120,7 +137,7 @@ func New(d Deps) (*Service, error) {
 	}
 	return &Service{
 		store: d.Store, log: d.Logger, trail: d.Log, accounts: d.Accounts, now: d.Now,
-		ids: newTraceIDs(d.Vault), gen: d.IDs, quotas: d.Quotas, buckets: d.Buckets, keys: d.Keys,
+		ids: newTraceIDs(d.Vault), gen: d.IDs, quotas: d.Quotas, buckets: d.Buckets, topics: d.Topics, keys: d.Keys,
 		ns: d.Vault.Derive("weistack:cts:derived-id"),
 	}, nil
 }
