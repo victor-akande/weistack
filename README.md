@@ -310,6 +310,13 @@ one needs.
   alert, and the operator finds who did it, why and which server it
   exposed. It needs only Python and `jq`, and has a variant without root.
   CI runs the whole guide on Linux and macOS.
+- **[Approve before delete](examples/approve-before-delete/README.md):**
+  an agent looks after a database. It restarts it by itself, but its
+  delete waits until you have read the exact call and typed `yes`. It
+  cannot approve itself, the `yes` works once, and the audit log says who
+  asked and who approved. A good first example with agents. It needs
+  v0.8.0. CI runs the whole guide on Linux and macOS, with the service and
+  without.
 - **[The night Johannesburg went dark](examples/region-failover/README.md):**
   a ticket shop in two regions, from one Terraform module, with encrypted
   backups in the second. A fault takes the first region down, and the

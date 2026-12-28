@@ -1,0 +1,6 @@
+# Keys, passwords and Terraform's state.
+state/
+.terraform/
+# The program that step 1 downloads.
+/weistack
+__pycache__/
