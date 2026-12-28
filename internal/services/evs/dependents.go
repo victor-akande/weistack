@@ -9,6 +9,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/authz"
+	"github.com/victor-akande/weistack/internal/core/budget"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
@@ -205,7 +206,7 @@ func (s *Service) deleteVolume(ctx context.Context, t Tenant, id string) (job, e
 	if err := approval.Confirm(ctx, actionDeleteVolume, []string{urn}, snapshotEntries(w, snaps, urn)); err != nil {
 		return job{}, err
 	}
-	j, err := s.newVolumeJob(ctx, t, jobTypeDeleteVolume, v)
+	j, err := s.newVolumeJob(budget.Unlimited(ctx), t, jobTypeDeleteVolume, v)
 	if err != nil {
 		return job{}, err
 	}

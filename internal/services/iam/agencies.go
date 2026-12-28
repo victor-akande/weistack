@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/budget"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	policydoc "github.com/victor-akande/weistack/internal/core/policy"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
@@ -806,7 +807,7 @@ func (s *Service) handleDeleteServiceLinkedAgencyV5(w http.ResponseWriter, r *ht
 		return err
 	}
 	task := deletionTask{ID: s.ids.Hex32(), AgencyID: a.ID, CreatedAt: s.now().UTC()}
-	if err := s.deletionTasks(ctx).Create(ctx, task.ID, task); err != nil {
+	if err := s.deletionTasks(ctx).Create(budget.Unlimited(ctx), task.ID, task); err != nil {
 		return err
 	}
 	return httpx.WriteJSON(w, http.StatusOK, map[string]string{"deletion_task_id": task.ID})

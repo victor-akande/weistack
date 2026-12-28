@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/victor-akande/weistack/internal/core/budget"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
@@ -157,7 +158,7 @@ func (s *Service) detachVolume(ctx context.Context, t Tenant, serverID, volumeID
 			return "", err
 		}
 	}
-	if err := s.newVolumeJob(ctx, t, jobID, jobDetachVolume, serverID); err != nil {
+	if err := s.newVolumeJob(budget.Unlimited(ctx), t, jobID, jobDetachVolume, serverID); err != nil {
 		rctx, cancel := reqctx.Rollback(ctx)
 		defer cancel()
 		s.volumes.FinishDetach(rctx, t.evs(), volumeID, jobID, err)

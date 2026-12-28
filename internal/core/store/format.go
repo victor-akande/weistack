@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	bolt "go.etcd.io/bbolt"
 )
@@ -268,11 +269,9 @@ func prepareFormat(db *bolt.DB, path string, current uint64, steps map[uint64]mi
 		return nil
 	}
 
-	backup := fmt.Sprintf("%s.format%d.bak", path, found)
-	if _, err := os.Stat(backup); errors.Is(err, os.ErrNotExist) {
-		if err := db.View(func(tx *bolt.Tx) error { return tx.CopyFile(backup, 0o600) }); err != nil {
-			return fmt.Errorf("store: backing up %s before upgrading it: %w", path, err)
-		}
+	backup, err := keepOriginal(db, fmt.Sprintf("%s.format%d.bak", path, found))
+	if err != nil {
+		return fmt.Errorf("store: backing up %s before upgrading it: %w", path, err)
 	}
 	for v := found; v < current; v++ {
 		step, ok := steps[v]
@@ -290,6 +289,77 @@ func prepareFormat(db *bolt.DB, path string, current uint64, steps map[uint64]mi
 		}
 	}
 	return nil
+}
+
+// keepOriginal copies db to name before an upgrade, unless a start that
+// ended before its upgrade did so already, and returns where the copy is.
+//
+// Releases up to v0.7 wrote the copy under its final name, so one that was
+// killed meanwhile left it torn. Such a file is left as it is, and the copy
+// goes to name.2, or the next number that is free.
+func keepOriginal(db *bolt.DB, name string) (string, error) {
+	backup := name
+	for n := 2; ; n++ {
+		_, err := os.Stat(backup)
+		if errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
+		if wholeCopy(backup) {
+			return backup, nil
+		}
+		backup = fmt.Sprintf("%s.%d", name, n)
+	}
+
+	// The copy gets its name once it is whole and on disk. A killed start
+	// leaves only the temporary file, which the next one removes. The file
+	// is always a new one, so a link under its name is not followed.
+	tmp := name + ".tmp"
+	if err := os.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // beside the database that is open
+	if err != nil {
+		return "", err
+	}
+	err = db.View(func(tx *bolt.Tx) error {
+		_, err := tx.WriteTo(f)
+		return err
+	})
+	if err = errors.Join(err, f.Sync(), f.Close()); err == nil {
+		err = os.Rename(tmp, backup)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+		return "", err
+	}
+	return backup, nil
+}
+
+// wholeCopy reports whether the database at path has all its pages. A copy
+// is written from the first page to the last, so one whose process was
+// killed is too short. It does not notice a copy of full length that lost
+// its content in a power failure, which releases up to v0.7 could leave, as
+// they did not sync it. It reads the first pages only: reading a page past
+// the end of the file would crash.
+func wholeCopy(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	db, err := bolt.Open(path, 0o600, &bolt.Options{ReadOnly: true, Timeout: 2 * time.Second})
+	if err != nil {
+		return false
+	}
+	defer func() { _ = db.Close() }()
+	whole := false
+	err = db.View(func(tx *bolt.Tx) error {
+		whole = info.Size() >= tx.Size()
+		return nil
+	})
+	return err == nil && whole
 }
 
 func hasScopes(tx *bolt.Tx) bool {

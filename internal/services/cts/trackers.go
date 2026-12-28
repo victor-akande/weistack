@@ -16,6 +16,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/auth"
+	"github.com/victor-akande/weistack/internal/core/budget"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/quota"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
@@ -1007,7 +1008,7 @@ func (s *Service) handleDeleteTracker(w http.ResponseWriter, r *http.Request, t 
 		// leaves a tracker that shows nothing new, never a deleted one
 		// that does.
 		now := s.now().UTC()
-		if err := s.setSystemWindows(ctx, t, func(ws []window) []window { return closeWindow(ws, now) }); err != nil {
+		if err := s.setSystemWindows(budget.Unlimited(ctx), t, func(ws []window) []window { return closeWindow(ws, now) }); err != nil {
 			return writeFailed(err)
 		}
 		if err := s.trackers(t).Delete(ctx, k.ID); err != nil {
