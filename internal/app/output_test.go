@@ -236,7 +236,7 @@ func TestJSONOutputCommands(t *testing.T) {
 	restoreDir := filepath.Join(t.TempDir(), "restored")
 	res = runMain(t, map[string]string{"WEISTACK_DATA_DIR": restoreDir, "WEISTACK_TLS_DIR": tls},
 		"restore", offlineArchive, "-output", "json")
-	if res.code != 0 || res.stderr != "" {
+	if res.code != 0 || res.stderr != restoredAgentsNote+"\n" {
 		t.Fatalf("restore -output json: code=%d stderr=%q", res.code, res.stderr)
 	}
 	rWithKey := decodeOneJSON[struct {
@@ -270,7 +270,7 @@ func TestJSONOutputCommands(t *testing.T) {
 	}
 	apartRestore := filepath.Join(t.TempDir(), "restored-apart")
 	res = runMain(t, map[string]string{"WEISTACK_DATA_DIR": apartRestore}, "restore", apartArchive, "-output", "json")
-	if res.code != 0 || res.stderr != "" {
+	if res.code != 0 || res.stderr != restoredAgentsNote+"\n" {
 		t.Fatalf("restore without vault key -output json: code=%d stderr=%q", res.code, res.stderr)
 	}
 	rWithoutKey := decodeOneJSON[struct {
@@ -343,7 +343,8 @@ func TestTextOutputUnchanged(t *testing.T) {
 
 	restoreDir := filepath.Join(t.TempDir(), "restored")
 	restoreRes := runMain(t, map[string]string{"WEISTACK_DATA_DIR": restoreDir, "WEISTACK_TLS_DIR": tls}, "restore", offlineArchive)
-	if restoreRes.code != 0 || restoreRes.stdout != "" || !strings.HasPrefix(restoreRes.stderr, "restored a backup made by WeiStack ") {
+	if restoreRes.code != 0 || restoreRes.stdout != "" || !strings.HasPrefix(restoreRes.stderr, "restored a backup made by WeiStack ") ||
+		!strings.HasSuffix(restoreRes.stderr, "\n"+restoredAgentsNote+"\n") {
 		t.Fatalf("restore text = %+v", restoreRes)
 	}
 }

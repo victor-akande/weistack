@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -174,6 +175,23 @@ func TestApprovalsRulesCommandsOffline(t *testing.T) {
 	var parsed approval.Analysis
 	if code != exitOK || json.Unmarshal([]byte(out), &parsed) != nil || len(parsed.Rules) != 1 {
 		t.Fatalf("test -output json: exit %d, out %q", code, out)
+	}
+	// A rule for some callers is warned about, by test and by apply.
+	const forSome = `{"version":1,"rules":[{"id":"databases","actions":["rds:instance:deleteInstance"],"principals":["agent:*"]},
+		{"id":"disks","actions":["evs:volumes:delete"],"principals":["agent:*"]}]}`
+	const warning = "if the callers in principals have IAM rights, they can make or change another identity, which is not held: leave principals out, unless their policy allows no IAM actions"
+	code, out, _ = approvals(t, tls, forSome, "rules", "test", "-f", "-")
+	if code != exitOK || strings.Count(out, warning) != 1 || !strings.Contains(out, "\nwarning for databases, disks: "+warning+"\n") {
+		t.Fatalf("test, some principals: exit %d, out %q", code, out)
+	}
+	code, out, _ = approvals(t, tls, forSome, "rules", "test", "-f", "-", "-output", "json")
+	parsed = approval.Analysis{}
+	if code != exitOK || json.Unmarshal([]byte(out), &parsed) != nil || !slices.Contains(parsed.Rules[0].Warnings, warning) {
+		t.Fatalf("test -output json, some principals: exit %d, out %q", code, out)
+	}
+	code, out, errOut = approvals(t, t.TempDir(), forSome, "rules", "apply", "-")
+	if warned, _, saved := strings.Cut(out, "Saved."); code != exitOK || !saved || !strings.Contains(warned, "warning for databases, disks: "+warning+"\n") {
+		t.Fatalf("apply, some principals: exit %d, out %q, err %q", code, out, errOut)
 	}
 	tooBig := testApprovalRules + strings.Repeat(" ", approval.MaxRulesBytes)
 	code, _, errOut = approvals(t, tls, tooBig, "rules", "test", "-f", "-")

@@ -1,6 +1,8 @@
 package approval
 
 import (
+	"encoding/json"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -233,6 +235,143 @@ func TestAnalyzeWarnings(t *testing.T) {
 	}
 	if !slices.ContainsFunc(a.Rules[2].Warnings, func(w string) bool { return strings.Contains(w, "read or list") }) {
 		t.Errorf("expected read/list warning, got %v", a.Rules[2].Warnings)
+	}
+}
+
+func TestAnalyzeWarnsAboutPrincipals(t *testing.T) {
+	t.Parallel()
+
+	some := Rule{ID: "some", Actions: []string{"rds:instance:deleteInstance"}, Principals: []string{"agent:*"}}
+	everyone := Rule{ID: "everyone", Actions: some.Actions}
+	iam := Rule{ID: "iam", Actions: givesIdentity}
+	iamForSome, iamOnSome, iamButOne := iam, iam, iam
+	iamForSome.Principals = some.Principals
+	iamOnSome.Resources = []string{"iam:*:*:user:dev-*"}
+	iamButOne.Actions = givesIdentity[1:]
+
+	for _, tt := range []struct {
+		name  string
+		rules []Rule
+		want  bool
+	}{
+		{"some callers", []Rule{some}, true},
+		{"everyone", []Rule{everyone}, false},
+		{"IAM held for everyone", []Rule{some, iam}, false},
+		{"all of IAM held for everyone", []Rule{some, {ID: "iam", Actions: []string{"iam:*"}}}, false},
+		{"IAM held for some callers", []Rule{some, iamForSome}, true},
+		{"IAM held on some resources", []Rule{some, iamOnSome}, true},
+		{"one IAM action not held", []Rule{some, iamButOne}, true},
+		{"users by any name", []Rule{{ID: "users", Actions: some.Actions, Principals: []string{"agent:*", "user:*"}}}, false},
+		{"users by some names", []Rule{{ID: "users", Actions: some.Actions, Principals: []string{"user:a*"}}}, true},
+		{"agencies by any name", []Rule{{ID: "agencies", Actions: some.Actions, Principals: []string{"agency:*", "agent:*"}}}, true},
+	} {
+		a := Analyze(&Rules{Version: 1, Rules: tt.rules}, AnalyzeOptions{})
+		if got := slices.Contains(a.Rules[0].Warnings, SomePrincipalsWarning); got != tt.want {
+			t.Errorf("%s: warned %v, want %v", tt.name, got, tt.want)
+		}
+	}
+
+	// Each rule is looked at, not only the first.
+	a := Analyze(&Rules{Version: 1, Rules: []Rule{everyone, some}}, AnalyzeOptions{})
+	if slices.Contains(a.Rules[0].Warnings, SomePrincipalsWarning) || !slices.Contains(a.Rules[1].Warnings, SomePrincipalsWarning) {
+		t.Errorf("everyone, then some callers: %q, %q", a.Rules[0].Warnings, a.Rules[1].Warnings)
+	}
+
+	for _, r := range Analyze(Starter(), AnalyzeOptions{}).Rules {
+		if slices.Contains(r.Warnings, SomePrincipalsWarning) {
+			t.Errorf("the starter's rule %s is warned about", r.ID)
+		}
+	}
+}
+
+// The rule in docs/approvals.md that ends the warning does so, needs each
+// of its patterns, and holds no read or list.
+func TestDocumentedIdentityRule(t *testing.T) {
+	t.Parallel()
+
+	raw, err := os.ReadFile("../../../docs/approvals.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, after, _ := strings.Cut(strings.ReplaceAll(string(raw), "\r\n", "\n"), "```json\n{\n  \"id\": \"identities\"")
+	text, _, ok := strings.Cut(after, "```")
+	var held Rule
+	if err := json.Unmarshal([]byte(`{"id":"identities"`+text), &held); !ok || err != nil {
+		t.Fatalf("no rule identities in docs/approvals.md: %v", err)
+	}
+	some := Rule{ID: "some", Actions: []string{"rds:instance:deleteInstance"}, Principals: []string{"agent:*"}}
+	warned := func(patterns []string) bool {
+		a := Analyze(&Rules{Version: 1, Rules: []Rule{some, {ID: held.ID, Actions: patterns}}}, AnalyzeOptions{})
+		return slices.Contains(a.Rules[0].Warnings, SomePrincipalsWarning)
+	}
+	if warned(held.Actions) {
+		t.Error("the documented rule does not end the warning")
+	}
+	for i, p := range held.Actions {
+		if !warned(slices.Delete(slices.Clone(held.Actions), i, i+1)) {
+			t.Errorf("%s is not needed", p)
+		}
+	}
+	for _, a := range actions.All() {
+		if ruleMatchesAction(held, a) && !isChanging(a) {
+			t.Errorf("the documented rule holds %s, which changes nothing", a.Name)
+		}
+	}
+}
+
+// Every IAM action that changes something either gives an identity, or is
+// listed here with the reason why it does not.
+func TestGivesIdentityIsComplete(t *testing.T) {
+	t.Parallel()
+
+	const (
+		removes = "what it removes can do nothing any more"
+		unused  = "nobody has what it makes until another action gives it"
+		lineage = "the session keeps its caller's lineage"
+		label   = "it changes no right and no credential"
+	)
+	givesNone := map[string]string{
+		"iam:users:delete":                         removes,
+		"iam:users:deleteUserV5":                   removes,
+		"iam::deleteAccessKey":                     removes,
+		"iam:credentials:deleteCredentialV5":       removes,
+		"iam:agencies:delete":                      removes,
+		"iam:agencies:deleteV5":                    removes,
+		"iam:agencies:deleteServiceLinkedAgencyV5": removes,
+		"iam:policies:deleteV5":                    "a policy in use cannot be deleted",
+		"iam:policies:deleteVersionV5":             "the version in use cannot be deleted",
+		"iam:groups:create":                        unused,
+		"iam:groups:createGroupV5":                 unused,
+		"iam:roles:create":                         unused,
+		"iam:policies:createV5":                    unused,
+		"iam:groups:update":                        label,
+		"iam:groups:updateGroupV5":                 label,
+		"iam:agencies:updateV5":                    label,
+		"iam:users:updateLoginProtectSetting":      label,
+		"iam:tokens:assume":                        lineage,
+		"sts:agencies:assume":                      lineage,
+		"sts::tagSession":                          lineage,
+		"sts::setSourceIdentity":                   lineage,
+		"sts::decodeAuthorizationMessage":          "it only reads",
+	}
+	for _, a := range actions.All() {
+		svc, _, _ := strings.Cut(a.Name, ":")
+		if svc != "iam" && svc != "sts" || !isChanging(a) {
+			continue
+		}
+		gives, none := slices.Contains(givesIdentity, a.Name), givesNone[a.Name] != ""
+		if gives == none {
+			t.Errorf("%s: put it in givesIdentity, or here with a reason (in both: %v)", a.Name, gives)
+		}
+		delete(givesNone, a.Name)
+	}
+	for name := range givesNone {
+		t.Errorf("%s is not an IAM action that changes something", name)
+	}
+	for _, name := range givesIdentity {
+		if a, ok := actions.Lookup(name); !ok || !isChanging(a) {
+			t.Errorf("givesIdentity: %s is not an action that changes something", name)
+		}
 	}
 }
 

@@ -136,7 +136,8 @@ an object for each command except `admin`, which passes the response
 body through unchanged, and `audit tail`, which prints one event per line. The status notes that commands print to stderr
 in `text` mode (such as where credentials came from or what `backup`
 wrote) are omitted, since their fields are in the JSON. Log lines may
-still go to stderr.
+still go to stderr, and so does the note of `restore` about agents that
+work again.
 
 ### Exit codes
 
