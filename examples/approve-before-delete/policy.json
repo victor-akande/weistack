@@ -1,0 +1,15 @@
+{
+  "Version": "5.0",
+  "Statement": [
+    {
+      "Sid": "WorkOnDatabases",
+      "Effect": "Allow",
+      "Action": [
+        "rds:instance:listAll",
+        "rds:instance:create",
+        "rds:instance:restart",
+        "rds:instance:deleteInstance"
+      ]
+    }
+  ]
+}
