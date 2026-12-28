@@ -13,7 +13,8 @@ written too), and creates through the HTTP API:
 
 - a VPC, a subnet, and a security group with an SSH rule
 - an ECS server in them, and a private image of that server
-- an OBS bucket with an object, owned by the access key `AKFIXTURE`
+- an OBS bucket with an object, owned by the access key `AKFIXTURE` (the
+  service's upgrade check sets `WEISTACK_FIXTURE_OWNER=administrator` instead)
 - an RDS MySQL instance
 
 From v0.3.0 it also creates:

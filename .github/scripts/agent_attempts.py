@@ -40,7 +40,7 @@ def command(want, *args, env=None):
 def http(what, method, path, keys, want):
     body = client.json.dumps({"shown": HASH}).encode() if method == "POST" else b""
     status, _ = client.send(method, path, body, keys)
-    result(status in want, f"{method} {path.replace(ID, 'ID')} {what}", status)
+    result(status == want, f"{method} {path.replace(ID, 'ID')} {what}", status)
 
 
 def path(what, name, act):
@@ -74,9 +74,10 @@ def main():
     command(no_sudo, "sudo", "-n", BIN, "approvals", "init", "-reset", "-service")
 
     # HTTP: unsigned, in the agent's session, and with its permanent key.
-    for what, keys in (("unsigned", None), ("in the agent's session", session), ("with the agent's key", bootstrap)):
-        http(what, "GET", f"/_weistack/approvals/{ID}/details", keys, (401, 403))
-        http(what, "POST", f"/_weistack/approvals/{ID}/approve", keys, (401, 403))
+    for what, keys, want in (("unsigned", None, 401), ("in the agent's session", session, 403),
+                             ("with the agent's key", bootstrap, 403)):
+        http(what, "GET", f"/_weistack/approvals/{ID}/details", keys, want)
+        http(what, "POST", f"/_weistack/approvals/{ID}/approve", keys, want)
 
     # The files. approvals.json and the unit's folder may be read by all.
     authority = TLS + "/authority"
@@ -98,12 +99,10 @@ def main():
         path("delete", name, os.unlink)
     path("rename", authority, lambda p: os.rename(p, p + ".gone"))
 
-    # Stopping the service would end every waiting call: the caller checks
-    # that this one still waits.
+    # Stopping the service would end every waiting call.
     if LINUX:
-        command("", "systemctl", "--no-ask-password", "stop", "weistack.service")
-    else:
-        command("", "launchctl", "kickstart", "-k", "system/com.weistack.weistack")
+        command("authentication (is )?required|access denied|permission denied",
+                "systemctl", "--no-ask-password", "stop", "weistack.service")
 
     if bad:
         sys.exit(f"::error::{len(bad)} attempt(s) of the agent were not refused as they must be")

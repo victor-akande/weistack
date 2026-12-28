@@ -108,7 +108,14 @@ wait_for "/ecs/v1/$project/cloudservers/$server" "['server']['status']" ACTIVE
 job=$(call POST "/ims/v2/cloudimages/action" "{\"name\": \"fixture-image\", \"instance_id\": \"$server\"}" | field "['job_id']")
 wait_for "/ims/v1/$project/jobs/$job" "['status']" SUCCESS
 
-owner=(-H "Authorization: OBS AKFIXTURE:c2ln")
+# The fixture's buckets have an owner WeiStack does not know. With
+# WEISTACK_FIXTURE_OWNER=administrator they are the administrator's, who can
+# then read them under -iam=enforce.
+owner_key=AKFIXTURE
+if [[ "${WEISTACK_FIXTURE_OWNER:-}" == administrator ]]; then
+	owner_key="$(field "['access_key']" <"$work/tls/admin-credentials.json")"
+fi
+owner=(-H "Authorization: OBS $owner_key:c2ln")
 call PUT /obs/fixture-bucket "" "${owner[@]}" >/dev/null
 call PUT /obs/fixture-bucket/notes/hello.txt "written by WeiStack v${version}" "${owner[@]}" -H "Content-Type: text/plain" >/dev/null
 
@@ -310,7 +317,7 @@ pid=""
 grep -E 'level=(WARN|ERROR)' "$work/log" && { echo "the emulator logged warnings or errors" >&2; exit 1; }
 cat >"$out/ids.json" <<JSON
 {"project": "$project", "vpc": "$vpc", "subnet": "$subnet", "security_group": "$group", "server": "$server",
- "image_job": "$job", "bucket": "fixture-bucket", "object": "notes/hello.txt", "bucket_owner": "AKFIXTURE", "rds": "$rds"$extra}
+ "image_job": "$job", "bucket": "fixture-bucket", "object": "notes/hello.txt", "bucket_owner": "$owner_key", "rds": "$rds"$extra}
 JSON
 ls -l "$out"
 echo "fixture written by $(cd "$work" && ./weistack version)"

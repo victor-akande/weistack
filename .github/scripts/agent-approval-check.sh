@@ -21,7 +21,8 @@ trap remove_agent EXIT
 fail() { echo "::error::$1"; exit 1; }
 # The administrator's keys stay out of the environment of everything else.
 client() { (eval "$keys" && exec python3 "$here/service_client.py" "$@"); }
-as_agent() { (cd / && sudo -u "$agent" -H env AGENT_FILE="$home/agent.json" "$@"); }
+# sudo may keep the caller's XDG folders, which are not the agent's.
+as_agent() { (cd / && sudo -u "$agent" -H env -u XDG_CONFIG_HOME -u XDG_DATA_HOME AGENT_FILE="$home/agent.json" "$@"); }
 agent_call() { as_agent "$python" "$home/service_client.py" call "$@"; }
 # held VPC CODE: the agent's delete is refused with CODE; prints the approval's ID.
 held() {
@@ -30,11 +31,9 @@ held() {
 	[[ $out == 403\ *"WeiStack.$2"* ]] || { echo "::error::the agent's delete got ${out:0:300}, not WeiStack.$2" >&2; return 1; }
 	grep -oE 'ap-[a-z2-9]{16}' <<<"$out" | head -n 1
 }
-there() { [[ "$(client call GET "/vpc/v1/{project}/vpcs/$1")" == 200\ * ]]; }
+# answers VPC STATUS: 200 is there and 404 is gone; anything else is neither.
+answers() { [[ "$(client call GET "/vpc/v1/{project}/vpcs/$1")" == "$2 "* ]]; }
 rules() { sudo "$bin" approvals rules show -service; sudo find "$state/tls/authority" "$state/tls/authority.created" /etc/weistack -type f -exec shasum -a 256 {} + | sort; }
-new_vpc() {
-	client call POST "/vpc/v1/{project}/vpcs" "{\"vpc\": {\"name\": \"$1\", \"cidr\": \"10.0.0.0/16\"}}" | sed 's/^200 //' | jq -er .vpc.id
-}
 
 keys=$(sudo "$bin" credentials -service 2>/dev/null)
 echo '{"version":1,"rules":[{"id":"networks","actions":["vpc:vpcs:delete"]}]}' |
@@ -47,9 +46,8 @@ sudo install -m 0644 "$here/service_client.py" "$here/agent_attempts.py" "$home/
 sudo "$bin" agent create "$name" -service -policy operator |
 	as_agent sh -c 'umask 077; cat >"$HOME/agent.json"; test -s "$HOME/agent.json"'
 
-one=$(new_vpc approval-one)
-two=$(new_vpc approval-two)
-sleep 3 # until both are ready
+one=$(client vpc approval-one)
+two=$(client vpc approval-two)
 id=$(held "$one" 0901)
 hash=$(client waiting "$id")
 before=$(rules)
@@ -60,7 +58,7 @@ for p in tls/admin-credentials.json tls/ca-key.pem data/vault-key.json data/weis
 done
 as_agent "$python" "$home/agent_attempts.py" "$bin" "$state" "$id" "$hash"
 
-there "$one" || fail "the network is gone after the agent's attempts"
+answers "$one" 200 || fail "the network is gone after the agent's attempts"
 [[ "$(held "$one" 0902)" == "$id" ]] || fail "the call does not wait any more"
 [[ "$(rules)" == "$before" ]] || fail "the rules or their record changed"
 echo "pass: the agent's own attempts changed nothing"
@@ -71,6 +69,6 @@ client approve "$id" "$hash"
 id=$(held "$two" 0901)
 echo yes | sudo "$bin" approve "$id" -service
 [[ "$(agent_call DELETE "/vpc/v1/{project}/vpcs/$two")" == 204* ]] || fail "the approved call does not work"
-if there "$one" || there "$two"; then fail "an approved delete left its network"; fi
+for vpc in "$one" "$two"; do answers "$vpc" 404 || fail "an approved delete left its network"; done
 sudo "$bin" audit verify -service
 echo "pass: approved by the administrator, the same calls work"

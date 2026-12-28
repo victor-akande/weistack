@@ -8,7 +8,6 @@ on:
       - "internal/app/activation.go"
       - "internal/app/approvals*"
       - "internal/app/approve*"
-      - "internal/core/approval/command.go"
       - "internal/core/authority/**"
       - "internal/core/config/**"
       - "internal/mcp/approval.go"
@@ -16,10 +15,27 @@ on:
       - "internal/doctor/**"
       - "internal/app/doctor*"
       - "internal/app/isolation.go"
+      # What decides how data is kept, sealed, copied and found again. The
+      # services' own records are left to the upgrade test of internal/app,
+      # which runs on every change.
       - "internal/core/store/**"
+      - "internal/core/vault/**"
       - "internal/core/audit/**"
+      - "internal/core/recorder/**"
+      - "internal/core/identity/**"
+      - "internal/core/agents/**"
+      - "internal/core/adoption/**"
+      - "internal/core/approval/**"
       - "internal/backup/**"
+      - "internal/app/backup*"
+      - "internal/app/restore*"
+      - "internal/app/gc.go"
+      - "internal/app/identity.go"
+      - "internal/server/adminauth.go"
       - "internal/server/approvals.go"
+      - "internal/server/approver.go"
+      - "go.mod"
+      - "go.sum"
       - "internal/app/testdata/upgrade/generate.sh"
       - ".github/scripts/agent-approval-check.sh"
       - ".github/scripts/agent-user.sh"
@@ -595,10 +611,12 @@ jobs:
       - name: Build the last release and this version
         run: |
           src="$(mktemp -d)"
+          named="-X github.com/victor-akande/weistack/internal/version.Version"
+          git ls-remote --exit-code origin "refs/tags/v$LAST_RELEASE^{}" | grep "^$LAST_RELEASE_COMMIT"
           git fetch --quiet --depth 1 origin "$LAST_RELEASE_COMMIT"
           git archive "$LAST_RELEASE_COMMIT" | tar -x -C "$src"
-          (cd "$src" && go build -buildvcs=false -o "$RUNNER_TEMP/weistack-last" ./cmd/weistack)
-          go build -o "$RUNNER_TEMP/weistack-new" ./cmd/weistack
+          (cd "$src" && go build -buildvcs=false -ldflags "$named=v$LAST_RELEASE" -o "$RUNNER_TEMP/weistack-last" ./cmd/weistack)
+          go build -ldflags "$named=ci-$GITHUB_SHA" -o "$RUNNER_TEMP/weistack-new" ./cmd/weistack
 
       - name: Upgrade, go back and upgrade again, with data
         run: .github/scripts/service-upgrade-check.sh "$RUNNER_TEMP/weistack-last" "$RUNNER_TEMP/weistack-new" "$LAST_RELEASE"
@@ -1226,10 +1244,12 @@ jobs:
       - name: Build the last release and this version
         run: |
           src="$(mktemp -d)"
+          named="-X github.com/victor-akande/weistack/internal/version.Version"
+          git ls-remote --exit-code origin "refs/tags/v$LAST_RELEASE^{}" | grep "^$LAST_RELEASE_COMMIT"
           git fetch --quiet --depth 1 origin "$LAST_RELEASE_COMMIT"
           git archive "$LAST_RELEASE_COMMIT" | tar -x -C "$src"
-          (cd "$src" && go build -buildvcs=false -o "$RUNNER_TEMP/weistack-last" ./cmd/weistack)
-          go build -o "$RUNNER_TEMP/weistack-new" ./cmd/weistack
+          (cd "$src" && go build -buildvcs=false -ldflags "$named=v$LAST_RELEASE" -o "$RUNNER_TEMP/weistack-last" ./cmd/weistack)
+          go build -ldflags "$named=ci-$GITHUB_SHA" -o "$RUNNER_TEMP/weistack-new" ./cmd/weistack
 
       - name: Upgrade, go back and upgrade again, with data
         env:

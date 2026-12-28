@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Signed requests to an installed WeiStack, for the service checks.
 
-    service_client.py store FILE            makes some things, and notes them in FILE
+    service_client.py store FILE STAGE      makes some things named after STAGE, and notes them in FILE
     service_client.py record FILE STORED    writes down everything there is; STORED is the FILE of store
     service_client.py compare BEFORE AFTER  fails unless AFTER has all of BEFORE
+    service_client.py vpc NAME              makes a VPC, waits until it is ready and prints its ID
     service_client.py call METHOD PATH [BODY]
     service_client.py waiting ID            prints the hash that an answer to ID must have
     service_client.py approve ID HASH       approves ID over HTTP
@@ -119,23 +120,29 @@ def make_vpc(c, name):
     sys.exit(f"::error::the VPC {name} is not ready after 20 s")
 
 
-def store(out):
-    """Made on the service itself; the rest comes from generate.sh."""
+def store(out, stage):
+    """Made on the service itself; the rest comes from generate.sh. Each write is an audit event too."""
     c = Caller()
-    for name in ("upgrade-one", "upgrade-two"):
-        make_vpc(c, name)
-    c.json("POST", "/smn/v2/{project}/notifications/topics", {"name": "upgrade-topic"})
-    c.json("POST", "/kms/v1/{project}/secrets", {"name": "upgrade-secret", "secret_string": os.urandom(24).hex()})
-    c.read("PUT", "/obs/upgrade-bucket")
-    objects = {"small.bin": os.urandom(100), "large.bin": os.urandom(3 << 20), "a name/with ü.bin": os.urandom(5000)}
-    for name, data in objects.items():
-        c.read("PUT", "/obs/upgrade-bucket/" + urllib.parse.quote(name), data)
-    key = c.json("POST", "/kms/v1.0/{project}/kms/create-key", {"key_alias": "upgrade-key"})["key_info"]["key_id"]
+    noted = {"objects": {}, "secrets": {}, "ciphers": {}, "vpcs": {}}
+    if os.path.exists(out):
+        with open(out, encoding="utf-8") as f:
+            noted = json.load(f)
+    name = "upgrade-" + stage
+    noted["vpcs"][name] = make_vpc(c, name)
+    c.json("POST", "/smn/v2/{project}/notifications/topics", {"name": name})
+    secret = os.urandom(24).hex()
+    c.json("POST", "/kms/v1/{project}/secrets", {"name": name, "secret_string": secret})
+    noted["secrets"][name] = sha(secret.encode())
+    c.read("PUT", "/obs/" + name)
+    for key, data in {"small.bin": os.urandom(100), "large.bin": os.urandom(3 << 20), "a name/with ü.bin": os.urandom(5000)}.items():
+        c.read("PUT", f"/obs/{name}/" + urllib.parse.quote(key), data)
+        noted["objects"][f"{name}/{key}"] = sha(data)
+    key = c.json("POST", "/kms/v1.0/{project}/kms/create-key", {"key_alias": name})["key_info"]["key_id"]
     text = os.urandom(12).hex()
     cipher = c.json("POST", "/kms/v1.0/{project}/kms/encrypt-data", {"key_id": key, "plain_text": text})["cipher_text"]
+    noted["ciphers"][cipher] = sha(text.encode())
     with open(out, "w", encoding="utf-8") as f:
-        json.dump({"cipher": cipher, "text": sha(text.encode()),
-                   "objects": {"upgrade-bucket/" + n: sha(d) for n, d in objects.items()}}, f)
+        json.dump(noted, f)
 
 
 def record(out, stored):
@@ -160,12 +167,17 @@ def record(out, stored):
             elif kind == "kps.keypair":
                 pair = c.json("POST", "/kms/v3/{project}/keypairs/private-key/export", {"keypair": {"name": name}})
                 seen[f"private key {name}"] = sha(pair["keypair"]["private_key"].encode())
-    for name, want in stored["objects"].items():
-        if seen.get("object " + name) != want:
-            sys.exit(f"::error::object {name} does not have the bytes that were stored")
-    text = c.json("POST", "/kms/v1.0/{project}/kms/decrypt-data", {"cipher_text": stored["cipher"]})["plain_text"]
-    if sha(text.encode()) != stored["text"]:
-        sys.exit("::error::the KMS key does not decrypt what it encrypted")
+    # What was noted when it was written, not only what the last record says.
+    for kind in ("object", "secret"):
+        for name, want in stored[kind + "s"].items():
+            if seen.get(f"{kind} {name}") != want:
+                sys.exit(f"::error::{kind} {name} is missing or does not have the value that was stored")
+    for vpc in stored["vpcs"].values():
+        c.read("GET", "/vpc/v1/{project}/vpcs/" + vpc)
+    for cipher, want in stored["ciphers"].items():
+        text = c.json("POST", "/kms/v1.0/{project}/kms/decrypt-data", {"cipher_text": cipher})["plain_text"]
+        if sha(text.encode()) != want:
+            sys.exit("::error::a KMS key does not decrypt what it encrypted")
 
     for scope, records in c.json("GET", "/_weistack/state")["resources"].items():
         kind = scope.rsplit("/", 1)[1]
@@ -173,6 +185,8 @@ def record(out, stored):
             if kind == "csms.secret":
                 r["version"], r["data"]["last_used_at"] = 0, 0
             seen[f"record {scope}/{r['id']}"] = sha(r)
+        # The store promises creation order.
+        seen[f"order {scope}"] = [r["id"] for r in records]
     for r in c.json("GET", "/_weistack/inventory?limit=1000")["resources"]:
         seen[f"inventory {r['provider']}/{r['type']}/{r['id']}"] = sha(r)
 
@@ -195,11 +209,8 @@ def record(out, stored):
 
 
 def objects(c, bucket):
-    """The bucket's keys, or none if it is not the administrator's to read."""
-    status, listing = c.call("GET", f"/obs/{bucket}?max-keys=1000")
-    if status == 403:
-        return []
-    listing = listing.decode()
+    """The bucket's keys. Every bucket is the administrator's, so none may be refused."""
+    listing = c.read("GET", f"/obs/{bucket}?max-keys=1000").decode()
     if "<IsTruncated>true" in listing:
         sys.exit(f"::error::{bucket} has more objects than this check reads")
     return re.findall(r"<Key>(.*?)</Key>", listing)
@@ -215,8 +226,19 @@ def compare(before, after):
         before = json.load(f)
     with open(after, encoding="utf-8") as f:
         after = json.load(f)
-    wrong = [f"missing: {n}" for n in before if n not in after and not GOES.match(n)]
-    wrong += [f"changed: {n}" for n in before if n in after and after[n] != before[n] and not MOVES.match(n)]
+    orders = [n for n in before if n.startswith("order ")]
+    wrong, moved = [], []
+    for name in before:
+        if name in orders:
+            continue
+        if name not in after:
+            (moved if GOES.match(name) else wrong).append(f"missing: {name}")
+        elif after[name] != before[name]:
+            (moved if MOVES.match(name) else wrong).append(f"changed: {name}")
+    for name in orders:
+        was, now = before[name], after.get(name, [])
+        if [i for i in was if i in now] != [i for i in now if i in was]:
+            wrong.append(f"in another order: {name.removeprefix('order ')}")
     if after["audit position"] <= before["audit position"]:
         wrong.append(f"the audit log went from {before['audit position']} to {after['audit position']}")
     for line in wrong[:40]:
@@ -224,16 +246,20 @@ def compare(before, after):
     if wrong:
         sys.exit(f"::error::{len(wrong)} of {len(before)} things are not as they were")
     print(f"all {len(before)} things are as they were; new:", len(set(after) - set(before)))
+    for line in moved:
+        print("moved by itself,", line)
 
 
 def main():
     args = sys.argv[1:]
-    if args[:1] == ["store"] and len(args) == 2:
-        store(args[1])
+    if args[:1] == ["store"] and len(args) == 3:
+        store(args[1], args[2])
     elif args[:1] == ["record"] and len(args) == 3:
         record(args[1], args[2])
     elif args[:1] == ["compare"] and len(args) == 3:
         compare(args[1], args[2])
+    elif args[:1] == ["vpc"] and len(args) == 2:
+        print(make_vpc(Caller(), args[1]))
     elif args[:1] == ["call"] and len(args) in (3, 4):
         status, raw = Caller().call(args[1], args[2], args[3].encode() if len(args) == 4 else None)
         print(status, raw.decode(errors="replace"))
