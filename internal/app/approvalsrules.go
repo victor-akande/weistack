@@ -349,6 +349,7 @@ func loadBaseline(spec string) (*approval.Rules, string, error) {
 
 func formatRulesAnalysis(a approval.Analysis, uncovered bool) string {
 	var b strings.Builder
+	var forSome []string // the rules with approval.SomePrincipalsWarning
 	for _, r := range a.Rules {
 		label := "rule " + r.ID
 		if r.Tier != "" && r.Tier != approval.TierStandard {
@@ -357,6 +358,10 @@ func formatRulesAnalysis(a approval.Analysis, uncovered bool) string {
 		value := formatActionCount(len(r.Actions)) + summarizeActions(r.Actions) + scopeSuffix(r.SomeResources, r.SomePrincipals)
 		writeRuleRow(&b, label, value)
 		for _, w := range r.Warnings {
+			if w == approval.SomePrincipalsWarning {
+				forSome = append(forSome, r.ID)
+				continue
+			}
 			fmt.Fprintf(&b, "  warning: %s\n", w)
 		}
 		for _, n := range r.DoesNotCover {
@@ -371,6 +376,9 @@ func formatRulesAnalysis(a approval.Analysis, uncovered bool) string {
 		for _, n := range r.CannotBeApproved {
 			fmt.Fprintf(&b, "  cannot be approved: %s\n", n.Text)
 		}
+	}
+	if len(forSome) > 0 {
+		fmt.Fprintf(&b, "warning for %s: %s\n", strings.Join(forSome, ", "), approval.SomePrincipalsWarning)
 	}
 	writeRuleRow(&b, "changing actions",
 		fmt.Sprintf("%d: %d covered, %d partly, %d not", a.Coverage.Total, a.Coverage.Covered, a.Coverage.Partly, a.Coverage.Not))

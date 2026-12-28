@@ -180,6 +180,9 @@ func backupFromServer(ctx context.Context, cfg config.Config, env Env, w io.Writ
 	return err
 }
 
+const restoredAgentsNote = "agents revoked or suspended since this backup was made work again: " +
+	"revoke them again with weistack agent revoke NAME -now, or suspend them with weistack agent suspend NAME"
+
 // restoreCommand unpacks an archive into the data directory, which must
 // be missing or empty: weistack restore FILE [flags].
 func restoreCommand(ctx context.Context, env Env) error {
@@ -227,6 +230,7 @@ func restoreCommand(ctx context.Context, env Env) error {
 		return dataError(fmt.Errorf("restore: marking the restore for the audit log: %w", err))
 	}
 	if cfg.Output == config.OutputJSON {
+		fmt.Fprintln(env.Stderr, restoredAgentsNote)
 		return writeJSON(env.Stdout, restoreOutput{
 			DataDir:  cfg.DataDir,
 			MadeBy:   m.Version,
@@ -241,6 +245,7 @@ func restoreCommand(ctx context.Context, env Env) error {
 	if !m.VaultKey {
 		fmt.Fprintln(env.Stderr, "the backup holds no vault key: it was kept apart (-vault-key-file); start WeiStack with that same key file")
 	}
+	fmt.Fprintln(env.Stderr, restoredAgentsNote)
 	return nil
 }
 

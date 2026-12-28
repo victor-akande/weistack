@@ -285,6 +285,12 @@ limit off.
   the agent, go then. `-now` deletes them at once, which ends the
   sessions.
 
+  A restored [backup](getting-started.md#5-keep-state-across-restarts)
+  brings back the agents that were revoked or suspended after it was made
+  as they were then, and their agent files work again. Revoke them again
+  with `weistack agent revoke NAME -now`, or suspend them again with
+  `weistack agent suspend NAME`.
+
 `weistack agent list` shows each agent's policy, state (`active`,
 `suspended` with by whom and why, or `revoked` with when it retires) and
 when it was made. Each change is an `agent.*` event in the

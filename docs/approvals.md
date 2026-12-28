@@ -126,8 +126,7 @@ no action in the catalogue are refused.
     {
       "id": "prod-buckets",
       "actions": ["obs:bucket:deleteBucket"],
-      "resources": ["obs:*:*:bucket:prod-*"],
-      "principals": ["agent:*"]
+      "resources": ["obs:*:*:bucket:prod-*"]
     }
   ]
 }
@@ -142,6 +141,32 @@ no action in the catalogue are refused.
 | `rules[].actions` | yes | 1 to 200 action globs, matched without case against action names and classic aliases |
 | `rules[].resources` | no | Absent for all resources; otherwise 1 to 200 patterns (`*` or `service:region:account:type:path` with `*` and `?`, no wildcard in the service). Checks that name no resource also match |
 | `rules[].principals` | no | Absent for everyone except the bootstrap administrator; otherwise 1 to 200 patterns: `agent:NAME`, `agency:NAME`, or `user:NAME` with globs in `NAME`. Matches the caller and its session lineage |
+
+Leave `principals` out unless you need it. A rule with `principals` holds
+the callers it names, and what they start: the sessions and agencies they
+go on to use. It does not hold another identity that such a caller makes
+or changes with IAM rights of its own, for example a new user. So use
+`principals` only for callers whose policy allows no IAM actions, as with
+the `readonly` and `operator` policies of [agents](agents.md#rights).
+
+`weistack approvals rules test` and `rules apply` warn about such rules,
+because they cannot see what the callers' policies allow. They do not warn
+about a rule for `user:*`, which holds everyone, or if you also hold the
+IAM actions that make or change identities, for everyone:
+
+```json
+{
+  "id": "identities",
+  "actions": [
+    "iam:*:create*", "iam:*:update*", "iam:*:delete*", "iam:*:add*", "iam:*:remove*",
+    "iam:*:attach*", "iam:*:detach*", "iam:*:grant*", "iam:*:revoke*", "iam:*:set*"
+  ]
+}
+```
+
+A grant on a KMS key (`kms:cmk:createGrant`) lets another user or account
+use the key without IAM rights. A rule with `principals` on the use of a
+key does not hold them, so hold `kms:cmk:createGrant` too.
 
 ### Starter rules and Terraform notes
 

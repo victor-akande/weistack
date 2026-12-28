@@ -116,6 +116,41 @@ var notCovered = []notCoveredEntry{
 	},
 }
 
+// givesIdentity are the actions that make an identity, let one sign in, or
+// change what one may do. A rule with principals does not hold an identity
+// that it does not name, so it warns unless these are held for everyone. A
+// test fails when an IAM action that changes something is not classed.
+var givesIdentity = []string{
+	// Users, their passwords and names, and their access keys.
+	"iam:users:create", "iam:users:createUserV5",
+	"iam:users:update", "iam:users:updateUserV5",
+	"iam::createAccessKey", "iam:credentials:createCredentialV5",
+	"iam::updateAccessKey", "iam:credentials:updateCredentialV5",
+	// Agencies, and who may use them.
+	"iam:agencies:create", "iam:agencies:createV5", "iam:agencies:createServiceLinkedAgencyV5",
+	"iam:agencies:update", "iam:agencies:updateTrustPolicyV5",
+	// Groups. Leaving one can end a deny, and so can the detaching,
+	// revoking and deleting below.
+	"iam:groups:addUser", "iam:permissions:addUserToGroupV5",
+	"iam:groups:removeUser", "iam:permissions:removeUserFromGroupV5",
+	"iam:groups:delete", "iam:groups:deleteGroupV5",
+	// Policies and roles.
+	"iam:policies:updateV5", "iam:policies:createVersionV5", "iam:policies:setDefaultVersionV5",
+	"iam:users:attachPolicyV5", "iam:groups:attachPolicyV5", "iam:agencies:attachPolicyV5",
+	"iam:users:detachPolicyV5", "iam:groups:detachPolicyV5", "iam:agencies:detachPolicyV5",
+	"iam:roles:update", "iam:roles:delete",
+	"iam:groups:grantRole", "iam:groups:grantRoleOnDomain", "iam:groups:grantRoleOnProject", "iam:groups:grantRoleOnEnterpriseProject",
+	"iam:groups:revokeRole", "iam:groups:revokeRoleOnDomain", "iam:groups:revokeRoleOnProject", "iam:groups:revokeRoleOnEnterpriseProject",
+	"iam:users:grantRoleOnEnterpriseProject", "iam:users:revokeRoleOnEnterpriseProject",
+	"iam:agencies:grantRole", "iam:agencies:grantRoleOnDomain", "iam:agencies:grantRoleOnProject", "iam:agencies:grantRoleOnEnterpriseProject",
+	"iam:agencies:revokeRole", "iam:agencies:revokeRoleOnDomain", "iam:agencies:revokeRoleOnProject", "iam:agencies:revokeRoleOnEnterpriseProject",
+}
+
+// SomePrincipalsWarning is the warning about them. It is in the report of
+// each such rule, and as text it is printed once for all of them.
+const SomePrincipalsWarning = "if the callers in principals have IAM rights, they can make or change another identity, which is not held: " +
+	"leave principals out, unless their policy allows no IAM actions"
+
 // Taken describes a checked action that also acts on other resources,
 // supplied by the server so approval stays independent of it.
 type Taken struct {
@@ -234,6 +269,10 @@ func Analyze(rs *Rules, opt AnalyzeOptions) Analysis {
 		Rules: make([]RuleReport, 0, len(rs.Rules)),
 	}
 
+	identitiesHeld := !slices.ContainsFunc(givesIdentity, func(a string) bool {
+		return !anyRuleCoversSameScope(rs.Rules, matchedSets, Rule{}, a)
+	})
+
 	for i, r := range rs.Rules {
 		matched := matchedByRule[i]
 		set := matchedSets[i]
@@ -248,6 +287,11 @@ func Analyze(rs *Rules, opt AnalyzeOptions) Analysis {
 			SomeResources:  !coversAllResources(r.Resources),
 			SomePrincipals: len(r.Principals) > 0,
 			Warnings:       ruleWarnings(r, matched),
+		}
+
+		// user:* holds everyone: each session goes back to a user.
+		if len(r.Principals) > 0 && !slices.Contains(r.Principals, "user:*") && !identitiesHeld {
+			rep.Warnings = append(rep.Warnings, SomePrincipalsWarning)
 		}
 
 		// does not cover

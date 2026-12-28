@@ -347,6 +347,7 @@ ws approvals rules test -f rules.json
 
 ```text
 rule delete-a-database      1 action   rds:instance:deleteInstance (some principals)
+warning for delete-a-database: if the callers in principals have IAM rights, they can make or change another identity, which is not held: leave principals out, unless their policy allows no IAM actions
 changing actions            302: 0 covered, 1 partly, 301 not
 against the starter         missing: ecs:cloudServers:deleteServers, ...; partly covered: rds:instance:deleteInstance
 This does not say your rules are complete. It says what they leave out.
@@ -355,6 +356,7 @@ This does not say your rules are complete. It says what they leave out.
 | Line | Meaning |
 | --- | --- |
 | `rule` | the rule names one action, for some callers only: this one agent |
+| `warning` | a caller with IAM rights could create a new user, for example, and your rule would not hold that user. That is fine here: the agent's policy allows no IAM actions |
 | `changing actions` | WeiStack knows 302 actions that change something. Your rule holds back one of them, and `partly`, because it is for one agent |
 | `against the starter` | dangerous actions that WeiStack's own starting rules hold back, and yours do not. That is fine here: the agent's policy does not allow them |
 
