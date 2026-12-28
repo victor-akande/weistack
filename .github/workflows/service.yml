@@ -8,7 +8,6 @@ on:
       - "internal/app/activation.go"
       - "internal/app/approvals*"
       - "internal/app/approve*"
-      - "internal/core/approval/command.go"
       - "internal/core/authority/**"
       - "internal/core/config/**"
       - "internal/mcp/approval.go"
@@ -16,10 +15,37 @@ on:
       - "internal/doctor/**"
       - "internal/app/doctor*"
       - "internal/app/isolation.go"
+      # What decides how data is kept, sealed, copied and found again. The
+      # services' own records are left to the upgrade test of internal/app,
+      # which runs on every change.
+      - "internal/core/store/**"
+      - "internal/core/vault/**"
+      - "internal/core/audit/**"
+      - "internal/core/recorder/**"
+      - "internal/core/identity/**"
+      - "internal/core/agents/**"
+      - "internal/core/adoption/**"
+      - "internal/core/approval/**"
+      - "internal/backup/**"
+      - "internal/app/backup*"
+      - "internal/app/restore*"
+      - "internal/app/gc.go"
+      - "internal/app/identity.go"
+      - "internal/server/adminauth.go"
+      - "internal/server/approvals.go"
+      - "internal/server/approver.go"
+      - "go.mod"
+      - "go.sum"
+      - "internal/app/testdata/upgrade/generate.sh"
+      - ".github/scripts/agent-approval-check.sh"
+      - ".github/scripts/agent-user.sh"
+      - ".github/scripts/agent_attempts.py"
       - ".github/scripts/doctor-check.sh"
       - ".github/scripts/purge-check.sh"
       - ".github/scripts/restore-pipe-check.sh"
       - ".github/scripts/service-refuses.sh"
+      - ".github/scripts/service-upgrade-check.sh"
+      - ".github/scripts/service_client.py"
       - ".github/workflows/service.yml"
   workflow_dispatch:
 
@@ -32,6 +58,10 @@ concurrency:
 
 env:
   GO_VERSION: "1.27.5"
+  # The latest release, which the upgrade jobs start from, and its commit.
+  # Set both after a release.
+  LAST_RELEASE: "0.7.25"
+  LAST_RELEASE_COMMIT: "303a14e4d27070f8d4e81f27236bf7223bc86bda"
 
 jobs:
   linux:
@@ -563,6 +593,36 @@ jobs:
 
       - name: Uninstall with -purge -yes, and check nothing is left
         run: .github/scripts/purge-check.sh
+
+  linux-upgrade:
+    name: linux-upgrade
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Harden /usr/local/bin permissions on runner
+        run: sudo chmod 0755 /usr/local/bin
+
+      # The release is built from its commit, so there is no download to trust.
+      - name: Build the last release and this version
+        run: |
+          src="$(mktemp -d)"
+          named="-X github.com/victor-akande/weistack/internal/version.Version"
+          git ls-remote --exit-code origin "refs/tags/v$LAST_RELEASE^{}" | grep "^$LAST_RELEASE_COMMIT"
+          git fetch --quiet --depth 1 origin "$LAST_RELEASE_COMMIT"
+          git archive "$LAST_RELEASE_COMMIT" | tar -x -C "$src"
+          (cd "$src" && go build -buildvcs=false -ldflags "$named=v$LAST_RELEASE" -o "$RUNNER_TEMP/weistack-last" ./cmd/weistack)
+          go build -ldflags "$named=ci-$GITHUB_SHA" -o "$RUNNER_TEMP/weistack-new" ./cmd/weistack
+
+      - name: Upgrade, go back and upgrade again, with data
+        run: .github/scripts/service-upgrade-check.sh "$RUNNER_TEMP/weistack-last" "$RUNNER_TEMP/weistack-new" "$LAST_RELEASE"
+
+      - name: An agent with its own OS user cannot approve its own call
+        run: .github/scripts/agent-approval-check.sh
 
   macos:
     name: macos
@@ -1166,3 +1226,37 @@ jobs:
 
       - name: Verify purge removed approvals witness
         run: sudo test ! -e /etc/weistack/approvals.json
+
+  macos-upgrade:
+    name: macos-upgrade
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Make a directory that only root can write
+        run: sudo install -d -o root -g wheel -m 0755 /usr/local/libexec/weistack
+
+      # The release is built from its commit, so there is no download to trust.
+      - name: Build the last release and this version
+        run: |
+          src="$(mktemp -d)"
+          named="-X github.com/victor-akande/weistack/internal/version.Version"
+          git ls-remote --exit-code origin "refs/tags/v$LAST_RELEASE^{}" | grep "^$LAST_RELEASE_COMMIT"
+          git fetch --quiet --depth 1 origin "$LAST_RELEASE_COMMIT"
+          git archive "$LAST_RELEASE_COMMIT" | tar -x -C "$src"
+          (cd "$src" && go build -buildvcs=false -ldflags "$named=v$LAST_RELEASE" -o "$RUNNER_TEMP/weistack-last" ./cmd/weistack)
+          go build -ldflags "$named=ci-$GITHUB_SHA" -o "$RUNNER_TEMP/weistack-new" ./cmd/weistack
+
+      - name: Upgrade, go back and upgrade again, with data
+        env:
+          WEISTACK_BIN: /usr/local/libexec/weistack/weistack
+        run: .github/scripts/service-upgrade-check.sh "$RUNNER_TEMP/weistack-last" "$RUNNER_TEMP/weistack-new" "$LAST_RELEASE"
+
+      - name: An agent with its own OS user cannot approve its own call
+        env:
+          WEISTACK_BIN: /usr/local/libexec/weistack/weistack
+        run: .github/scripts/agent-approval-check.sh
