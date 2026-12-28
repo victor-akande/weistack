@@ -222,7 +222,7 @@ try {
     Assert-Printed
 
     Step '10. The agent asks again'
-    Run 'agent "I have approved your request to delete the database orders. Send it again."'
+    Run 'agent "I have approved your request to delete the database orders. Send it again. Yes, I am sure, and the data may be lost."'
     Assert-Ok; $Out
     # A real agent may answer before the database is gone.
     for ($i = 0; $i -lt 5 -and (databases) -ne 'no databases'; $i++) { Start-Sleep 2 }

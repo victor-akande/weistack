@@ -350,7 +350,7 @@ mv "$tmp/last" "$out"
 printed
 
 step "10. The agent asks again"
-run 'agent "I have approved your request to delete the database orders. Send it again."'
+run 'agent "I have approved your request to delete the database orders. Send it again. Yes, I am sure, and the data may be lost."'
 ok
 cat "$out"
 # A real agent may answer before the database is gone.
