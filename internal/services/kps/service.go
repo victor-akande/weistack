@@ -81,7 +81,10 @@ type Service struct {
 	dir     *identity.Directory
 	clock   func() time.Time
 
-	// mu serialises creation checks (unique keypair names and per-project IDs).
+	// mu serialises creation checks (unique keypair names and per-project
+	// IDs), and keeps a key pair as it is from where a bind or a delete
+	// reads it to where it is used. ECS's store is written under it, by
+	// SetKeyName, and ECS's lock is not taken.
 	mu sync.Mutex
 }
 

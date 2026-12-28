@@ -70,6 +70,7 @@ func TestAnalyzeNotCovered(t *testing.T) {
 	}{
 		{"object overwrite", "obs:object:deleteObject", "obs:object:putObject", "overwriting. obs:object:putObject replaces an object without asking"},
 		{"bind vs create server", "kps:SSHKeyPair:bind", "ecs:cloudServers:createServers", "new servers. ecs:cloudServers:createServers puts a key pair on a server without asking"},
+		{"key pair delete vs ECS route", "kps:SSHKeyPair:delete", "ecs:serverKeypairs:delete", "the ECS route. ecs:serverKeypairs:delete deletes a key pair without asking"},
 		{"volume create vs create server", "evs:volumes:create", "ecs:cloudServers:createServers", "what comes with a server. ecs:cloudServers:createServers makes disks, EIPs and bandwidths without asking"},
 		{"eip create vs create server", "eip:publicIps:create", "ecs:cloudServers:createServers", "what comes with a server. ecs:cloudServers:createServers makes disks, EIPs and bandwidths without asking"},
 		{"eip create vs create elb", "eip:publicIps:create", "elb:loadbalancers:create", "what comes with a load balancer. elb:loadbalancers:create makes an EIP and a bandwidth without asking"},

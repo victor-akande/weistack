@@ -343,12 +343,39 @@ addresses.
 Creating, updating, and deleting CTS trackers and notifications are
 refused with `WeiStack.0904` when matched by a rule.
 
-### Key pairs and server creation (KPS and ECS)
+### Key pairs (KPS)
 
-Binding a key pair (`kps:SSHKeyPair:bind`), creating a server
-(`ecs:cloudServers:createServers`), and creating a key pair on the Nova
-route (`ecs:serverKeypairs:create`) are refused with
-`WeiStack.0904` when matched by a rule.
+A person is shown what these calls bind or delete:
+
+| Call | What is shown with it |
+| --- | --- |
+| Bind a key pair to a server, or many at once (`kps:SSHKeyPair:bind`) | the key pair, and each server with the key pair that it has now |
+| Unbind a key pair (`kps:SSHKeyPair:unbind`) | the key pair that the server has now, which the rule names |
+| Delete a key pair (`kps:SSHKeyPair:delete`, and on the ECS route `ecs:serverKeypairs:delete`) | the key pair |
+
+- A key pair is known by its public key. One that was deleted and made
+  again under the same name has another one and needs a new approval, and so
+  does a server that got another key pair since. One that was deleted and
+  imported again with the same public key is the same key pair.
+- A batch waits as one: a rule on one of its key pairs holds back all of
+  it, and until it is approved it binds nothing.
+- A bind runs after the call has been answered. If the key pair is gone or
+  has another public key by then, the bind fails with `KPS.4016` and the server keeps
+  what it had.
+- What cannot be found cannot be approved: a bind that names a key pair or
+  a server that does not exist, and an unbind from a server whose key pair
+  was deleted, get `WeiStack.0904` when a rule matches.
+- The password or private key of the server that a bind or unbind sends is
+  not shown.
+- The new key pair of `kps:SSHKeyPair:create` can be approved; creating one
+  on the ECS route (`ecs:serverKeypairs:create`) gets `WeiStack.0904` when
+  a rule matches.
+
+### Creating a server (ECS)
+
+Creating a server (`ecs:cloudServers:createServers`) is refused with
+`WeiStack.0904` when a rule matches. It puts the key pair that it names on
+the new server without asking for `kps:SSHKeyPair:bind`: name both.
 
 ### Load balancers (ELB)
 

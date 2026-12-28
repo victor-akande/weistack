@@ -324,8 +324,8 @@ func (s *Service) handleImportPrivateKey(w http.ResponseWriter, r *http.Request,
 
 	now := s.clock().UTC().UnixMilli()
 	_, err := s.keypairs(t).Update(ctx, kp.Name, func(cur *Keypair) error {
-		if !s.isVisible(ctx, *cur) {
-			return errNotFound
+		if !s.isVisible(ctx, *cur) || cur.PublicKey != kp.PublicKey {
+			return errNotFound // or another one has its name since
 		}
 		cur.Protection = next.Protection
 		cur.KMSKeyID = next.KMSKeyID
@@ -391,8 +391,8 @@ func (s *Service) handleClearPrivateKey(w http.ResponseWriter, r *http.Request, 
 
 	now := s.clock().UTC().UnixMilli()
 	_, err = s.keypairs(t).Update(ctx, kp.Name, func(cur *Keypair) error {
-		if !s.isVisible(ctx, *cur) {
-			return errNotFound
+		if !s.isVisible(ctx, *cur) || cur.PublicKey != kp.PublicKey {
+			return errNotFound // or another one has its name since
 		}
 		cur.Protection = ""
 		cur.KMSKeyID = ""

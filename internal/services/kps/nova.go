@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/services/ecs"
 )
 
@@ -86,5 +87,6 @@ func (s *Service) NovaGet(ctx context.Context, region, projectID, name string) (
 
 // NovaDelete implements ecs.Keypairs.
 func (s *Service) NovaDelete(ctx context.Context, region, projectID, name string) error {
-	return s.deleteKeypair(ctx, Tenant{Region: region, ProjectID: projectID}, name)
+	w := authz.Where(ctx, region, projectID)
+	return s.deleteKeypair(ctx, tenantOf(w), name, actionNovaDelete, ecs.KeyPairURN(w.Region, w.AccountID, name))
 }

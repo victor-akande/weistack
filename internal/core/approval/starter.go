@@ -90,6 +90,11 @@ var notCovered = []notCoveredEntry{
 		text:      "new servers. ecs:cloudServers:createServers puts a key pair on a server without asking; name it too to stop that",
 	},
 	{
+		ifActions: []string{"kps:SSHKeyPair:delete"},
+		missing:   "ecs:serverKeypairs:delete",
+		text:      "the ECS route. ecs:serverKeypairs:delete deletes a key pair without asking; name it too to stop that",
+	},
+	{
 		ifActions: []string{"evs:volumes:create", "eip:publicIps:create", "eip:bandwidths:create"},
 		missing:   "ecs:cloudServers:createServers",
 		text:      "what comes with a server. ecs:cloudServers:createServers makes disks, EIPs and bandwidths without asking; name it too to stop that",

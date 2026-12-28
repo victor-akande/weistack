@@ -453,15 +453,16 @@ func (d testDatabase) ReportResources(_ context.Context, emit func(inventory.Res
 // opens nothing.
 func TestPlantedListers(t *testing.T) {
 	t.Parallel()
-	const action = "kps:SSHKeyPair:bind" // it needs a hash
+	const action = "kps:SSHKeyPair:bind"
 	for name, tt := range map[string]struct {
-		hash string
-		of   func(approval.Target) string
-		want string
+		urn, hash string
+		of        func(approval.Target) string
+		want      string
 	}{
-		"without a hash":      {"", func(x approval.Target) string { return x.URN }, approval.CodeUnavailable},
-		"with one":            {"1", func(x approval.Target) string { return x.URN }, approval.CodeNeeded},
-		"of another key pair": {"1", func(x approval.Target) string { return x.URN + "0" }, "InternalError"},
+		"of nothing known":    {"", "", func(x approval.Target) string { return x.URN }, approval.CodeUnavailable},
+		"with a hash":         {"", "1", func(x approval.Target) string { return x.URN }, approval.CodeNeeded},
+		"of another key pair": {"", "1", func(x approval.Target) string { return x.URN + "0" }, "InternalError"},
+		"of no such key pair": {"kps:ap-southeast-1:*:SSHKeyPair:gone", "", func(x approval.Target) string { return x.URN }, approval.CodeUnavailable},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -470,7 +471,7 @@ func TestPlantedListers(t *testing.T) {
 					if w.ProjectID != approvalProject || w.Region != "ap-southeast-1" || !strings.Contains(x.URN, ":"+w.AccountID+":") {
 						t.Errorf("asked for %+v, about %s", w, x.URN)
 					}
-					return []approval.Target{{URN: x.URN, Of: tt.of(x), Effect: approval.EffectUses, Hash: tt.hash, Name: "somebody"}}, nil
+					return []approval.Target{{URN: tt.urn, Of: tt.of(x), Effect: approval.EffectUses, Hash: tt.hash, Name: "somebody"}}, nil
 				},
 			}})
 			if code, out := e.do(e.user, http.MethodPost, "/kms/v3/"+approvalProject+"/keypairs", `{"keypair":{"name":"web"}}`); code != http.StatusOK {
