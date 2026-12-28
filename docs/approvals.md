@@ -207,12 +207,22 @@ to approve calls.
 
 ## Going back to v0.7
 
-WeiStack v0.7 and older do not know approval rules.
+WeiStack v0.7 and older do not know approval rules. On a Linux system
+service where approvals have been used, a systemd drop-in
+(`/etc/systemd/system/weistack.service.d/approvals.conf`) stops v0.7 and
+older from starting silently.
 
-If you go back to one, as a service or not, it runs without them and does
-not say so: calls that waited for a person go through. Your rules stay in
-`<tls-dir>/authority/`, and count again once you return to a version that
-knows them.
+| Where | Going back to v0.7 |
+| --- | --- |
+| Linux service | does not start, also when v0.7 is installed from another path |
+| macOS service | **silent.** launchd has no drop-ins. A flag in the plist would work only until v0.7's own `service install` writes the plist again |
+| without the service, or in a container | **silent.** Nothing that v0.7 reads could stop it |
+| root removes the drop-in | silent, and meant so |
+
+Where an older version starts, calls that waited for a person go through.
+Your rules stay in `<tls-dir>/authority/`, and count again once you return
+to a version that knows them. See [service](service.md#approvals-witness-missing-record-and-systemd-drop-in)
+for how to remove the drop-in on purpose.
 
 ## Errors
 

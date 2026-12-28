@@ -28,6 +28,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/victor-akande/weistack/internal/core/authority"
 	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/core/hostpattern"
 	"github.com/victor-akande/weistack/internal/service"
@@ -49,6 +50,7 @@ var (
 	serviceSetUmask         = func(mask int) { syscall.Umask(mask) }
 	serviceIsTerminal       = isTerminal
 	serviceRunChild         = runServiceChildExec
+	serviceLookApprovals    = lookServiceApprovals
 )
 
 type serviceRuntime struct {
@@ -65,6 +67,11 @@ type serviceRuntime struct {
 
 func (e Env) inService() bool {
 	return e.service != nil
+}
+
+// onSystemd reports whether this process runs for the installed Linux service.
+func (e Env) onSystemd() bool {
+	return e.service != nil && e.service.marker.Platform == service.PlatformSystemd
 }
 
 func (e Env) serviceStep() (step, stamp string, ok bool) {
@@ -684,6 +691,8 @@ func runServiceParent(ctx context.Context, sys *service.System, env Env, m servi
 	switch {
 	case parsed.cmd == "restore":
 		return runServiceRestoreParent(ctx, sys, env, m, parsed, baseChildArgs)
+	case parsed.cmd == "approvals" && (parsed.subcmd == "init" || parsed.subcmd == "rules apply"):
+		return runServiceApprovalsParent(ctx, sys, env, m, parsed, baseChildArgs)
 	case parsed.cmd == "ca" && parsed.isCARotate:
 		code, err := serviceRunChild(ctx, m.Binary, baseChildArgs, m.UID, m.GID, nil, env.Stdout, env.Stderr)
 		if err != nil {
@@ -728,6 +737,172 @@ func runServiceParent(ctx context.Context, sys *service.System, env Env, m servi
 		}
 		return childExit(code)
 	}
+}
+
+// lookServiceApprovals checks whether authority/ or authority.created exists
+// inside <stateDir>/tls without following any symlink that the service user
+// could have planted at stateDir, tls, or either entry. With an error other
+// than ENOENT nobody knows, and it counts as "in use".
+func lookServiceApprovals(stateDir string) (bool, error) {
+	fdState, err := unix.Open(stateDir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		if errors.Is(err, unix.ENOENT) {
+			return false, nil
+		}
+		return true, fmt.Errorf("inspecting %s: %w", stateDir, err)
+	}
+	defer func() { _ = unix.Close(fdState) }()
+
+	fdTLS, err := unix.Openat(fdState, "tls", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		if errors.Is(err, unix.ENOENT) {
+			return false, nil
+		}
+		return true, fmt.Errorf("inspecting %s: %w", filepath.Join(stateDir, "tls"), err)
+	}
+	defer func() { _ = unix.Close(fdTLS) }()
+
+	for _, name := range []string{authority.DirName, authority.WitnessName} {
+		var st unix.Stat_t
+		err := unix.Fstatat(fdTLS, name, &st, unix.AT_SYMLINK_NOFOLLOW)
+		if err == nil {
+			return true, nil
+		}
+		if !errors.Is(err, unix.ENOENT) {
+			return true, fmt.Errorf("inspecting %s: %w", filepath.Join(stateDir, "tls", name), err)
+		}
+	}
+	return false, nil
+}
+
+// takeBackDropIn removes the drop-in that this run created, and then looks
+// again, because another run may have saved rules in the meantime. A run that
+// saves writes the drop-in after its save. So either that write comes after
+// this removal, or the save came before this look: one of the two always
+// leaves the drop-in in place. restored is true when it was this one.
+func takeBackDropIn(sys *service.System, env Env, m service.Marker, removeDir bool) (restored bool, err error) {
+	if _, err = sys.RemoveApprovalsDropIn(removeDir); err != nil {
+		err = fmt.Errorf("could not remove %s: %w", service.LinuxApprovalsDropIn, err)
+	}
+	inUse, lookErr := serviceLookApprovals(m.StateDir)
+	reportFailedLook(env, lookErr)
+	if !inUse && !sys.HasApprovalsWitness() {
+		return false, err
+	}
+	if _, _, _, werr := sys.WriteApprovalsDropIn(m.Binary); werr != nil {
+		return false, errors.Join(err, fmt.Errorf("could not write %s: %w", service.LinuxApprovalsDropIn, werr))
+	}
+	return true, nil
+}
+
+func reportFailedLook(env Env, err error) {
+	if err != nil && env.Stderr != nil {
+		fmt.Fprintf(env.Stderr, "weistack: could not see whether approvals are in use: %v\n", err)
+	}
+}
+
+func runServiceApprovalsParent(ctx context.Context, sys *service.System, env Env, m service.Marker, parsed parsedServiceArgs, baseChildArgs []string) error {
+	var (
+		createdDropIn bool
+		dirExisted    bool
+	)
+
+	// Step 1: on Linux, write the drop-in if missing or different and reload
+	// systemd without restarting the service. If either fails, restore any
+	// change made in this step and stop before running the child.
+	if m.Platform == service.PlatformSystemd {
+		if _, err := sys.FindTool("systemctl"); err != nil {
+			return serviceError(err)
+		}
+		change, prev, existed, err := sys.WriteApprovalsDropIn(m.Binary)
+		if err != nil {
+			return serviceError(err)
+		}
+		dirExisted = existed
+		createdDropIn = change == "created"
+		if err := runServiceTool(ctx, sys, "systemctl", "daemon-reload"); err != nil {
+			var undoErr error
+			switch change {
+			case "created":
+				var restored bool
+				restored, undoErr = takeBackDropIn(sys, env, m, !dirExisted)
+				if restored {
+					undoErr = runServiceTool(ctx, sys, "systemctl", "daemon-reload")
+				}
+			case "updated":
+				undoErr = sys.RestoreApprovalsDropIn(prev)
+			}
+			if undoErr != nil && env.Stderr != nil {
+				fmt.Fprintf(env.Stderr, "weistack: %v\n", undoErr)
+			}
+			return serviceError(err)
+		}
+	}
+
+	// Step 2: run the child as the service user, whatever its exit code.
+	var stdin io.Reader
+	if parsed.needsStdin {
+		stdin = env.stdinReader()
+	}
+	code, childErr := serviceRunChild(ctx, m.Binary, baseChildArgs, m.UID, m.GID, stdin, env.Stdout, env.Stderr)
+
+	// Step 3: inspect the service's TLS directory to decide whether approvals
+	// are in use. The child's exit code never decides this, except when the
+	// look fails: the drop-in stays in any case, since it stops no healthy
+	// service, but a witness without a record would. So the witness is then
+	// written only when the child says that it saved a record.
+	inUse, lookErr := serviceLookApprovals(m.StateDir)
+	reportFailedLook(env, lookErr)
+	saved := childErr == nil && code == exitOK && !asksForHelp(baseChildArgs)
+	var step3Err error
+	if inUse {
+		if lookErr == nil || saved {
+			if _, err := sys.WriteApprovalsWitness(); err != nil {
+				step3Err = fmt.Errorf("could not write %s: %w", service.ApprovalsPath, err)
+			}
+		}
+		if m.Platform == service.PlatformSystemd {
+			change, _, _, err := sys.WriteApprovalsDropIn(m.Binary)
+			if err != nil {
+				step3Err = errors.Join(step3Err, fmt.Errorf("could not write %s: %w", service.LinuxApprovalsDropIn, err))
+			} else if change != "unchanged" {
+				if err := runServiceTool(ctx, sys, "systemctl", "daemon-reload"); err != nil {
+					step3Err = errors.Join(step3Err, fmt.Errorf("could not reload systemd after writing %s: %w", service.LinuxApprovalsDropIn, err))
+				}
+			}
+		}
+	} else if createdDropIn {
+		_, step3Err = takeBackDropIn(sys, env, m, !dirExisted)
+		if err := runServiceTool(ctx, sys, "systemctl", "daemon-reload"); err != nil {
+			step3Err = errors.Join(step3Err, fmt.Errorf("could not reload systemd after removing %s: %w", service.LinuxApprovalsDropIn, err))
+		}
+	}
+
+	if childErr != nil {
+		if step3Err != nil && env.Stderr != nil {
+			fmt.Fprintf(env.Stderr, "weistack: %v\n", step3Err)
+		}
+		return childErr
+	}
+	if step3Err != nil {
+		if code == exitOK {
+			return step3Err
+		}
+		if env.Stderr != nil {
+			fmt.Fprintf(env.Stderr, "weistack: %v\n", step3Err)
+		}
+	}
+
+	// Step 4: exit with the child's code.
+	return childExit(code)
+}
+
+// asksForHelp reports whether the child only prints its usage, which also
+// exits 0.
+func asksForHelp(args []string) bool {
+	return slices.ContainsFunc(args, func(a string) bool {
+		return a == "-h" || a == "--h" || a == "-help" || a == "--help"
+	})
 }
 
 func runServiceRestoreParent(ctx context.Context, sys *service.System, env Env, m service.Marker, parsed parsedServiceArgs, baseChildArgs []string) error {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,7 +19,9 @@ import (
 	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/authority"
+	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/core/identity"
+	"github.com/victor-akande/weistack/internal/service"
 )
 
 const (
@@ -367,6 +370,171 @@ func TestServerWithoutRulesIsAsBefore(t *testing.T) {
 				if strings.HasPrefix(e.Op.Operation, "approval.") || e.Approval != nil || e.Decision.Approval != "" {
 					t.Errorf("recorded: %+v", e)
 				}
+			}
+		})
+	}
+}
+
+// The server checks root's witness only when it runs as the installed service.
+func TestServerRootWitnessOnlyForInstalledService(t *testing.T) {
+	witnessFile := filepath.Join(t.TempDir(), "approvals.json")
+	if err := os.WriteFile(witnessFile, []byte("{\"format\":1}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	origWitness := approvalsRootWitness
+	origIso := newServerIsolationSource
+	t.Cleanup(func() {
+		approvalsRootWitness = origWitness
+		newServerIsolationSource = origIso
+	})
+	approvalsRootWitness = witnessFile
+
+	t.Run("installed-service-refuses-missing-record", func(t *testing.T) {
+		stateDir, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		dataDir := filepath.Join(stateDir, "data")
+		tlsDir := filepath.Join(stateDir, "tls")
+		if err := os.MkdirAll(dataDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(tlsDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		newServerIsolationSource = func() isolationSource {
+			return diskIsolationSource{fakeIsolationSource{
+				marker: service.Marker{UID: 998, StateDir: stateDir},
+				uid:    998,
+			}}
+		}
+		out := startFails(t, map[string]string{
+			"WEISTACK_IAM":      "enforce",
+			"WEISTACK_DATA_DIR": dataDir,
+			"WEISTACK_TLS_DIR":  tlsDir,
+		})
+		if !strings.Contains(out, "the approvals record is missing") {
+			t.Fatalf("installed service error = %q, want missing approvals record", out)
+		}
+	})
+
+	t.Run("non-service-server-ignores-root-witness", func(t *testing.T) {
+		newServerIsolationSource = func() isolationSource {
+			return fakeIsolationSource{
+				markerFn: func(string) (service.Marker, error) { return service.Marker{}, os.ErrNotExist },
+				uid:      1000,
+			}
+		}
+		tlsDir, dataDir := t.TempDir(), t.TempDir()
+		r := startRuled(t, tlsDir, dataDir)
+		if err := r.inst.stop(t); err != nil {
+			t.Fatalf("non-service server failed to stop cleanly: %v", err)
+		}
+		if _, err := os.Lstat(filepath.Join(tlsDir, authority.DirName)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("non-service server must not create authority directory: %v", err)
+		}
+	})
+}
+
+// Whether this is the installed service does not depend on where the data is.
+func TestIsInstalledService(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "state")
+	marker := service.Marker{UID: 998, StateDir: state}
+	tls := filepath.Join(state, "tls")
+	for _, tc := range []struct {
+		name string
+		src  fakeIsolationSource
+		tls  string
+		want bool
+	}{
+		{"the service", fakeIsolationSource{marker: marker, uid: 998}, tls, true},
+		{"written in another way", fakeIsolationSource{marker: marker, uid: 998}, state + "//tls/", true},
+		{"another TLS directory", fakeIsolationSource{marker: marker, uid: 998}, filepath.Join(state, "tls2"), false},
+		{"another user", fakeIsolationSource{marker: marker, uid: 1000}, tls, false},
+		{"root", fakeIsolationSource{marker: service.Marker{StateDir: state}}, tls, false},
+		{"no state directory", fakeIsolationSource{marker: service.Marker{UID: 998}, uid: 998}, "tls", false},
+		{"windows", fakeIsolationSource{osName: "windows", marker: marker, uid: 998}, tls, false},
+		{"no marker", fakeIsolationSource{uid: 998, markerFn: func(string) (service.Marker, error) { return marker, os.ErrNotExist }}, tls, false},
+	} {
+		if got := isInstalledService(config.Config{TLSDir: tc.tls}, tc.src); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// The service refuses a missing record also when its data is elsewhere.
+func TestServerRootWitnessWithDataElsewhere(t *testing.T) {
+	origWitness, origIso := approvalsRootWitness, newServerIsolationSource
+	t.Cleanup(func() { approvalsRootWitness, newServerIsolationSource = origWitness, origIso })
+	approvalsRootWitness = filepath.Join(t.TempDir(), "approvals.json")
+	state, other := t.TempDir(), t.TempDir()
+	data, tls := filepath.Join(state, "data"), filepath.Join(state, "tls")
+	if err := errors.Join(
+		os.WriteFile(approvalsRootWitness, []byte("{\"format\":1}\n"), 0o644),
+		os.Chmod(other, 0o700), os.Symlink(other, data), os.Mkdir(tls, 0o700),
+	); err != nil {
+		t.Fatal(err)
+	}
+	newServerIsolationSource = func() isolationSource {
+		return diskIsolationSource{fakeIsolationSource{marker: service.Marker{UID: 998, StateDir: state}, uid: 998}}
+	}
+	out := startFails(t, map[string]string{"WEISTACK_IAM": "enforce", "WEISTACK_DATA_DIR": data, "WEISTACK_TLS_DIR": tls})
+	if !strings.Contains(out, "the approvals record is missing") {
+		t.Fatalf("the start says %q", out)
+	}
+}
+
+// The service says once, at its start, that root does not know of its record.
+func TestServerWarnsWithoutRootWitness(t *testing.T) {
+	const warning = "the service's safeguards for them are missing: run weistack service install again"
+	for _, tc := range []struct {
+		name                     string
+		rules, witness, serviced bool
+		want                     int
+	}{
+		{"a record without a witness", true, false, true, 1},
+		{"both", true, true, true, 0},
+		{"neither", false, false, true, 0},
+		{"not the service", true, false, false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			origWitness, origIso := approvalsRootWitness, newServerIsolationSource
+			t.Cleanup(func() { approvalsRootWitness, newServerIsolationSource = origWitness, origIso })
+			approvalsRootWitness = filepath.Join(t.TempDir(), "approvals.json")
+			state := t.TempDir()
+			tls := filepath.Join(state, "tls")
+			if err := os.Mkdir(tls, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if tc.rules {
+				applyRules(t, tls, vpcRule)
+			}
+			if tc.witness {
+				if err := os.WriteFile(approvalsRootWitness, []byte("{\"format\":1}\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			uid := 1000
+			if tc.serviced {
+				uid = 998
+			}
+			newServerIsolationSource = func() isolationSource {
+				return diskIsolationSource{fakeIsolationSource{marker: service.Marker{UID: 998, StateDir: state}, uid: uid}}
+			}
+			var log safeBuffer
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			env := map[string]string{"WEISTACK_PORT": "0", "WEISTACK_IAM": "enforce", "WEISTACK_TLS_DIR": tls}
+			done := make(chan error, 1)
+			go func() {
+				done <- Run(ctx, Env{Getenv: func(k string) string { return env[k] }, Stdout: &log, Stderr: io.Discard, OnReady: func(net.Addr) { cancel() }})
+			}()
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Count(log.String(), warning); got != tc.want {
+				t.Errorf("%d warnings, want %d:\n%s", got, tc.want, log.String())
 			}
 		})
 	}

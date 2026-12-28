@@ -6,6 +6,9 @@ on:
       - "internal/service/**"
       - "internal/app/service*"
       - "internal/app/activation.go"
+      - "internal/app/approvals*"
+      - "internal/app/approve*"
+      - "internal/core/authority/**"
       - "internal/core/config/**"
       - "internal/tlsca/**"
       - "internal/doctor/**"
@@ -14,6 +17,7 @@ on:
       - ".github/scripts/doctor-check.sh"
       - ".github/scripts/purge-check.sh"
       - ".github/scripts/restore-pipe-check.sh"
+      - ".github/scripts/service-refuses.sh"
       - ".github/workflows/service.yml"
   workflow_dispatch:
 
@@ -90,6 +94,15 @@ jobs:
           out=$(sudo /usr/local/bin/weistack service install -output json -- -lan)
           echo "$out"
           echo "$out" | jq -e '(.files | length) > 0 and all(.files[]; .change == "unchanged")'
+
+      - name: Verify no approvals files without approvals
+        run: |
+          sudo test ! -e /var/lib/weistack/tls/authority
+          sudo test ! -e /var/lib/weistack/tls/authority.created
+          sudo test ! -e /etc/weistack/approvals.json
+          sudo test ! -e /etc/systemd/system/weistack.service.d/approvals.conf
+          sudo test ! -e /etc/systemd/system/weistack.service.d
+          ! grep -F "approvals" /etc/systemd/system/weistack.service
 
       - name: Verify socket prevents port squatting when service stops
         run: |
@@ -252,8 +265,235 @@ jobs:
       - name: weistack doctor as an agent user
         run: .github/scripts/doctor-check.sh
 
+      - name: Exercise service approvals
+        run: |
+          tmp="$(mktemp -d)"
+          runner_user="$(id -un)"
+          agent_file="$HOME/.config/weistack/agents/ci-approvals.json"
+          cleanup() {
+            rm -f "$agent_file"
+            sudo /usr/local/bin/weistack agent revoke ci-approvals -now -service >/dev/null 2>&1 || true
+            sudo rm -rf "$tmp"
+          }
+          trap cleanup EXIT
+
+          pid_before="$(systemctl show -p MainPID --value weistack.service)"
+          test -n "$pid_before"
+          test "$pid_before" != "0"
+
+          printf '%s\n' '{"version":1,"rules":[{"id":"networks","actions":["vpc:vpcs:delete"]}]}' |
+            sudo /usr/local/bin/weistack approvals rules apply - -service
+
+          pid_after="$(systemctl show -p MainPID --value weistack.service)"
+          test "$pid_before" = "$pid_after"
+          test "$(sudo stat -c '%u:%a' /etc/weistack/approvals.json)" = "0:644"
+          test "$(sudo stat -c '%u:%a' /etc/systemd/system/weistack.service.d/approvals.conf)" = "0:644"
+
+          sudo /usr/local/bin/weistack agent create ci-approvals -service -policy operator |
+            sudo -H -u "$runner_user" sh -c 'umask 077; d="$HOME/.config/weistack/agents"; mkdir -p "$d"; f="$d/ci-approvals.json"; cat > "$f.tmp" && [ -s "$f.tmp" ] && python3 -m json.tool "$f.tmp" >/dev/null && mv -f "$f.tmp" "$f" || { rm -f "$f.tmp"; exit 1; }'
+
+          ids="$(python3 -c '
+          import json, os, subprocess, time
+          env = {k: v for k, v in os.environ.items()
+                 if not k.lower().endswith("_proxy") and not k.startswith(("HW_", "HUAWEICLOUD_")) and k != "XDG_CONFIG_HOME"}
+          p = subprocess.Popen(["/usr/local/bin/weistack", "mcp", "ci-approvals"], env=env,
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+          req_id = 0
+          def send(msg):
+              p.stdin.write(json.dumps(msg) + "\n")
+              p.stdin.flush()
+          def rpc(method, params):
+              global req_id
+              req_id += 1
+              send({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
+              while True:
+                  line = p.stdout.readline()
+                  if not line:
+                      raise RuntimeError("weistack mcp ended: " + p.stderr.read().strip())
+                  msg = json.loads(line)
+                  if msg.get("id") == req_id:
+                      return msg
+          def call(args):
+              res = rpc("tools/call", {"name": "weistack_call_operation", "arguments": args})["result"]
+              text = "".join(c.get("text", "") for c in res.get("content", []))
+              return json.loads(text)
+          try:
+              rpc("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
+                                 "clientInfo": {"name": "ci", "version": "1"}})
+              send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+              created = call({"service": "vpc", "operation": "CreateVpc", "reason": "ci approval test",
+                              "body": {"vpc": {"name": "ci-appr", "cidr": "10.0.0.0/16"}}})
+              assert created["status"] == 200, f"CreateVpc failed: {created}"
+              vpc_id = created["body"]["vpc"]["id"]
+              for _ in range(75):
+                  shown = call({"service": "vpc", "operation": "ShowVpc", "path_params": {"vpc_id": vpc_id}})
+                  if shown["status"] == 200 and shown["body"]["vpc"]["status"] == "OK":
+                      break
+                  time.sleep(0.2)
+              deleted = call({"service": "vpc", "operation": "DeleteVpc", "reason": "ci approval test",
+                              "path_params": {"vpc_id": vpc_id}})
+              assert deleted["status"] == 403, f"expected 403 WeiStack.0901, got {deleted}"
+              assert deleted.get("approval", {}).get("state") == "needed", f"expected approval needed: {deleted}"
+              print(vpc_id, deleted["approval"]["id"])
+          finally:
+              p.stdin.close()
+              p.wait(timeout=10)
+          ')"
+          vpc_id="$(printf '%s\n' "$ids" | awk '{print $1}')"
+          approval_id="$(printf '%s\n' "$ids" | awk '{print $2}')"
+          test -n "$vpc_id"
+          test -n "$approval_id"
+
+          printf 'yes\n' | sudo /usr/local/bin/weistack approve "$approval_id" -service
+
+          VPC_ID="$vpc_id" python3 -c '
+          import json, os, subprocess
+          env = {k: v for k, v in os.environ.items()
+                 if not k.lower().endswith("_proxy") and not k.startswith(("HW_", "HUAWEICLOUD_")) and k != "XDG_CONFIG_HOME"}
+          p = subprocess.Popen(["/usr/local/bin/weistack", "mcp", "ci-approvals"], env=env,
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+          req_id = 0
+          def send(msg):
+              p.stdin.write(json.dumps(msg) + "\n")
+              p.stdin.flush()
+          def rpc(method, params):
+              global req_id
+              req_id += 1
+              send({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
+              while True:
+                  line = p.stdout.readline()
+                  if not line:
+                      raise RuntimeError("weistack mcp ended: " + p.stderr.read().strip())
+                  msg = json.loads(line)
+                  if msg.get("id") == req_id:
+                      return msg
+          try:
+              rpc("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
+                                 "clientInfo": {"name": "ci", "version": "1"}})
+              send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+              res = rpc("tools/call", {"name": "weistack_call_operation",
+                                       "arguments": {"service": "vpc", "operation": "DeleteVpc",
+                                                     "reason": "ci approval test",
+                                                     "path_params": {"vpc_id": os.environ["VPC_ID"]}}})["result"]
+              text = "".join(c.get("text", "") for c in res.get("content", []))
+              out = json.loads(text)
+              assert out["status"] == 204, f"expected 204 after approval, got {out}"
+          finally:
+              p.stdin.close()
+              p.wait(timeout=10)
+          '
+
+          # Removing both authority/ and authority.created stops the next start
+          # because /etc/weistack/approvals.json still exists.
+          sudo mkdir -p "$tmp/saved"
+          sudo cp -a /var/lib/weistack/tls/authority "$tmp/saved/authority"
+          sudo cp -a /var/lib/weistack/tls/authority.created "$tmp/saved/authority.created"
+          sudo rm -rf /var/lib/weistack/tls/authority /var/lib/weistack/tls/authority.created
+          .github/scripts/service-refuses.sh "the approvals record is missing" sudo systemctl restart weistack.service
+
+          # Put the authority files back and confirm the service starts again.
+          sudo cp -a "$tmp/saved/authority" /var/lib/weistack/tls/authority
+          sudo cp -a "$tmp/saved/authority.created" /var/lib/weistack/tls/authority.created
+          sudo systemctl restart weistack.service
+          systemctl is-active weistack.service
+          ok=0
+          for _ in $(seq 1 75); do
+            if curl -fsS http://127.0.0.1:8780/_weistack/health >/dev/null 2>&1; then
+              ok=1
+              break
+            fi
+            sleep 0.2
+          done
+          test "$ok" -eq 1
+
+      - name: TestOldVersionDoesNotStartWithRules
+        run: |
+          v070_commit="43bc3b11389882735b1aebf82c2367dcd9c75c9e" # v0.7.0
+          tmp="$(mktemp -d)"
+          saved_bin="$RUNNER_TEMP/weistack-current"
+          v070_bin="$RUNNER_TEMP/weistack-v0.7.0"
+          restore_needed=0
+          cleanup() {
+            if [ "$restore_needed" -eq 1 ] && [ -f "$saved_bin" ]; then
+              sudo install -m 0755 "$saved_bin" /usr/local/bin/weistack || true
+              sudo /usr/local/bin/weistack service install -- -lan || true
+              sudo rm -f /usr/local/bin/weistack-v0.7.0
+            fi
+            rm -rf "$tmp"
+          }
+          trap cleanup EXIT
+
+          # Built from its commit, so there is no download to trust.
+          git fetch --quiet --depth 1 origin "$v070_commit"
+          git archive --prefix=src/ "$v070_commit" | tar -x -C "$tmp"
+          (cd "$tmp/src" && go build -buildvcs=false -o "$v070_bin" ./cmd/weistack)
+
+          cp /usr/local/bin/weistack "$saved_bin"
+          restore_needed=1
+          sudo install -m 0755 "$v070_bin" /usr/local/bin/weistack
+
+          .github/scripts/service-refuses.sh 'unexpected argument "approvals"' sudo systemctl restart weistack.service
+
+          # From another path, v0.7.0 writes the unit and the marker again, but
+          # not the drop-in, which still names this version's binary.
+          sudo install -m 0755 "$saved_bin" /usr/local/bin/weistack
+          sudo install -m 0755 "$v070_bin" /usr/local/bin/weistack-v0.7.0
+          .github/scripts/service-refuses.sh "installed again from another path" sudo /usr/local/bin/weistack-v0.7.0 service install -- -lan
+          grep -F "ExecStart=/usr/local/bin/weistack-v0.7.0 " /etc/systemd/system/weistack.service
+
+          # Installing this version again repairs it.
+          sudo /usr/local/bin/weistack service install -- -lan
+          sudo rm /usr/local/bin/weistack-v0.7.0
+          restore_needed=0
+          systemctl is-active weistack.service
+          ok=0
+          for _ in $(seq 1 75); do
+            if curl -fsS http://127.0.0.1:8780/_weistack/health >/dev/null 2>&1; then
+              ok=1
+              break
+            fi
+            sleep 0.2
+          done
+          test "$ok" -eq 1
+          status_out="$(sudo /usr/local/bin/weistack approvals status -service)"
+          printf '%s\n' "$status_out" | grep -E '^Available[[:space:]]+yes$'
+          printf '%s\n' "$status_out" | grep -E '^Rules[[:space:]]+1[[:space:]]'
+
       - name: Uninstall with -purge -yes, and check nothing is left
         run: .github/scripts/purge-check.sh
+
+      - name: Verify purge removed approvals witness and drop-in
+        run: |
+          sudo test ! -e /etc/weistack/approvals.json
+          sudo test ! -e /etc/systemd/system/weistack.service.d/approvals.conf
+          sudo test ! -e /etc/systemd/system/weistack.service.d
+
+      - name: Verify upgrade from v0.7.0 without approvals leaves units unchanged
+        run: |
+          tmp="$(mktemp -d)"
+          cleanup() { rm -rf "$tmp"; }
+          trap cleanup EXIT
+          saved_bin="$RUNNER_TEMP/weistack-current"
+          v070_bin="$RUNNER_TEMP/weistack-v0.7.0"
+
+          sudo install -m 0755 "$v070_bin" /usr/local/bin/weistack
+          sudo /usr/local/bin/weistack service install -- -lan
+          cp /etc/systemd/system/weistack.service "$tmp/v070.service"
+          cp /etc/systemd/system/weistack.socket "$tmp/v070.socket"
+          cp /etc/systemd/system/weistack-lan.socket "$tmp/v070-lan.socket"
+
+          sudo install -m 0755 "$saved_bin" /usr/local/bin/weistack
+          sudo /usr/local/bin/weistack service install -- -lan
+          diff -u "$tmp/v070.service" /etc/systemd/system/weistack.service
+          diff -u "$tmp/v070.socket" /etc/systemd/system/weistack.socket
+          diff -u "$tmp/v070-lan.socket" /etc/systemd/system/weistack-lan.socket
+          sudo test ! -e /var/lib/weistack/tls/authority
+          sudo test ! -e /var/lib/weistack/tls/authority.created
+          sudo test ! -e /etc/weistack/approvals.json
+          sudo test ! -e /etc/systemd/system/weistack.service.d/approvals.conf
+          sudo test ! -e /etc/systemd/system/weistack.service.d
+
+          .github/scripts/purge-check.sh
 
   linux-adopt:
     name: linux-adopt (ubuntu-22.04)
@@ -369,6 +609,12 @@ jobs:
           out=$(sudo /usr/local/libexec/weistack/weistack service install -output json -- -lan)
           echo "$out"
           echo "$out" | jq -e '(.files | length) > 0 and all(.files[]; .change == "unchanged")'
+
+      - name: Verify no approvals files without approvals
+        run: |
+          sudo test ! -e "/Library/Application Support/WeiStack/tls/authority"
+          sudo test ! -e "/Library/Application Support/WeiStack/tls/authority.created"
+          sudo test ! -e /etc/weistack/approvals.json
 
       - name: Exercise -service operator commands
         run: |
@@ -767,7 +1013,150 @@ jobs:
           WEISTACK_BIN: /usr/local/libexec/weistack/weistack
         run: .github/scripts/doctor-check.sh
 
+      - name: Exercise service approvals
+        run: |
+          tmp="$(mktemp -d)"
+          runner_user="$(id -un)"
+          state_dir="/Library/Application Support/WeiStack"
+          bin="/usr/local/libexec/weistack/weistack"
+          agent_file="$HOME/Library/Application Support/weistack/agents/ci-approvals.json"
+          cleanup() {
+            rm -f "$agent_file"
+            sudo "$bin" agent revoke ci-approvals -now -service >/dev/null 2>&1 || true
+            sudo rm -rf "$tmp"
+          }
+          trap cleanup EXIT
+
+          pid_before="$(sudo launchctl print system/com.weistack.weistack | awk '/pid =/ {print $3; exit}')"
+          test -n "$pid_before"
+
+          printf '%s\n' '{"version":1,"rules":[{"id":"networks","actions":["vpc:vpcs:delete"]}]}' |
+            sudo "$bin" approvals rules apply - -service
+
+          pid_after="$(sudo launchctl print system/com.weistack.weistack | awk '/pid =/ {print $3; exit}')"
+          test "$pid_before" = "$pid_after"
+          test "$(sudo stat -f '%u:%Lp' /etc/weistack/approvals.json)" = "0:644"
+
+          sudo "$bin" agent create ci-approvals -service -policy operator |
+            sudo -H -u "$runner_user" sh -c 'umask 077; d="$HOME/Library/Application Support/weistack/agents"; mkdir -p "$d"; f="$d/ci-approvals.json"; cat > "$f.tmp" && [ -s "$f.tmp" ] && python3 -m json.tool "$f.tmp" >/dev/null && mv -f "$f.tmp" "$f" || { rm -f "$f.tmp"; exit 1; }'
+
+          ids="$(python3 -c '
+          import json, os, subprocess, time
+          env = {k: v for k, v in os.environ.items()
+                 if not k.lower().endswith("_proxy") and not k.startswith(("HW_", "HUAWEICLOUD_"))}
+          p = subprocess.Popen(["/usr/local/libexec/weistack/weistack", "mcp", "ci-approvals"], env=env,
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+          req_id = 0
+          def send(msg):
+              p.stdin.write(json.dumps(msg) + "\n")
+              p.stdin.flush()
+          def rpc(method, params):
+              global req_id
+              req_id += 1
+              send({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
+              while True:
+                  line = p.stdout.readline()
+                  if not line:
+                      raise RuntimeError("weistack mcp ended: " + p.stderr.read().strip())
+                  msg = json.loads(line)
+                  if msg.get("id") == req_id:
+                      return msg
+          def call(args):
+              res = rpc("tools/call", {"name": "weistack_call_operation", "arguments": args})["result"]
+              text = "".join(c.get("text", "") for c in res.get("content", []))
+              return json.loads(text)
+          try:
+              rpc("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
+                                 "clientInfo": {"name": "ci", "version": "1"}})
+              send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+              created = call({"service": "vpc", "operation": "CreateVpc", "reason": "ci approval test",
+                              "body": {"vpc": {"name": "ci-appr", "cidr": "10.0.0.0/16"}}})
+              assert created["status"] == 200, f"CreateVpc failed: {created}"
+              vpc_id = created["body"]["vpc"]["id"]
+              for _ in range(75):
+                  shown = call({"service": "vpc", "operation": "ShowVpc", "path_params": {"vpc_id": vpc_id}})
+                  if shown["status"] == 200 and shown["body"]["vpc"]["status"] == "OK":
+                      break
+                  time.sleep(0.2)
+              deleted = call({"service": "vpc", "operation": "DeleteVpc", "reason": "ci approval test",
+                              "path_params": {"vpc_id": vpc_id}})
+              assert deleted["status"] == 403, f"expected 403 WeiStack.0901, got {deleted}"
+              assert deleted.get("approval", {}).get("state") == "needed", f"expected approval needed: {deleted}"
+              print(vpc_id, deleted["approval"]["id"])
+          finally:
+              p.stdin.close()
+              p.wait(timeout=10)
+          ')"
+          vpc_id="$(printf '%s\n' "$ids" | awk '{print $1}')"
+          approval_id="$(printf '%s\n' "$ids" | awk '{print $2}')"
+          test -n "$vpc_id"
+          test -n "$approval_id"
+
+          printf 'yes\n' | sudo "$bin" approve "$approval_id" -service
+
+          VPC_ID="$vpc_id" python3 -c '
+          import json, os, subprocess
+          env = {k: v for k, v in os.environ.items()
+                 if not k.lower().endswith("_proxy") and not k.startswith(("HW_", "HUAWEICLOUD_"))}
+          p = subprocess.Popen(["/usr/local/libexec/weistack/weistack", "mcp", "ci-approvals"], env=env,
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+          req_id = 0
+          def send(msg):
+              p.stdin.write(json.dumps(msg) + "\n")
+              p.stdin.flush()
+          def rpc(method, params):
+              global req_id
+              req_id += 1
+              send({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
+              while True:
+                  line = p.stdout.readline()
+                  if not line:
+                      raise RuntimeError("weistack mcp ended: " + p.stderr.read().strip())
+                  msg = json.loads(line)
+                  if msg.get("id") == req_id:
+                      return msg
+          try:
+              rpc("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
+                                 "clientInfo": {"name": "ci", "version": "1"}})
+              send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+              res = rpc("tools/call", {"name": "weistack_call_operation",
+                                       "arguments": {"service": "vpc", "operation": "DeleteVpc",
+                                                     "reason": "ci approval test",
+                                                     "path_params": {"vpc_id": os.environ["VPC_ID"]}}})["result"]
+              text = "".join(c.get("text", "") for c in res.get("content", []))
+              out = json.loads(text)
+              assert out["status"] == 204, f"expected 204 after approval, got {out}"
+          finally:
+              p.stdin.close()
+              p.wait(timeout=10)
+          '
+
+          # Removing both authority/ and authority.created stops the next start
+          # because /etc/weistack/approvals.json still exists.
+          sudo mkdir -p "$tmp/saved"
+          sudo cp -a "$state_dir/tls/authority" "$tmp/saved/authority"
+          sudo cp -a "$state_dir/tls/authority.created" "$tmp/saved/authority.created"
+          sudo rm -rf "$state_dir/tls/authority" "$state_dir/tls/authority.created"
+          .github/scripts/service-refuses.sh "the approvals record is missing" sudo launchctl kickstart -k system/com.weistack.weistack
+
+          sudo cp -a "$tmp/saved/authority" "$state_dir/tls/authority"
+          sudo cp -a "$tmp/saved/authority.created" "$state_dir/tls/authority.created"
+          sudo launchctl kickstart -k system/com.weistack.weistack
+          # launchd may wait 10 s before it starts a job that just failed.
+          restored=0
+          for _ in $(seq 1 200); do
+            if curl -fsS http://127.0.0.1:8780/_weistack/health >/dev/null 2>&1; then
+              restored=1
+              break
+            fi
+            sleep 0.2
+          done
+          test "$restored" -eq 1
+
       - name: Uninstall with -purge -yes, and check nothing is left
         env:
           WEISTACK_BIN: /usr/local/libexec/weistack/weistack
         run: .github/scripts/purge-check.sh
+
+      - name: Verify purge removed approvals witness
+        run: sudo test ! -e /etc/weistack/approvals.json

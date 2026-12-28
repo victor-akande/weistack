@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/victor-akande/weistack/internal/core/config"
@@ -293,6 +294,32 @@ func installPlatform(
 		}
 	}
 
+	// Determine whether approvals are in use: root's witness exists, or the
+	// service has a record that root does not know of, or a drop-in is there,
+	// which would otherwise go on naming an older binary. Without any of them
+	// nothing approvals-related is written or added to the printed plan.
+	hasApprovalsWitness := false
+	if _, lerr := s.Lstat(ApprovalsPath); lerr == nil {
+		hasApprovalsWitness = true
+	} else if !errors.Is(lerr, os.ErrNotExist) {
+		if err := addCheck("approvals", &Error{Kind: KindData, Err: fmt.Errorf("inspecting %s: %w", ApprovalsPath, lerr)}, ""); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	addApprovalsWitness := !hasApprovalsWitness && s.approvalsRecordIn(LinuxStateDir)
+	writeDropIn := hasApprovalsWitness || addApprovalsWitness
+	if !writeDropIn {
+		switch _, lerr := s.Lstat(LinuxApprovalsDropIn); {
+		case lerr == nil:
+			writeDropIn = true
+		case errors.Is(lerr, os.ErrNotExist), errors.Is(lerr, syscall.ENOTDIR), opts.Print:
+			// A preview by another user may not be able to look.
+		default:
+			return nil, nil, &Error{Kind: KindData, Err: fmt.Errorf("inspecting %s: %w", LinuxApprovalsDropIn, lerr)}
+		}
+	}
+
 	// Determine whether -lan is being dropped (step 7a).
 	dropLAN := hasExistingMarker && !cfg.LAN &&
 		(existingMarker.LAN || slices.Contains(existingMarker.Files, LinuxLANSocketPath))
@@ -361,6 +388,13 @@ func installPlatform(
 	if err != nil {
 		return nil, nil, err
 	}
+	var dropInBytes []byte
+	if writeDropIn {
+		dropInBytes, err = RenderSystemdApprovalsDropIn(binaryPath)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	markerBytes, err := plannedMarker.Marshal()
 	if err != nil {
 		return nil, nil, err
@@ -380,6 +414,16 @@ func installPlatform(
 			PlannedFile{Path: LinuxUnitPath, Owner: "root", Group: "root", Mode: "0644", Content: string(serviceBytes)},
 			PlannedFile{Path: MarkerPath, Owner: "root", Group: "root", Mode: "0644", Content: string(markerBytes)},
 		)
+		if addApprovalsWitness {
+			planned = append(planned, PlannedFile{
+				Path: ApprovalsPath, Owner: "root", Group: "root", Mode: "0644", Content: approvalsWitnessContent,
+			})
+		}
+		if writeDropIn {
+			planned = append(planned, PlannedFile{
+				Path: LinuxApprovalsDropIn, Owner: "root", Group: "root", Mode: "0644", Content: string(dropInBytes),
+			})
+		}
 
 		removeList := []string{}
 		if dropLAN {
@@ -520,6 +564,19 @@ func installPlatform(
 	}
 	if err := writeFile(MarkerPath, markerBytes); err != nil {
 		return nil, nil, err
+	}
+	if addApprovalsWitness {
+		if err := writeFile(ApprovalsPath, []byte(approvalsWitnessContent)); err != nil {
+			return nil, nil, err
+		}
+	}
+	if writeDropIn {
+		if _, err := ensureDropInDir(s, rootUID, rootGID); err != nil {
+			return nil, nil, err
+		}
+		if err := writeFile(LinuxApprovalsDropIn, dropInBytes); err != nil {
+			return nil, nil, err
+		}
 	}
 
 	// Step 7: Reload, enable, and start/restart. Marker is kept if any step fails.

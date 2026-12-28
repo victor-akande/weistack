@@ -1227,3 +1227,345 @@ func TestDarwinInstallBootstrapFailureKindInternal(t *testing.T) {
 		t.Errorf("marker must be kept when bootstrap fails, ReadMarker error: %v", readErr)
 	}
 }
+
+func TestLinuxInstallApprovalsDropIn(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux install test")
+	}
+
+	t.Run("without witness writes no drop-in and keeps print plan unchanged", func(t *testing.T) {
+		env := newFakeLinuxEnv(t)
+
+		_, plan, err := Install(context.Background(), env.sys, InstallOptions{Print: true})
+		if err != nil {
+			t.Fatalf("Install(-print) error: %v", err)
+		}
+		for _, f := range plan.Files {
+			if f.Path == LinuxApprovalsDropIn {
+				t.Fatalf("-print included %s without root witness", LinuxApprovalsDropIn)
+			}
+		}
+
+		res, _, err := Install(context.Background(), env.sys, InstallOptions{})
+		if err != nil {
+			t.Fatalf("Install() error: %v", err)
+		}
+		for _, f := range res.Files {
+			if f.Path == LinuxApprovalsDropIn {
+				t.Fatalf("Install() wrote %s without root witness", LinuxApprovalsDropIn)
+			}
+		}
+		if _, err := env.sys.Lstat(LinuxApprovalsDropIn); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("expected no drop-in on disk, Lstat err = %v", err)
+		}
+		if _, err := env.sys.Lstat(path.Dir(LinuxApprovalsDropIn)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("expected no drop-in directory on disk, Lstat err = %v", err)
+		}
+	})
+
+	t.Run("with witness writes drop-in before daemon-reload and updates on binary change", func(t *testing.T) {
+		env := newFakeLinuxEnv(t)
+		env.writeFile(ApprovalsPath, []byte("{\"format\":1}\n"), 0o644)
+
+		// -print includes the drop-in when root's witness exists.
+		_, plan, err := Install(context.Background(), env.sys, InstallOptions{Print: true})
+		if err != nil {
+			t.Fatalf("Install(-print) error: %v", err)
+		}
+		wantDropIn, err := RenderSystemdApprovalsDropIn("/usr/local/bin/weistack")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var foundInPlan bool
+		for _, f := range plan.Files {
+			if f.Path == LinuxApprovalsDropIn {
+				foundInPlan = true
+				if f.Content != string(wantDropIn) {
+					t.Errorf("planned drop-in content mismatch:\ngot:\n%s\nwant:\n%s", f.Content, wantDropIn)
+				}
+			}
+		}
+		if !foundInPlan {
+			t.Fatalf("-print did not include %s when root witness exists", LinuxApprovalsDropIn)
+		}
+
+		// Real install writes drop-in BEFORE daemon-reload.
+		var dropInPresentAtReload bool
+		env.failCmd = func(cmdPath string, args []string) ([]byte, []byte, error, bool) {
+			if cmdPath == "/usr/bin/systemctl" && slices.Equal(args, []string{"daemon-reload"}) {
+				if data, rerr := env.sys.ReadFile(LinuxApprovalsDropIn); rerr == nil && bytes.Equal(data, wantDropIn) {
+					dropInPresentAtReload = true
+				}
+			}
+			return nil, nil, nil, false
+		}
+
+		res, _, err := Install(context.Background(), env.sys, InstallOptions{})
+		if err != nil {
+			t.Fatalf("Install() error: %v", err)
+		}
+		if !dropInPresentAtReload {
+			t.Error("expected drop-in to be written before systemctl daemon-reload")
+		}
+		if !slices.Contains(res.Files, FileChange{Path: LinuxApprovalsDropIn, Change: "created"}) {
+			t.Errorf("expected created drop-in in Files, got: %+v", res.Files)
+		}
+		m, err := env.sys.ReadMarker(MarkerPath)
+		if err != nil {
+			t.Fatalf("ReadMarker: %v", err)
+		}
+		if slices.Contains(m.Files, LinuxApprovalsDropIn) {
+			t.Errorf("marker.Files must not include %s: %v", LinuxApprovalsDropIn, m.Files)
+		}
+
+		// Second install with same binary reports unchanged.
+		res2, _, err := Install(context.Background(), env.sys, InstallOptions{})
+		if err != nil {
+			t.Fatalf("second Install() error: %v", err)
+		}
+		if !slices.Contains(res2.Files, FileChange{Path: LinuxApprovalsDropIn, Change: "unchanged"}) {
+			t.Errorf("expected unchanged drop-in on second install, got: %+v", res2.Files)
+		}
+
+		// Upgrade to a different binary path updates the drop-in.
+		env.mkdir("/opt/weistack", 0o755)
+		env.writeFile("/opt/weistack/weistack", []byte("newer-binary"), 0o755)
+		env.sys.Executable = func() (string, error) { return "/opt/weistack/weistack", nil }
+		res3, _, err := Install(context.Background(), env.sys, InstallOptions{})
+		if err != nil {
+			t.Fatalf("upgrade Install() error: %v", err)
+		}
+		if !slices.Contains(res3.Files, FileChange{Path: LinuxApprovalsDropIn, Change: "updated"}) {
+			t.Errorf("expected updated drop-in on binary path change, got: %+v", res3.Files)
+		}
+		got, err := env.sys.ReadFile(LinuxApprovalsDropIn)
+		if err != nil {
+			t.Fatalf("ReadFile drop-in: %v", err)
+		}
+		wantNew, err := RenderSystemdApprovalsDropIn("/opt/weistack/weistack")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, wantNew) {
+			t.Errorf("updated drop-in:\ngot:\n%s\nwant:\n%s", got, wantNew)
+		}
+	})
+}
+
+const approvalsDropInDir = "/etc/systemd/system/weistack.service.d"
+
+func (e *fakeLinuxEnv) wantFile(p, want string) {
+	e.t.Helper()
+	if got, err := e.sys.ReadFile(p); err != nil || string(got) != want {
+		e.t.Errorf("%s holds %q (%v), want %q", p, got, err, want)
+	}
+}
+
+func (e *fakeLinuxEnv) has(p string) bool {
+	_, err := e.sys.Lstat(p)
+	return err == nil
+}
+
+func dropInFor(t *testing.T, binary string) string {
+	t.Helper()
+	b, err := RenderSystemdApprovalsDropIn(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// Before the service starts, the marker, the unit and the drop-in all name
+// the binary that was installed, whatever a stopped run or an older version
+// left there.
+func TestLinuxInstallFilesAgreeBeforeStart(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux install test")
+	}
+	const newBinary = "/opt/weistack/weistack"
+	for name, seed := range map[string]func(e *fakeLinuxEnv){
+		"only a drop-in of another binary": func(e *fakeLinuxEnv) {
+			e.writeFile(LinuxApprovalsDropIn, []byte(dropInFor(e.t, "/usr/local/bin/weistack")), 0o644)
+		},
+		"only the witness": func(e *fakeLinuxEnv) { e.writeFile(ApprovalsPath, []byte(approvalsWitnessContent), 0o644) },
+		"only a record":    func(e *fakeLinuxEnv) { e.mkdir(LinuxStateDir+"/tls/authority", 0o700) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := newFakeLinuxEnv(t)
+			if _, _, err := Install(context.Background(), env.sys, InstallOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			seed(env)
+			env.mkdir("/opt/weistack", 0o755)
+			env.writeFile(newBinary, []byte("newer"), 0o755)
+			env.sys.Executable = func() (string, error) { return newBinary, nil }
+			checked := false
+			env.failCmd = func(_ string, args []string) ([]byte, []byte, error, bool) {
+				if slices.Equal(args, []string{"restart", "weistack.service"}) {
+					checked = true
+					env.wantFile(LinuxApprovalsDropIn, dropInFor(t, newBinary))
+					if m, err := env.sys.ReadMarker(MarkerPath); err != nil || m.Binary != newBinary {
+						t.Errorf("the marker names %q (%v)", m.Binary, err)
+					}
+					if unit, err := env.sys.ReadFile(LinuxUnitPath); err != nil || !strings.Contains(string(unit), "\nExecStart="+newBinary+" ") {
+						t.Errorf("the unit is of another binary (%v):\n%s", err, unit)
+					}
+				}
+				return nil, nil, nil, false
+			}
+			if _, _, err := Install(context.Background(), env.sys, InstallOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			if !checked {
+				t.Error("the service was not restarted")
+			}
+		})
+	}
+}
+
+func TestLinuxInstallFindsTheRecord(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux install test")
+	}
+	tls := LinuxStateDir + "/tls"
+	for _, tc := range []struct {
+		name string
+		seed func(e *fakeLinuxEnv)
+		want bool
+	}{
+		{"authority", func(e *fakeLinuxEnv) { e.mkdir(tls+"/authority", 0o700) }, true},
+		{"authority.created", func(e *fakeLinuxEnv) { e.writeFile(tls+"/authority.created", nil, 0o600) }, true},
+		{"nothing in tls", func(e *fakeLinuxEnv) { e.mkdir(tls, 0o700) }, false},
+		{"tls is a symlink", func(e *fakeLinuxEnv) {
+			e.mkdir(LinuxStateDir, 0o700)
+			e.mkdir("/elsewhere/authority", 0o700)
+			mustLink(e.t, e.hostPath("/elsewhere"), e.hostPath(tls))
+		}, false},
+		{"the state directory is a symlink", func(e *fakeLinuxEnv) {
+			e.mkdir("/elsewhere/tls/authority", 0o700)
+			mustLink(e.t, e.hostPath("/elsewhere"), e.hostPath(LinuxStateDir))
+		}, false},
+		{"tls cannot be read", func(e *fakeLinuxEnv) {
+			e.mkdir(tls+"/authority", 0o700)
+			lstat := e.sys.Lstat
+			e.sys.Lstat = func(p string) (FileMeta, error) {
+				if strings.HasPrefix(p, tls+"/") {
+					return FileMeta{}, os.ErrPermission
+				}
+				return lstat(p)
+			}
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newFakeLinuxEnv(t)
+			tc.seed(env)
+			_, plan, err := Install(context.Background(), env.sys, InstallOptions{Print: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, _, err := Install(context.Background(), env.sys, InstallOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, p := range []string{ApprovalsPath, LinuxApprovalsDropIn} {
+				planned := slices.ContainsFunc(plan.Files, func(f PlannedFile) bool { return f.Path == p })
+				created := slices.Contains(res.Files, FileChange{Path: p, Change: "created"})
+				if planned != tc.want || created != tc.want || env.has(p) != tc.want {
+					t.Errorf("%s: planned %v, created %v, there %v; want %v", p, planned, created, env.has(p), tc.want)
+				}
+			}
+			if tc.want {
+				env.wantFile(ApprovalsPath, approvalsWitnessContent)
+				env.wantFile(LinuxApprovalsDropIn, dropInFor(t, "/usr/local/bin/weistack"))
+			}
+		})
+	}
+}
+
+func mustLink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLinuxInstallRefusesUnreadableWitness(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux install test")
+	}
+	for _, broken := range []string{ApprovalsPath, LinuxApprovalsDropIn} {
+		env := newFakeLinuxEnv(t)
+		lstat := env.sys.Lstat
+		env.sys.Lstat = func(p string) (FileMeta, error) {
+			if p == broken {
+				return FileMeta{}, errors.New("input/output error")
+			}
+			return lstat(p)
+		}
+		if _, _, err := Install(context.Background(), env.sys, InstallOptions{}); err == nil || !strings.Contains(err.Error(), broken) {
+			t.Errorf("Install() = %v, want an error about %s", err, broken)
+		}
+		if env.has(LinuxUnitPath) {
+			t.Error("it wrote the unit")
+		}
+	}
+}
+
+// The drop-in directory may be a person's own: its mode and owner stay.
+func TestDropInDirKeepsItsMode(t *testing.T) {
+	env := newFakeLinuxEnv(t)
+	env.sys.Chown = func(p string, _, _ int) error { t.Errorf("chown %s", p); return nil }
+	env.mkdir(approvalsDropInDir, 0o700)
+	if change, _, existed, err := env.sys.WriteApprovalsDropIn("/usr/local/bin/weistack"); change != "created" || !existed || err != nil {
+		t.Errorf("%s, existed %v, %v", change, existed, err)
+	}
+	if meta, err := env.sys.Lstat(approvalsDropInDir); err != nil || meta.Mode.Perm() != 0o700 {
+		t.Errorf("mode %v, %v; want 0700", meta.Mode, err)
+	}
+
+	for name, spoil := range map[string]func(e *fakeLinuxEnv){
+		"others can write": func(e *fakeLinuxEnv) { e.mkdir(approvalsDropInDir, 0o777) },
+		"somebody else's":  func(e *fakeLinuxEnv) { e.mkdir(approvalsDropInDir, 0o755); e.uidOverride[approvalsDropInDir] = 998 },
+	} {
+		env := newFakeLinuxEnv(t)
+		spoil(env)
+		if _, _, _, err := env.sys.WriteApprovalsDropIn("/usr/local/bin/weistack"); err == nil || env.has(LinuxApprovalsDropIn) {
+			t.Errorf("%s: %v, written %v; want a refusal", name, err, env.has(LinuxApprovalsDropIn))
+		}
+	}
+
+	env = newFakeLinuxEnv(t)
+	if _, _, existed, err := env.sys.WriteApprovalsDropIn("/usr/local/bin/weistack"); existed || err != nil {
+		t.Errorf("existed %v, %v", existed, err)
+	}
+	if meta, err := env.sys.Lstat(approvalsDropInDir); err != nil || meta.Mode.Perm() != 0o755 {
+		t.Errorf("a new directory: mode %v, %v; want 0755", meta.Mode, err)
+	}
+}
+
+// Removal does not go through a symlinked directory.
+func TestRemoveApprovalsDropInRefusesSymlink(t *testing.T) {
+	env := newFakeLinuxEnv(t)
+	env.writeFile("/elsewhere/approvals.conf", []byte("mine"), 0o644)
+	mustLink(t, env.hostPath("/elsewhere"), env.hostPath(approvalsDropInDir))
+	if removed, err := env.sys.RemoveApprovalsDropIn(true); removed || err == nil {
+		t.Errorf("removed %v, %v; want a refusal", removed, err)
+	}
+	env.wantFile("/elsewhere/approvals.conf", "mine")
+}
+
+func TestLaunchdInstallFindsTheRecord(t *testing.T) {
+	for _, record := range []bool{true, false} {
+		d := newFakeDarwinEnv(t)
+		if record {
+			d.mkdir(DarwinStateDir+"/tls/authority", 0o700)
+		}
+		res, err := d.applyInstall(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if created := slices.Contains(res.Files, FileChange{Path: ApprovalsPath, Change: "created"}); created != record || d.has(ApprovalsPath) != record {
+			t.Errorf("a record %v: created %v, there %v", record, created, d.has(ApprovalsPath))
+		}
+	}
+}

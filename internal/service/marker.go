@@ -6,10 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path"
 	"slices"
 	"sort"
 	"time"
+
+	"github.com/victor-akande/weistack/internal/core/authority"
 )
 
 const (
@@ -19,6 +23,9 @@ const (
 	MarkerPath = "/etc/weistack/service.json"
 	// MarkerDir is the directory containing the service marker file.
 	MarkerDir = "/etc/weistack"
+	// ApprovalsPath is root's witness recording that approvals are in use
+	// for the installed service. The service user cannot remove it.
+	ApprovalsPath = MarkerDir + "/approvals.json"
 
 	// PlatformSystemd identifies a Linux systemd service install.
 	PlatformSystemd = "systemd"
@@ -27,6 +34,9 @@ const (
 
 	// LinuxUnitPath is the systemd service unit path.
 	LinuxUnitPath = "/etc/systemd/system/weistack.service"
+	// LinuxApprovalsDropIn is the systemd drop-in that prevents older
+	// versions without approval support from starting silently.
+	LinuxApprovalsDropIn = "/etc/systemd/system/weistack.service.d/approvals.conf"
 	// LinuxSocketPath is the systemd loopback socket unit path.
 	LinuxSocketPath = "/etc/systemd/system/weistack.socket"
 	// LinuxLANSocketPath is the systemd LAN socket unit path.
@@ -231,4 +241,185 @@ func (s *System) ReadMarker(path string) (Marker, error) {
 		}
 	}
 	return ParseMarker(data, path)
+}
+
+const approvalsWitnessContent = "{\"format\":1}\n"
+
+func (s *System) rootIDs() (int, int) {
+	uid := int(s.RootUID)
+	gid := 0
+	if s.RootUID != 0 {
+		gid = uid
+	}
+	return uid, gid
+}
+
+// WriteApprovalsWitness atomically writes /etc/weistack/approvals.json owned
+// by root with mode 0644, without following symlinks.
+func (s *System) WriteApprovalsWitness() (string, error) {
+	uid, gid := s.rootIDs()
+	if err := ensureRootDir(s, MarkerDir, uid, gid); err != nil {
+		return "", err
+	}
+	return writeManagedFile(s, ApprovalsPath, []byte(approvalsWitnessContent), uid, gid)
+}
+
+// HasApprovalsWitness reports whether root's witness exists. One that
+// cannot be looked at counts as there.
+func (s *System) HasApprovalsWitness() bool {
+	_, err := s.Lstat(ApprovalsPath)
+	return !errors.Is(err, os.ErrNotExist)
+}
+
+// approvalsRecordIn reports whether the service's TLS directory holds an
+// approvals record, or what says that there was one. It follows no symlink:
+// a symlinked or unreadable directory counts as none.
+func (s *System) approvalsRecordIn(stateDir string) bool {
+	tls := path.Join(stateDir, "tls")
+	for _, dir := range []string{stateDir, tls} {
+		if meta, err := s.Lstat(dir); err != nil || !meta.Mode.IsDir() {
+			return false
+		}
+	}
+	for _, name := range []string{authority.DirName, authority.WitnessName} {
+		if _, err := s.Lstat(path.Join(tls, name)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// ensureDropInDir creates weistack.service.d when it is missing, and reports
+// whether it was there. The directory may be a person's own, so the owner
+// and the mode of an existing one stay as they are: writeManagedFile only
+// checks that it is safe to write there.
+func ensureDropInDir(s *System, uid, gid int) (existed bool, err error) {
+	dir := path.Dir(LinuxApprovalsDropIn)
+	_, err = s.Lstat(dir)
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, os.ErrNotExist):
+		return false, ensureRootDir(s, dir, uid, gid)
+	default:
+		return false, &Error{Kind: KindData, Err: fmt.Errorf("inspecting %s: %w", dir, err)}
+	}
+}
+
+// WriteApprovalsDropIn renders and atomically writes
+// /etc/systemd/system/weistack.service.d/approvals.conf owned by root with
+// mode 0644, without following symlinks. It reports the change ("created",
+// "updated", or "unchanged"), any previous file content when updating, and
+// whether the drop-in directory existed before the call.
+func (s *System) WriteApprovalsDropIn(binary string) (change string, prev []byte, dirExisted bool, err error) {
+	content, err := RenderSystemdApprovalsDropIn(binary)
+	if err != nil {
+		return "", nil, false, err
+	}
+	if meta, lerr := s.Lstat(LinuxApprovalsDropIn); lerr == nil && meta.Mode.IsRegular() {
+		if _, cerr := s.CheckRootOwnedChain(path.Dir(LinuxApprovalsDropIn)); cerr == nil {
+			prev, _ = s.ReadFile(LinuxApprovalsDropIn)
+		}
+	}
+	uid, gid := s.rootIDs()
+	dirExisted, err = ensureDropInDir(s, uid, gid)
+	if err != nil {
+		return "", nil, dirExisted, err
+	}
+	change, err = writeManagedFile(s, LinuxApprovalsDropIn, content, uid, gid)
+	if err != nil {
+		return "", nil, dirExisted, err
+	}
+	return change, prev, dirExisted, nil
+}
+
+// RestoreApprovalsDropIn atomically writes content back to
+// LinuxApprovalsDropIn, used to roll back an update if a later step fails.
+func (s *System) RestoreApprovalsDropIn(content []byte) error {
+	uid, gid := s.rootIDs()
+	_, err := writeManagedFile(s, LinuxApprovalsDropIn, content, uid, gid)
+	return err
+}
+
+// RemoveApprovalsDropIn removes LinuxApprovalsDropIn without following
+// symlinks. When removeEmptyDir is true, it also removes weistack.service.d
+// if the directory is then empty, also when the file was gone already.
+func (s *System) RemoveApprovalsDropIn(removeEmptyDir bool) (removed bool, err error) {
+	dropInDir := path.Dir(LinuxApprovalsDropIn)
+	dirMeta, err := s.Lstat(dropInDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, &Error{Kind: KindData, Err: fmt.Errorf("inspecting %s: %w", dropInDir, err)}
+	}
+	if dirMeta.Mode&fs.ModeSymlink != 0 {
+		return false, &Error{Kind: KindData, Err: fmt.Errorf("%s is a symlink; refusing to remove %s", dropInDir, LinuxApprovalsDropIn)}
+	}
+	if !dirMeta.Mode.IsDir() {
+		return false, &Error{Kind: KindData, Err: fmt.Errorf("%s is not a directory", dropInDir)}
+	}
+	resolvedDir, err := s.CheckRootOwnedChain(dropInDir)
+	if err != nil {
+		return false, err
+	}
+	target := path.Join(resolvedDir, path.Base(LinuxApprovalsDropIn))
+	fileMeta, err := s.Lstat(target)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return false, &Error{Kind: KindData, Err: fmt.Errorf("inspecting %s: %w", LinuxApprovalsDropIn, err)}
+	case fileMeta.Mode&fs.ModeSymlink != 0:
+		return false, &Error{Kind: KindData, Err: fmt.Errorf("%s is a symlink; refusing to remove", LinuxApprovalsDropIn)}
+	case !fileMeta.Mode.IsRegular():
+		return false, &Error{Kind: KindData, Err: fmt.Errorf("%s is not a regular file", LinuxApprovalsDropIn)}
+	default:
+		if err := s.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return false, &Error{Kind: KindData, Err: fmt.Errorf("removing %s: %w", LinuxApprovalsDropIn, err)}
+		}
+		removed = true
+	}
+	if removeEmptyDir {
+		entries, rerr := s.ReadDir(resolvedDir)
+		if rerr == nil && len(entries) == 0 {
+			if err := s.Remove(resolvedDir); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return removed, &Error{Kind: KindData, Err: fmt.Errorf("removing %s: %w", dropInDir, err)}
+			}
+		}
+	}
+	return removed, nil
+}
+
+// RemoveApprovalsWitness removes ApprovalsPath without following symlinks.
+func (s *System) RemoveApprovalsWitness() (removed bool, err error) {
+	dirMeta, err := s.Lstat(MarkerDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, &Error{Kind: KindData, Err: fmt.Errorf("inspecting %s: %w", MarkerDir, err)}
+	}
+	if dirMeta.Mode&fs.ModeSymlink != 0 || !dirMeta.Mode.IsDir() {
+		return false, &Error{Kind: KindData, Err: fmt.Errorf("%s is not a real directory", MarkerDir)}
+	}
+	resolvedDir, err := s.CheckRootOwnedChain(MarkerDir)
+	if err != nil {
+		return false, err
+	}
+	target := path.Join(resolvedDir, path.Base(ApprovalsPath))
+	fileMeta, err := s.Lstat(target)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return false, nil
+	case err != nil:
+		return false, &Error{Kind: KindData, Err: fmt.Errorf("inspecting %s: %w", ApprovalsPath, err)}
+	case fileMeta.Mode&fs.ModeSymlink != 0:
+		return false, &Error{Kind: KindData, Err: fmt.Errorf("%s is a symlink; refusing to remove", ApprovalsPath)}
+	case !fileMeta.Mode.IsRegular():
+		return false, &Error{Kind: KindData, Err: fmt.Errorf("%s is not a regular file", ApprovalsPath)}
+	}
+	if err := s.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, &Error{Kind: KindData, Err: fmt.Errorf("removing %s: %w", ApprovalsPath, err)}
+	}
+	return true, nil
 }
