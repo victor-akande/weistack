@@ -597,6 +597,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 	// it now: idle memory is then what WeiStack keeps, and it is the same
 	// from run to run.
 	debug.FreeOSMemory()
+	setGCPace(env.Getenv, debug.SetGCPercent)
 	if env.OnReady != nil {
 		env.OnReady(ln.Addr())
 	}
