@@ -125,6 +125,10 @@ func approveCommand(ctx context.Context, env Env) error {
 	escapedID := url.PathEscape(id)
 	details, sum, err := c.details(ctx, escapedID)
 	if err != nil {
+		var e *exitError
+		if errors.As(err, &e) && e.status == http.StatusNotFound && e.hint == "" && err.Error() == approval.ErrNotFound.Error() {
+			e.hint = "weistack approvals status, with the same flags (such as -service, -port and -tls-dir), lists the calls that wait, with their IDs"
+		}
 		return err
 	}
 	answer := map[string]string{"shown": sum}

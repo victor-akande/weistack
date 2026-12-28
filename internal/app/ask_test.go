@@ -220,6 +220,27 @@ func TestApprovalEndsWhileThePersonReads(t *testing.T) {
 	}
 }
 
+// An ID that the server does not know: say where the IDs are.
+func TestApproveUnknownID(t *testing.T) {
+	const where = "weistack approvals status"
+	for body, hint := range map[string]bool{
+		`{"error_code":"WeiStack.0404","error_msg":"no such approval"}`: true,
+		`{"error_code":"APIGW.0101","error_msg":"no such API"}`:         false,
+	} {
+		h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, body)
+		})
+		for _, more := range [][]string{nil, {"-deny"}} {
+			args := append(append([]string{"approve", "ap-none"}, more...), against(t, h)...)
+			code, _, errOut := runWith(t.Context(), Env{}, strings.NewReader(""), args...)
+			if code != exitAPI || !strings.Contains(errOut, "no such") || strings.Contains(errOut, where) != hint {
+				t.Errorf("%v, %s: exit %d, %q; says where the IDs are: want %v", more, body, code, errOut, hint)
+			}
+		}
+	}
+}
+
 // slowReader answers after a while, as a person who reads does.
 type slowReader struct {
 	after time.Duration
