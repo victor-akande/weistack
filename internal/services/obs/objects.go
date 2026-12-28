@@ -56,7 +56,7 @@ func (s *Service) objects(bucket string) store.Collection[Object] {
 }
 
 func objectScope(bucket string) store.Scope {
-	return store.Scope{Region: globalRegion, ProjectID: store.Global, Kind: "obs.object." + bucket}
+	return store.Scope{Region: globalRegion, ProjectID: store.Global, Kind: kindObjectPrefix + bucket}
 }
 
 // getObject returns an object of a bucket the caller owns, and the bucket.
@@ -103,6 +103,9 @@ func (s *Service) swapObject(ctx context.Context, bucket string, obj Object, con
 		if err := confirm(old); err != nil {
 			return Object{}, err
 		}
+	}
+	if obj.Blob != "" && obj.Blob != old.object.Blob && !s.blobs.has(obj.Blob) {
+		return Object{}, errBodyReset
 	}
 	return old.object, s.objects(bucket).Put(ctx, obj.Key, obj)
 }

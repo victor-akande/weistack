@@ -44,7 +44,14 @@ func hasVPC(t *testing.T, inst *instance, name string) bool {
 func runCommand(t *testing.T, vars map[string]string, args ...string) (string, error) {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	err := Run(context.Background(), Env{Args: args, Getenv: func(k string) string { return vars[k] }, Stdout: &out, Stderr: &errOut})
+	tls := t.TempDir() // never the user's own
+	getenv := func(k string) string {
+		if v := vars[k]; v != "" || k != "WEISTACK_TLS_DIR" {
+			return v
+		}
+		return tls
+	}
+	err := Run(context.Background(), Env{Args: args, Getenv: getenv, Stdout: &out, Stderr: &errOut})
 	if err != nil {
 		return errOut.String(), err
 	}
@@ -182,7 +189,7 @@ func TestBackupOfReleasedData(t *testing.T) {
 	}
 	defer f.Close()
 	dst := filepath.Join(t.TempDir(), "data")
-	m, err := backup.Restore(f, dst, store.FormatVersion)
+	m, err := backup.Restore(f, dst, store.FormatVersion, nil)
 	if err != nil || m.Format != 1 {
 		t.Fatalf("restore: format %d, %v", m.Format, err)
 	}

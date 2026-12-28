@@ -2,7 +2,10 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -218,20 +221,29 @@ type resetResponse struct {
 	CancelledTasks int    `json:"cancelled_tasks"`
 	// Backup is where the wiped data was archived, under -persist.
 	Backup string `json:"backup,omitempty"`
+	// MissingCount is how many stored items had no data left to archive, and
+	// Missing names the first of them.
+	MissingCount int      `json:"missing_count,omitempty"`
+	Missing      []string `json:"missing,omitempty"`
 }
 
 // handleReset returns the emulator to its just-started state: pending
 // transitions are dropped, the store is wiped and services re-seed.
 func (s *Server) handleReset(w http.ResponseWriter, r *http.Request) error {
 	// Persisted data is archived first; without the archive, nothing is
-	// wiped.
-	var backup string
+	// wiped. What had no data before is no reason to stay: a reset is the
+	// way out of such a state.
+	var backup ResetBackup
 	if s.backups != nil {
 		var err error
 		if backup, err = s.backups.BeforeReset(r.Context()); err != nil {
 			s.log.ErrorContext(r.Context(), "not resetting: archiving the data first failed", "error", err)
 			return apierr.New(http.StatusInternalServerError, "WeiStack.0500",
 				"not resetting: archiving the data first failed, so nothing was wiped: %v", err)
+		}
+		if backup.MissingCount > 0 {
+			s.log.WarnContext(r.Context(), "the data of stored items was missing, so the backup made before the reset does not have it",
+				"count", backup.MissingCount, "missing", backup.Missing, "backup", backup.Path)
 		}
 	}
 	cancelled := s.engine.CancelAll()
@@ -249,21 +261,53 @@ func (s *Server) handleReset(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	s.recordReset(r, backup, cancelled)
-	s.log.InfoContext(r.Context(), "state reset", "cancelled_tasks", cancelled, "backup", backup)
-	return httpx.WriteJSON(w, http.StatusOK, resetResponse{Status: "reset", CancelledTasks: cancelled, Backup: backup})
+	s.log.InfoContext(r.Context(), "state reset", "cancelled_tasks", cancelled, "backup", backup.Path)
+	return httpx.WriteJSON(w, http.StatusOK, resetResponse{
+		Status: "reset", CancelledTasks: cancelled, Backup: backup.Path, MissingCount: backup.MissingCount, Missing: backup.Missing,
+	})
 }
 
 // handleBackup streams an archive of the persisted data. An error after
-// the first bytes can only cut the archive short, which restoring
-// detects.
+// the first bytes breaks the connection, so that no client takes the short
+// archive for a whole one. ?allow_missing=true makes one without the data
+// that is missing, which its manifest names.
 func (s *Server) handleBackup(w http.ResponseWriter, r *http.Request) error {
+	allowMissing := false
+	if v := r.URL.Query().Get("allow_missing"); v != "" {
+		var err error
+		if allowMissing, err = strconv.ParseBool(v); err != nil {
+			return apierr.New(http.StatusBadRequest, "WeiStack.0400", "invalid allow_missing %q", v).WithHint("use true or false")
+		}
+	}
 	name := "weistack-backup-" + s.now().UTC().Format("20060102T150405Z") + ".tar.gz"
 	w.Header().Set("Content-Type", "application/gzip")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
-	if err := s.backups.Write(r.Context(), w); err != nil {
-		s.log.ErrorContext(r.Context(), "backup failed", "error", err)
+	out := &startedWriter{w: w}
+	err := s.backups.Write(r.Context(), out, allowMissing)
+	if err == nil {
+		return nil
 	}
-	return nil
+	s.log.ErrorContext(r.Context(), "backup failed", "error", err)
+	if out.started {
+		panic(http.ErrAbortHandler)
+	}
+	w.Header().Del("Content-Type")
+	w.Header().Del("Content-Disposition")
+	if errors.Is(err, ErrBackupRunning) {
+		return apierr.New(http.StatusConflict, "WeiStack.0409", "no backup was made: %v", err)
+	}
+	return apierr.New(http.StatusInternalServerError, "WeiStack.0500", "no backup was made: %v", err)
+}
+
+// startedWriter knows whether anything was written.
+type startedWriter struct {
+	w       io.Writer
+	started bool
+}
+
+func (s *startedWriter) Write(p []byte) (int, error) {
+	s.started = true
+	return s.w.Write(p)
 }
 
 // handleCA serves the proxy's CA certificate, so clients of a container

@@ -242,7 +242,7 @@ func TestBucketStaysWhileItIsChanged(t *testing.T) {
 			t.Errorf("the bucket was deleted meanwhile: %v", err)
 		case <-time.After(50 * time.Millisecond):
 		}
-		return e.svc.putObject(t.Context(), "shared", Object{Key: "k", Blob: "00"}, nil)
+		return e.svc.putObject(t.Context(), "shared", Object{Key: "k", Blob: storedBody(e.svc)}, nil)
 	})
 	if err != nil {
 		t.Fatal(err)

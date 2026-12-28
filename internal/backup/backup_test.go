@@ -70,7 +70,7 @@ func TestBackupAndRestore(t *testing.T) {
 	}
 
 	dst := filepath.Join(t.TempDir(), "restored")
-	if _, err := Restore(bytes.NewReader(archive.Bytes()), dst, store.FormatVersion); err != nil {
+	if _, err := Restore(bytes.NewReader(archive.Bytes()), dst, store.FormatVersion, nil); err != nil {
 		t.Fatal(err)
 	}
 	for rel, want := range map[string]string{"account.json": "{}", "project_id": "p", "vault-key.json": "k", "objects/b/o1": "object"} {
@@ -96,11 +96,11 @@ func TestBackupAndRestore(t *testing.T) {
 	}
 
 	// Restoring never overwrites data.
-	if _, err := Restore(bytes.NewReader(archive.Bytes()), dst, store.FormatVersion); err == nil || !strings.Contains(err.Error(), "not empty") {
+	if _, err := Restore(bytes.NewReader(archive.Bytes()), dst, store.FormatVersion, nil); err == nil || !strings.Contains(err.Error(), "not empty") {
 		t.Errorf("restore over data: %v", err)
 	}
 	// A release refuses a newer format.
-	if _, err := Restore(bytes.NewReader(archive.Bytes()), filepath.Join(t.TempDir(), "x"), store.FormatVersion-1); err == nil || !strings.Contains(err.Error(), "newer") {
+	if _, err := Restore(bytes.NewReader(archive.Bytes()), filepath.Join(t.TempDir(), "x"), store.FormatVersion-1, nil); err == nil || !strings.Contains(err.Error(), "newer") {
 		t.Errorf("restore of a newer format: %v", err)
 	}
 }
@@ -124,7 +124,7 @@ func TestSnapshotFile(t *testing.T) {
 	if _, err := Write(&archive, source(dir, snap)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Restore(&archive, filepath.Join(t.TempDir(), "r"), store.FormatVersion); err != nil {
+	if _, err := Restore(&archive, filepath.Join(t.TempDir(), "r"), store.FormatVersion, nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -163,7 +163,7 @@ func TestRestoreRefusesForeignEntries(t *testing.T) {
 	} {
 		parent := t.TempDir()
 		dir := filepath.Join(parent, "data")
-		if _, err := Restore(bytes.NewReader(archiveOf(t, h)), dir, store.FormatVersion); err == nil {
+		if _, err := Restore(bytes.NewReader(archiveOf(t, h)), dir, store.FormatVersion, nil); err == nil {
 			t.Errorf("%s: restored", name)
 		}
 		entries, _ := os.ReadDir(parent)
@@ -171,7 +171,7 @@ func TestRestoreRefusesForeignEntries(t *testing.T) {
 			t.Errorf("%s: left %v behind", name, entries)
 		}
 	}
-	if _, err := Restore(strings.NewReader("not an archive"), filepath.Join(t.TempDir(), "d"), store.FormatVersion); err == nil {
+	if _, err := Restore(strings.NewReader("not an archive"), filepath.Join(t.TempDir(), "d"), store.FormatVersion, nil); err == nil {
 		t.Error("restored a non-archive")
 	}
 }
@@ -210,7 +210,7 @@ func TestManifestAuditLastSeq(t *testing.T) {
 	if m, err := Write(&archive, s); err != nil || m.AuditLastSeq != lastSeq {
 		t.Fatalf("Write = %+v, %v", m, err)
 	}
-	m, err := Restore(bytes.NewReader(archive.Bytes()), filepath.Join(t.TempDir(), "r"), store.FormatVersion)
+	m, err := Restore(bytes.NewReader(archive.Bytes()), filepath.Join(t.TempDir(), "r"), store.FormatVersion, nil)
 	if err != nil || m.AuditLastSeq != lastSeq {
 		t.Fatalf("Restore = %+v, %v", m, err)
 	}
@@ -223,7 +223,7 @@ func TestManifestAuditLastSeq(t *testing.T) {
 	if strings.Contains(string(old), "audit_last_seq") {
 		t.Fatalf("a manifest without audit events names audit_last_seq: %s", old)
 	}
-	m, err = Restore(bytes.NewReader(archiveOf(t)), filepath.Join(t.TempDir(), "old"), store.FormatVersion)
+	m, err = Restore(bytes.NewReader(archiveOf(t)), filepath.Join(t.TempDir(), "old"), store.FormatVersion, nil)
 	if err != nil || m.AuditLastSeq != 0 {
 		t.Fatalf("Restore of a pre-v0.5 archive = %+v, %v", m, err)
 	}

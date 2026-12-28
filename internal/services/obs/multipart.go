@@ -64,7 +64,7 @@ func (s *Service) uploads(bucket string) store.Collection[Upload] {
 }
 
 func uploadScope(bucket string) store.Scope {
-	return store.Scope{Region: globalRegion, ProjectID: store.Global, Kind: "obs.upload." + bucket}
+	return store.Scope{Region: globalRegion, ProjectID: store.Global, Kind: kindUploadPrefix + bucket}
 }
 
 // getUpload returns an upload of the caller's bucket for the target key,
@@ -185,6 +185,9 @@ func (s *Service) handleUploadPart(c *call) error {
 		}
 		if err := approval.Confirm(ctx, actionPutObject, []string{ObjectURN(b.Name, u.Key)}, partEntries(b, u, number)); err != nil {
 			return err
+		}
+		if !s.blobs.has(blob) {
+			return errBodyReset
 		}
 		replaced = u.Parts[number].Blob
 		if u.Parts == nil {
@@ -367,7 +370,7 @@ func (s *Service) handleCompleteUpload(c *call) error {
 	}
 
 	// The upload is done: remove its record and every part body, chosen
-	// or not.
+	// or not. While the record stays, so do the bodies it names.
 	rctx, cancel := reqctx.Rollback(ctx)
 	err = s.removeUpload(rctx, c.target.Bucket, id)
 	completed = err == nil || errors.Is(err, store.ErrNotFound)
@@ -375,8 +378,10 @@ func (s *Service) handleCompleteUpload(c *call) error {
 		s.log.ErrorContext(rctx, "removing a completed upload failed", "upload_id", id, "error", err)
 	}
 	cancel()
-	for _, p := range u.Parts {
-		s.discard(ctx, p.Blob)
+	if completed {
+		for _, p := range u.Parts {
+			s.discard(ctx, p.Blob)
+		}
 	}
 
 	location := fmt.Sprintf("%s://%s/%s/%s", scheme(c.r), c.r.Host, c.target.Bucket, c.target.Key)

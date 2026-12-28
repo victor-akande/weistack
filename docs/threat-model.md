@@ -89,7 +89,13 @@ with their own credentials.
 - `weistack restore` writes only regular files, inside a directory that
   was missing or empty.
 - It refuses archives of a newer format.
-- A failed restore leaves nothing behind.
+- It checks the whole archive before the data directory appears, and refuses
+  one that is damaged or cut off. The check finds accidents. It does not
+  prove who made the archive.
+- A restore that is refused or fails leaves nothing behind. One that is
+  killed can leave a partial copy, `.NAME.restoring-*`, beside the data
+  directory, readable by its owner only. It can hold the vault key. The next
+  restore to the same place names it and does not remove it.
 
 **Whoever obtains a CA key.** There are two CAs, and clients refuse any
 certificate outside a CA's names:

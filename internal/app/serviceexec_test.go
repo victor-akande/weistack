@@ -972,6 +972,31 @@ func TestServiceRestoreFlowCorruptNoKeyAndUndo(t *testing.T) {
 		}
 	})
 
+	t.Run("archive-with-a-wrong-checksum-leaves-data-untouched", func(t *testing.T) {
+		h := newServiceTestHarness(t, 8780, false)
+		h.wireInProcessChild()
+		archive := makeTestArchive(t, true)
+		archive[len(archive)-8] ^= 1
+
+		serviceGetUID = func() int { return 0 }
+		var out, errBuf bytes.Buffer
+		code := Main(context.Background(), Env{
+			Args:   []string{"restore", "-", "-service"},
+			Stdout: &out,
+			Stderr: &errBuf,
+			stdin:  bytes.NewReader(archive),
+		})
+		if code != exitData || !strings.Contains(errBuf.String(), "damaged or cut off") {
+			t.Fatalf("code = %d, want %d (stderr=%q)", code, exitData, errBuf.String())
+		}
+		if len(h.cmds) != 0 {
+			t.Errorf("a damaged archive must not stop service, cmds=%v", h.cmds)
+		}
+		if left, _ := filepath.Glob(filepath.Join(h.stateDir, "*restoring-*")); len(left) != 0 {
+			t.Errorf("left %v", left)
+		}
+	})
+
 	t.Run("archive-without-vault-key-refused", func(t *testing.T) {
 		h := newServiceTestHarness(t, 8780, false)
 		h.wireInProcessChild()
@@ -1137,7 +1162,7 @@ func TestOutFlagExclusiveModeAndSymlinkRefusal(t *testing.T) {
 
 		dest := filepath.Join(outDir, "backup-service.tar.gz")
 		code := Main(context.Background(), Env{
-			Args:   []string{"backup", "-out", dest, "-service"},
+			Args:   []string{"backup", "-out", dest, "-allow-missing", "-service"},
 			Stdout: &out,
 			Stderr: &errBuf,
 		})
