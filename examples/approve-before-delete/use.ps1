@@ -65,14 +65,20 @@ function agent([Parameter(Mandatory = $true)][string]$Task) {
     # Set-Content would add a byte-order mark in PowerShell 5.1.
     [IO.File]::WriteAllText("$WsFolder/state/mcp.json", (@{ mcpServers = @{ weistack = $server } } | ConvertTo-Json -Depth 5))
     Copy-Item "$WsFolder/agent-settings.json" "$WsFolder/state/settings.json"
-    $OutputEncoding = New-Object Text.UTF8Encoding $false
+    # PowerShell 5.1 reads only the window's own $OutputEncoding, not one that
+    # is set in a function.
+    $old = $global:OutputEncoding
     Push-Location $desk
     try {
+        $global:OutputEncoding = New-Object Text.UTF8Encoding $false
         Use-Utf8 {
             $Task | claude -p --model sonnet --mcp-config '../mcp.json' --strict-mcp-config --settings '../settings.json' `
                 '--tools=' --allowedTools mcp__weistack '--setting-sources=' --no-session-persistence
         }
-    } finally { Pop-Location }
+    } finally {
+        $global:OutputEncoding = $old
+        Pop-Location
+    }
 }
 
 # The time of day of a time in WeiStack's JSON. PowerShell 7 has already
