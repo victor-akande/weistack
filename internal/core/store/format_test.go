@@ -521,3 +521,17 @@ func TestFormat1To2Migration(t *testing.T) {
 		t.Fatalf("openBolt(format 1) = %v, want ErrNewerFormat", err)
 	}
 }
+
+// A second program on the same file is told why it cannot open it.
+func TestOpenBoltInUse(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "weistack.db")
+	b, err := OpenBolt(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = b.Close() }()
+	_, err = OpenBolt(path)
+	if err == nil || !strings.Contains(err.Error(), "weistack.db: timeout: another program has it open") {
+		t.Fatalf("opening an open database: %v", err)
+	}
+}

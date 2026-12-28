@@ -50,6 +50,9 @@ func openBolt(path string, current uint64, steps map[uint64]migration) (*Bolt, e
 		NoSync:         true,
 		NoFreelistSync: true,
 	})
+	if errors.Is(err, bolterrors.ErrTimeout) {
+		return nil, fmt.Errorf("store: opening %s: %w: another program has it open, perhaps a WeiStack that still runs", path, err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("store: opening %s: %w", path, err)
 	}

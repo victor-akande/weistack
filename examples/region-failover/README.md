@@ -195,7 +195,9 @@ line.
 
 **Terminal 1.** Act as the administrator for a moment, and create the two
 users. The dot at the start makes `env.sh` change this terminal's
-settings:
+settings. From then on, what you run in it calls WeiStack on your own
+machine, although the addresses are Huawei Cloud's
+(`….myhuaweicloud.com`):
 
 ```bash
 . ./env.sh admin
@@ -552,13 +554,16 @@ on Linux and macOS:
 WEISTACK=./weistack ./test.sh
 ```
 
-It needs the program that step 1 downloads.
+It needs the program that step 1 downloads. If you cleaned up, open
+a new terminal, `cd ~/weistack/examples/region-failover`, and do step 1
+again first.
 
 ## When something goes wrong
 
 | What you see | Why | Fix |
 | --- | --- | --- |
 | `address already in use` in terminal 2 | another program uses port 8780, perhaps another WeiStack | add `-port 8790` to its command, use 8790 in step 2's `curl`, and run `export PORT=8790` in terminals 1 and 3 before `. ./env.sh` |
+| `weistack.db: timeout` in terminal 2 | a WeiStack that you started in this folder still runs | stop it with Ctrl+C in its terminal, then start WeiStack again |
 | `the body must be a JSON fault rule` in step 6 | WeiStack is older than v0.8.0, or part of the command is missing | `./weistack version`; do step 1 again |
 | `env.sh: no state/operator.csv` | step 3 did not finish, or you are in another folder | `cd ~/weistack/examples/region-failover`; do step 3 |
 | `ws: command not found`, or `shop.py: HW_ACCESS_KEY is not set` | a new terminal | `. ./env.sh operator` (terminal 3: `. ./env.sh app`) |
