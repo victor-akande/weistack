@@ -449,8 +449,10 @@ func Uninstall(ctx context.Context, s *System, opts UninstallOptions) (*Uninstal
 
 		// These two go before the user: if one of them cannot be removed, the
 		// user is still there, and the purge can be run again.
-		if m.Platform == PlatformSystemd {
-			removedDropIn, err := s.RemoveApprovalsDropIn(hasApprovalsDropIn || hasApprovalsWitness)
+		// Without either of them, weistack.service.d is not looked at: it may
+		// be a person's own.
+		if m.Platform == PlatformSystemd && (hasApprovalsDropIn || hasApprovalsWitness) {
+			removedDropIn, err := s.RemoveApprovalsDropIn(true)
 			if err != nil {
 				return nil, nil, err
 			}

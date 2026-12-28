@@ -1268,3 +1268,29 @@ func TestPurgeAndTheDropInDir(t *testing.T) {
 		})
 	}
 }
+
+// TestPurgeLeavesAPersonsDropInDir: without approvals, a purge does not
+// look at weistack.service.d, so nothing about it can stop the purge.
+func TestPurgeLeavesAPersonsDropInDir(t *testing.T) {
+	for name, set := range map[string]func(*testing.T, *fakeLinuxEnv){
+		"writable by a group": func(_ *testing.T, env *fakeLinuxEnv) { env.mkdir(approvalsDropInDir, 0o775) },
+		"a symlink": func(t *testing.T, env *fakeLinuxEnv) {
+			env.mkdir("/srv/dropins", 0o755)
+			if err := os.Symlink(env.hostPath("/srv/dropins"), env.hostPath(approvalsDropInDir)); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := newFakeLinuxEnv(t)
+			seedInstalledSystemd(t, env, false)
+			set(t, env)
+			if _, _, err := Uninstall(context.Background(), env.sys, UninstallOptions{Purge: true, Yes: true}); err != nil {
+				t.Fatal(err)
+			}
+			if !env.has(approvalsDropInDir) || env.has(MarkerPath) {
+				t.Errorf("the directory is there: %v, the marker: %v", env.has(approvalsDropInDir), env.has(MarkerPath))
+			}
+		})
+	}
+}
