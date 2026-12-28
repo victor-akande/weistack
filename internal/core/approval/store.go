@@ -18,6 +18,7 @@ type Approval struct {
 	State    State
 	Request  Request  // Header is nil: it can hold secrets, and is in the digest
 	Headers  []Header // Request.ShownHeaders
+	Secrets  []string // the paths in Request.Body that are not shown
 	Digest   Digest
 	Rules    []string
 	Targets  []Target // dependents included

@@ -35,6 +35,8 @@ type CallOptions struct {
 	Principal identity.Principal
 	Request   Request
 	Asked     Asker
+	// Secrets are the paths in the request's body that nobody is shown.
+	Secrets []string
 	// Blocked is the Reason why no matching call can be approved, or "".
 	Blocked string
 	// Describe adds the inventory's ID, name and creation time. It must
@@ -185,6 +187,7 @@ func (c *Call) decide(ctx context.Context, targets []Target) (string, error) {
 	}
 	a, out := c.o.Store.Ask(ctx, Approval{
 		Request: c.o.Request, Digest: c.o.Request.Digest(), Rules: rules, Targets: described, Asked: c.o.Asked,
+		Secrets: c.o.Secrets,
 	})
 	switch out {
 	case OutcomeUsed:

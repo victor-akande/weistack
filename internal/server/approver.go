@@ -144,9 +144,11 @@ func (a *approver) newCall(rules *approval.Rules, blocked string) *approval.Call
 			blocked = approval.ReasonPresigned
 		}
 	}
+	// The audit log hides the same values.
+	trace, _ := a.s.lookupTrace(info.Draft().AuthzService, info.Operation())
 	return approval.NewCall(approval.CallOptions{
 		Store: a.s.approvals, Rules: rules, Principal: id.Principal, Request: req, Asked: askerOf(id, info),
-		Blocked: blocked, Describe: a.s.describeTargets, Dependents: a.s.dependents(a.unshown == ""),
+		Secrets: trace.Secrets, Blocked: blocked, Describe: a.s.describeTargets, Dependents: a.s.dependents(a.unshown == ""),
 	})
 }
 
