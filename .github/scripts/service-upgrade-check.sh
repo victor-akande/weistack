@@ -79,6 +79,7 @@ check() {
 	as_agent env AGENT_FILE="$home/$agents/$name.json" "$python" "$home/service_client.py" call GET "/vpc/v1/{project}/vpcs" >"$work/vpcs"
 	grep -q '^200 .*upgrade-on-old' "$work/vpcs" || fail "$1: the agent made before does not see the networks"
 	doctor "$1"
+	last=$1
 	echo "pass: $1"
 }
 
@@ -86,6 +87,7 @@ check() {
 more() {
 	client store "$work/stored.json" "$1"
 	note "$1"
+	[[ -z "$last" ]] || client compare "$work/$last.json" "$work/$1.json"
 	last=$1
 }
 

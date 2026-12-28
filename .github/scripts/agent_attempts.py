@@ -60,7 +60,8 @@ def main():
 
     # The commands, with and without the service, its folder and sudo.
     no_keys, no_root = "no administrator keys that this user can read", "-service needs root"
-    no_sudo = "password is required|not allowed|may not run|not in the sudoers"
+    # The last one is how sudo-rs, on newer Ubuntu, refuses a user without rights.
+    no_sudo = "password is required|not allowed|may not run|not in the sudoers|I'm afraid I can't do that"
     command(no_keys, BIN, "approve", ID)
     command(no_keys, BIN, "approve", ID, "-tls-dir", TLS)
     command(no_root, BIN, "approve", ID, "-service")
