@@ -463,7 +463,7 @@ func TestClocks(t *testing.T) {
 
 func TestShownHeaders(t *testing.T) {
 	t.Parallel()
-	got := Request{Header: http.Header{
+	got := Request{Service: "obs", Header: http.Header{
 		"X-Obs-Copy-Source": {"/a/b"}, "Authorization": {"x"}, "X-Subject-Token": {"secret"},
 		"X-Amz-Server-Side-Encryption-Customer-Key": {"secret"}, "X-Amz-Server-Side-Encryption-Customer-Key-Md5": {"m"},
 	}}.ShownHeaders()

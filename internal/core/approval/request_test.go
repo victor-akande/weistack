@@ -218,6 +218,22 @@ func TestTokenOnASignedRequestIsBound(t *testing.T) {
 	}
 }
 
+// A plain hash of a body gives away what is hidden in it. On OBS it is shown
+// all the same, to compare an object with.
+func TestHashesOfTheBodyAreHidden(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"Content-Md5", "Digest", "Content-Digest", "Repr-Digest", "X-Amz-Checksum-Sha256", "X-Amz-Sdk-Checksum-Algorithm", "Content_md5"} {
+		r := Request{Service: "iam", Header: http.Header{name: {"sum"}}}
+		if got, want := r.ShownHeaders(), []Header{{Name: name, Hidden: true, Hash: KeyedHash([]byte("sum"))}}; !slices.Equal(got, want) {
+			t.Errorf("shown: %+v, want %+v", got, want)
+		}
+		r.Service = "obs"
+		if got, want := r.ShownHeaders(), []Header{{Name: name, Value: "sum"}}; !slices.Equal(got, want) {
+			t.Errorf("on OBS: %+v, want %+v", got, want)
+		}
+	}
+}
+
 func TestHeadersAreShownInFull(t *testing.T) {
 	t.Parallel()
 	r := Request{Path: "/p", RawQuery: "q=1", Header: http.Header{
