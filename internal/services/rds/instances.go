@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/budget"
 	"github.com/victor-akande/weistack/internal/core/cmk"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
 	"github.com/victor-akande/weistack/internal/core/quota"
@@ -540,7 +541,7 @@ func (s *Service) begin(ctx context.Context, t Tenant, id, jobName, during strin
 func (s *Service) DeleteInstance(ctx context.Context, t Tenant, id string) (Job, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.begin(ctx, t, id, jobDelete, "", Pending{Kind: taskDelete}, nil)
+	return s.begin(budget.Unlimited(ctx), t, id, jobDelete, "", Pending{Kind: taskDelete}, nil)
 }
 
 // view renders the API form of an instance.

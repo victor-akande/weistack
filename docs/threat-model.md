@@ -63,7 +63,9 @@ cloud.
   `-lan` port too.
 - Quotas limit what each project holds.
 - `-max-data-bytes` caps the data on disk or in memory, and
-  `-max-body-bytes` caps JSON request bodies.
+  `-max-body-bytes` caps JSON request bodies. The database file keeps the
+  space of deleted records, so the disk can hold about twice the limit,
+  and somewhat more in unfavourable cases.
 
 **AI agents you run** ([agents](agents.md)), through `weistack mcp` or
 with their own credentials.

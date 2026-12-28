@@ -14,6 +14,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/authz"
+	"github.com/victor-akande/weistack/internal/core/budget"
 	"github.com/victor-akande/weistack/internal/core/cmk"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
 	"github.com/victor-akande/weistack/internal/core/policy"
@@ -756,11 +757,13 @@ func (s *Service) deleteServers(ctx context.Context, t Tenant, ids []string, del
 		with []approval.Target
 	)
 	pinned := make(map[string]*PinnedDelete, len(ids))
+	starts := false // whether a server is not being deleted yet
 	for _, id := range ids {
 		srv, err := s.GetServer(ctx, t, id)
 		if err != nil {
 			return Job{}, err
 		}
+		starts = starts || srv.TaskState != taskStateDeleting
 		set, err := s.setOf(ctx, t, srv, ids, deletePublicIP, deleteVolume)
 		if err != nil {
 			return Job{}, err
@@ -772,7 +775,12 @@ func (s *Service) deleteServers(ctx context.Context, t Tenant, ids []string, del
 	if err := approval.Confirm(ctx, actionDeleteServers, urns, with); err != nil {
 		return Job{}, err
 	}
-	job, err := s.newJob(ctx, t, jobDeleteServer, jobDeleteSingleServer, ids)
+	jobCtx := ctx
+	if starts {
+		// Repeats stay limited: they free nothing, and each stores a job.
+		jobCtx = budget.Unlimited(ctx)
+	}
+	job, err := s.newJob(jobCtx, t, jobDeleteServer, jobDeleteSingleServer, ids)
 	if err != nil {
 		return Job{}, err
 	}

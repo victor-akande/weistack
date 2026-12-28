@@ -23,6 +23,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/auth"
+	"github.com/victor-akande/weistack/internal/core/budget"
 	"github.com/victor-akande/weistack/internal/core/identity"
 	"github.com/victor-akande/weistack/internal/core/ids"
 	"github.com/victor-akande/weistack/internal/core/quota"
@@ -204,8 +205,10 @@ var regionRE = regexp.MustCompile(`^[a-z]{2,}(-[a-z0-9]+)+$`)
 // Resume records the default region's project, so that it is listed
 // from the first request, the root user and the admin group, and
 // registers the stored access keys with the directory, for the primary
-// account and every added one.
+// account and every added one. A full WeiStack records them too: they are
+// a few for each account, and it could not start without them.
 func (s *Service) Resume(ctx context.Context) error {
+	ctx = budget.Unlimited(ctx)
 	if err := s.prepare(withAccount(ctx, s.dir.Account())); err != nil {
 		return err
 	}

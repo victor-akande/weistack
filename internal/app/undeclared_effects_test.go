@@ -506,7 +506,7 @@ func TestNoUndeclaredLaterEffect(t *testing.T) {
 				s := newEffectSearch()
 				s.refused = map[string]string{"sts.DecodeAuthorizationMessage": "the case has no message to decode"}
 				s.soon = map[string]bool{"kms.DeleteKey": true, "kms.DeleteSecretForSchedule": true}
-				b := newApprovalBenchWith(t, s)
+				b := newApprovalBenchWith(t, s, nil)
 				bystanders(b)
 				s.quiet(t, pastMonth)
 				run(b)

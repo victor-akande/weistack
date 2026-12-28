@@ -14,6 +14,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/audit"
+	"github.com/victor-akande/weistack/internal/core/budget"
 	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/core/identity"
 	"github.com/victor-akande/weistack/internal/core/ids"
@@ -79,14 +80,18 @@ type approvalBench struct {
 	// search, if any, makes each case one call, without a rule, and notes
 	// what comes after it.
 	search *effectSearch
+
+	// full, if any, makes each case one call, without a rule, and the
+	// deletes among them on a full store.
+	full *fullData
 }
 
 func newApprovalBench(t *testing.T) *approvalBench {
 	t.Helper()
-	return newApprovalBenchWith(t, nil)
+	return newApprovalBenchWith(t, nil, nil)
 }
 
-func newApprovalBenchWith(t *testing.T, search *effectSearch) *approvalBench {
+func newApprovalBenchWith(t *testing.T, search *effectSearch, full *fullData) *approvalBench {
 	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	acct, err := identity.NewAccount()
@@ -116,7 +121,8 @@ func newApprovalBenchWith(t *testing.T, search *effectSearch) *approvalBench {
 		dir.SetClock(search.clock.Now)
 	}
 	engine := lifecycle.New(opts)
-	services, hosted, err := buildServices(t.Context(), cfg, approvalProject, t.TempDir(), st, nil,
+	data := full.budget()
+	services, hosted, err := buildServices(t.Context(), cfg, approvalProject, t.TempDir(), budget.Store(st, data), data,
 		engine, gen, log, dir, vlt, audit.DirReader(t.TempDir()), sink)
 	if err != nil {
 		t.Fatal(err)
@@ -146,7 +152,7 @@ func newApprovalBenchWith(t *testing.T, search *effectSearch) *approvalBench {
 		t.Fatal(err)
 	}
 	b := &approvalBench{
-		t: t, srv: srv, rules: rules, engine: engine, search: search, admin: admin, account: acct,
+		t: t, srv: srv, rules: rules, engine: engine, search: search, full: full, admin: admin, account: acct,
 		vars: map[string]string{
 			"project_id":            approvalProject,
 			"domain_id":             acct.ID,
@@ -418,6 +424,9 @@ func (b *approvalBench) checkCall(label, method, routePattern, path, body string
 	b.t.Helper()
 	if b.search != nil {
 		return b.search.call(b.t, label, func() (int, string) { return b.do(b.user, method, path, body, headers...) })
+	}
+	if b.full != nil {
+		return b.full.call(b, label, method, path, body, acts, headers)
 	}
 	b.waitIdle()
 	var lastResp string
