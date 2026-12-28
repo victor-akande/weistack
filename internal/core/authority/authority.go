@@ -504,6 +504,14 @@ func Open(o Options) (*Authority, error) {
 	return a, nil
 }
 
+// Peek reports whether there are rules, or could be that cannot be read, and
+// whether they can be used now. Unlike Open it never changes anything: it is
+// for commands that only want to say something about the rules.
+func Peek(o Options) (exist, usable bool) {
+	v, _ := look(o, false)
+	return v.refused != nil || v.rules != nil, v.unusable() == nil && v.rules != nil
+}
+
 // take keeps a verdict. After a refusal the last good rules stay.
 func (a *Authority) take(v verdict, f found) {
 	a.seen = a.seen || f.dir.exists

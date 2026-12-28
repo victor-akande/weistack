@@ -152,7 +152,7 @@ func TestNothingComesBetweenConfirmAndWrite(t *testing.T) {
 					})
 				} else {
 					err = a.call(ctx, b, id, actionPutObject, http.MethodPut, confirming, func(ctx context.Context) error {
-						return e.svc.putObject(ctx, b.Name, Object{Key: "k", Blob: e.svc.ids.UUID()}, confirmPut(ctx, b))
+						return e.svc.putObject(ctx, b.Name, Object{Key: "k", Blob: storedBody(e.svc)}, confirmPut(ctx, b))
 					})
 				}
 				var refused *apierr.Error
@@ -184,7 +184,7 @@ func TestRivalWaitsForConfirm(t *testing.T) {
 			return err
 		}},
 		http.MethodPut: {actionPutObject, func(ctx context.Context, s *Service, b Bucket) error {
-			return s.putObject(ctx, b.Name, Object{Key: "k", Blob: s.ids.UUID()}, confirmPut(ctx, b))
+			return s.putObject(ctx, b.Name, Object{Key: "k", Blob: storedBody(s)}, confirmPut(ctx, b))
 		}},
 	} {
 		t.Run(method, func(t *testing.T) {
@@ -192,7 +192,7 @@ func TestRivalWaitsForConfirm(t *testing.T) {
 			e := newEnv(t)
 			b := e.accountBucket(t, "shared")
 			put := func() error {
-				return e.svc.putObject(context.Background(), b.Name, Object{Key: "k", Blob: e.svc.ids.UUID()}, nil)
+				return e.svc.putObject(context.Background(), b.Name, Object{Key: "k", Blob: storedBody(e.svc)}, nil)
 			}
 			if err := put(); err != nil {
 				t.Fatal(err)
@@ -229,7 +229,7 @@ func TestListersDescribeOnlyTheAccountsObjects(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	b := e.accountBucket(t, "theirs")
-	if err := e.svc.putObject(t.Context(), b.Name, Object{Key: "k", Blob: "00", Size: 7}, nil); err != nil {
+	if err := e.svc.putObject(t.Context(), b.Name, Object{Key: "k", Blob: storedBody(e.svc), Size: 7}, nil); err != nil {
 		t.Fatal(err)
 	}
 	del := approval.Request{Method: http.MethodDelete, Path: "/theirs/k"}

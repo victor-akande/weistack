@@ -65,7 +65,7 @@ weistack
 | `-persist` | `WEISTACK_PERSIST` | off | Keep state on disk across restarts |
 | `-data-dir` | `WEISTACK_DATA_DIR` | `~/.local/share/weistack` (`/data` in the image) | Where `-persist` keeps state and object data. macOS: `~/Library/Application Support/weistack`; Windows: `%LocalAppData%\weistack` |
 | `-vault-key-file` | `WEISTACK_VAULT_KEY_FILE` | `vault-key.json` in `-data-dir` | With `-persist`, the key that seals stored secret keys, KMS key material and servers' user data, kept apart from the data. Move the existing file there; WeiStack refuses to start while a key is also left in the data directory |
-| `-max-data-bytes` | `WEISTACK_MAX_DATA_BYTES` | `21474836480` (20 GiB) | Most data WeiStack keeps: records, object data and the audit log, on disk or in memory. Past it, new resources and uploads get 507 `WeiStack.0507`; changes and deletes still work, WeiStack still starts, and the audit log goes on recording. The public images, the default security group and the CTS system tracker are created on first use in a region or project, so on a full WeiStack listing them for the first time fails. `0` is no limit. Reset backups are not counted. The database file never shrinks: space that deleted records leave is used again but stays on disk, so if objects then fill the limit, the disk can hold about twice as much |
+| `-max-data-bytes` | `WEISTACK_MAX_DATA_BYTES` | `21474836480` (20 GiB) | Most data WeiStack keeps: records, object data and the audit log, on disk or in memory. Past it, new resources and uploads get 507 `WeiStack.0507`; changes and deletes still work, WeiStack still starts, and the audit log goes on recording. The public images, the default security group and the CTS system tracker are created on first use in a region or project, so on a full WeiStack listing them for the first time fails. `0` is no limit. Reset backups are not counted. While a backup is made, objects that are deleted or replaced still count: their space is free when the backup ends. The database file never shrinks: space that deleted records leave is used again but stays on disk, so if objects then fill the limit, the disk can hold about twice as much |
 | `-audit-sync` | `WEISTACK_AUDIT_SYNC` | off | Write each [audit](audit.md) event to disk (fsync) before its request finishes, in place of batches every 200 ms |
 | `-audit-retention` | `WEISTACK_AUDIT_RETENTION` | `720h` (30 days) | How long the [audit log](audit.md) keeps events, as a Go duration such as `720h` (`30d` does not parse). At least `168h` |
 | `-audit-accept-loss` | `WEISTACK_AUDIT_ACCEPT_LOSS` | off | Start even though the [audit log](audit.md#the-anchor) was deleted, cut or rewritten since the last run, recording the loss in the log. For one start, not to keep on |
@@ -107,7 +107,7 @@ weistack
 | `weistack ca rotate [proxy\|lan]` | Replace both CAs, or one, with new ones; restart WeiStack and trust the new certificates in place of the old |
 | `weistack admin METHOD PATH [BODY]` | Call the admin API, signed with the administrator's keys, for example `weistack admin GET services` |
 | `weistack obs adopt BUCKET...\|-all [-dry-run]` | Give the primary account the OBS buckets made without a known access key, which nobody reaches under `-iam=enforce` (see [Checking credentials](enforce.md#buckets-made-without-a-key)); `-dry-run` lists every such bucket, and why one cannot be adopted, in both modes |
-| `weistack backup [FILE]` | Archive the data directory, whether WeiStack is running on it or not; `-` writes to stdout |
+| `weistack backup [FILE]` | Archive the data directory, whether WeiStack is running on it or not; `-` writes to stdout, and `-allow-missing` goes on where data of stored objects is missing |
 | `weistack restore FILE` | Unpack an archive into an empty data directory |
 | `weistack audit verify` | Check the [audit log](audit.md)'s every record, chain and checkpoint; exit `5` with the first bad sequence when it was tampered with |
 | `weistack audit tail [-n 50] [-follow]` | Print the newest audit events, and with `-follow` the ones after |
@@ -136,8 +136,9 @@ an object for each command except `admin`, which passes the response
 body through unchanged, and `audit tail`, which prints one event per line. The status notes that commands print to stderr
 in `text` mode (such as where credentials came from or what `backup`
 wrote) are omitted, since their fields are in the JSON. Log lines may
-still go to stderr, and so does the note of `restore` about agents that
-work again.
+still go to stderr, and so do the notes of `restore`: about agents that
+work again, approval rules that the backup does not hold, stored data
+that it lacks, and partial copies that a stopped restore left.
 
 ### Exit codes
 
@@ -165,7 +166,7 @@ for a data directory problem, and `1` for anything else.
 | `credentials` | `{"source": "<from>", "created": false, "access_key": "...", "secret_key": "...", "env": {"HUAWEICLOUD_SDK_AK": "...", "HUAWEICLOUD_SDK_SK": "...", "HW_ACCESS_KEY": "...", "HW_SECRET_KEY": "..."}}` (`"created": true` when `-create` created new keys, `"created": false` otherwise; `env` has those four keys) |
 | `admin` | The response body, unchanged, on 2xx. Every admin endpoint answers JSON except `metrics`, `ca` and `backup`, whose bytes pass through unchanged in both modes |
 | `obs adopt` | `{"dry_run": false, "account_id": "...", "buckets": [{"name": "my-bucket", "status": "adopted", "reason": "...", "owner": "anonymous", "region": "...", "created": "...", "adopted_by": "...", "adopted_at": "..."}]}` (`adopted_by` and `adopted_at` only for an adopted bucket; a dry run's `status` is one of those in [Checking credentials](enforce.md#buckets-made-without-a-key)) |
-| `backup` | `{"file": "<path>", "data_dir": "<dir>", "from": "server"}` when a running WeiStack made it, or `"from": "directory"` when read from the directory |
+| `backup` | `{"file": "<path>", "data_dir": "<dir>", "from": "server"}` when a running WeiStack made it, or `"from": "directory"` when read from the directory; with `-allow-missing`, also `missing_count` and `missing` if the backup lacks data |
 | `restore` | `{"data_dir": "<dir>", "made_by": "<version>", "made_at": "<RFC 3339 UTC>", "vault_key": true, "audit_last_seq": 42}` (`vault_key` is `false` when the archive holds no vault key; `audit_last_seq` is the newest audit event the archive holds, `0` for archives made before v0.5) |
 | `audit verify` | `{"intact": true, "dir": "<dir>/audit", "events": 42, "first_seq": 1, "last_seq": 42, "segments": 1, "checkpoints": 2, "truncated": false}` |
 | `audit tail` | One audit event per line, oldest first (see [Audit log](audit.md)) |
@@ -240,8 +241,8 @@ Every header can be read by pages in a browser (CORS).
 | `GET /_weistack/services` | Enabled services, default region, project ID and account |
 | `GET /_weistack/inventory` | Every resource, with its tags and relationships, in the shape of Huawei Cloud's Config (see [Inventory](inventory.md)) |
 | `GET /_weistack/state` | Dump of every stored resource as JSON |
-| `POST /_weistack/reset` | Wipe all state, pending transitions and injected faults; with `-persist`, after keeping a backup in `backups/` in the data directory |
-| `GET /_weistack/backup` | A backup of the persisted data, as `.tar.gz` (only with `-persist`; `weistack backup` fetches it, and `weistack restore` restores it) |
+| `POST /_weistack/reset` | Wipe all state, pending transitions and injected faults; with `-persist`, after keeping a backup in `backups/` in the data directory; `missing_count` and `missing` in the answer say what it lacks |
+| `GET /_weistack/backup` | A backup of the persisted data, as `.tar.gz` (only with `-persist`; `weistack backup` fetches it, and `weistack restore` restores it; `?allow_missing=true` is `-allow-missing`, and `409` means that another backup is being made) |
 | `GET /_weistack/ca` | The proxy's CA certificate, as PEM |
 | `GET /_weistack/lan-ca` | With `-lan`, the certificate of the CA that `-lan`'s listener presents, as PEM |
 | `GET /_weistack/operations` | The catalogue of operations: service, name, method, path, IAM actions, trace name, read-only |

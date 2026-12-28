@@ -303,6 +303,25 @@ backup made by a newer release. With `-persist`, `/_weistack/reset` first
 keeps a backup in `backups/` in the data directory (the newest three are
 kept), so a reset can be undone with `restore`.
 
+- **A backup is whole or fails.** Objects can change while it is made: it
+  holds them as they were when it began. If the data of a stored object is
+  missing on disk, the backup fails and names the object. Delete it or upload
+  it again first, or pass `-allow-missing`: the backup then has the rest, and
+  names what it lacks, as `restore` does. A reset keeps such a backup too, and
+  its answer says so. One backup is made at a time.
+- **A damaged backup is refused.** `restore` checks the whole archive before
+  the data directory appears. If it says that the backup is damaged or cut
+  off, copy the archive again, or use another one.
+- **Approval rules do not move with a backup.** They are kept in the TLS
+  directory, and no backup holds them. If you use [approvals](approvals.md),
+  apply your rules again on the new machine, before anybody uses it:
+  `weistack approvals rules apply FILE`. Without them, no call waits for a
+  person. `restore` reminds you.
+- **A restore that was stopped** (by `kill -9` or a power cut) can leave a
+  directory such as `.weistack-restored.restoring-123` beside the data
+  directory. The next `restore` to the same place names it. Remove it
+  yourself: it can hold the vault key.
+
 WeiStack refuses to start on a data directory other users can write to
 (`chmod go-w` it); in a container it only warns.
 

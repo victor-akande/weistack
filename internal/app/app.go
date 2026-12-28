@@ -412,7 +412,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 
 	var backups server.Backups
 	if db, ok := st.(*store.Bolt); ok {
-		backups = &dataBackups{cfg: cfg, db: db, audit: auditLog, log: log, now: clock.Now}
+		backups = &dataBackups{cfg: cfg, db: db, audit: auditLog, bodies: obsOf(services), rules: approvals, log: log, now: clock.Now}
 	}
 	srv, err := server.New(server.Options{
 		Config:          cfg,
@@ -709,6 +709,15 @@ func bucketsOf(services []server.Service) server.BucketAdopter {
 	for _, svc := range services {
 		if b, ok := svc.(server.BucketAdopter); ok {
 			return b
+		}
+	}
+	return nil
+}
+
+func obsOf(services []server.Service) *obs.Service {
+	for _, svc := range services {
+		if s, ok := svc.(*obs.Service); ok {
+			return s
 		}
 	}
 	return nil

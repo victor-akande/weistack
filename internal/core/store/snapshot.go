@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -21,6 +22,9 @@ type Snapshot struct {
 	Format uint64
 	// WriteTo writes the copy.
 	WriteTo func(io.Writer) (int64, error)
+	// Records calls fn with every record in the copy whose kind starts
+	// with prefix.
+	Records func(prefix string, fn func(Scope, Record) error) error
 }
 
 // Snapshot calls fn with a consistent copy of the open database. Writes
@@ -54,5 +58,28 @@ func snapshotTx(tx *bolt.Tx, fn func(Snapshot) error) error {
 	} else if hasScopes(tx) {
 		format = 1 // written by v0.1, which recorded no format
 	}
-	return fn(Snapshot{Size: tx.Size(), Format: format, WriteTo: tx.WriteTo})
+	records := func(prefix string, fn func(Scope, Record) error) error { return recordsOf(tx, prefix, fn) }
+	return fn(Snapshot{Size: tx.Size(), Format: format, WriteTo: tx.WriteTo, Records: records})
+}
+
+func recordsOf(tx *bolt.Tx, prefix string, fn func(Scope, Record) error) error {
+	return tx.ForEach(func(name []byte, bkt *bolt.Bucket) error {
+		if string(name) == metaBucket {
+			return nil
+		}
+		scope, err := ParseScope(string(name))
+		if err != nil {
+			return err
+		}
+		if !strings.HasPrefix(scope.Kind, prefix) {
+			return nil
+		}
+		return bkt.ForEach(func(k, v []byte) error {
+			rec, err := decodeBolt(string(k), v)
+			if err != nil {
+				return err
+			}
+			return fn(scope, rec)
+		})
+	})
 }

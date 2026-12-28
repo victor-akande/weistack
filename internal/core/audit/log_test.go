@@ -455,6 +455,53 @@ func TestRotationByDate(t *testing.T) {
 	verify(t, opts)
 }
 
+// TestKeepSegments: nothing is pruned while somebody copies the log, and the
+// prune that was put off runs once the last one is done.
+func TestKeepSegments(t *testing.T) {
+	t.Parallel()
+	c := newClock()
+	opts := testOptions(t, c)
+	opts.Retention = 72 * time.Hour
+	synced := make(chan struct{}, 1)
+	opts.onSync = func() {
+		select {
+		case synced <- struct{}{}:
+		default:
+		}
+	}
+	l := open(t, opts)
+	for range 5 { // a segment a day
+		record(t, l, 3)
+		c.Add(24 * time.Hour)
+	}
+	record(t, l, 1)
+	before, _ := listSegments(opts.Dir)
+	one, two := l.KeepSegments(), l.KeepSegments()
+	one()
+	one() // a second call is nothing
+	if err := l.pruneNow(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if segs, _ := listSegments(opts.Dir); len(segs) != len(before) {
+		t.Fatalf("%d segments of %d are left while somebody copies them", len(segs), len(before))
+	}
+	two()
+	for {
+		if segs, _ := listSegments(opts.Dir); len(segs) == len(before)-2 {
+			break
+		}
+		select {
+		case <-synced: // the prune's own event is synced after it
+		case <-time.After(10 * time.Second):
+			t.Fatal("the prune that was put off did not run")
+		}
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	verify(t, opts)
+}
+
 func TestRetention(t *testing.T) {
 	t.Parallel()
 	c := newClock()

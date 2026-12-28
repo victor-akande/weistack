@@ -2,6 +2,7 @@ package obs
 
 import (
 	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -315,10 +316,17 @@ func TestDataDirectory(t *testing.T) {
 	if err := e.svc.Reset(t.Context()); err != nil {
 		t.Fatalf("Reset: %v", err)
 	}
-	// Only the scratch directory for uploads in progress remains.
-	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != 1 || entries[0].Name() != blobTempDir {
-		t.Fatalf("after Reset: %v, %v", entries, err)
+	// The scratch directory for uploads in progress remains, and no file.
+	if _, err := os.Stat(filepath.Join(dir, blobTempDir)); err != nil {
+		t.Fatalf("after Reset: %v", err)
+	}
+	if err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			t.Errorf("after Reset: %s is still there", p)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 
 	// A path that cannot be a directory is reported.

@@ -116,10 +116,13 @@ func badAuditParam(name, value, hint string) error {
 
 // recordReset records admin.reset in the audit log: a reset wipes the
 // store and keeps the log, which says when and from which request.
-func (s *Server) recordReset(r *http.Request, backup string, cancelled int) {
+func (s *Server) recordReset(r *http.Request, backup ResetBackup, cancelled int) {
 	detail := fmt.Sprintf("cancelled_tasks=%d", cancelled)
-	if backup != "" {
-		detail = fmt.Sprintf("backup=%s %s", filepath.Base(backup), detail)
+	if backup.Path != "" {
+		detail = fmt.Sprintf("backup=%s %s", filepath.Base(backup.Path), detail)
+	}
+	if backup.MissingCount > 0 {
+		detail += fmt.Sprintf(" missing_from_backup=%d", backup.MissingCount)
 	}
 	e := audit.System("admin.reset", detail)
 	info := reqctx.From(r.Context())

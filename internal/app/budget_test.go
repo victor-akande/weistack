@@ -3,8 +3,11 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/victor-akande/weistack/internal/core/budget"
+	"github.com/victor-akande/weistack/internal/services/obs"
 )
 
 func (i *instance) send(t *testing.T, method, path string, body []byte) (int, string) {
@@ -180,6 +184,95 @@ func TestFullStoreResets(t *testing.T) {
 	}
 	if status, body := inst.get(t, "/iam/v3/users"); status != http.StatusOK || !strings.Contains(body, `"name"`) {
 		t.Errorf("the users after a reset = %d %s", status, body)
+	}
+}
+
+// TestFullStoreBacksUp: a full WeiStack makes a whole backup, and can be reset
+// while a backup's client does not read. The bodies that the backup needs
+// fill it until then.
+func TestFullStoreBacksUp(t *testing.T) {
+	t.Parallel()
+	data := t.TempDir()
+	vars := persistVars(data)
+	vars["WEISTACK_MAX_DATA_BYTES"] = strconv.Itoa((heavyObjects + 4) * heavySize)
+	inst := startInstance(t, vars)
+	project := inst.projectID(t)
+	mustOBS(t, inst, http.MethodPut, "hot", "")
+	putHeavy(t, inst)
+	for _, size := range []int{heavySize, 16 << 10, 512, 1} {
+		for n := 0; ; n++ {
+			code, out, err := obsCall(inst, http.MethodPut, "hot/fill"+strconv.Itoa(size)+"-"+strconv.Itoa(n), strings.Repeat("x", size))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if code == http.StatusInsufficientStorage {
+				break
+			}
+			if code != http.StatusOK || n > 500 {
+				t.Fatalf("filling = %d %s", code, out)
+			}
+		}
+	}
+	inst.wantFull(t, project)
+
+	running := startBackup(t, inst)
+	reset := resetBackup(t, inst)
+	if reset.MissingCount != 0 {
+		t.Errorf("reset = %+v", reset)
+	}
+	if status, body := inst.get(t, "/iam/v3/users"); status != http.StatusOK || !strings.Contains(body, `"name"`) {
+		t.Errorf("the users after the reset = %d %s", status, body)
+	}
+	mustOBS(t, inst, http.MethodPut, "hot", "")
+	if code, out, err := obsCall(inst, http.MethodPut, "hot/more", strings.Repeat("x", heavySize)); err != nil || code != http.StatusInsufficientStorage {
+		t.Errorf("an object while the backup runs = %d %s, %v", code, out, err)
+	}
+	fromReset := vars
+	fromReset["WEISTACK_DATA_DIR"] = restoreInto(t, reset.Backup)
+	for what, restored := range map[string]*instance{"running": running.restore(t), "reset": startInstance(t, fromReset)} {
+		if got := mustOBS(t, restored, http.MethodGet, "hot/heavy0", ""); len(got) != heavySize {
+			t.Errorf("%s: heavy0 has %d bytes", what, len(got))
+		}
+	}
+	// The server ends the backup after its client has read all of it.
+	if err := inst.stop(t); err != nil {
+		t.Fatal(err)
+	}
+	if n := objectFiles(t, data); n != 0 {
+		t.Errorf("%d object files are left", n)
+	}
+}
+
+// TestFullStoreStartsWithKeptBodies: bodies that a killed WeiStack kept for a
+// backup fill the limit. The next start removes them, and there is room.
+func TestFullStoreStartsWithKeptBodies(t *testing.T) {
+	t.Parallel()
+	vars := persistVars(t.TempDir())
+	data := vars["WEISTACK_DATA_DIR"]
+	inst := startInstance(t, vars)
+	project := inst.projectID(t)
+	mustOBS(t, inst, http.MethodPut, "hot", "")
+	mustOBS(t, inst, http.MethodPut, "hot/k", "still here")
+	if err := inst.stop(t); err != nil {
+		t.Fatal(err)
+	}
+	const body, limit = "abcdef", 4 << 20
+	for file, size := range map[string]int{"ab/" + body: limit, obs.TempDir + "/kept-" + body: 0} {
+		file = filepath.Join(data, objectsDir, filepath.FromSlash(file))
+		if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o700), os.WriteFile(file, make([]byte, size), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	vars["WEISTACK_MAX_DATA_BYTES"] = strconv.Itoa(limit)
+	inst = startInstance(t, vars)
+	if n := objectFiles(t, data); n != 1 {
+		t.Errorf("%d object files after the start, want 1", n)
+	}
+	if status, body := inst.send(t, http.MethodPost, "/vpc/v1/"+project+"/vpcs", []byte(`{"vpc":{"name":"fits","cidr":"10.0.0.0/16"}}`)); status != http.StatusOK {
+		t.Errorf("a VPC after the start = %d %s", status, body)
+	}
+	if got := mustOBS(t, inst, http.MethodGet, "hot/k", ""); got != "still here" {
+		t.Errorf("the object = %q", got)
 	}
 }
 

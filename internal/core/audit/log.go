@@ -76,6 +76,11 @@ type Log struct {
 	lastSeq atomic.Uint64
 	size    atomic.Int64
 
+	// keepMu guards keepers, the callers of KeepSegments that are not done.
+	// Pruning holds it, so it never runs beside one of them.
+	keepMu  sync.Mutex
+	keepers int
+
 	// w is the writer, which only its goroutine may touch: tests reach it
 	// from Options.beforeHandle.
 	w *writer
@@ -355,6 +360,21 @@ func (l *Log) written(ctx context.Context) error {
 func (l *Log) readable(ctx context.Context) error {
 	_ = l.written(ctx)
 	return ctx.Err()
+}
+
+// KeepSegments stops retention pruning until the returned function is
+// called, so that whoever copies the log finds every segment it has listed.
+// A prune that falls due meanwhile runs soon after. It waits for a prune
+// that is under way.
+func (l *Log) KeepSegments() (done func()) {
+	l.keepMu.Lock()
+	defer l.keepMu.Unlock()
+	l.keepers++
+	return sync.OnceFunc(func() {
+		l.keepMu.Lock()
+		defer l.keepMu.Unlock()
+		l.keepers--
+	})
 }
 
 // pruneNow runs retention pruning now, for tests of the hourly run.

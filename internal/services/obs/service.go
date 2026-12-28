@@ -111,6 +111,9 @@ func New(d Deps) (*Service, error) {
 		accountOf: d.AccountOf, keyHeld: d.KeyHeld, maxObjectSize: DefaultMaxObjectSize,
 	}
 	s.configs = s.configReads()
+	if err := s.removeLeftKept(context.Background()); err != nil {
+		s.log.Warn("the object bodies that were kept for a backup stay for now", "error", err)
+	}
 	return s, nil
 }
 
@@ -125,9 +128,15 @@ func (s *Service) Version() string { return "S3-compatible" }
 func (s *Service) MaxBodyBytes() int64 { return 0 }
 
 // Reset implements server.Resetter: when the store is wiped, the object
-// bodies go too.
-func (s *Service) Reset(context.Context) error {
-	return s.blobs.reset()
+// bodies go too. Clients may have stored objects since, and their bodies stay.
+func (s *Service) Reset(ctx context.Context) error {
+	s.mu.Lock() // no record that names a body is written meanwhile
+	defer s.mu.Unlock()
+	named, err := s.namedBodies(ctx)
+	if err != nil {
+		return err
+	}
+	return s.blobs.reset(named)
 }
 
 func (s *Service) buckets() store.Collection[Bucket] {

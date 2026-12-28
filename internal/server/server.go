@@ -164,11 +164,25 @@ func (s *Server) addTagLookups(name string, svc Service) error {
 
 // Backups archive the persisted data.
 type Backups interface {
-	// Write writes an archive of the data as it is now.
-	Write(ctx context.Context, w io.Writer) error
+	// Write writes an archive of the data as it is now. It fails if data is
+	// missing, unless allowMissing, and with ErrBackupRunning while another
+	// call of it runs.
+	Write(ctx context.Context, w io.Writer, allowMissing bool) error
 	// BeforeReset keeps an archive of the data that a reset is about to
-	// wipe, and returns where.
-	BeforeReset(ctx context.Context) (string, error)
+	// wipe, without what is missing. It does not wait for a Write.
+	BeforeReset(ctx context.Context) (ResetBackup, error)
+}
+
+// ErrBackupRunning says that another backup is being made.
+var ErrBackupRunning = errors.New("another backup is being made; try again when it has ended")
+
+// ResetBackup is the archive that a reset made.
+type ResetBackup struct {
+	Path string
+	// MissingCount is how many stored items had no data left to archive, and
+	// Missing names some of them.
+	MissingCount int
+	Missing      []string
 }
 
 // Server routes requests to services and serves the admin API.

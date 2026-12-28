@@ -409,9 +409,10 @@ sudo /usr/local/bin/weistack restore - -service < migration.tar.gz
 
 The database, OBS objects, audit log and vault key carry over. The
 administrator keys and both CAs are new (backups do not include the TLS
-directory), so clients must trust the new CAs. Because the old data was
-writable by your regular user, inspect every principal listed by `restore
--service` before resuming work.
+directory), so clients must trust the new CAs. Approval rules are not in a
+backup either: apply them again with `approvals rules apply - -service`.
+Because the old data was writable by your regular user, inspect every
+principal listed by `restore -service` before resuming work.
 
 ## 9. Rotating CAs (`ca rotate -service`) and `ca.prev`
 

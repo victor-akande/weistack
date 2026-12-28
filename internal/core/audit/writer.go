@@ -69,6 +69,7 @@ type writer struct {
 	waiting    []chan error // replied to at the next fsync
 	err        error        // sticky: once a write fails, nothing more is written
 	lost       int          // events queued after the failure
+	pruneDue   bool         // a prune was put off by KeepSegments
 }
 
 func (w *writer) run() {
@@ -84,6 +85,9 @@ func (w *writer) run() {
 			w.drain(syncBatch)
 			w.endBatch()
 		case <-syncTick.C:
+			if w.pruneDue {
+				w.prune()
+			}
 			w.checkpointIfDue()
 			if w.dirty || len(w.buf) > 0 {
 				w.sync()
@@ -354,6 +358,11 @@ func (w *writer) system(op, detail string) {
 // prev_hash.
 func (w *writer) prune() {
 	if w.err != nil || w.l.opts.Retention <= 0 {
+		return
+	}
+	w.l.keepMu.Lock()
+	defer w.l.keepMu.Unlock()
+	if w.pruneDue = w.l.keepers > 0; w.pruneDue {
 		return
 	}
 	cutoff := w.l.now().Add(-w.l.opts.Retention)
