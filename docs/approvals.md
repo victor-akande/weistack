@@ -385,6 +385,8 @@ does:
   too many) is refused with `WeiStack.0904` when a rule matches.
 - When the EIPs that a NAT rule holds change after the approval of an
   update, the update needs a new approval.
+- An EIP that an update lets go of stays attached while another rule of
+  the gateway uses it: what is shown is about the rule, not the gateway.
 - An approval to attach an EIP that something else holds is used up, and
   the call then fails: the person sees the EIP, not that it is in use.
 - Updates that attach no new EIP (such as changing only the description
