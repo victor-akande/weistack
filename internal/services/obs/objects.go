@@ -117,6 +117,17 @@ func confirmPut(ctx context.Context, b Bucket) func(lookedUp) error {
 	}
 }
 
+// acceptPut is confirmPut for a write encrypted with enc, whose key it seals.
+func (s *Service) acceptPut(ctx context.Context, b Bucket, enc *sse) func(lookedUp) error {
+	confirm := confirmPut(ctx, b)
+	return func(now lookedUp) error {
+		if err := confirm(now); err != nil {
+			return err
+		}
+		return s.sealUnderDefault(ctx, b.Region, enc)
+	}
+}
+
 // deleteObjects, which runs in the bucket b (inBucket), removes the objects
 // of keys and their bodies, and returns what failed for each. Deleting a key
 // that does not exist succeeds, as in S3. When err is not nil, all were
@@ -249,7 +260,7 @@ func (s *Service) handlePutObject(c *call) error {
 	}
 	obj := Object{Key: c.target.Key, Blob: blob, Size: size, ETag: sum, Modified: s.now().UTC(), SSE: enc}
 	describe(&obj, c.r.Header)
-	if err := s.inBucket(ctx, c.owner, b, func() error { return s.putObject(ctx, b.Name, obj, confirmPut(ctx, b)) }); err != nil {
+	if err := s.inBucket(ctx, c.owner, b, func() error { return s.putObject(ctx, b.Name, obj, s.acceptPut(ctx, b, enc)) }); err != nil {
 		s.discard(ctx, blob)
 		return err
 	}
@@ -410,7 +421,7 @@ func (s *Service) handleCopyObject(c *call, source string) error {
 	if err := s.copyBody(c, srcBucketRec.Region, src, b.Region, dst); err != nil {
 		return err
 	}
-	if err := s.inBucket(ctx, c.owner, b, func() error { return s.putObject(ctx, b.Name, dst, confirmPut(ctx, b)) }); err != nil {
+	if err := s.inBucket(ctx, c.owner, b, func() error { return s.putObject(ctx, b.Name, dst, s.acceptPut(ctx, b, enc)) }); err != nil {
 		s.discard(ctx, dst.Blob)
 		return err
 	}

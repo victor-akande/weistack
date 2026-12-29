@@ -145,10 +145,20 @@ func (s *Service) CreateSecurityGroup(ctx context.Context, t Tenant, opt CreateS
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, _, err := s.ensureDefaultSecGroup(ctx, t); err != nil {
+	// The default group counts towards the quota, and is made only when the
+	// new group is.
+	defaults, err := s.DefaultSecurityGroups(ctx, t)
+	if err != nil {
 		return SecurityGroupInfo{}, err
 	}
-	if err := checkQuota(ctx, s.quotas, s.secGroups(t), quota.VPCSecurityGroup, 1, errSecGroupQuotaExceeded); err != nil {
+	want := 1
+	if len(defaults) == 0 {
+		want = 2
+	}
+	if err := checkQuota(ctx, s.quotas, s.secGroups(t), quota.VPCSecurityGroup, want, errSecGroupQuotaExceeded); err != nil {
+		return SecurityGroupInfo{}, err
+	}
+	if _, _, err := s.ensureDefaultSecGroup(ctx, t); err != nil {
 		return SecurityGroupInfo{}, err
 	}
 	return s.insertSecGroup(ctx, t, g)

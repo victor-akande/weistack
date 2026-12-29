@@ -15,6 +15,7 @@ import (
 var (
 	_ cmk.Keys          = (*Service)(nil)
 	_ cmk.DefaultFinder = (*Service)(nil)
+	_ cmk.Sealer        = (*Service)(nil)
 )
 
 // projectOf is an account's project in region: the configured one for
@@ -62,6 +63,11 @@ func (s *Service) Check(ctx context.Context, region, projectID, keyID, service s
 
 // NewDataKey implements cmk.Keys.
 func (s *Service) NewDataKey(ctx context.Context, region, keyID, service string) (cmk.DataKey, error) {
+	return s.SealDataKey(ctx, region, keyID, service, nil)
+}
+
+// SealDataKey implements cmk.Sealer. Without plain it makes a data key.
+func (s *Service) SealDataKey(ctx context.Context, region, keyID, service string, plain []byte) (cmk.DataKey, error) {
 	t := s.projectOf(ctx, region)
 	k, err := s.usableKey(ctx, t, keyID, service)
 	if err != nil {
@@ -75,9 +81,10 @@ func (s *Service) NewDataKey(ctx context.Context, region, keyID, service string)
 	if err != nil {
 		return cmk.DataKey{}, err
 	}
-	plain, err := random(32)
-	if err != nil {
-		return cmk.DataKey{}, err
+	if plain == nil {
+		if plain, err = random(32); err != nil {
+			return cmk.DataKey{}, err
+		}
 	}
 	sealed, err := seal(k.Spec, m, envelopeHeader(k), plain, nil)
 	if err != nil {

@@ -174,6 +174,20 @@ func TestSecurityGroupQuotaV1AndV3(t *testing.T) {
 	_ = e.mustCreateSecGroup(t, "db")
 }
 
+// TestRefusedSecurityGroupLeavesNoDefaultGroup: the default group counts
+// towards the quota, and is not made for a group that is refused (#429).
+func TestRefusedSecurityGroupLeavesNoDefaultGroup(t *testing.T) {
+	t.Parallel()
+	defaultGroups := 1
+	e := newEnvWithQuotas(t, store.NewMemory(), quota.For(map[quota.Key]int{quota.VPCSecurityGroup: defaultGroups}))
+	status, out := e.call3(t, http.MethodPost, "/security-groups", `{"security_group": {"name": "db"}}`)
+	assertV3Error(t, status, out, http.StatusConflict, "VPC.9905", "Quota exceeded for resources: security_group.")
+	groups, err := e.svc.DefaultSecurityGroups(t.Context(), Tenant{Region: testRegion, ProjectID: testProject})
+	if err != nil || len(groups) != 0 {
+		t.Fatalf("default groups = %v, %v; want none", groups, err)
+	}
+}
+
 func TestSecurityGroupRuleQuotaV1AndV3(t *testing.T) {
 	t.Parallel()
 	// Creating "default" + "web" groups inserts 4+4 = 8 default rules; allow userRules more.
