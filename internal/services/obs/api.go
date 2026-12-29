@@ -64,9 +64,39 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 		s.fail(c, op, err)
 		return
 	}
+	if err := s.checkEndpoint(c, op); err != nil {
+		s.fail(c, op, err)
+		return
+	}
 	if err := fn(c); err != nil {
 		s.fail(c, op, err)
 	}
+}
+
+// anyEndpoint are the operations that every region's endpoint serves for
+// every bucket. CreateBucket answers for a name that is taken itself.
+var anyEndpoint = map[string]bool{"ListBuckets": true, "GetBucketLocation": true, "CreateBucket": true}
+
+// checkEndpoint refuses a request for a bucket sent to the endpoint of
+// another region, where the bucket does not exist (usermanual-obs
+// obs_41_0003). An endpoint that names no region serves every bucket.
+func (s *Service) checkEndpoint(c *call, op string) error {
+	region := sigcheck.HostRegion(c.r.Host)
+	if region == "" || c.target.Bucket == "" || anyEndpoint[op] {
+		return nil
+	}
+	b, err := s.buckets().Get(c.r.Context(), c.target.Bucket)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return nil // the operation says so
+	case err != nil:
+		return err
+	case b.Region == "" || b.Region == region:
+		return nil
+	case b.owner() != c.owner:
+		return errNoSuchBucket // where it is, is not the caller's to know
+	}
+	return errNoSuchBucket.WithHint("the bucket is in " + b.Region + ", and the request went to the endpoint of " + region + ": use obs." + b.Region + ".myhuaweicloud.com")
 }
 
 // fail renders an error. A HEAD response has no body, so the code and

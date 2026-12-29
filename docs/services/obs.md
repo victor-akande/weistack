@@ -336,5 +336,12 @@ documented wire format.
   reports `EntityTooSmall` with exactly this code and status is unverified.
 - Listing reads every key of the bucket for each page. That is fine for
   thousands of objects; it is not built for millions.
-- Real OBS redirects a request for a bucket sent to another region's
-  endpoint; the emulator serves it.
+- A request for a bucket, or for an object in it, that goes to another
+  region's endpoint gets `404 NoSuchBucket`, as Huawei Cloud
+  [documents](https://support.huaweicloud.com/intl/en-us/usermanual-obs/obs_41_0003.html).
+  `X-WeiStack-Hint` names the bucket's region if the bucket is yours.
+  Listing the buckets and asking for a bucket's location work on every
+  endpoint. Huawei's page shows the OBS protocol with the bucket in the
+  host name; WeiStack answers the same for the S3 protocol and for the
+  bucket in the path. An address that names no region, such as
+  `obs.localhost`, serves the buckets of all regions.
