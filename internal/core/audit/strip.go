@@ -3,8 +3,8 @@ package audit
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
-	"io"
+	"fmt"
+	"regexp"
 	"strings"
 	"unicode"
 )
@@ -96,23 +96,23 @@ const (
 // so a path also reaches into a document whose top level is an array.
 // Keys match without regard to case, as the global names do.
 //
+// A repeated key, in any mix of cases, is kept each time, since what a
+// handler makes of one depends on how it decodes: the second "name" is
+// written as "name (repeated 2)", the third as "name (repeated 3)".
+//
 // ok is false, and nothing must be kept, when body is not exactly one
 // JSON value (it is cut, or carries trailing data) or is larger than
 // MaxBodyBytes.
 func Strip(body []byte, side string, paths []string) (string, bool) {
-	if len(body) > MaxBodyBytes {
+	if len(body) > MaxBodyBytes || !json.Valid(body) {
 		return "", false
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
-	var v any
-	if err := dec.Decode(&v); err != nil {
+	v, err := readStripped(dec, compilePaths(side, paths))
+	if err != nil {
 		return "", false
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return "", false
-	}
-	v = hide(v, compilePaths(side, paths))
 
 	var out bytes.Buffer
 	enc := json.NewEncoder(&out)
@@ -161,26 +161,71 @@ func compilePaths(side string, paths []string) *pathNode {
 	return root
 }
 
-// hide replaces the secrets in v, where n is the place in the paths v
-// is at (nil off every path).
-func hide(v any, n *pathNode) any {
-	switch t := v.(type) {
-	case map[string]any:
-		for k, child := range t {
+// readStripped reads the next value of dec, with its secrets replaced; n
+// is the place in the paths that value is at (nil off every path).
+func readStripped(dec *json.Decoder, n *pathNode) (any, error) {
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, err
+	}
+	switch tok {
+	case json.Delim('{'):
+		obj := map[string]any{}
+		seen := map[string]int{}
+		for dec.More() {
+			tok, err := dec.Token()
+			if err != nil {
+				return nil, err
+			}
+			k, _ := tok.(string)
 			var at *pathNode
 			if n != nil {
 				at = n.next[FoldKey(k)]
 			}
+			var v any = HiddenValue
 			if IsSecretName(k) || (at != nil && at.secret) {
-				t[k] = HiddenValue
-				continue
+				var skipped json.RawMessage
+				err = dec.Decode(&skipped)
+			} else {
+				v, err = readStripped(dec, at)
 			}
-			t[k] = hide(child, at)
+			if err != nil {
+				return nil, err
+			}
+			obj[keptName(seen, k)] = v
 		}
-	case []any:
-		for i, e := range t {
-			t[i] = hide(e, n)
+		_, err = dec.Token() // the closing brace
+		return obj, err
+	case json.Delim('['):
+		arr := []any{}
+		for dec.More() {
+			v, err := readStripped(dec, n)
+			if err != nil {
+				return nil, err
+			}
+			arr = append(arr, v)
 		}
+		_, err = dec.Token() // the closing bracket
+		return arr, err
 	}
-	return v
+	return tok, nil
+}
+
+// marked matches a key that ends as Strip's own marks do, or nearly so.
+var marked = regexp.MustCompile(`(?i)\((repeated|as sent)[^()]*\)[\s\p{Z}]*$`)
+
+// keptName returns the name that the key k is kept under. seen counts the
+// keys of the object that encoding/json treats as one. A key that was sent
+// with a mark of ours gets one more, so that no two requests are kept alike.
+func keptName(seen map[string]int, k string) string {
+	f := FoldKey(k)
+	seen[f]++
+	name := k
+	if marked.MatchString(k) {
+		name += " (as sent)"
+	}
+	if n := seen[f]; n > 1 {
+		name += fmt.Sprintf(" (repeated %d)", n)
+	}
+	return name
 }

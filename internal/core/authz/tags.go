@@ -234,8 +234,9 @@ func (g *Gate) resourceTags(ctx context.Context, o *ServiceOptions, a actions.Ac
 			// A resource being created has no tags yet.
 		default:
 			if u.Account != "" && g.account != "" && u.Account != g.account {
-				// No service lets one account use another's resource
-				// (C-2): refuse rather than look in the wrong place.
+				// Only a grant lets one account use another's resource, and
+				// its check brings the tags (Granted): refuse rather than
+				// look in the wrong place (C-2).
 				return g.deny(ctx, o, a, urns, audit.ByRefusal, "the resource belongs to another account")
 			}
 			if u.Account == "" {

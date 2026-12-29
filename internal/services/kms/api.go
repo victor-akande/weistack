@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/reqbody"
@@ -134,22 +135,41 @@ func (s *Service) keyed(action string, fn keyedHandler) handler {
 
 // authorized checks the action on the key a body names and finds it. A
 // grant of the key to the caller for the action's operation allows it
-// without an IAM permission, and finds the key in another project or
-// account.
+// without an IAM permission, unless a policy denies it, and finds the key
+// in another project or account.
 func (s *Service) authorized(r *http.Request, t tenant, action, keyID string) (key, error) {
+	return s.authorizedToGive(r, t, action, keyID, nil)
+}
+
+// authorizedToGive is authorized for a request that lets somebody perform
+// ops on the key: a caller that only a grant allows to gives no more than
+// its grants of the key hold and it may itself do.
+func (s *Service) authorizedToGive(r *http.Request, t tenant, action, keyID string, ops []string) (key, error) {
 	if keyID == "" {
 		return key{}, errMissing
 	}
 	// The audit event names the key, also when the caller is refused.
 	info := reqctx.From(r.Context())
 	info.SetResource(keyID, "")
-	if k, ok := s.grantedKey(r.Context(), t, action, keyID); ok {
-		if err := authz.Granted(r, action, authz.Resource{URN: "kms:" + t.Region + ":" + k.AccountID + ":KeyId:" + k.ID}); err != nil {
+	if k, held, ok := s.grantedKey(r.Context(), t, action, keyID); ok {
+		given := givenOf(ops, held)
+		if err := authz.Granted(r, action, grantedResource(t.Region, k), given); err != nil {
 			return key{}, err
+		}
+		if given.Beyond != "" && k.AccountID != t.Account.ID && !authz.Enforced(r) {
+			// Nothing is enforced within an account, but between accounts
+			// a key is used by its grants alone.
+			info.SetDecision(audit.Decision{Outcome: audit.OutcomeDenied, By: audit.ByGrant, Detail: given.Beyond})
+			return key{}, denied(&authz.Denial{Action: action})
 		}
 		info.SetResource(k.ID, k.Alias)
 		return k, nil
 	}
+	return s.authorizedByPolicy(r, t, action, keyID)
+}
+
+// authorizedByPolicy is authorized without the grants.
+func (s *Service) authorizedByPolicy(r *http.Request, t tenant, action, keyID string) (key, error) {
 	if err := authorize(r, action, keyID); err != nil {
 		return key{}, err
 	}
@@ -157,7 +177,7 @@ func (s *Service) authorized(r *http.Request, t tenant, action, keyID string) (k
 	if err != nil {
 		return key{}, err
 	}
-	info.SetResource(k.ID, k.Alias)
+	reqctx.From(r.Context()).SetResource(k.ID, k.Alias)
 	return k, nil
 }
 

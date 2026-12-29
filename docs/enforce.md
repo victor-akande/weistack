@@ -227,6 +227,10 @@ were issued with: a request must be allowed by both, even for a root
 user's or the administrator's. STS's session policies apply to every
 service; classic IAM's, as Huawei documents, to OBS only.
 
+**A KMS grant** lets its grantee use a key without a policy that allows it;
+a `Deny` that applies to the grantee still wins, and an STS session policy
+must allow it too (see [KMS: grants](services/kms.md#grants)).
+
 Evaluation follows Huawei's documented rules: a request is denied unless a
 statement allows it, and a `Deny` anywhere wins. Once policy allows a
 request, optional [approval rules](approvals.md) can hold it back until
@@ -251,6 +255,12 @@ Some operations need no permission, as Huawei documents: signing in,
 listing one's own projects and domains, changing one's own password and
 contact details, reading oneself, managing one's own access keys, polling
 an ECS job, and asking STS who one is.
+
+In the classic IAM API a user may do the following for itself even where a
+policy denies it: create, list, read, update and delete its own permanent
+access keys, get temporary ones, read its own details, login protection,
+groups and projects, and change its own password and contact details. The
+IAM 5.0 access key operations follow policies.
 
 **A new IAM user can do almost nothing until you grant it something.** This
 includes the SDKs' automatic discovery of the project ID
@@ -287,7 +297,8 @@ IAM 5.0 policies can use `g:ResourceTag/<key>`, `g:RequestTag/<key>` and
   case-insensitive, compare it with `StringEqualsIgnoreCase`.
 - Classic policies (versions 1.0 and 1.1) do not see these keys.
 - Tags come from the resource's own service. A request is refused if a
-  tag lookup fails, or names another account's resource.
+  tag lookup fails, or names another account's resource (other than a KMS
+  key granted to the caller).
 - A service supplies these keys once its tag support ships (the release
   notes say which); until then its tag-conditioned Allows grant nothing.
   IAM users and agencies, and OBS buckets, have no tags in WeiStack.

@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/victor-akande/weistack/internal/core/auth"
@@ -18,10 +19,11 @@ import (
 // Grants (api-dew "Grant Management"): a key's owner lets a user, or
 // another account (grantee_principal_type domain), use the key for some
 // operations. A grant is a permission of its own: its grantee may
-// perform them on the key without an IAM policy, also from another
-// account, whose requests name the key by ID in their own project. The
-// retiring principal, or a grantee allowed retire-grant, retires a
-// grant; the owner revokes it.
+// perform them on the key without an IAM policy, unless one denies it,
+// also from another account, whose requests name the key by ID in their
+// own project. A grant is retired by the user that made it, its retiring
+// principal, or its grantee if it holds retire-grant (CancelSelfGrant); the
+// owner revokes it.
 
 const kindGrant = "kms.grant"
 
@@ -92,30 +94,72 @@ func (s *Service) caller(ctx context.Context) (userID, accountID string) {
 	return userID, s.account(ctx).ID
 }
 
-// covers reports whether a grant lets the caller perform op.
-func (g grant) covers(userID, accountID, op string) bool {
-	who := g.GranteeType == granteeUser && userID != "" && g.Grantee == userID ||
+// to reports whether a grant's grantee is the caller.
+func (g grant) to(userID, accountID string) bool {
+	return g.GranteeType == granteeUser && userID != "" && g.Grantee == userID ||
 		g.GranteeType == granteeDomain && g.Grantee == accountID
-	return who && slices.Contains(g.Operations, op)
+}
+
+// retirableBy reports whether the caller may retire a grant without a
+// policy.
+func (g grant) retirableBy(userID, accountID string) bool {
+	return userID != "" && (g.Retiring == userID || g.Issuer == userID) ||
+		g.to(userID, accountID) && slices.Contains(g.Operations, "retire-grant")
 }
 
 // grantedKey returns the key with that ID, in any project or account,
-// if a grant lets the caller perform the action's operation on it.
-func (s *Service) grantedKey(ctx context.Context, t tenant, action, id string) (key, bool) {
+// if a grant lets the caller perform the action's operation on it, and
+// every operation the caller's grants of the key hold.
+func (s *Service) grantedKey(ctx context.Context, t tenant, action, id string) (k key, held []string, ok bool) {
 	op, ok := grantOperations[action]
 	if !ok || !keyIDRE.MatchString(id) {
-		return key{}, false
+		return key{}, nil, false
 	}
 	k, err := s.keys(t.Region).Get(ctx, id)
 	if err != nil || s.gone(k) {
-		return key{}, false
+		return key{}, nil, false
 	}
 	userID, accountID := s.caller(ctx)
-	gs, err := s.grants(t.Region).List(ctx, func(g grant) bool { return g.KeyID == id && g.covers(userID, accountID, op) })
-	if err != nil || len(gs) == 0 {
-		return key{}, false
+	gs, err := s.grants(t.Region).List(ctx, func(g grant) bool { return g.KeyID == id && g.to(userID, accountID) })
+	if err != nil {
+		return key{}, nil, false
 	}
-	return k, true
+	for _, g := range gs {
+		held = append(held, g.Operations...)
+	}
+	if !slices.Contains(held, op) {
+		return key{}, nil, false
+	}
+	return k, held, true
+}
+
+// givenOf is what granting ops gives, by a caller whose grants of the key
+// hold held. An operation that no grant can hold is left to the request's
+// validation.
+func givenOf(ops, held []string) authz.Given {
+	var out authz.Given
+	var beyond []string
+	for action, op := range grantOperations {
+		if !slices.Contains(ops, op) {
+			continue
+		}
+		out.Actions = append(out.Actions, action)
+		if !slices.Contains(held, op) {
+			beyond = append(beyond, op)
+		}
+	}
+	slices.Sort(out.Actions) // so that the same request gets the same answer
+	if len(beyond) > 0 {
+		slices.Sort(beyond)
+		out.Beyond = "the caller's grants of the key do not hold " + strings.Join(beyond, ", ")
+	}
+	return out
+}
+
+// grantedResource names a key for authz.Granted, with its tags: it may be
+// another account's, where the gate does not look them up.
+func grantedResource(region string, k key) authz.Resource {
+	return authz.Resource{URN: "kms:" + region + ":" + k.AccountID + ":KeyId:" + k.ID, Tags: keyAuthzTags(k.Tags), HasTags: true}
 }
 
 // keyGrants returns a key's grants, oldest first.
@@ -159,7 +203,7 @@ func (s *Service) handleCreateGrant(w http.ResponseWriter, r *http.Request, t te
 	if err := decode(r, &b); err != nil {
 		return err
 	}
-	k, err := s.authorized(r, t, "kms:cmk:createGrant", b.KeyID)
+	k, err := s.authorizedToGive(r, t, "kms:cmk:createGrant", b.KeyID, b.Operations)
 	if err != nil {
 		return err
 	}
@@ -358,18 +402,18 @@ func (s *Service) handleRetireGrant(w http.ResponseWriter, r *http.Request, t te
 		return errKeyID
 	}
 	reqctx.From(r.Context()).SetResource(b.KeyID, "")
-	// The retiring principal retires the grant whatever its policies.
-	userID, _ := s.caller(r.Context())
+	// Those the grant itself lets retire it need no policy, as a grantee
+	// needs none to use the key.
 	g, err := s.keyGrant(r.Context(), t.Region, b)
-	if err == nil && userID != "" && g.Retiring == userID {
+	if err == nil && g.retirableBy(s.caller(r.Context())) {
 		res := authz.Resource{Type: "KeyId", Path: b.KeyID}
 		if k, kerr := s.keys(t.Region).Get(r.Context(), b.KeyID); kerr == nil && k.AccountID != "" {
-			res = authz.Resource{URN: "kms:" + t.Region + ":" + k.AccountID + ":KeyId:" + k.ID}
+			res = grantedResource(t.Region, k)
 		}
-		if err := authz.Granted(r, "kms:cmk:retireGrant", res); err != nil {
+		if err := authz.Granted(r, "kms:cmk:retireGrant", res, authz.Given{}); err != nil {
 			return err
 		}
-	} else if _, err := s.authorized(r, t, "kms:cmk:retireGrant", b.KeyID); err != nil {
+	} else if _, err := s.authorizedByPolicy(r, t, "kms:cmk:retireGrant", b.KeyID); err != nil {
 		return err
 	} else if g, err = s.keyGrant(r.Context(), t.Region, b); err != nil {
 		return err

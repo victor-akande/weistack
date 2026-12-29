@@ -456,7 +456,7 @@ func CheckSelfOr(r *http.Request, userID, name string, resources ...Resource) er
 		return nil
 	}
 	if IsCaller(r, userID) {
-		return allowWithoutPolicy(r, g, a, resources, audit.BySelf, true)
+		return allowWithoutPolicy(r, g, a, resources, audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.BySelf}, true)
 	}
 	return checkIn(r, a, resources, nil, nil, nil)
 }
@@ -788,9 +788,9 @@ func approve(r *http.Request, checks ...approval.Check) error {
 	return err
 }
 
-// allowWithoutPolicy records a check allowed without IAM policy evaluation
-// (self-service or a KMS grant) and asks the approver if a rule names it.
-func allowWithoutPolicy(r *http.Request, g *Gate, a actions.Action, res []Resource, by string, checkProject bool) error {
+// allowWithoutPolicy records a check that needs no policy to allow it
+// (self-service or a KMS grant), as d, and asks the approver if a rule names it.
+func allowWithoutPolicy(r *http.Request, g *Gate, a actions.Action, res []Resource, d audit.Decision, checkProject bool) error {
 	ctx := r.Context()
 	g.markChecked(a.Name)
 	reqctx.From(ctx).AddAction(a.Name)
@@ -806,7 +806,7 @@ func allowWithoutPolicy(r *http.Request, g *Gate, a actions.Action, res []Resour
 		g.markConsulted()
 		return g.deny(ctx, o, a, nil, audit.ByForeignProject, "the project belongs to another account")
 	}
-	decide(r, audit.Decision{Outcome: audit.OutcomeAllowed, By: by})
+	decide(r, d)
 	if g.principal.Admin && g.principal.Session == nil {
 		g.markConsulted()
 		return nil
@@ -985,17 +985,130 @@ func Refuse(r *http.Request, name, reason string, resources ...Resource) error {
 	return g.deny(ctx, o, a, urns, audit.ByRefusal, reason)
 }
 
-// Granted records that a resource-based permission (a KMS grant)
-// allowed r without an IAM policy, and still asks for a person's
-// approval if a rule names the action.
-func Granted(r *http.Request, name string, resources ...Resource) error {
+// Granted records that a resource-based permission (a KMS grant) on res
+// allowed r, and still asks for a person's approval if a rule names the
+// action. The caller's own policies need not allow it, but a Deny in them
+// wins, and temporary credentials' session policies must allow it too.
+//
+// given is what r gives somebody of the grant. It is held to the grant and
+// to what the caller may do itself, unless the caller's policies allow the
+// action and res is its own account's.
+func Granted(r *http.Request, name string, res Resource, given Given) error {
 	a := actions.MustLookup(name)
 	g := GateFrom(r.Context())
 	if g == nil {
 		notChecked(r, a.Name)
 		return nil
 	}
-	return allowWithoutPolicy(r, g, a, resources, audit.ByGrant, false)
+	d, err := g.checkGranted(r, a, res, given)
+	if err != nil {
+		g.markChecked(a.Name)
+		reqctx.From(r.Context()).AddAction(a.Name)
+		decided(r, err)
+		return err
+	}
+	return allowWithoutPolicy(r, g, a, []Resource{res}, d, false)
+}
+
+// Given is what a request gives somebody of a grant.
+type Given struct {
+	// Actions are the actions it allows them.
+	Actions []string
+	// Beyond, unless empty, says which of them the grant does not hold.
+	Beyond string
+}
+
+// checkGranted refuses what a grant on res allows when the caller's
+// policies deny it or its session policies do not allow it, and giving
+// what the caller does not hold or may not do when no policy allows it.
+// It returns the decision that allowed r: the grant's, or the policy's
+// when more was given than the grant alone allows.
+func (g *Gate) checkGranted(r *http.Request, a actions.Action, res Resource, given Given) (audit.Decision, error) {
+	byGrant := audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.ByGrant}
+	ctx := r.Context()
+	o := serviceFrom(ctx)
+	if o == nil {
+		return byGrant, apierr.Internal(fmt.Errorf("authz: action %s checked outside a service", a.Name))
+	}
+	d, pd, err := g.besideGrant(ctx, o, a, res)
+	if err != nil {
+		return d, err
+	}
+	urn := g.urn(o, Scope{Region: reqctx.From(ctx).Region}, res)
+	refuse := func(by, reason string, pd policy.Decision) (audit.Decision, error) {
+		return byGrant, g.denyTags(ctx, o, a, []string{urn}, pd, by, reason, nil)
+	}
+	if d.Outcome == audit.OutcomeDenied {
+		return refuse(d.By, d.Detail, pd)
+	}
+	allowed := d // by a policy, if by anything but the grant
+	if u, ok := ParseURN(urn); !ok || u.Account != g.account {
+		allowed = byGrant
+	}
+	if given.Beyond != "" {
+		if allowed.By == audit.ByGrant {
+			return refuse(audit.ByGrant, given.Beyond, policy.Decision{})
+		}
+		return allowed, nil
+	}
+	for _, name := range given.Actions {
+		d, pd, err := g.besideGrant(ctx, o, actions.MustLookup(name), res)
+		switch {
+		case err != nil:
+			return d, err
+		case d.Outcome != audit.OutcomeDenied:
+		case allowed.By == audit.ByGrant:
+			return refuse(d.By, "the caller may not grant "+name+": "+d.Detail, pd)
+		default:
+			return allowed, nil
+		}
+	}
+	return byGrant, nil
+}
+
+// besideGrant is what the caller's own policies say of a on a granted
+// resource: denied, allowed by a policy, or left to the grant when none
+// mentions it. They are the policies of the project the caller's account
+// uses in the region: a grant works whatever project the path names.
+func (g *Gate) besideGrant(ctx context.Context, o *ServiceOptions, a actions.Action, res Resource) (audit.Decision, policy.Decision, error) {
+	out := audit.Decision{Outcome: audit.OutcomeAllowed, By: audit.ByAllPermissions}
+	if g.principal.Admin && g.principal.Session == nil {
+		out.By = audit.ByAdministrator
+		return out, policy.Decision{}, nil
+	}
+	scope := Scope{Service: o.Name, Region: reqctx.From(ctx).Region, Global: o.Global}
+	grants, err := g.grantsFor(ctx, scope)
+	if err != nil {
+		return out, policy.Decision{}, err
+	}
+	urns := []string{g.urn(o, scope, res)}
+	req := policy.Request{Action: a.Name, Aliases: a.Aliases, Resources: urns, Keys: g.keys(grants.Keys)}
+	if needRes, _ := needsTagKeys(grants.Sources, grants.Session); needRes {
+		if err := g.resourceTags(ctx, o, a, actions.TagKeysOf(a.Name), []Resource{res}, urns, scope, &req); err != nil {
+			return out, policy.Decision{}, err
+		}
+	}
+	if !grants.All {
+		d := policy.Evaluate(req, grants.Sources)
+		switch {
+		case d.Explicit:
+			return audit.Decision{Outcome: audit.OutcomeDenied, By: audit.ByPolicy, Detail: d.Failure()}, d, nil
+		case d.Allowed:
+			out.By, out.Policy, out.Statement = audit.ByPolicy, d.Policy, d.Sid
+		default:
+			out.By = audit.ByGrant
+		}
+	}
+	if len(grants.Session) > 0 {
+		d := policy.Evaluate(req, grants.Session)
+		if !d.Allowed {
+			return audit.Decision{Outcome: audit.OutcomeDenied, By: audit.BySessionPolicy, Detail: "the session policy does not allow it: " + d.Failure()}, d, nil
+		}
+		if grants.All {
+			out.By, out.Policy, out.Statement = audit.BySessionPolicy, d.Policy, d.Sid
+		}
+	}
+	return out, policy.Decision{}, nil
 }
 
 // The audit event records every action a request was checked for and

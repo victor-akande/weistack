@@ -77,7 +77,7 @@ An event holds:
   method and path, the resources (`targets`), who asked, and the reason
   it ended;
 - `request` and `response`: the JSON bodies with every secret field
-  replaced by `HIDDEN_DUE_TO_SECURITY_REASONS`, when they are kept;
+  replaced by `HIDDEN_DUE_TO_SECURITY_REASONS`, when they are kept (below);
 - `prev_hash` and `hash`: the chain.
 
 **Secrets are never recorded.** No raw body, query string or header is
@@ -200,25 +200,37 @@ resource, and their authentication failures no operation.
 An API event keeps the request and response bodies, stripped of secrets
 (below), when all of these hold:
 
-- the body is JSON: its `Content-Type` is `application/json` or a
-  `+json` type;
+- the body is JSON. A response's `Content-Type` must say so
+  (`application/json` or a `+json` type);
 - it is at most 16 KiB. A larger body is not kept at all, rather than
   cut: a cut JSON document cannot be stripped safely;
-- it is one complete JSON document. A request body is copied as the
-  service reads it, so one the service does not read to the end (it
-  refused the request first) is not kept either.
+- it is one complete JSON object or array. A request body is copied as it
+  is read, so one that is not read to the end (the request was refused
+  first) is not kept either.
+
+For a request body the type does not matter, only that it is JSON. When
+WeiStack read a request body that is not kept, `request` is a JSON string
+that says why, such as `"(not kept: larger than 16 KiB)"`. A request that
+matches no operation leaves such a string too: which of its fields are
+secret is not known.
+
+A body can name a field more than once, in any mix of upper and lower
+case. Each is kept, numbered in the order sent: the second `name` is
+written as `name (repeated 2)`. Usually the last value takes effect, but
+objects are merged, and a `null` can leave the earlier value in place. A
+field that was really sent with such a name has `(as sent)` after it.
 
 These are never kept: query strings and headers, request or response;
 the bodies of the admin API (`/_weistack/...`), which can carry state,
 keys and backups; OBS bodies (objects, and OBS's XML), whatever their
-type; and bodies of any other type, such as XML or zip archives. The
+type; and bodies that are not JSON, such as XML or zip archives. The
 event still records the status and the number of bytes sent.
 
 Keeping a body costs at most 16 KiB of memory for each side of a
-request in flight, and never delays it: nothing is read ahead of the
-service. The exception is a server with approval rules in force: it reads
-up to 16 KiB of a request's body before the service does, since a person
-approves that exact body.
+request in flight, and never delays it: nothing is read ahead for the
+log. The server itself reads a body before the service does to check its
+signature, and up to 16 KiB of it with approval rules in force, since a
+person approves that exact body.
 
 ## Secrets
 

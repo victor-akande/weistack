@@ -66,7 +66,7 @@ What a trace holds:
 | `trace_name`, `resource_type` | The trace catalogue: Huawei's names, or a derived one where Huawei lists none |
 | `service_type` | `ECS`, `VPC`, ... (`IAM` for STS, `DEW` for KMS, CSMS and KPS) |
 | `resource_id`, `resource_name` | The resource the request acted on, when known |
-| `request`, `response` | The JSON bodies, with every secret replaced by `HIDDEN_DUE_TO_SECURITY_REASONS`; never a query string, header or non-JSON body |
+| `request`, `response` | The JSON bodies, with every secret replaced by `HIDDEN_DUE_TO_SECURITY_REASONS`; never a query string, header or non-JSON body. When a request body was not kept, `request` is a string that says why |
 | `code` | The HTTP status, as a string |
 | `location_info` | The error code of a failed request (`VPC.0101`) |
 | `api_version` | The path's version segment (`v3`) |

@@ -91,7 +91,8 @@ type Event struct {
 
 	// Request and Response are the JSON bodies with every secret replaced
 	// by HiddenValue, or "" when not kept. Never a raw body, query or
-	// header.
+	// header. A Request that was read but not kept is a JSON string that
+	// says why.
 	Request  string `json:"request,omitempty"`
 	Response string `json:"response,omitempty"`
 

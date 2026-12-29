@@ -3,6 +3,7 @@ package audit
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -204,6 +205,40 @@ func TestStripHidesEverySpellingThatDecodes(t *testing.T) {
 	for _, name := range []string{"message_key", "meſſage_\u212aey"} {
 		if out, ok := Strip([]byte(`{"a":{"`+name+`":"hunter2"}}`), SideRequest, []string{"request.a.message_key"}); !ok || strings.Contains(out, "hunter2") {
 			t.Errorf("by its path, %s: %s", name, out)
+		}
+	}
+}
+
+// A handler can take either of two fields of one name, or both, so each
+// is kept, and each is hidden by the name that was sent.
+func TestStripKeepsRepeatedKeys(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ in, want string }{
+		{`{"p":"real","p":null}`, `{"p":"real","p (repeated 2)":null}`},
+		{`{"u":{"email":"a"},"u":{},"u":1}`, `{"u":{"email":"a"},"u (repeated 2)":{},"u (repeated 3)":1}`},
+		{`[{"a":{"b":1,"b":2}}]`, `[{"a":{"b":1,"b (repeated 2)":2}}]`},
+		{`{"b (repeated 2)":0,"b":1,"b":2}`, `{"b":1,"b (repeated 2) (as sent)":0,"b (repeated 2)":2}`},
+		{`{"b":1,"b":2,"b (repeated 2)":0}`, `{"b":1,"b (repeated 2)":2,"b (repeated 2) (as sent)":0}`},
+		{`{"b":1,"b (Repeated 2) ":2,"b (as sent)":3}`, `{"b":1,"b (Repeated 2)  (as sent)":2,"b (as sent) (as sent)":3}`},
+		{`{"email":1,"EMAIL":2}`, `{"email":1,"EMAIL (repeated 2)":2}`},
+		{`{"EMAIL":2,"email":1}`, `{"EMAIL":2,"email (repeated 2)":1}`},
+		{`{"password":"x","password":{"k":"x"}}`, `{"password":"` + HiddenValue + `","password (repeated 2)":"` + HiddenValue + `"}`},
+		{`{"msg":{"key":"x"},"msg":{"key":["x"],"key":"x"}}`, `{"msg":{"key":"` + HiddenValue + `"},"msg (repeated 2)":{"key":"` + HiddenValue + `","key (repeated 2)":"` + HiddenValue + `"}}`},
+	} {
+		got, ok := Strip([]byte(c.in), SideRequest, []string{"request.msg.key"})
+		var a, b any
+		if !ok || json.Unmarshal([]byte(got), &a) != nil || json.Unmarshal([]byte(c.want), &b) != nil || !reflect.DeepEqual(a, b) {
+			t.Errorf("Strip(%s) = %s, %v; want %s", c.in, got, ok, c.want)
+		}
+	}
+}
+
+func BenchmarkStripRepeatedKey(b *testing.B) {
+	body := []byte(`{"":0` + strings.Repeat(`,"":0`, (MaxBodyBytes-8)/5) + `}`)
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, ok := Strip(body, SideRequest, nil); !ok {
+			b.Fatal("not stripped")
 		}
 	}
 }

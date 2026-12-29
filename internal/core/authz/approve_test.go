@@ -186,7 +186,7 @@ func TestGrantedAsksApprover(t *testing.T) {
 	r := chi.NewRouter()
 	r.Use(Service(ServiceOptions{Name: "kms", Style: apierr.StyleNestedFlat}))
 	r.With(DeferActions("kms:cmk:encryptData")).Post("/v1.0/{project_id}/kms/encrypt", func(w http.ResponseWriter, r *http.Request) {
-		if err := Granted(r, "kms:cmk:encryptData", Resource{Type: "KeyId", Path: "k1"}); err != nil {
+		if err := Granted(r, "kms:cmk:encryptData", Resource{Type: "KeyId", Path: "k1"}, Given{}); err != nil {
 			apierr.Write(w, r, apierr.StyleNestedFlat, err)
 			return
 		}
@@ -217,6 +217,63 @@ func TestGrantedAsksApprover(t *testing.T) {
 	// Without a gate, Granted allows everything.
 	if w := serve(r, nil, http.MethodPost, "/v1.0/p/kms/encrypt"); w.Code != http.StatusOK {
 		t.Errorf("Granted without gate = %d", w.Code)
+	}
+}
+
+// What is refused in spite of a grant asks nobody, and the decision names
+// what refused it.
+func TestGrantedWithinPolicies(t *testing.T) {
+	t.Parallel()
+	const allow = `{"Version":"5.0","Statement":[{"Effect":"Allow","Action":["kms:cmk:encryptData"]}]}`
+	const deny = `{"Version":"5.0","Statement":[{"Effect":"Deny","Action":["kms:cmk:encryptData"]}]}`
+	const other = `{"Version":"5.0","Statement":[{"Effect":"Allow","Action":["obs:*:*"]}]}`
+	const denyDecrypt = `{"Version":"5.0","Statement":[{"Effect":"Deny","Action":["kms:cmk:decryptData"]}]}`
+	gives := []string{"kms:cmk:decryptData"}
+	session := &identity.Session{Policy: "s"}
+	for name, tt := range map[string]struct {
+		session *identity.Session
+		grants  Grants
+		account string
+		gives   []string
+		beyond  string
+		by      string
+		allowed bool
+	}{
+		"no policy":                   {by: audit.ByGrant, allowed: true},
+		"a policy on something else":  {grants: Grants{Sources: mustPolicy(t, other)}, by: audit.ByGrant, allowed: true},
+		"a Deny":                      {grants: Grants{Sources: mustPolicy(t, deny)}, by: audit.ByPolicy},
+		"a session policy":            {session: session, grants: Grants{Session: mustPolicy(t, allow)}, by: audit.ByGrant, allowed: true},
+		"refused by a session policy": {session: session, grants: Grants{All: true, Session: mustPolicy(t, other)}, by: audit.BySessionPolicy},
+
+		"beyond the grant":                       {beyond: "more", by: audit.ByGrant},
+		"beyond the grant, by policy":            {grants: Grants{Sources: mustPolicy(t, allow)}, beyond: "more", by: audit.ByPolicy, allowed: true},
+		"beyond the grant, all permissions":      {grants: Grants{All: true}, beyond: "more", by: audit.ByAllPermissions, allowed: true},
+		"beyond another account's grant":         {grants: Grants{All: true}, account: "other", beyond: "more", by: audit.ByGrant},
+		"beyond the grant, by a session's Allow": {session: session, grants: Grants{Session: mustPolicy(t, allow)}, beyond: "more", by: audit.ByGrant},
+
+		"giving what a Deny refuses":             {grants: Grants{Sources: mustPolicy(t, denyDecrypt)}, gives: gives, by: audit.ByPolicy},
+		"giving what a Deny refuses, by policy":  {grants: Grants{Sources: append(mustPolicy(t, allow), mustPolicy(t, denyDecrypt)...)}, gives: gives, by: audit.ByPolicy, allowed: true},
+		"giving what the session does not allow": {session: session, grants: Grants{Session: mustPolicy(t, allow)}, gives: gives, by: audit.BySessionPolicy},
+		"giving what it holds":                   {grants: Grants{Sources: mustPolicy(t, other)}, gives: gives, by: audit.ByGrant, allowed: true},
+	} {
+		if tt.account == "" {
+			tt.account = "acct"
+		}
+		ask := &asked{}
+		g := NewGate(GateOptions{Principal: identity.Principal{UserID: "u", Session: tt.session}, Account: "acct", Provider: &fakeProvider{grants: tt.grants}, Approver: ask})
+		info := &reqctx.Info{Service: "kms", Region: "ap-southeast-1"}
+		var err error
+		h := Service(ServiceOptions{Name: "kms", Style: apierr.StyleNestedFlat})(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			err = Granted(r, "kms:cmk:encryptData", Resource{URN: "kms:ap-southeast-1:" + tt.account + ":KeyId:k1"}, Given{Actions: tt.gives, Beyond: tt.beyond})
+		}))
+		req := httptest.NewRequest(http.MethodPost, "/", nil)
+		h.ServeHTTP(httptest.NewRecorder(), req.WithContext(WithGate(reqctx.With(req.Context(), info), g)))
+		if (err == nil) != tt.allowed || (len(ask.checks) == 1) != tt.allowed || !g.Consulted() {
+			t.Errorf("%s: %v, asked %+v, consulted %v", name, err, ask.checks, g.Consulted())
+		}
+		if d := info.Draft(); d.Decision.By != tt.by || (d.Decision.Outcome == audit.OutcomeAllowed) != tt.allowed || !slices.Equal(d.Actions, []string{"kms:cmk:encryptData"}) {
+			t.Errorf("%s: %+v on %v, want by %s", name, d.Decision, d.Actions, tt.by)
+		}
 	}
 }
 

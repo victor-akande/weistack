@@ -128,7 +128,11 @@ func (s *Server) recordEvent(r *http.Request, sw *statusWriter, req *bodyCapture
 		}
 	}
 	if s.keepsBodies(info) {
-		e.Request = req.stripped(audit.SideRequest, trace.Secrets)
+		e.Request = req.request(trace.Secrets)
+		if e.Request != "" && e.Op.Operation == "" && status >= http.StatusBadRequest {
+			// Which of its fields are secret is not known.
+			e.Request = bodyNoOperation
+		}
 		e.Response = sw.body.stripped(audit.SideResponse, trace.Secrets)
 	}
 	switch {
@@ -155,7 +159,7 @@ func (s *Server) recordEvent(r *http.Request, sw *statusWriter, req *bodyCapture
 // rest of the body is read here, at most audit.MaxBodyBytes in all,
 // straight from the client, past the capture: only the name is kept, and
 // the event keeps no body the handler did not read. c is the request
-// body's capture, nil when the body is not JSON or is too large.
+// body's capture, nil when there is no body.
 func requestedName(r *http.Request, c *bodyCapture, path string) string {
 	if c == nil || c.over {
 		return ""
@@ -178,7 +182,8 @@ func requestedName(r *http.Request, c *bodyCapture, path string) string {
 // state dumps, keys and backups), the body of a service that streams
 // (OBS objects), or a body of another type (XML, zips). A body larger
 // than the cap is not kept at all, since a cut document cannot be
-// stripped safely; nor is one the handler did not read to the end.
+// stripped safely; nor is one the handler did not read to the end. The
+// event says so of a request body.
 //
 // The request body is copied as the handler reads it, never read ahead
 // of it, and the response as it is written. Each copy holds at most
@@ -189,6 +194,8 @@ func requestedName(r *http.Request, c *bodyCapture, path string) string {
 type bodyCapture struct {
 	buf  []byte
 	over bool
+	read bool // some of a request's body was read
+	eof  bool // a request's body was read to its end
 }
 
 // Write implements io.Writer, for io.TeeReader; it never fails.
@@ -224,6 +231,37 @@ func (c *bodyCapture) stripped(side string, paths []string) string {
 	return out
 }
 
+// What an event has in place of a request body that was read and is not
+// kept: a JSON string, which a kept body never is.
+const (
+	bodyTooLarge    = `"(not kept: larger than 16 KiB)"`
+	bodyNotJSON     = `"(not kept: not a JSON object or array)"`
+	bodyNotToEnd    = `"(not kept: not read to its end)"`
+	bodyNoOperation = `"(not kept: no such operation)"`
+)
+
+// request returns the request body for the event: a stripped JSON object
+// or array, why there is none, or "" when nothing was read of it, so that
+// nothing followed from it.
+func (c *bodyCapture) request(paths []string) string {
+	switch {
+	case c == nil || !c.read:
+		return ""
+	case c.over:
+		return bodyTooLarge
+	}
+	out := c.stripped(audit.SideRequest, paths)
+	switch {
+	case strings.HasPrefix(out, "{") || strings.HasPrefix(out, "["):
+		return out
+	case out == "" && !c.eof:
+		return bodyNotToEnd
+	default:
+		// A bare value has no name to tell whether it is a secret.
+		return bodyNotJSON
+	}
+}
+
 // teeBody copies a request body into a bodyCapture as the handler reads
 // it. keep is asked at the first read, once routing has named the
 // service.
@@ -243,6 +281,8 @@ func (b *teeBody) Read(p []byte) (int, error) {
 	}
 	n, err := b.ReadCloser.Read(p)
 	b.c.add(p[:n])
+	b.c.read = b.c.read || n > 0
+	b.c.eof = b.c.eof || errors.Is(err, io.EOF)
 	return n, err
 }
 
@@ -255,11 +295,15 @@ func (s *Server) captureBodies(r *http.Request, sw *statusWriter) *bodyCapture {
 	info := reqctx.From(r.Context())
 	sw.body = &bodyCapture{}
 	sw.keep = func(h http.Header) bool { return isJSON(h.Get("Content-Type")) && s.keepsBodies(info) }
-	if r.Body == nil || r.Body == http.NoBody || r.ContentLength > audit.MaxBodyBytes || !isJSON(r.Header.Get("Content-Type")) {
+	if r.Body == nil || r.Body == http.NoBody {
 		return nil
 	}
+	// Whatever its Content-Type: the services do not ask for one.
 	c := &bodyCapture{}
-	if r.ContentLength > 0 {
+	switch {
+	case r.ContentLength > audit.MaxBodyBytes:
+		c.drop()
+	case r.ContentLength > 0:
 		c.buf = make([]byte, 0, r.ContentLength)
 	}
 	r.Body = &teeBody{ReadCloser: r.Body, c: c, keep: func() bool { return s.keepsBodies(info) }}

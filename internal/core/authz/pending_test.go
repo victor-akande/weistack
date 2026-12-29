@@ -473,7 +473,7 @@ func TestGateOpensAfterTheApprover(t *testing.T) {
 		"Check":                    {func(r *http.Request) error { return Check(r, own) }, true},
 		"CheckSelfOr, itself":      {func(r *http.Request) error { return CheckSelfOr(r, "u", own) }, true},
 		"CheckSelfOr, another":     {func(r *http.Request) error { return CheckSelfOr(r, "v", own) }, true},
-		"Granted":                  {func(r *http.Request) error { return Granted(r, own) }, true},
+		"Granted":                  {func(r *http.Request) error { return Granted(r, own, Resource{}, Given{}) }, true},
 		"CheckEach":                {each(item, dependency), true},
 		"CheckAll":                 {all(dependency, item), true},
 		"CheckDependency":          {func(r *http.Request) error { return CheckDependency(r, "kms", others) }, false},

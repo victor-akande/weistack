@@ -188,15 +188,21 @@ func TestAuditKeepsNoOtherBodies(t *testing.T) {
 		name, target, contentType string
 		body                      []byte
 		chunked                   bool
-		wantReq, wantRes          bool
+		wantReq                   string // in the event's request; "" for none
+		wantRes                   bool
 	}{
-		{name: "plain text request", target: auditEcho, contentType: "text/plain", body: secretBody(), wantRes: true},
-		{name: "no content type", target: auditEcho, body: secretBody(), wantRes: true},
-		{name: "XML response", target: auditEcho + "?type=application/xml", contentType: "application/json", body: secretBody(), wantReq: true},
-		{name: "invalid JSON", target: auditEcho, contentType: "application/json", body: []byte(`{"name":"x"`)},
-		{name: "two documents", target: auditEcho, contentType: "application/json", body: []byte(`{"a":1}{"b":2}`)},
-		{name: "over the cap", target: auditEcho, contentType: "application/json", body: big},
-		{name: "over the cap, chunked", target: auditEcho, contentType: "application/json", body: big, chunked: true},
+		{name: "plain text request", target: auditEcho, contentType: "text/plain", body: secretBody(), wantReq: keptCanary, wantRes: true},
+		{name: "no content type", target: auditEcho, body: secretBody(), wantReq: keptCanary, wantRes: true},
+		{name: "a content type that is none", target: auditEcho, contentType: "application/json;;", body: secretBody(), wantReq: keptCanary, wantRes: true},
+		{name: "XML response", target: auditEcho + "?type=application/xml", contentType: "application/json", body: secretBody(), wantReq: keptCanary},
+		{name: "invalid JSON", target: auditEcho, contentType: "application/json", body: []byte(`{"name":"x"`), wantReq: bodyNotJSON},
+		{name: "two documents", target: auditEcho, contentType: "application/json", body: []byte(`{"a":1}{"b":2}`), wantReq: bodyNotJSON},
+		{name: "a string", target: auditEcho, contentType: "text/plain", body: []byte(`"` + requestSecret + `"`), wantReq: bodyNotJSON, wantRes: true},
+		{name: "a string like a note", target: auditEcho, contentType: "application/json", body: []byte(bodyTooLarge), wantReq: bodyNotJSON, wantRes: true},
+		{name: "null", target: auditEcho, contentType: "application/json", body: []byte(`null`), wantReq: bodyNotJSON, wantRes: true},
+		{name: "over the cap", target: auditEcho, contentType: "application/json", body: big, wantReq: bodyTooLarge},
+		{name: "padded over the cap", target: auditEcho, contentType: "application/json", body: append([]byte(`{"a":1}`), bytes.Repeat([]byte(" "), audit.MaxBodyBytes)...), wantReq: bodyTooLarge},
+		{name: "over the cap, chunked", target: auditEcho, contentType: "application/json", body: big, chunked: true, wantReq: bodyTooLarge},
 		{name: "a streamed service", target: auditStreamed, contentType: "application/json", body: secretBody()},
 		{name: "a body the handler did not read", target: "http://vpc.localhost/v1/" + testProject + "/ignore", contentType: "application/json", body: secretBody(), wantRes: true},
 	}
@@ -213,8 +219,8 @@ func TestAuditKeepsNoOtherBodies(t *testing.T) {
 		if !strings.Contains(c.target, "ignore") && !bytes.Equal(*received, c.body) {
 			t.Errorf("%s: the handler saw %d bytes of %d", c.name, len(*received), len(c.body))
 		}
-		if (ev.Request != "") != c.wantReq || (ev.Response != "") != c.wantRes {
-			t.Errorf("%s: request %q, response %q; want request kept %v, response kept %v", c.name, ev.Request, ev.Response, c.wantReq, c.wantRes)
+		if (ev.Request != "") != (c.wantReq != "") || !strings.Contains(ev.Request, c.wantReq) || strings.Contains(ev.Request, requestSecret) || (ev.Response != "") != c.wantRes {
+			t.Errorf("%s: request %q, response %q; want request %q, response kept %v", c.name, ev.Request, ev.Response, c.wantReq, c.wantRes)
 		}
 	}
 }
@@ -258,5 +264,26 @@ func BenchmarkRecorder(b *testing.B) {
 				e.sink.mu.Unlock()
 			}
 		})
+	}
+}
+
+func TestBodyNotReadToItsEnd(t *testing.T) {
+	t.Parallel()
+	c := &bodyCapture{}
+	b := &teeBody{ReadCloser: io.NopCloser(strings.NewReader(`{"a":1,"b":2}`)), c: c, keep: func() bool { return true }}
+	if got := c.request(nil); got != "" {
+		t.Errorf("before a read: %s", got)
+	}
+	if _, err := io.ReadFull(b, make([]byte, 5)); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.request(nil); got != bodyNotToEnd {
+		t.Errorf("after part of it: %s", got)
+	}
+	if _, err := io.ReadAll(b); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.request(nil); got != `{"a":1,"b":2}` {
+		t.Errorf("after all of it: %s", got)
 	}
 }

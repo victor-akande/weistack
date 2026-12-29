@@ -23,6 +23,10 @@ start under `-iam=accept`.
   policies, service, region, method, path, OBS bucket, raw query in the
   order sent, every bound header, the raw request body bytes, and the
   pinned target resources. Changing any of them requires a new approval.
+  The session's name is shown but not bound: a retry can come from a new
+  session of the same root key and agency, as with Terraform or
+  `weistack mcp`. Whoever starts a session chooses its name, so the name
+  proves nothing about who calls.
 - **Single use and short lifetimes.** A waiting approval expires after
   30 minutes; an approved request works once within 10 minutes; a denied
   request is refused (`WeiStack.0903`) for 10 minutes. Everything lives
