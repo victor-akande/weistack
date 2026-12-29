@@ -79,10 +79,11 @@ var anyEndpoint = map[string]bool{"ListBuckets": true, "GetBucketLocation": true
 
 // checkEndpoint refuses a request for a bucket sent to the endpoint of
 // another region, where the bucket does not exist (usermanual-obs
-// obs_41_0003). An endpoint that names no region serves every bucket.
+// obs_41_0003). An address that names no region serves every bucket, and so
+// does a -service-ports listener, which ignores the region in the host.
 func (s *Service) checkEndpoint(c *call, op string) error {
 	region := sigcheck.HostRegion(c.r.Host)
-	if region == "" || c.target.Bucket == "" || anyEndpoint[op] {
+	if region == "" || region != c.region || c.target.Bucket == "" || anyEndpoint[op] {
 		return nil
 	}
 	b, err := s.buckets().Get(c.r.Context(), c.target.Bucket)

@@ -2,10 +2,12 @@ package obs
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 )
 
 // TestBucketAnswersOnItsOwnRegionsEndpoint: another region's endpoint has
@@ -56,6 +58,23 @@ func TestBucketAnswersOnItsOwnRegionsEndpoint(t *testing.T) {
 	} {
 		if res := mustStatus(t, at(alice, http.MethodGet, ok.host, ok.path, ""), http.StatusOK); !strings.Contains(res.Body, ok.want) {
 			t.Errorf("GET %s%s = %q, want %q in it", ok.host, ok.path, res.Body, ok.want)
+		}
+	}
+}
+
+// TestServicePortServesEveryRegionsBuckets: a -service-ports listener
+// ignores the region in the host, so a bucket made there is used there.
+func TestServicePortServesEveryRegionsBuckets(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	for _, method := range []string{http.MethodPut, http.MethodHead} {
+		r := httptest.NewRequest(method, "/shop", nil)
+		r.Host = "obs.af-south-1.myhuaweicloud.com:9000"
+		r.Header.Set("Authorization", alice)
+		w := httptest.NewRecorder()
+		e.svc.serve(w, r.WithContext(reqctx.With(r.Context(), &reqctx.Info{Region: testRegion})))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", method, w.Code, w.Body)
 		}
 	}
 }

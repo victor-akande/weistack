@@ -130,8 +130,9 @@ Invoke-RestMethod -Method Post -Uri "http://localhost:8780/_weistack/faults" -Co
   `region`. OBS endpoints do name a region, so OBS is part of the outage.
 - For OBS, too, the endpoint counts. A bucket answers only on its own
   region's endpoint, so one in the failed region cannot be read through
-  another region's. An address that names no region, such as
-  `obs.localhost`, still reaches it.
+  another region's. Two ways to it stay open: an address that names no
+  region, such as `obs.localhost`, and copying one of its objects to a
+  bucket in another region.
 - Only requests fail. Resources keep their state, and work already
   started, such as a server being built, still finishes.
 - When several faults match a request, the oldest one applies.

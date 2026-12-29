@@ -344,4 +344,6 @@ documented wire format.
   endpoint. Huawei's page shows the OBS protocol with the bucket in the
   host name; WeiStack answers the same for the S3 protocol and for the
   bucket in the path. An address that names no region, such as
-  `obs.localhost`, serves the buckets of all regions.
+  `obs.localhost`, serves the buckets of all regions, and so does a
+  `-service-ports` listener. The source of a copy may be in any region:
+  Huawei's page on copying does not say.
