@@ -298,15 +298,18 @@ func (w *writer) resume(segs []segment) ([]segment, []string, error) {
 			return nil, nil, fmt.Errorf("audit: %s is corrupt: %w", filepath.Base(last.path), err)
 		}
 	}
+	if t.cut > 0 {
+		// By name: Windows cuts no file that is open for appending.
+		if err := os.Truncate(last.path, t.size); err != nil {
+			return nil, nil, fmt.Errorf("audit: cutting the unfinished record: %w", err)
+		}
+	}
 	f, err := os.OpenFile(last.path, os.O_WRONLY|os.O_APPEND, 0o600) //nolint:gosec // the log's own directory
 	if err != nil {
 		return nil, nil, fmt.Errorf("audit: %w", err)
 	}
 	w.f = f
 	if t.cut > 0 {
-		if err := f.Truncate(t.size); err != nil {
-			return nil, nil, fmt.Errorf("audit: cutting the unfinished record: %w", err)
-		}
 		if err := f.Sync(); err != nil {
 			return nil, nil, fmt.Errorf("audit: %w", err)
 		}
