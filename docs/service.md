@@ -87,6 +87,8 @@ Every step is idempotent:
   restarts the service.
 - Adding `-lan` later writes and enables the LAN socket; dropping `-lan`
   disables and removes `/etc/systemd/system/weistack-lan.socket`.
+- On Linux, adding `-lan` or changing a port stops the service and its sockets
+  for a moment, because systemd starts no socket while its service runs.
 - An existing published `examples/web-app/weistack.service` unit is backed up
   (`weistack.service.bak.<UTC timestamp>`) and adopted automatically, keeping
   the `weistack` user, `/var/lib/weistack` and its `-lan` flag when no server

@@ -49,13 +49,21 @@
     [
       "/usr/bin/systemctl",
       "enable",
-      "--now",
+      "weistack.socket"
+    ],
+    [
+      "/usr/bin/systemctl",
+      "start",
       "weistack.socket"
     ],
     [
       "/usr/bin/systemctl",
       "enable",
-      "--now",
+      "weistack-lan.socket"
+    ],
+    [
+      "/usr/bin/systemctl",
+      "start",
       "weistack-lan.socket"
     ],
     [

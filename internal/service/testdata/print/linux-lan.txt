@@ -127,7 +127,9 @@ WantedBy=multi-user.target
 commands:
   /usr/sbin/useradd --system --user-group --home-dir /var/lib/weistack --no-create-home --shell /usr/sbin/nologin weistack
   /usr/bin/systemctl daemon-reload
-  /usr/bin/systemctl enable --now weistack.socket
-  /usr/bin/systemctl enable --now weistack-lan.socket
+  /usr/bin/systemctl enable weistack.socket
+  /usr/bin/systemctl start weistack.socket
+  /usr/bin/systemctl enable weistack-lan.socket
+  /usr/bin/systemctl start weistack-lan.socket
   /usr/bin/systemctl enable weistack.service
   /usr/bin/systemctl start weistack.service

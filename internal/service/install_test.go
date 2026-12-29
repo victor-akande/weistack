@@ -406,7 +406,7 @@ func TestInstallMarkerKeptWhenStartFails(t *testing.T) {
 	}
 	env := newFakeLinuxEnv(t)
 	env.failCmd = func(p string, args []string) ([]byte, []byte, error, bool) {
-		if p == "/usr/bin/systemctl" && len(args) == 2 && args[0] == "start" {
+		if p == "/usr/bin/systemctl" && slices.Equal(args, []string{"start", "weistack.service"}) {
 			return nil, []byte("Job for weistack.service failed"), errors.New("exit status 1"), true
 		}
 		return nil, nil, nil, false
@@ -1567,5 +1567,72 @@ func TestLaunchdInstallFindsTheRecord(t *testing.T) {
 		if created := slices.Contains(res.Files, FileChange{Path: ApprovalsPath, Change: "created"}); created != record || d.has(ApprovalsPath) != record {
 			t.Errorf("a record %v: created %v, there %v", record, created, d.has(ApprovalsPath))
 		}
+	}
+}
+
+// systemd refuses to start a socket while its service runs, and an active
+// socket keeps its old port, so the install stops both first.
+func TestInstallStopsFirstWhenASocketChanges(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux install test")
+	}
+	const systemctl = "/usr/bin/systemctl"
+	for _, tc := range []struct {
+		name  string
+		flags []string
+		down  bool // the socket's port is not held
+		stop  []string
+	}{
+		{name: "nothing changed"},
+		{name: "LAN added", flags: []string{"-lan"}, stop: []string{"stop", "weistack.service", "weistack.socket", "weistack-lan.socket"}},
+		{name: "port changed", flags: []string{"-port=9780"}, stop: []string{"stop", "weistack.service", "weistack.socket"}},
+		{name: "socket down", down: true, stop: []string{"stop", "weistack.service", "weistack.socket"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newFakeLinuxEnv(t)
+			if _, _, err := Install(context.Background(), env.sys, InstallOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			env.cmds = nil
+			running := true
+			env.failCmd = func(p string, args []string) ([]byte, []byte, error, bool) {
+				fail := func(msg string) ([]byte, []byte, error, bool) {
+					return nil, []byte(msg), errors.New("exit status 1"), true
+				}
+				switch {
+				case p != systemctl:
+				case args[0] == "is-active" && tc.down:
+					return fail("inactive")
+				case args[0] == "stop":
+					running = false
+				case args[0] == "start" && strings.HasSuffix(args[len(args)-1], ".socket") && running && tc.stop != nil:
+					return fail("Socket service weistack.service already active, refusing.")
+				}
+				return nil, nil, nil, false
+			}
+			_, plan, err := Install(context.Background(), env.sys, InstallOptions{ServerFlags: tc.flags, Print: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := Install(context.Background(), env.sys, InstallOptions{ServerFlags: tc.flags}); err != nil {
+				t.Fatal(err)
+			}
+			last := []string{"start", "weistack.service"}
+			if tc.stop == nil {
+				last[0] = "restart"
+			} else if !env.hasCmd(systemctl, tc.stop...) {
+				t.Errorf("want %v, got %+v", tc.stop, env.cmds)
+			}
+			if !env.hasCmd(systemctl, last...) {
+				t.Errorf("want %v, got %+v", last, env.cmds)
+			}
+			planned := slices.ContainsFunc(plan.Commands, func(c []string) bool { return slices.Equal(c[1:], tc.stop) })
+			if planned != (tc.stop != nil) {
+				t.Errorf("-print shows the stop: %v, want %v: %v", planned, tc.stop != nil, plan.Commands)
+			}
+			if got := plan.Commands[len(plan.Commands)-1]; !slices.Equal(got[1:], last) {
+				t.Errorf("-print ends with %v, want %v", got, last)
+			}
+		})
 	}
 }
