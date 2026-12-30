@@ -345,5 +345,7 @@ documented wire format.
   host name; WeiStack answers the same for the S3 protocol and for the
   bucket in the path. An address that names no region, such as
   `obs.localhost`, serves the buckets of all regions, and so does a
-  `-service-ports` listener. The source of a copy may be in any region:
-  Huawei's page on copying does not say.
+  `-service-ports` listener. An object is not copied from another region
+  either, as Huawei's Java SDK guide
+  [says](https://support.huaweicloud.com/intl/en-us/sdk-java-devg-obs/obs_21_0805.html);
+  no page names the error, so WeiStack answers `404 NoSuchBucket`.

@@ -372,6 +372,11 @@ func (s *Service) handleCopyObject(c *call, source string) error {
 	if err != nil {
 		return err
 	}
+	// Objects are not copied between regions (sdk-java-devg-obs obs_21_0805).
+	// No page names the error, so it is the one for any bucket elsewhere.
+	if err := c.atEndpoint(srcBucketRec); err != nil {
+		return err
+	}
 
 	directive := strings.ToUpper(c.vendorHeader("metadata-directive"))
 	switch directive {

@@ -92,7 +92,16 @@ func (s *Service) checkEndpoint(c *call, op string) error {
 		return nil // the operation says so
 	case err != nil:
 		return err
-	case b.Region == "" || b.Region == region:
+	}
+	return c.atEndpoint(b)
+}
+
+// atEndpoint is the error for a bucket that the endpoint of the request does
+// not have.
+func (c *call) atEndpoint(b Bucket) error {
+	region := reqctx.From(c.r.Context()).EndpointRegion
+	switch {
+	case region == "" || b.Region == "" || b.Region == region:
 		return nil
 	case b.owner() != c.owner:
 		return errNoSuchBucket // where it is, is not the caller's to know

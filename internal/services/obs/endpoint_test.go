@@ -43,6 +43,15 @@ func TestBucketAnswersOnItsOwnRegionsEndpoint(t *testing.T) {
 	}
 	mustStatus(t, at(alice, http.MethodHead, other, "/shop", ""), http.StatusNotFound)
 
+	// Nor is an object copied from there.
+	mustStatus(t, at(alice, http.MethodPut, other, "/copies", ""), http.StatusOK)
+	copied := func(host string) resp {
+		t.Helper()
+		return e.do(t, req{Method: http.MethodPut, Host: host, Path: "/copies/a", Auth: alice, Headers: map[string]string{"x-obs-copy-source": "/shop/a"}})
+	}
+	wantError(t, copied(other), http.StatusNotFound, "NoSuchBucket")
+	mustStatus(t, copied("obs.localhost"), http.StatusOK)
+
 	// Another account does not learn where the bucket is.
 	res := at(bob, http.MethodGet, other, "/shop/a", "")
 	wantError(t, res, http.StatusNotFound, "NoSuchBucket")
