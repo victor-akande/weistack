@@ -18,36 +18,22 @@ func HostBucket(hostport string) string { return strings.ToLower(HostBucketAsSen
 // HostBucketAsSent is HostBucket with the case the client used, which
 // is what a v2 signature covers.
 func HostBucketAsSent(hostport string) string {
-	bucket, _ := splitHost(hostport)
-	return bucket
-}
-
-// HostRegion is the region in an OBS host name, or "" when it has none,
-// such as obs.localhost.
-func HostRegion(hostport string) string {
-	_, region := splitHost(hostport)
-	return region
-}
-
-func splitHost(hostport string) (bucket, region string) {
 	host := hostport
 	if h, _, err := net.SplitHostPort(hostport); err == nil {
 		host = h
 	}
 	labels := strings.Split(host, ".")
-	// The service label is the last "obs" that is followed by a region
-	// or by "localhost"; a bucket may be called "obs" too.
+	// The service label is the last "obs" that is followed by a region, by
+	// "localhost" or by the two labels of a domain, as the server's routing
+	// has it; a bucket may be called "obs" too.
 	for i := len(labels) - 2; i >= 0; i-- {
 		if !strings.EqualFold(labels[i], "obs") {
 			continue
 		}
 		next := strings.ToLower(labels[i+1])
-		if regionLabelRE.MatchString(next) {
-			return strings.Join(labels[:i], "."), next
-		}
-		if next == "localhost" && i+2 == len(labels) {
-			return strings.Join(labels[:i], "."), ""
+		if regionLabelRE.MatchString(next) || next == "localhost" && i+2 == len(labels) || i+3 == len(labels) {
+			return strings.Join(labels[:i], ".")
 		}
 	}
-	return "", ""
+	return ""
 }

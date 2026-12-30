@@ -82,8 +82,8 @@ var anyEndpoint = map[string]bool{"ListBuckets": true, "GetBucketLocation": true
 // obs_41_0003). An address that names no region serves every bucket, and so
 // does a -service-ports listener, which ignores the region in the host.
 func (s *Service) checkEndpoint(c *call, op string) error {
-	region := sigcheck.HostRegion(c.r.Host)
-	if region == "" || region != c.region || c.target.Bucket == "" || anyEndpoint[op] {
+	region := reqctx.From(c.r.Context()).EndpointRegion
+	if region == "" || c.target.Bucket == "" || anyEndpoint[op] {
 		return nil
 	}
 	b, err := s.buckets().Get(c.r.Context(), c.target.Bucket)

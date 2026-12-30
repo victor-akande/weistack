@@ -31,6 +31,8 @@ type Info struct {
 	Service string
 	// Region is the region the request addressed.
 	Region string
+	// EndpointRegion is Region when the host name gave it, and else "".
+	EndpointRegion string
 	// TraceID is the W3C trace the request belongs to: the caller's,
 	// from its traceparent header, or a new one. It links an agent's own
 	// traces to WeiStack's logs and audit trail.

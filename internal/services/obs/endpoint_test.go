@@ -22,6 +22,7 @@ func TestBucketAnswersOnItsOwnRegionsEndpoint(t *testing.T) {
 	}
 	mustStatus(t, at(alice, http.MethodPut, own, "/shop", ""), http.StatusOK)
 	mustStatus(t, at(alice, http.MethodPut, own, "/shop/a", "1"), http.StatusOK)
+	mustStatus(t, at(alice, http.MethodPut, own, "/a.obs.af-south-1", ""), http.StatusOK)
 
 	for _, tt := range []struct{ method, host, path string }{
 		{http.MethodGet, other, "/shop/a"},
@@ -32,6 +33,7 @@ func TestBucketAnswersOnItsOwnRegionsEndpoint(t *testing.T) {
 		{http.MethodDelete, other, "/shop"},
 		{http.MethodGet, other, "/shop?encryption"},
 		{http.MethodPost, other, "/shop/b?uploads"},
+		{http.MethodGet, "a.obs.af-south-1." + other, "/a"}, // the bucket a.obs.af-south-1
 	} {
 		res := at(alice, tt.method, tt.host, tt.path, "")
 		wantError(t, res, http.StatusNotFound, "NoSuchBucket")
@@ -53,6 +55,7 @@ func TestBucketAnswersOnItsOwnRegionsEndpoint(t *testing.T) {
 		{"shop." + own, "/a", "1"},
 		{"obs.localhost:8780", "/shop/a", "1"}, // names no region
 		{"shop.obs.localhost", "/a", "1"},
+		{"shop.obs.myhuaweicloud.com", "/a", "1"},
 		{other, "/shop?location", "af-south-1"},
 		{other, "/", "<Name>shop</Name>"},
 	} {
@@ -67,14 +70,16 @@ func TestBucketAnswersOnItsOwnRegionsEndpoint(t *testing.T) {
 func TestServicePortServesEveryRegionsBuckets(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	for _, method := range []string{http.MethodPut, http.MethodHead} {
-		r := httptest.NewRequest(method, "/shop", nil)
-		r.Host = "obs.af-south-1.myhuaweicloud.com:9000"
+	for _, tt := range []struct{ method, region string }{
+		{http.MethodPut, "af-south-1"}, {http.MethodHead, "af-south-1"}, {http.MethodHead, testRegion}, {http.MethodHead, "eu-west-101"},
+	} {
+		r := httptest.NewRequest(tt.method, "/shop", nil)
+		r.Host = "obs." + tt.region + ".myhuaweicloud.com:9000"
 		r.Header.Set("Authorization", alice)
 		w := httptest.NewRecorder()
 		e.svc.serve(w, r.WithContext(reqctx.With(r.Context(), &reqctx.Info{Region: testRegion})))
 		if w.Code != http.StatusOK {
-			t.Fatalf("%s: %d %s", method, w.Code, w.Body)
+			t.Fatalf("%s %s: %d %s", tt.method, r.Host, w.Code, w.Body)
 		}
 	}
 }
