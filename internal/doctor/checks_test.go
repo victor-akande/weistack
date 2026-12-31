@@ -20,6 +20,7 @@ func isolatedLinuxFake(lan bool) *fakeSystem {
 	if lan {
 		fs.addFile("/var/lib/weistack/tls/lan-ca-key.pem", 0o600, 999, 999, []byte("secret-lan"))
 	}
+	fs.addFile("/var/lib/weistack/tls/admin-credentials.json", 0o600, 999, 999, []byte("secret-admin"))
 	fs.addDir("/var/lib/weistack/data", 0o700, 999, 999)
 	fs.addFile("/var/lib/weistack/data/vault-key.json", 0o600, 999, 999, []byte("secret-vault"))
 	fs.addFile("/var/lib/weistack/data/weistack.db", 0o600, 999, 999, []byte("secret-db"))
@@ -59,6 +60,7 @@ func isolatedDarwinFake(lan bool) *fakeSystem {
 	if lan {
 		fs.addFile(stateDir+"/tls/lan-ca-key.pem", 0o600, 499, 499, []byte("secret-lan"))
 	}
+	fs.addFile(stateDir+"/tls/admin-credentials.json", 0o600, 499, 499, []byte("secret-admin"))
 	fs.addDir(stateDir+"/data", 0o700, 499, 499)
 	fs.addFile(stateDir+"/data/vault-key.json", 0o600, 499, 499, []byte("secret-vault"))
 	fs.addFile(stateDir+"/data/weistack.db", 0o600, 499, 499, []byte("secret-db"))
@@ -273,6 +275,60 @@ func TestCheckVaultKeyOpen(t *testing.T) {
 		m, _ := sys.ReadMarker()
 		c := checkVaultKeyOpen(sys, m, nil)
 		if c.Status != StatusFail || !strings.Contains(c.Detail, "cannot run") || !strings.Contains(c.Detail, "missing") {
+			t.Fatalf("got %+v", c)
+		}
+	})
+}
+
+func TestCheckAdminCredentialsOpen(t *testing.T) {
+	t.Parallel()
+	const file = "/var/lib/weistack/tls/admin-credentials.json"
+	readable := func() *fakeSystem {
+		sys := isolatedLinuxFake(false)
+		sys.fs.addDir("/var/lib/weistack", 0o755, 999, 999)
+		sys.fs.addDir("/var/lib/weistack/tls", 0o755, 999, 999)
+		return sys
+	}
+	check := func(sys *fakeSystem) Check {
+		m, err := sys.ReadMarker()
+		return checkAdminCredentialsOpen(sys, m, err)
+	}
+
+	t.Run("pass on EACCES", func(t *testing.T) {
+		t.Parallel()
+		if c := check(isolatedLinuxFake(false)); c.Status != StatusPass {
+			t.Fatalf("got %+v", c)
+		}
+	})
+	t.Run("pass when only the file is closed", func(t *testing.T) {
+		t.Parallel()
+		if c := check(readable()); c.Status != StatusPass {
+			t.Fatalf("got %+v", c)
+		}
+	})
+	t.Run("fail when open succeeds", func(t *testing.T) {
+		t.Parallel()
+		sys := readable()
+		sys.fs.addFile(file, 0o644, 999, 999, []byte("secret"))
+		c := check(sys)
+		if c.Status != StatusFail || !strings.Contains(c.Detail, "opened "+file) || strings.Contains(c.Detail, "secret") {
+			t.Fatalf("got %+v", c)
+		}
+	})
+	t.Run("fail on a symlink", func(t *testing.T) {
+		t.Parallel()
+		sys := readable()
+		delete(sys.fs.files, file)
+		sys.fs.addSymlink(file, "/etc/unreadable-target", 999, 999)
+		if c := check(sys); c.Status != StatusFail || !strings.Contains(c.Detail, "symlink") {
+			t.Fatalf("got %+v", c)
+		}
+	})
+	t.Run("fail cannot run when missing", func(t *testing.T) {
+		t.Parallel()
+		sys := readable()
+		delete(sys.fs.files, file)
+		if c := check(sys); c.Status != StatusFail || !strings.Contains(c.Detail, "missing") {
 			t.Fatalf("got %+v", c)
 		}
 	})
@@ -802,8 +858,8 @@ func TestUnreachableChecks(t *testing.T) {
 	t.Parallel()
 
 	checks := unreachableChecks(service.Marker{}, os.ErrNotExist)
-	if len(checks) != 9 {
-		t.Fatalf("len(unreachableChecks) = %d, want 9", len(checks))
+	if len(checks) != 10 {
+		t.Fatalf("len(unreachableChecks) = %d, want 10", len(checks))
 	}
 	for _, c := range checks {
 		if c.Status != StatusFail || c.Detail != UnreachableDetail {

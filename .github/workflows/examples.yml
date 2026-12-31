@@ -4,7 +4,9 @@ name: Examples
 # built from this commit, started with the action under -iam=enforce -lan,
 # as the guide's cloud machine runs it. KooCLI is not installed here, so
 # test.sh skips its checks; the guide's other tools all run.
-# agents-on-the-record installs WeiStack as a service itself, with sudo.
+# agents-on-the-record and approve-before-delete install WeiStack as a
+# service themselves, with sudo; region-failover starts its own from a
+# terminal.
 
 on:
   pull_request:
@@ -235,6 +237,101 @@ jobs:
         env:
           WEISTACK: ${{ github.workspace }}/bin/weistack
         run: ./examples/agents-on-the-record/test.sh service
+
+  approve-before-delete:
+    name: approve-before-delete (${{ matrix.os }})
+    needs: check
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || (needs.check.result == 'success' && needs.check.outputs.run == 'true')) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.17.2"
+          terraform_wrapper: false
+      - name: Build WeiStack
+        run: go build -o bin/weistack ./cmd/weistack
+      # ci/claude.py stands in for the AI agent: there is no model here.
+      - name: Run the guide from a terminal, without root
+        env:
+          WEISTACK: ${{ github.workspace }}/bin/weistack
+        run: ./examples/approve-before-delete/test.sh terminal
+      # service install refuses a binary in a directory others can write,
+      # as the runner's /usr/local/bin is.
+      - name: Give /usr/local/bin its usual permissions
+        if: runner.os == 'Linux'
+        run: sudo chmod 0755 /usr/local/bin
+      - name: Run the guide as a service, with a user for the agent
+        env:
+          WEISTACK: ${{ github.workspace }}/bin/weistack
+        run: ./examples/approve-before-delete/test.sh service
+
+  approve-before-delete-windows:
+    name: approve-before-delete (windows, ${{ matrix.shell }})
+    needs: check
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || (needs.check.result == 'success' && needs.check.outputs.run == 'true')) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # As in windows-powershell: Windows PowerShell 5.1, and PowerShell 7.
+        shell: [powershell, pwsh]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.17.2"
+          terraform_wrapper: false
+      - name: Build WeiStack
+        shell: pwsh
+        run: go build -o bin/weistack.exe ./cmd/weistack
+      # ci/claude.py stands in for the AI agent, as in test.sh.
+      - name: Run part 1 of the guide (Windows PowerShell 5.1)
+        if: matrix.shell == 'powershell'
+        shell: powershell
+        run: ./examples/approve-before-delete/test.ps1 -Exe "$PWD\bin\weistack.exe"
+      - name: Run part 1 of the guide (PowerShell 7)
+        if: matrix.shell == 'pwsh'
+        shell: pwsh
+        run: ./examples/approve-before-delete/test.ps1 -Exe "$PWD\bin\weistack.exe"
+
+  region-failover:
+    name: region-failover (${{ matrix.os }})
+    needs: check
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || (needs.check.result == 'success' && needs.check.outputs.run == 'true')) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.17.2"
+          terraform_wrapper: false
+      - name: Build WeiStack
+        run: go build -o bin/weistack ./cmd/weistack
+      - name: Run the guide
+        env:
+          WEISTACK: ${{ github.workspace }}/bin/weistack
+        run: ./examples/region-failover/test.sh
 
   no-room-at-the-inn:
     name: no-room-at-the-inn (${{ matrix.os }})

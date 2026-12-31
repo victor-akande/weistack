@@ -5,16 +5,20 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/victor-akande/weistack/internal/core/audit"
+	"github.com/victor-akande/weistack/internal/core/recorder"
+	"github.com/victor-akande/weistack/internal/core/reqbody"
 	"github.com/victor-akande/weistack/internal/mcp"
 )
 
@@ -158,8 +162,17 @@ func TestMCPActsAsTheAgent(t *testing.T) {
 
 			var who mcp.WhoamiOut
 			callTool(t, cs, mcp.ToolWhoami, nil, &who)
-			if who.Agent != "bot" || who.Policy != "readonly" || who.SessionExpires == "" {
+			if who.Agent != "bot" || who.Policy != "readonly" || who.SessionExpires == "" ||
+				who.AccountID == "" || who.AccountID != e.readAgentFile(t, "bot").AccountID {
 				t.Errorf("whoami = %+v", who)
+			}
+
+			// Config's operations need the account in their path: it
+			// defaults to the agent's.
+			var resources mcp.CallOut
+			callTool(t, cs, mcp.ToolCall, map[string]any{"service": "rms", "operation": "ListAllResources"}, &resources)
+			if resources.Status != 200 {
+				t.Errorf("ListAllResources without path_params = %+v", resources)
 			}
 
 			var found mcp.SearchOut
@@ -250,6 +263,23 @@ func TestMCPActsAsTheAgent(t *testing.T) {
 	callTool(t, cs, mcp.ToolDescribe, map[string]any{"operation": "DeleteVpc", "service": "vpc"}, &described)
 	if len(described.Operations) == 0 || described.Operations[0].Allowed != "denied" {
 		t.Errorf("describe DeleteVpc = %+v", described.Operations)
+	}
+	// Describe has the request body's fields; search leaves them out.
+	var withBody mcp.OperationsOut
+	callTool(t, cs, mcp.ToolDescribe, map[string]any{"operation": "CreateVpc", "service": "vpc"}, &withBody)
+	if len(withBody.Operations) != 1 || !slices.Contains(withBody.Operations[0].Body, reqbody.Field{Name: "vpc", Type: "object", Required: reqbody.RequiredYes}) ||
+		!slices.Contains(withBody.Operations[0].Body, reqbody.Field{Name: "vpc.name", Type: "string", Required: reqbody.RequiredNo}) {
+		t.Errorf("describe CreateVpc = %+v", withBody.Operations)
+	}
+	if len(described.Operations) > 0 && described.Operations[0].Body != nil {
+		t.Errorf("DeleteVpc takes no body, described with %+v", described.Operations[0].Body)
+	}
+	var searched mcp.SearchOut
+	callTool(t, cs, mcp.ToolSearch, map[string]any{"query": "create vpc", "service": "vpc"}, &searched)
+	for _, op := range searched.Operations {
+		if op.Body != nil {
+			t.Errorf("search returns the body of %s", op.Operation)
+		}
 	}
 
 	evs := e.agentEvents(t, "CreateVpc")
@@ -471,4 +501,66 @@ func TestMCPCommandRefusals(t *testing.T) {
 	if err := run(nil, "ghost", "-agents-dir", dir); err == nil || !strings.Contains(err.Error(), "no agent file") {
 		t.Errorf("no file = %v", err)
 	}
+}
+
+// TestMCPSignInKeepsTheChangesRequestID: an agent's sign-in is not a
+// change, so the Config history of its first change names the request
+// that made it (#342).
+func TestMCPSignInKeepsTheChangesRequestID(t *testing.T) {
+	t.Parallel()
+	e := newMCPEnv(t)
+	e.mustRun(t, "create", "ops", "-policy", "operator")
+	account := e.readAgentFile(t, "ops").AccountID
+	admin := func(method, path, body string, want int) string {
+		t.Helper()
+		status, out := e.do(t, e.admin, "", method, path, body)
+		if status != want {
+			t.Fatalf("%s %s = %d %s, want %d", method, path, status, out, want)
+		}
+		return out
+	}
+
+	obsTraceClient{addr: e.inst.addr, creds: e.admin}.mustDo(t, http.MethodPut, "/config-archive", "", nil, http.StatusOK)
+	admin(http.MethodPost, "/iam/v3.0/OS-AGENCY/agencies",
+		`{"agency": {"name": "rms_tracker_agency", "domain_id": "`+account+`", "trust_domain_name": "op_svc_rms"}}`, http.StatusCreated)
+	admin(http.MethodPut, "/rms/v1/resource-manager/domains/"+account+"/tracker-config",
+		`{"channel": {"obs": {"bucket_name": "config-archive", "region_id": "ap-southeast-1"}},
+		"selector": {"all_supported": true, "resource_types": []}, "agency_name": "rms_tracker_agency"}`, http.StatusOK)
+	// Everything so far is captured, so only what follows is pending.
+	admin(http.MethodPost, "/_weistack/config/capture", "", http.StatusOK)
+
+	// WeiStack also captures by itself, a little after a change, and a VPC
+	// made while it does gets no request ID (#466). So try again: an
+	// agent's sign-in that counts as a change fails every try.
+	var out, want string
+	for try := range 4 {
+		if try > 0 {
+			time.Sleep(2 * recorder.DefaultDebounceDelay)
+		}
+		cs := e.mcpClient(t, "ops", "") // signs in
+		var made mcp.CallOut
+		callTool(t, cs, mcp.ToolCall, map[string]any{
+			"service": "vpc", "operation": "CreateVpc", "reason": "first change",
+			"body": map[string]any{"vpc": map[string]any{"name": "first-" + strconv.Itoa(try), "cidr": "10.0.0.0/16"}},
+		}, &made)
+		id := findString(made.Body, "id")
+		if made.Status != http.StatusOK || id == "" || made.RequestID == "" {
+			t.Fatalf("CreateVpc = %+v", made)
+		}
+		admin(http.MethodPost, "/_weistack/config/capture", "", http.StatusOK)
+
+		var history struct {
+			Items []struct {
+				RequestID string `json:"request_id"`
+			} `json:"items"`
+		}
+		out, want = admin(http.MethodGet, "/_weistack/config/history?resource_id="+id, "", http.StatusOK), made.RequestID
+		if err := json.Unmarshal([]byte(out), &history); err != nil {
+			t.Fatal(err)
+		}
+		if len(history.Items) > 0 && history.Items[0].RequestID == want {
+			return
+		}
+	}
+	t.Errorf("history = %s, want request_id %s", out, want)
 }

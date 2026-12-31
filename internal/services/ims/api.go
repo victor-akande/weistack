@@ -12,6 +12,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/pagination"
+	"github.com/victor-akande/weistack/internal/core/reqbody"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
@@ -23,6 +24,7 @@ import (
 func (s *Service) Routes(r chi.Router) {
 	act, image := authz.Action, authz.Param("image", "image_id")
 	r.Use(authz.Service(authz.ServiceOptions{Name: "ims", Style: apierr.StyleNested}))
+	r.Use(reqbody.Use(requestBodies))
 	r.Use(auditResource("image_id", "job_id"))
 	r.With(reqctx.Op("ListImages"), act("ims:images:list")).Get("/v2/cloudimages", s.handle(s.handleListImages))
 	r.With(reqctx.Op("CreateImage"), authz.DeferAction("ims:serverImages:create")).Post("/v2/cloudimages/action", s.handle(s.handleCreateImage))

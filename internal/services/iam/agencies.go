@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/budget"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	policydoc "github.com/victor-akande/weistack/internal/core/policy"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
@@ -187,10 +188,12 @@ type classicAgencyChange struct {
 	Duration        json.RawMessage `json:"duration"`
 }
 
+type agencyBody struct {
+	Agency *classicAgencyChange `json:"agency"`
+}
+
 func readClassicAgency(r *http.Request) (classicAgencyChange, error) {
-	var b struct {
-		Agency *classicAgencyChange `json:"agency"`
-	}
+	var b agencyBody
 	if err := decodeClassic(r, &b); err != nil {
 		return classicAgencyChange{}, err
 	}
@@ -533,16 +536,18 @@ func checkTrustPolicy(doc string) error {
 
 func validSession(n int) bool { return n >= minSessionDuration && n <= maxSessionDuration }
 
+type createAgencyV5Body struct {
+	Name        string  `json:"agency_name"`
+	Path        string  `json:"path"`
+	TrustPolicy string  `json:"trust_policy"`
+	MaxSession  *int    `json:"max_session_duration"`
+	Description *string `json:"description"`
+}
+
 // POST /v5/agencies
 func (s *Service) handleCreateAgencyV5(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	var b struct {
-		Name        string  `json:"agency_name"`
-		Path        string  `json:"path"`
-		TrustPolicy string  `json:"trust_policy"`
-		MaxSession  *int    `json:"max_session_duration"`
-		Description *string `json:"description"`
-	}
+	var b createAgencyV5Body
 	decodeErr := decodeV5(r, &b)
 	name := b.Name
 	if name != "" {
@@ -633,13 +638,15 @@ func (s *Service) handleGetAgencyV5(w http.ResponseWriter, r *http.Request) erro
 	return httpx.WriteJSON(w, http.StatusOK, map[string]v5AgencyView{"agency": v})
 }
 
+type updateAgencyV5Body struct {
+	MaxSession  *int    `json:"max_session_duration"`
+	Description *string `json:"description"`
+}
+
 // PUT /v5/agencies/{agency_id}
 func (s *Service) handleUpdateAgencyV5(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	var b struct {
-		MaxSession  *int    `json:"max_session_duration"`
-		Description *string `json:"description"`
-	}
+	var b updateAgencyV5Body
 	if err := decodeV5(r, &b); err != nil {
 		return err
 	}
@@ -662,11 +669,13 @@ func (s *Service) handleUpdateAgencyV5(w http.ResponseWriter, r *http.Request) e
 	return httpx.WriteJSON(w, http.StatusOK, map[string]v5AgencyView{"agency": s.v5AgencyView(ctx, a)})
 }
 
+type updateTrustPolicyV5Body struct {
+	TrustPolicy string `json:"trust_policy"`
+}
+
 // PUT /v5/agencies/{agency_id}/trust-policy
 func (s *Service) handleUpdateTrustPolicyV5(w http.ResponseWriter, r *http.Request) error {
-	var b struct {
-		TrustPolicy string `json:"trust_policy"`
-	}
+	var b updateTrustPolicyV5Body
 	if err := decodeV5(r, &b); err != nil {
 		return err
 	}
@@ -734,13 +743,15 @@ func linkedAgencyName(principal string) (name, path string) {
 	return "ServiceLinkedAgencyFor" + strings.TrimPrefix(principal, "service."), "service-linked-agency/" + principal + "/"
 }
 
+type createServiceLinkedAgencyV5Body struct {
+	ServicePrincipal string  `json:"service_principal"`
+	Description      *string `json:"description"`
+}
+
 // PUT /v5/service-linked-agencies
 func (s *Service) handleCreateServiceLinkedAgencyV5(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	var b struct {
-		ServicePrincipal string  `json:"service_principal"`
-		Description      *string `json:"description"`
-	}
+	var b createServiceLinkedAgencyV5Body
 	decodeErr := decodeV5(r, &b)
 	name, path := linkedAgencyName(b.ServicePrincipal)
 	full := ""
@@ -796,7 +807,7 @@ func (s *Service) handleDeleteServiceLinkedAgencyV5(w http.ResponseWriter, r *ht
 		return err
 	}
 	task := deletionTask{ID: s.ids.Hex32(), AgencyID: a.ID, CreatedAt: s.now().UTC()}
-	if err := s.deletionTasks(ctx).Create(ctx, task.ID, task); err != nil {
+	if err := s.deletionTasks(ctx).Create(budget.Unlimited(ctx), task.ID, task); err != nil {
 		return err
 	}
 	return httpx.WriteJSON(w, http.StatusOK, map[string]string{"deletion_task_id": task.ID})

@@ -5,11 +5,15 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/approval"
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
 	"github.com/victor-akande/weistack/internal/core/pagination"
 	"github.com/victor-akande/weistack/internal/core/quota"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
@@ -92,6 +96,7 @@ func (s *Service) createPublicIP(ctx context.Context, t Tenant, req createPublic
 
 	portID := ""
 	privateIP := ""
+	deviceID := ""
 	if opt.PortID != nil && *opt.PortID != "" {
 		port, ok, err := s.ports.Port(ctx, t, *opt.PortID)
 		if err != nil {
@@ -102,6 +107,7 @@ func (s *Service) createPublicIP(ctx context.Context, t Tenant, req createPublic
 		}
 		portID = port.ID
 		privateIP = port.IP
+		deviceID = port.DeviceID
 	}
 
 	existing, err := s.publicips(t).List(ctx, nil)
@@ -129,6 +135,12 @@ func (s *Service) createPublicIP(ctx context.Context, t Tenant, req createPublic
 	if !s.quotas.Allows(quota.VPCPublicIP, len(existing), 1) {
 		quota.Refuse(ctx, quota.VPCPublicIP)
 		return publicIP{}, errPublicIPQuota()
+	}
+
+	w := authz.Where(ctx, t.Region, t.ProjectID)
+	goes := append(portEntries(w, portID, deviceID, ""), joinEntries(w, bwOpt, "")...)
+	if err := approval.Confirm(ctx, actionCreate, []string{""}, goes); err != nil {
+		return publicIP{}, err
 	}
 
 	pipID := s.ids.UUID()
@@ -162,7 +174,7 @@ func (s *Service) createPublicIP(ctx context.Context, t Tenant, req createPublic
 			UpdatedAt:           now,
 		}
 		if err := s.bandwidths(t).Create(ctx, bw.ID, bw); err != nil {
-			_ = s.releaseAddress(ctx, t.Region, addr)
+			s.rollbackPublicIPCreate(ctx, t, addr, bwID, pipID, bwOpt.ShareType, false, now)
 			return publicIP{}, err
 		}
 	} else {
@@ -171,7 +183,7 @@ func (s *Service) createPublicIP(ctx context.Context, t Tenant, req createPublic
 			b.UpdatedAt = now
 			return nil
 		}); err != nil {
-			_ = s.releaseAddress(ctx, t.Region, addr)
+			s.rollbackPublicIPCreate(ctx, t, addr, bwID, pipID, bwOpt.ShareType, false, now)
 			return publicIP{}, err
 		}
 	}
@@ -191,15 +203,39 @@ func (s *Service) createPublicIP(ctx context.Context, t Tenant, req createPublic
 		UpdatedAt:           now,
 	}
 	if err := s.publicips(t).Create(ctx, pip.ID, pip); err != nil {
-		_ = s.releaseAddress(ctx, t.Region, addr)
-		if bwOpt.ShareType == ShareTypePer {
-			_ = s.bandwidths(t).Delete(ctx, bwID)
-		}
+		s.rollbackPublicIPCreate(ctx, t, addr, bwID, pipID, bwOpt.ShareType, true, now)
 		return publicIP{}, err
 	}
 
 	s.schedulePublicIPActivation(ctx, t, pip.ID)
 	return pip, nil
+}
+
+// rollbackPublicIPCreate undoes an address claim and (when bwWritten) its
+// bandwidth creation or shared-bandwidth membership on a detached context.
+func (s *Service) rollbackPublicIPCreate(ctx context.Context, t Tenant, addr, bwID, pipID, shareType string, bwWritten bool, now time.Time) {
+	rctx, cancel := reqctx.Rollback(ctx)
+	defer cancel()
+
+	if err := s.releaseAddress(rctx, t.Region, addr); err != nil {
+		s.log.ErrorContext(rctx, "rolling back EIP address failed", "publicip_id", pipID, "address", addr, "error", err)
+	}
+	if !bwWritten {
+		return
+	}
+	if shareType == ShareTypePer {
+		if err := s.bandwidths(t).Delete(rctx, bwID); err != nil && !errors.Is(err, store.ErrNotFound) {
+			s.log.ErrorContext(rctx, "rolling back PER bandwidth failed", "publicip_id", pipID, "bandwidth_id", bwID, "error", err)
+		}
+		return
+	}
+	if _, err := s.bandwidths(t).Update(rctx, bwID, func(b *bandwidth) error {
+		b.PublicIPIDs = removePublicIPID(b.PublicIPIDs, pipID)
+		b.UpdatedAt = now
+		return nil
+	}); err != nil && !errors.Is(err, store.ErrNotFound) {
+		s.log.ErrorContext(rctx, "rolling back WHOLE bandwidth membership failed", "publicip_id", pipID, "bandwidth_id", bwID, "error", err)
+	}
 }
 
 func (s *Service) schedulePublicIPActivation(ctx context.Context, t Tenant, id string) {
@@ -294,6 +330,8 @@ type updatePublicIPSpec struct {
 	PortID        *string
 	IPVersion     *int
 	Alias         *string
+	// ForServer is set when creating a server binds the EIP.
+	ForServer bool
 }
 
 // binds reports whether the update binds the EIP to a port: it names one.
@@ -369,6 +407,7 @@ func (s *Service) updatePublicIP(ctx context.Context, t Tenant, id string, spec 
 			pip.PortID = port.ID
 			pip.PrivateIP = port.IP
 			pip.Status = StatusActive
+			pip.ReleaseWithPort = false // it was for the server it was made with
 		}
 	} else if doUnbind {
 		if pip.Status == StatusPendingCreate {
@@ -378,11 +417,17 @@ func (s *Service) updatePublicIP(ctx context.Context, t Tenant, id string, spec 
 			pip.PortID = ""
 			pip.PrivateIP = ""
 			pip.Status = StatusDown
+			pip.ReleaseWithPort = false
 		}
 	}
 
 	if spec.Alias != nil {
 		pip.Alias = *spec.Alias
+	}
+	if !spec.ForServer {
+		if err := confirmUpdate(ctx, t, pip, doBind, doUnbind); err != nil {
+			return publicIP{}, err
+		}
 	}
 	pip.UpdatedAt = s.nowUTC()
 	if err := s.publicips(t).Put(ctx, pip.ID, pip); err != nil {
@@ -408,33 +453,42 @@ func (s *Service) deletePublicIP(ctx context.Context, t Tenant, id string) error
 	if pip.Status == StatusPendingCreate {
 		return errPublicIPBusy()
 	}
+	bws, err := s.dedicated(ctx, t, pip)
+	if err != nil {
+		return err
+	}
+	w := authz.Where(ctx, t.Region, t.ProjectID)
+	urn := PublicIPURN(w.Region, w.AccountID, pip.ID)
+	if err := approval.Confirm(ctx, actionDelete, []string{urn}, bandwidthEntries(w, bws, urn)); err != nil {
+		return err
+	}
 
-	s.engine.Cancel(pip.ID)
 	if err := s.publicips(t).Delete(ctx, pip.ID); err != nil {
 		return err
 	}
-	if err := s.releaseAddress(ctx, t.Region, pip.Address); err != nil {
+	s.engine.Cancel(pip.ID)
+	rctx, cancel := reqctx.Rollback(ctx)
+	defer cancel()
+	if err := s.releaseAddress(rctx, t.Region, pip.Address); err != nil {
 		return err
 	}
 	if pip.BandwidthID != "" {
-		bw, err := s.bandwidths(t).Get(ctx, pip.BandwidthID)
+		bw, err := s.bandwidths(t).Get(rctx, pip.BandwidthID)
 		if err == nil {
 			switch bw.ShareType {
 			case ShareTypePer:
-				_ = s.bandwidths(t).Delete(ctx, bw.ID)
+				if err := s.bandwidths(t).Delete(rctx, bw.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+					s.log.ErrorContext(rctx, "deleting PER bandwidth after EIP delete failed", "publicip_id", pip.ID, "bandwidth_id", bw.ID, "error", err)
+				}
 			case ShareTypeWhole:
 				now := s.nowUTC()
-				_, _ = s.bandwidths(t).Update(ctx, bw.ID, func(b *bandwidth) error {
-					kept := make([]string, 0, len(b.PublicIPIDs))
-					for _, pid := range b.PublicIPIDs {
-						if pid != pip.ID {
-							kept = append(kept, pid)
-						}
-					}
-					b.PublicIPIDs = kept
+				if _, err := s.bandwidths(t).Update(rctx, bw.ID, func(b *bandwidth) error {
+					b.PublicIPIDs = removePublicIPID(b.PublicIPIDs, pip.ID)
 					b.UpdatedAt = now
 					return nil
-				})
+				}); err != nil && !errors.Is(err, store.ErrNotFound) {
+					s.log.ErrorContext(rctx, "removing EIP from WHOLE bandwidth after delete failed", "publicip_id", pip.ID, "bandwidth_id", bw.ID, "error", err)
+				}
 			}
 		} else if !errors.Is(err, store.ErrNotFound) {
 			return err

@@ -19,7 +19,8 @@ import (
 // is a bucket; each value is a 16-byte header (creation sequence and
 // version, big-endian) followed by the caller's data.
 type Bolt struct {
-	db *bolt.DB
+	db       *bolt.DB
+	pageSize int64
 
 	closeOnce sync.Once
 	closeErr  error
@@ -49,6 +50,9 @@ func openBolt(path string, current uint64, steps map[uint64]migration) (*Bolt, e
 		NoSync:         true,
 		NoFreelistSync: true,
 	})
+	if errors.Is(err, bolterrors.ErrTimeout) {
+		return nil, fmt.Errorf("store: opening %s: %w: another program has it open, perhaps a WeiStack that still runs", path, err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("store: opening %s: %w", path, err)
 	}
@@ -56,7 +60,7 @@ func openBolt(path string, current uint64, steps map[uint64]migration) (*Bolt, e
 		_ = db.Close()
 		return nil, err
 	}
-	return &Bolt{db: db}, nil
+	return &Bolt{db: db, pageSize: int64(db.Info().PageSize)}, nil
 }
 
 var _ Store = (*Bolt)(nil)
@@ -140,6 +144,23 @@ func (b *Bolt) List(ctx context.Context, scope Scope) ([]Record, error) {
 		return lerr
 	})
 	return out, mapBoltErr(err)
+}
+
+// Any implements Store.
+func (b *Bolt) Any(ctx context.Context, scope Scope) (bool, error) {
+	key, err := prepare(ctx, scope)
+	if err != nil {
+		return false, err
+	}
+	found := false
+	err = b.db.View(func(tx *bolt.Tx) error {
+		if bkt := tx.Bucket(key); bkt != nil {
+			k, _ := bkt.Cursor().First()
+			found = k != nil
+		}
+		return nil
+	})
+	return found, mapBoltErr(err)
 }
 
 func bucketRecords(bkt *bolt.Bucket) ([]Record, error) {
@@ -436,13 +457,24 @@ func (b *Bolt) Scopes(ctx context.Context, kind string) ([]Scope, error) {
 	return scopesOf(keys, kind)
 }
 
-// Size returns the size of the database file.
+// Size returns the size of the database's pages that are in use. The file
+// is larger: it never shrinks, new records fill the pages that deleted ones
+// leave, and it grows ahead of what is written. bbolt counts the free pages
+// when it opens the file and at the end of each write.
 func (b *Bolt) Size() int64 {
-	info, err := os.Stat(b.db.Path())
-	if err != nil {
+	// A write between the two reads makes the size wrong by about what it
+	// wrote. The size is never negative: the free pages are among all pages,
+	// which only become more.
+	stats := b.db.Stats()
+	free := int64(stats.FreePageN+stats.PendingPageN) * b.pageSize
+	var all int64
+	if err := b.db.View(func(tx *bolt.Tx) error {
+		all = tx.Size()
+		return nil
+	}); err != nil {
 		return 0
 	}
-	return info.Size()
+	return all - free
 }
 
 // Close flushes the database to disk and releases the file lock. It is

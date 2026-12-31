@@ -55,6 +55,12 @@ The same values are the action's outputs: `endpoint`, `region`,
 | `args` | | Further flags, such as `-persist` |
 | `token` | `github.token` | The token used to download the release |
 
+The action starts WeiStack with `WEISTACK_APPROVALS=deny`, so any call that
+matches an [approval rule](approvals.md) is refused immediately with
+`403 WeiStack.0904` instead of waiting for a person in CI. Passing
+`-approvals auto` in `args` overrides the environment when a workflow tests
+the approval flow itself.
+
 ## Examples
 
 Test with credentials enforced, so a client that signs wrongly fails as it

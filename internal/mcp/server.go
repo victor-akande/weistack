@@ -22,8 +22,8 @@ import (
 	"github.com/victor-akande/weistack/internal/core/audit"
 )
 
-// maxResult bounds the body a tool returns to the agent, in bytes.
-const maxResult = 64 << 10
+// MaxResult bounds the body a tool returns to the agent, in bytes.
+const MaxResult = 64 << 10
 
 // maxLine bounds one JSON-RPC message from the client.
 const maxLine = 1 << 20
@@ -46,6 +46,9 @@ const (
 	ToolQuotas   = "weistack_quota_status"
 	ToolExplain  = "weistack_explain_denial"
 )
+
+// configService is the catalogue's name for Config (RMS).
+const configService = "rms"
 
 // ErrAcceptMode is returned when WeiStack runs under -iam=accept, where
 // any key works and an agent's limits mean nothing.
@@ -129,14 +132,17 @@ func (s *Server) MCP() *mcp.Server {
 		InputSchema: searchSchema,
 	}, s.search)
 	mcp.AddTool(srv, &mcp.Tool{
-		Name:        ToolDescribe,
-		Description: "One operation: its method, path and path parameters, the IAM actions that authorize it, its audit trace name, whether it only reads, and its documentation page, which has the request body's fields.",
+		Name: ToolDescribe,
+		Description: "One operation: its method, path and path parameters, the IAM actions that authorize it, its audit trace name, whether it only reads, its documentation page, and the fields of its request body. " +
+			"In body, a name is a path: vpc.name is name inside vpc, servers[].id is id in each item of servers, and [] starts a body that is itself an array. " +
+			"required is yes, no (WeiStack accepts a request without it), or depends (on the request's other fields); when absent, it is not known. A field inside an object is required only when the object is sent. " +
+			"more marks an object whose own fields are not listed: they are on the documentation page. Without body, the operation takes none.",
 		Annotations: reads,
 	}, s.describe)
 	destructive := true
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: ToolCall,
-		Description: "Call one operation as this agent. path_params fills the path's {parameters} ({project_id} defaults to the agent's project); query and body are sent as given. " +
+		Description: "Call one operation as this agent. path_params fills the path's {parameters} ({project_id} defaults to the agent's project, and {domain_id} to its account for Config, service rms); query and body are sent as given. " +
 			"An operation that writes needs a reason (1 to 500 characters), recorded in the audit log. Returns the HTTP status and the response body.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructive, OpenWorldHint: &closed},
 	}, s.call)
@@ -149,6 +155,7 @@ type WhoamiOut struct {
 	Agent          string `json:"agent"`
 	Agency         string `json:"agency"`
 	Policy         string `json:"policy,omitempty"`
+	AccountID      string `json:"account_id"`
 	ProjectID      string `json:"project_id"`
 	Region         string `json:"region"`
 	Endpoint       string `json:"endpoint"`
@@ -161,7 +168,7 @@ func (s *Server) whoami(ctx context.Context, _ *mcp.CallToolRequest, _ struct{})
 	}
 	return nil, WhoamiOut{
 		Agent: s.file.Name, Agency: s.file.AgencyName, Policy: s.file.Policy,
-		ProjectID: s.file.ProjectID, Region: s.file.Region, Endpoint: s.caller.base,
+		AccountID: s.file.AccountID, ProjectID: s.file.ProjectID, Region: s.file.Region, Endpoint: s.caller.base,
 		SessionExpires: s.caller.Expires().UTC().Format(time.RFC3339),
 	}, nil
 }
@@ -221,6 +228,10 @@ func (s *Server) search(ctx context.Context, _ *mcp.CallToolRequest, in SearchIn
 		out.Operations = []Operation{}
 	}
 	out.Operations = slices.Clone(out.Operations)
+	for i := range out.Operations {
+		// A page of bodies would be too large: describe has them.
+		out.Operations[i].Body = nil
+	}
 	s.annotate(ctx, out.Operations)
 	if out.HasMore {
 		out.NextOffset = to
@@ -261,14 +272,15 @@ type CallIn struct {
 type CallOut struct {
 	Status int `json:"status"`
 	// Body is the response's JSON, or its text when it is not JSON.
-	Body      any    `json:"body,omitempty"`
-	Truncated bool   `json:"truncated,omitempty"`
-	RequestID string `json:"request_id,omitempty"`
+	Body      any       `json:"body,omitempty"`
+	Truncated bool      `json:"truncated,omitempty"`
+	RequestID string    `json:"request_id,omitempty"`
+	Approval  *Approval `json:"approval,omitempty"`
 	// Hint says what to do next, when there is something to do.
 	Hint string `json:"hint,omitempty"`
 }
 
-// truncatedHint is CallOut.Hint for a body cut at maxResult.
+// truncatedHint is CallOut.Hint for a body cut at MaxResult.
 const truncatedHint = "The response was cut at 64 KiB, so body is text, not JSON. Ask for fewer items: " +
 	"most list operations take limit, with marker or offset, in query (the operation's documentation page lists them)."
 
@@ -338,8 +350,8 @@ func (s *Server) send(ctx context.Context, req *mcp.CallToolRequest, op Operatio
 	}
 	out := CallOut{Status: status, RequestID: header.Get("X-Request-Id")}
 	got = bytes.TrimSpace(got)
-	if len(got) > maxResult {
-		got, out.Truncated, out.Hint = cut(got, maxResult), true, truncatedHint
+	if len(got) > MaxResult {
+		got, out.Truncated, out.Hint = cut(got, MaxResult), true, truncatedHint
 	}
 	if len(got) > 0 {
 		var v any
@@ -347,6 +359,14 @@ func (s *Server) send(ctx context.Context, req *mcp.CallToolRequest, op Operatio
 			out.Body = v
 		} else {
 			out.Body = string(got)
+		}
+	}
+	if !out.Truncated {
+		if ap, hint := parseApproval(s.caller.base, status, header, got); ap != nil {
+			out.Approval = ap
+			if hint != "" {
+				out.Hint = hint
+			}
 		}
 	}
 	return out, nil
@@ -418,13 +438,20 @@ func (s *Server) pick(service, name, path string) (Operation, error) {
 }
 
 // fill puts the parameters in op's path, each escaped: a value cannot
-// add a segment or reach another path.
+// add a segment or reach another path. The agent's project is the default
+// for {project_id}, and its account for {domain_id} in Config's
+// operations; elsewhere {domain_id} can choose what the call acts on (the
+// scope of an IAM grant, for one), so the caller names it.
 func (s *Server) fill(op Operation, params map[string]string) (string, error) {
 	path := op.Path
 	for _, name := range op.PathParams {
 		v, ok := params[name]
-		if !ok && name == "project_id" {
+		switch {
+		case ok:
+		case name == "project_id":
 			v, ok = s.file.ProjectID, true
+		case name == "domain_id" && op.Service == configService:
+			v, ok = s.file.AccountID, true
 		}
 		if !ok || v == "" {
 			return "", fmt.Errorf("%s needs path_params.%s", op.Operation, name)

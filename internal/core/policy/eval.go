@@ -1,6 +1,9 @@
 package policy
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Request is an operation to authorize.
 type Request struct {
@@ -55,9 +58,9 @@ type Decision struct {
 	// Policy and Sid name the deciding Deny statement's source, or for
 	// an allowed request the first Allow found.
 	Policy, Sid string
-	// OnTags reports that the deciding Deny refers to tag condition
-	// keys, so that on other resources or with other tags it might not
-	// apply.
+	// OnTags reports that the deciding Deny refers to condition keys that
+	// differ by resource or request (tags, or a disk's encryption and
+	// key), so that on another it might not apply.
 	OnTags bool
 }
 
@@ -81,8 +84,8 @@ func Evaluate(req Request, sources []Source) Decision {
 }
 
 // EvaluateUntagged is Evaluate with the Deny statements that refer to tag
-// keys left out: it tells whether a Deny that does not depend on tags
-// would still decide.
+// or disk keys left out: it tells whether a Deny that does not depend on
+// them would still decide.
 func EvaluateUntagged(req Request, sources []Source) Decision {
 	return evaluate(req, sources, true)
 }
@@ -180,24 +183,10 @@ func mergeKeys(base, extra map[string][]string) map[string][]string {
 }
 
 func (st *statement) matchesAction(action string, aliases []string, classic bool) bool {
-	m := false
-	for _, p := range st.actions {
-		if glob(p, action) {
-			m = true
-			break
-		}
-		if classic {
-			for _, a := range aliases {
-				if glob(p, a) {
-					m = true
-					break
-				}
-			}
-			if m {
-				break
-			}
-		}
+	if !classic {
+		aliases = nil
 	}
+	m := slices.ContainsFunc(st.actions, func(p string) bool { return actionMatches(p, action, aliases) })
 	return m != st.notAct
 }
 

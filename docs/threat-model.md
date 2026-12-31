@@ -14,7 +14,8 @@ cloud.
 - **The local CA's key** (`-tls-dir`, `ca-key.pem`): clients that trust
   the CA accept the certificates it signs.
 - **The administrator's keys** (`admin-credentials.json` beside the CA,
-  or `-admin-access-key`).
+  or `-admin-access-key`) and the **approval rules** (`authority/` beside
+  them; see [approvals](approvals.md)).
 - **AI agents' files** (`agents/NAME.json` beside the CA): each holds the
   agent's bootstrap key, which starts sessions as the agent.
 - **The machine and the network** around WeiStack: its disk and memory,
@@ -62,7 +63,9 @@ cloud.
   `-lan` port too.
 - Quotas limit what each project holds.
 - `-max-data-bytes` caps the data on disk or in memory, and
-  `-max-body-bytes` caps JSON request bodies.
+  `-max-body-bytes` caps JSON request bodies. The database file keeps the
+  space of deleted records, so the disk can hold about twice the limit,
+  and somewhat more in unfavourable cases.
 
 **AI agents you run** ([agents](agents.md)), through `weistack mcp` or
 with their own credentials.
@@ -78,13 +81,21 @@ with their own credentials.
   `weistack agent revoke -now` stop it at once.
 - The audit log records each of its calls under the agent's name and
   session.
+- Optional [approval rules](approvals.md) can hold back selected allowed
+  calls until the administrator approves them with `weistack approve`.
 
 **Files you are handed.**
 
 - `weistack restore` writes only regular files, inside a directory that
   was missing or empty.
 - It refuses archives of a newer format.
-- A failed restore leaves nothing behind.
+- It checks the whole archive before the data directory appears, and refuses
+  one that is damaged or cut off. The check finds accidents. It does not
+  prove who made the archive.
+- A restore that is refused or fails leaves nothing behind. One that is
+  killed can leave a partial copy, `.NAME.restoring-*`, beside the data
+  directory, readable by its owner only. It can hold the vault key. The next
+  restore to the same place names it and does not remove it.
 
 **Whoever obtains a CA key.** There are two CAs, and clients refuse any
 certificate outside a CA's names:

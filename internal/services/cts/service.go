@@ -22,6 +22,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/auth"
 	"github.com/victor-akande/weistack/internal/core/authz"
@@ -29,6 +30,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/identity"
 	"github.com/victor-akande/weistack/internal/core/ids"
 	"github.com/victor-akande/weistack/internal/core/quota"
+	"github.com/victor-akande/weistack/internal/core/reqbody"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
@@ -53,9 +55,22 @@ type Buckets interface {
 	// BucketAccount reports whether a bucket exists and the account that
 	// owns it ("" when its owner's account is unknown).
 	BucketAccount(ctx context.Context, name string) (account string, ok bool, err error)
+	// CanCreateBucket returns the error that CreateBucket would give now.
+	// full says that it is the bucket quota's. It takes no lock.
+	CanCreateBucket(ctx context.Context, owner, name string) (full bool, err error)
 	// CreateBucket creates a private bucket in region, owned by owner
 	// (auth.Identity.Owner), as is_obs_created asks.
 	CreateBucket(ctx context.Context, owner, region, name string) error
+	// BucketEntry is a bucket's entry in the approval of a call on the
+	// target of. ok is false when there is no such bucket.
+	BucketEntry(ctx context.Context, name, of string) (entry approval.Target, ok bool, err error)
+}
+
+// Topics is WeiStack's SMN as the approval of a notification sees it.
+type Topics interface {
+	// TopicEntry is the entry of the topic that topicURN names now. ok is
+	// false when the project has none such.
+	TopicEntry(ctx context.Context, w approval.Where, topicURN, of string) (entry approval.Target, ok bool, err error)
 }
 
 // Deriver derives a key for a purpose from the data directory's vault
@@ -80,6 +95,8 @@ type Deps struct {
 	Quotas quota.Limits
 	// Buckets is OBS. Nil means no bucket exists.
 	Buckets Buckets
+	// Topics is SMN. Nil means no topic exists.
+	Topics Topics
 	// Keys are KMS's, to check a tracker's kms_id. Nil accepts any ID.
 	Keys cmk.Keys
 	// Now defaults to time.Now.
@@ -97,6 +114,7 @@ type Service struct {
 	gen      *ids.Generator
 	quotas   quota.Limits
 	buckets  Buckets
+	topics   Topics
 	keys     cmk.Keys
 	// ns derives stable IDs (LTS groups and streams) from tracker IDs.
 	ns []byte
@@ -119,7 +137,7 @@ func New(d Deps) (*Service, error) {
 	}
 	return &Service{
 		store: d.Store, log: d.Logger, trail: d.Log, accounts: d.Accounts, now: d.Now,
-		ids: newTraceIDs(d.Vault), gen: d.IDs, quotas: d.Quotas, buckets: d.Buckets, keys: d.Keys,
+		ids: newTraceIDs(d.Vault), gen: d.IDs, quotas: d.Quotas, buckets: d.Buckets, topics: d.Topics, keys: d.Keys,
 		ns: d.Vault.Derive("weistack:cts:derived-id"),
 	}, nil
 }
@@ -135,7 +153,8 @@ func (s *Service) Version() string { return "v3 (traces, trackers, notifications
 // no permission.
 func (s *Service) Routes(r chi.Router) {
 	act := authz.Action
-	r.Use(authz.Service(authz.ServiceOptions{Name: "cts", Style: apierr.StyleFlat, Deny: denied}))
+	r.Use(authz.Service(serviceOptions))
+	r.Use(reqbody.Use(requestBodies))
 
 	r.With(reqctx.Op("ListTraces"), act("cts:trace:list")).Get("/v3/{project_id}/traces", s.handle(s.handleListTraces))
 	r.With(reqctx.Op("ShowConfiguration"), authz.Public()).Get("/v3/{project_id}/configuration", s.handle(s.handleShowConfiguration))
@@ -146,18 +165,19 @@ func (s *Service) Routes(r chi.Router) {
 	r.With(reqctx.Op("ListTraceResources"), act("cts:trace:listResource")).Get("/v3/{domain_id}/resources", s.handle(s.handleListTraceResources))
 
 	// Trackers. The bucket check names the account, and Huawei files it
-	// under cts:tracker:list.
+	// under cts:tracker:list. An update or a delete is checked by its
+	// handler, on the trackers it changes (checkEach).
 	r.With(reqctx.Op("CreateTracker"), act("cts:tracker:create")).Post("/v3/{project_id}/tracker", s.handle(s.handleCreateTracker))
-	r.With(reqctx.Op("UpdateTracker"), act("cts:tracker:update")).Put("/v3/{project_id}/tracker", s.handle(s.handleUpdateTracker))
+	r.With(reqctx.Op("UpdateTracker"), authz.DeferAction("cts:tracker:update")).Put("/v3/{project_id}/tracker", s.handle(s.handleUpdateTracker))
 	r.With(reqctx.Op("ListTrackers"), act("cts:tracker:list")).Get("/v3/{project_id}/trackers", s.handle(s.handleListTrackers))
-	r.With(reqctx.Op("DeleteTracker"), act("cts:tracker:delete")).Delete("/v3/{project_id}/trackers", s.handle(s.handleDeleteTracker))
+	r.With(reqctx.Op("DeleteTracker"), authz.DeferAction("cts:tracker:delete")).Delete("/v3/{project_id}/trackers", s.handle(s.handleDeleteTracker))
 	r.With(reqctx.Op("ListQuotas"), act("cts:quota:get")).Get("/v3/{project_id}/quotas", s.handle(s.handleListQuotas))
 	r.With(reqctx.Op("CheckObsBuckets"), act("cts:tracker:list")).Post("/v3/{domain_id}/checkbucket", s.handle(s.handleCheckObsBuckets))
 
 	// Key event notifications: stored, not delivered until SMN exists (D6).
 	r.With(reqctx.Op("CreateNotification"), act("cts:notification:create")).Post("/v3/{project_id}/notifications", s.handle(s.handleCreateNotification))
-	r.With(reqctx.Op("UpdateNotification"), act("cts:notification:update")).Put("/v3/{project_id}/notifications", s.handle(s.handleUpdateNotification))
-	r.With(reqctx.Op("DeleteNotification"), act("cts:notification:delete")).Delete("/v3/{project_id}/notifications", s.handle(s.handleDeleteNotification))
+	r.With(reqctx.Op("UpdateNotification"), authz.DeferAction("cts:notification:update")).Put("/v3/{project_id}/notifications", s.handle(s.handleUpdateNotification))
+	r.With(reqctx.Op("DeleteNotification"), authz.DeferAction("cts:notification:delete")).Delete("/v3/{project_id}/notifications", s.handle(s.handleDeleteNotification))
 	r.With(reqctx.Op("ListNotifications"), act("cts:notification:list")).Get("/v3/{project_id}/notifications/{notification_type}", s.handle(s.handleListNotifications))
 
 	// Tracker tags; cts-tracker is the only resource type CTS documents.
@@ -176,6 +196,22 @@ func (s *Service) Routes(r chi.Router) {
 type tenant struct {
 	Region    string
 	ProjectID string
+}
+
+// checkEach reports whether the caller may perform the action on every
+// one of the resources of type typ, for an operation whose path does not
+// name what it changes. With no IDs, because the request is malformed or
+// names nothing that exists, it checks every resource of the type, so
+// that only a caller with the permission learns so.
+func checkEach(r *http.Request, action, typ string, ids ...string) error {
+	if len(ids) == 0 {
+		ids = []string{"*"}
+	}
+	res := make([]authz.Resource, len(ids))
+	for i, id := range ids {
+		res[i] = authz.Resource{Type: typ, Path: id}
+	}
+	return authz.Check(r, action, res...)
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, t tenant) error

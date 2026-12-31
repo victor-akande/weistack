@@ -26,6 +26,8 @@ const (
 
 	vaultKeyFile = "vault-key.json"
 	databaseFile = "weistack.db"
+	// adminCredentialsFile holds the administrator's keys, beside the CA.
+	adminCredentialsFile = "admin-credentials.json" //nolint:gosec // a file name, not a credential
 
 	systemdServiceUnit     = "weistack.service"
 	systemdCoredumpDir     = "/var/lib/systemd/coredump"
@@ -87,12 +89,13 @@ type procUIDs struct {
 // server-process check. On Windows this is not called.
 // stateDirChecks are the direct checks that probe paths inside StateDir.
 var stateDirChecks = map[string]bool{
-	"ca-key-open":     true,
-	"lan-ca-key-open": true,
-	"vault-key-open":  true,
-	"db-open":         true,
-	"data-list":       true,
-	"state-write":     true,
+	"ca-key-open":            true,
+	"lan-ca-key-open":        true,
+	"admin-credentials-open": true,
+	"vault-key-open":         true,
+	"db-open":                true,
+	"data-list":              true,
+	"state-write":            true,
 }
 
 // stateDirIdentity returns StateDir's device and inode from a no-follow walk.
@@ -135,6 +138,7 @@ func runDirectProbes(ctx context.Context, sys System, health Health, marker serv
 		checks = append(checks, lanCheck)
 	}
 	checks = append(checks,
+		checkAdminCredentialsOpen(sys, marker, markerErr),
 		checkVaultKeyOpen(sys, marker, markerErr),
 		checkDBOpen(sys, marker, markerErr),
 		checkDataList(sys, marker, markerErr),
@@ -155,6 +159,7 @@ func unreachableChecks(marker service.Marker, markerErr error) []Check {
 		ids = append(ids, "lan-ca-key-open")
 	}
 	ids = append(ids,
+		"admin-credentials-open",
 		"vault-key-open",
 		"db-open",
 		"data-list",
@@ -248,6 +253,18 @@ func checkLANCAKeyOpen(sys System, marker service.Marker, markerErr error) (Chec
 		}
 	}
 	return cannotRunCheck(id, fmt.Sprintf("open %s: %v", targetPath, err), reinstallServiceFix), true
+}
+
+// checkAdminCredentialsOpen fails when this user can read the administrator's
+// keys: with them, no policy holds the user back.
+func checkAdminCredentialsOpen(sys System, marker service.Marker, markerErr error) Check {
+	const id = "admin-credentials-open"
+	stateDir, errMsg, ok := markerStateDir(marker, markerErr)
+	if !ok {
+		return cannotRunCheck(id, errMsg, reinstallServiceFix)
+	}
+	p := path.Join(stateDir, "tls", adminCredentialsFile)
+	return checkOpenRefused(sys, id, p, fmt.Sprintf("%s is missing", p))
 }
 
 func checkVaultKeyOpen(sys System, marker service.Marker, markerErr error) Check {

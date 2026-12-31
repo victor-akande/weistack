@@ -24,6 +24,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/ids"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
 	"github.com/victor-akande/weistack/internal/core/quota"
+	"github.com/victor-akande/weistack/internal/core/reqbody"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/core/vault"
@@ -128,11 +129,7 @@ func (s *Service) Routes(r chi.Router) {
 	anyTopic := authz.Fixed("topic", "*")
 	anyTemplate := authz.Fixed("template", "*")
 	tmplRes := authz.Param("template", "message_template_id")
-	svcOpt := authz.Service(authz.ServiceOptions{
-		Name:  "smn",
-		Style: apierr.StyleRequestIDCodeMessage,
-		Deny:  denied,
-	})
+	svcOpt := authz.Service(serviceOptions)
 
 	// Public subscription link and signing certificate routes (not under a project).
 	r.Group(func(r chi.Router) {
@@ -145,6 +142,7 @@ func (s *Service) Routes(r chi.Router) {
 
 	r.Route("/v2/{project_id}", func(r chi.Router) {
 		r.Use(svcOpt)
+		r.Use(reqbody.Use(requestBodies))
 
 		// Topics.
 		r.With(reqctx.Op("CreateTopic"), act("smn:topic:create", anyTopic)).Post("/notifications/topics", s.handle(s.handleCreateTopic))

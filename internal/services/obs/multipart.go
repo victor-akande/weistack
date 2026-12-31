@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/victor-akande/weistack/internal/core/approval"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
@@ -58,20 +60,32 @@ const (
 
 // uploads returns the multipart uploads of one bucket.
 func (s *Service) uploads(bucket string) store.Collection[Upload] {
-	return store.Of[Upload](s.store, store.Scope{Region: globalRegion, ProjectID: store.Global, Kind: "obs.upload." + bucket})
+	return store.Of[Upload](s.store, uploadScope(bucket))
 }
 
-// getUpload returns an upload of the caller's bucket for the target key.
+func uploadScope(bucket string) store.Scope {
+	return store.Scope{Region: globalRegion, ProjectID: store.Global, Kind: kindUploadPrefix + bucket}
+}
+
+// getUpload returns an upload of the caller's bucket for the target key,
+// and the bucket.
 // An upload of another key is reported as missing, as in S3.
-func (s *Service) getUpload(c *call, id string) (Upload, error) {
-	if _, err := s.bucketFor(c.r.Context(), c.owner, c.target.Bucket); err != nil {
-		return Upload{}, err
+func (s *Service) getUpload(c *call, id string) (b Bucket, u Upload, err error) {
+	ctx := c.r.Context()
+	if b, err = s.bucketFor(ctx, c.owner, c.target.Bucket); err != nil {
+		return Bucket{}, Upload{}, err
 	}
-	u, err := s.uploads(c.target.Bucket).Get(c.r.Context(), id)
-	if errors.Is(err, store.ErrNotFound) || (err == nil && u.Key != c.target.Key) {
-		return Upload{}, errNoSuchUpload
+	err = s.inBucket(ctx, c.owner, b, func() (err error) {
+		u, err = s.uploads(b.Name).Get(ctx, id)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && u.Key != c.target.Key) {
+			return errNoSuchUpload
+		}
+		return err
+	})
+	if err != nil {
+		return Bucket{}, Upload{}, err
 	}
-	return u, err
+	return b, u, nil
 }
 
 type initiateResult struct {
@@ -108,7 +122,12 @@ func (s *Service) handleInitiateUpload(c *call) error {
 		Parts:       map[int]Part{},
 		SSE:         enc,
 	}
-	if err := s.uploads(c.target.Bucket).Create(ctx, u.ID, u); err != nil {
+	if err := s.inBucket(ctx, c.owner, b, func() error {
+		if err := approval.Confirm(ctx, actionPutObject, []string{ObjectURN(b.Name, u.Key)}, startEntries(b, u.Key)); err != nil {
+			return err
+		}
+		return s.uploads(b.Name).Create(ctx, u.ID, u)
+	}); err != nil {
 		return err
 	}
 	c.writeSSEHeaders(enc)
@@ -125,7 +144,7 @@ func (s *Service) handleUploadPart(c *call) error {
 	id := q.Get("uploadId")
 	// Fail fast before reading the body; the record is checked again
 	// when the part is recorded.
-	u, err := s.getUpload(c, id)
+	b, u, err := s.getUpload(c, id)
 	if err != nil {
 		return err
 	} else if u.Completing {
@@ -139,10 +158,6 @@ func (s *Service) handleUploadPart(c *call) error {
 	}
 	var wrap func(io.Writer) io.Writer
 	if partSSE.encrypted() {
-		b, err := s.bucketFor(ctx, c.owner, c.target.Bucket)
-		if err != nil {
-			return err
-		}
 		if wrap, err = s.encrypter(c, b.Region, partSSE); err != nil {
 			return err
 		}
@@ -157,17 +172,30 @@ func (s *Service) handleUploadPart(c *call) error {
 		part.IV = partSSE.IV
 	}
 
-	s.uploadMu.Lock()
 	var replaced string
-	_, err = s.uploads(c.target.Bucket).Update(ctx, id, func(u *Upload) error {
+	err = s.inBucket(ctx, c.owner, b, func() error {
+		s.uploadMu.Lock()
+		defer s.uploadMu.Unlock()
+		u, err := s.uploads(b.Name).Get(ctx, id)
+		if err != nil {
+			return err
+		}
 		if u.Completing || u.Key != c.target.Key {
 			return errNoSuchUpload
 		}
+		if err := approval.Confirm(ctx, actionPutObject, []string{ObjectURN(b.Name, u.Key)}, partEntries(b, u, number)); err != nil {
+			return err
+		}
+		if !s.blobs.has(blob) {
+			return errBodyReset
+		}
 		replaced = u.Parts[number].Blob
+		if u.Parts == nil {
+			u.Parts = map[int]Part{}
+		}
 		u.Parts[number] = part
-		return nil
+		return s.uploads(b.Name).Put(ctx, id, u)
 	})
-	s.uploadMu.Unlock()
 
 	if errors.Is(err, store.ErrNotFound) {
 		err = errNoSuchUpload // aborted or completed while the part was arriving
@@ -259,42 +287,53 @@ func (s *Service) handleCompleteUpload(c *call) error {
 		u      Upload
 		chosen []Part
 	)
-	s.uploadMu.Lock()
-	u, err = s.uploads(c.target.Bucket).Update(ctx, id, func(rec *Upload) error {
-		if rec.Completing || rec.Key != c.target.Key {
-			return errNoSuchUpload
-		}
-		var verr error
-		if chosen, verr = selectParts(req, *rec); verr != nil {
-			return verr
-		}
-		rec.Completing = true
-		return nil
+	err = s.inBucket(ctx, c.owner, b, func() (err error) {
+		s.uploadMu.Lock()
+		defer s.uploadMu.Unlock()
+		u, err = s.uploads(b.Name).Update(ctx, id, func(rec *Upload) error {
+			if rec.Completing || rec.Key != c.target.Key {
+				return errNoSuchUpload
+			}
+			var verr error
+			if chosen, verr = selectParts(req, *rec); verr != nil {
+				return verr
+			}
+			rec.Completing = true
+			return nil
+		})
+		return err
 	})
-	s.uploadMu.Unlock()
 	if errors.Is(err, store.ErrNotFound) {
 		return errNoSuchUpload
 	}
 	if err != nil {
 		return err
 	}
-	release := func() {
+	// The claim must end even if the client has gone away meanwhile, or
+	// something panics, or the upload could be neither completed nor
+	// aborted, nor its bucket deleted.
+	completed := false
+	defer func() {
+		if completed {
+			return
+		}
+		rctx, cancel := reqctx.Rollback(ctx)
+		defer cancel()
 		s.uploadMu.Lock()
 		defer s.uploadMu.Unlock()
-		if _, err := s.uploads(c.target.Bucket).Update(ctx, id, func(rec *Upload) error {
+		if _, err := s.uploads(c.target.Bucket).Update(rctx, id, func(rec *Upload) error {
 			rec.Completing = false
 			return nil
 		}); err != nil && !errors.Is(err, store.ErrNotFound) {
-			s.log.ErrorContext(ctx, "releasing a multipart upload failed", "upload_id", id, "error", err)
+			s.log.ErrorContext(rctx, "releasing a multipart upload failed", "upload_id", id, "error", err)
 		}
-	}
+	}()
 
 	// Assemble the chosen parts into one new blob, streaming; an
 	// encrypted upload's parts are read in clear and the whole written
 	// under one IV.
 	objSSE, err := u.SSE.withIV()
 	if err != nil {
-		release()
 		return err
 	}
 	parts := &partsReader{open: func(p Part) (io.ReadCloser, error) {
@@ -308,14 +347,12 @@ func (s *Service) handleCompleteUpload(c *call) error {
 	}, parts: chosen}
 	wrap, err := s.encrypter(c, b.Region, objSSE)
 	if err != nil {
-		release()
 		return err
 	}
 	blob := s.ids.UUID()
 	size, _, err := s.blobs.putThrough(blob, parts, wrap)
 	_ = parts.Close()
 	if err != nil {
-		release()
 		return err
 	}
 
@@ -323,22 +360,28 @@ func (s *Service) handleCompleteUpload(c *call) error {
 		Key: u.Key, Blob: blob, Size: size, ETag: multipartETag(chosen), Modified: s.now().UTC(),
 		ContentType: u.ContentType, Headers: u.Headers, Meta: u.Meta, SSE: objSSE,
 	}
-	if err := s.putObject(ctx, c.target.Bucket, obj); err != nil {
+	if err := s.inBucket(ctx, c.owner, b, func() error {
+		return s.putObject(ctx, b.Name, obj, func(now lookedUp) error {
+			return approval.Confirm(ctx, actionPutObject, []string{ObjectURN(b.Name, u.Key)}, completeEntries(b, now, u, chosen))
+		})
+	}); err != nil {
 		s.discard(ctx, blob)
-		release()
 		return err
 	}
 
 	// The upload is done: remove its record and every part body, chosen
-	// or not.
-	s.uploadMu.Lock()
-	err = s.uploads(c.target.Bucket).Delete(ctx, id)
-	s.uploadMu.Unlock()
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		s.log.ErrorContext(ctx, "removing a completed upload failed", "upload_id", id, "error", err)
+	// or not. While the record stays, so do the bodies it names.
+	rctx, cancel := reqctx.Rollback(ctx)
+	err = s.removeUpload(rctx, c.target.Bucket, id)
+	completed = err == nil || errors.Is(err, store.ErrNotFound)
+	if !completed {
+		s.log.ErrorContext(rctx, "removing a completed upload failed", "upload_id", id, "error", err)
 	}
-	for _, p := range u.Parts {
-		s.discard(ctx, p.Blob)
+	cancel()
+	if completed {
+		for _, p := range u.Parts {
+			s.discard(ctx, p.Blob)
+		}
 	}
 
 	location := fmt.Sprintf("%s://%s/%s/%s", scheme(c.r), c.r.Host, c.target.Bucket, c.target.Key)
@@ -346,6 +389,13 @@ func (s *Service) handleCompleteUpload(c *call) error {
 	return c.writeXML(completeResult{
 		XMLNS: c.dialect.namespace(), Location: location, Bucket: c.target.Bucket, Key: obj.Key, ETag: quote(obj.ETag),
 	})
+}
+
+// removeUpload deletes an upload's record.
+func (s *Service) removeUpload(ctx context.Context, bucket, id string) error {
+	s.uploadMu.Lock()
+	defer s.uploadMu.Unlock()
+	return s.uploads(bucket).Delete(ctx, id)
 }
 
 func scheme(r *http.Request) string {
@@ -399,19 +449,23 @@ func (p *partsReader) Close() error {
 func (s *Service) handleAbortUpload(c *call) error {
 	ctx := c.r.Context()
 	id := c.r.URL.Query().Get("uploadId")
-	if _, err := s.getUpload(c, id); err != nil {
+	b, u, err := s.getUpload(c, id)
+	if err != nil {
 		return err
 	}
 
-	s.uploadMu.Lock()
-	u, err := s.uploads(c.target.Bucket).Get(ctx, id)
-	switch {
-	case errors.Is(err, store.ErrNotFound) || (err == nil && u.Completing):
-		err = errNoSuchUpload
-	case err == nil:
-		err = s.uploads(c.target.Bucket).Delete(ctx, id)
-	}
-	s.uploadMu.Unlock()
+	err = s.inBucket(ctx, c.owner, b, func() (err error) {
+		s.uploadMu.Lock()
+		defer s.uploadMu.Unlock()
+		u, err = s.uploads(b.Name).Get(ctx, id)
+		switch {
+		case errors.Is(err, store.ErrNotFound) || (err == nil && u.Completing):
+			return errNoSuchUpload
+		case err != nil:
+			return err
+		}
+		return s.uploads(b.Name).Delete(ctx, id)
+	})
 	if err != nil {
 		return err
 	}
@@ -460,7 +514,7 @@ func pageLimit(raw, name string) (int, error) {
 
 func (s *Service) handleListParts(c *call) error {
 	q := c.r.URL.Query()
-	u, err := s.getUpload(c, q.Get("uploadId"))
+	_, u, err := s.getUpload(c, q.Get("uploadId"))
 	if err != nil {
 		return err
 	}
@@ -537,7 +591,8 @@ func uploadsAfter(u Upload, keyMarker, idMarker string) bool {
 
 func (s *Service) handleListUploads(c *call) error {
 	ctx := c.r.Context()
-	if _, err := s.bucketFor(ctx, c.owner, c.target.Bucket); err != nil {
+	b, err := s.bucketFor(ctx, c.owner, c.target.Bucket)
+	if err != nil {
 		return err
 	}
 	q := c.r.URL.Query()
@@ -550,10 +605,13 @@ func (s *Service) handleListUploads(c *call) error {
 	}
 	prefix, keyMarker, idMarker := q.Get("prefix"), q.Get("key-marker"), q.Get("upload-id-marker")
 
-	all, err := s.uploads(c.target.Bucket).List(ctx, func(u Upload) bool {
-		return strings.HasPrefix(u.Key, prefix) && uploadsAfter(u, keyMarker, idMarker)
-	})
-	if err != nil {
+	var all []Upload
+	if err := s.inBucket(ctx, c.owner, b, func() (err error) {
+		all, err = s.uploads(b.Name).List(ctx, func(u Upload) bool {
+			return strings.HasPrefix(u.Key, prefix) && uploadsAfter(u, keyMarker, idMarker)
+		})
+		return err
+	}); err != nil {
 		return err
 	}
 	sort.Slice(all, func(i, j int) bool {
@@ -582,10 +640,4 @@ func (s *Service) handleListUploads(c *call) error {
 		res.NextKeyMarker, res.NextUploadIDMarker = last.Key, last.ID
 	}
 	return c.writeXML(res)
-}
-
-// hasUploads reports whether a bucket has multipart uploads in progress.
-func (s *Service) hasUploads(ctx context.Context, bucket string) (bool, error) {
-	found, err := s.uploads(bucket).List(ctx, nil)
-	return len(found) > 0, err
 }

@@ -1022,3 +1022,275 @@ func TestUninstallDarwinPurgeRefusesGetconfFailure(t *testing.T) {
 		}
 	})
 }
+
+func TestUninstallApprovalsFiles(t *testing.T) {
+	t.Run("linux-without-purge-keeps-both", func(t *testing.T) {
+		env := newFakeLinuxEnv(t)
+		seedInstalledSystemd(t, env, false)
+		env.writeFile(ApprovalsPath, []byte("{\"format\":1}\n"), 0o644)
+		dropIn, err := RenderSystemdApprovalsDropIn("/usr/local/bin/weistack")
+		if err != nil {
+			t.Fatal(err)
+		}
+		env.writeFile(LinuxApprovalsDropIn, dropIn, 0o644)
+
+		res, _, err := Uninstall(context.Background(), env.sys, UninstallOptions{})
+		if err != nil {
+			t.Fatalf("Uninstall() error: %v", err)
+		}
+		for _, p := range []string{ApprovalsPath, LinuxApprovalsDropIn, MarkerPath} {
+			if _, statErr := env.sys.Lstat(p); statErr != nil {
+				t.Errorf("standard uninstall must keep %s, err=%v", p, statErr)
+			}
+			if !slices.Contains(res.Kept, p) {
+				t.Errorf("expected %s in Kept: %v", p, res.Kept)
+			}
+		}
+	})
+
+	t.Run("linux-purge-removes-both-and-empty-dropin-dir", func(t *testing.T) {
+		env := newFakeLinuxEnv(t)
+		seedInstalledSystemd(t, env, false)
+		env.writeFile(ApprovalsPath, []byte("{\"format\":1}\n"), 0o644)
+		dropIn, err := RenderSystemdApprovalsDropIn("/usr/local/bin/weistack")
+		if err != nil {
+			t.Fatal(err)
+		}
+		env.writeFile(LinuxApprovalsDropIn, dropIn, 0o644)
+
+		_, plan, err := Uninstall(context.Background(), env.sys, UninstallOptions{Purge: true, Print: true})
+		if err != nil {
+			t.Fatalf("Uninstall(-purge -print) error: %v", err)
+		}
+		for _, p := range []string{LinuxApprovalsDropIn, ApprovalsPath, MarkerPath} {
+			if !slices.Contains(plan.Remove, p) {
+				t.Errorf("-purge -print missing %s: %v", p, plan.Remove)
+			}
+		}
+
+		res, _, err := Uninstall(context.Background(), env.sys, UninstallOptions{Purge: true, Yes: true})
+		if err != nil {
+			t.Fatalf("Uninstall(-purge -yes) error: %v", err)
+		}
+		if len(res.Removed) == 0 || res.Removed[len(res.Removed)-1] != MarkerPath {
+			t.Errorf("marker must be removed last, got Removed=%v", res.Removed)
+		}
+		for _, p := range []string{LinuxApprovalsDropIn, "/etc/systemd/system/weistack.service.d", ApprovalsPath, MarkerPath} {
+			if _, statErr := env.sys.Lstat(p); !errors.Is(statErr, os.ErrNotExist) {
+				t.Errorf("expected %s to be removed, err=%v", p, statErr)
+			}
+		}
+		for _, p := range []string{LinuxApprovalsDropIn, ApprovalsPath} {
+			if !slices.Contains(res.Removed, p) {
+				t.Errorf("expected %s in Removed: %v", p, res.Removed)
+			}
+		}
+	})
+
+	t.Run("linux-purge-keeps-nonempty-dropin-dir", func(t *testing.T) {
+		env := newFakeLinuxEnv(t)
+		seedInstalledSystemd(t, env, false)
+		env.writeFile(ApprovalsPath, []byte("{\"format\":1}\n"), 0o644)
+		dropIn, err := RenderSystemdApprovalsDropIn("/usr/local/bin/weistack")
+		if err != nil {
+			t.Fatal(err)
+		}
+		env.writeFile(LinuxApprovalsDropIn, dropIn, 0o644)
+		otherConf := "/etc/systemd/system/weistack.service.d/custom.conf"
+		env.writeFile(otherConf, []byte("[Service]\nEnvironment=FOO=1\n"), 0o644)
+
+		if _, _, err := Uninstall(context.Background(), env.sys, UninstallOptions{Purge: true, Yes: true}); err != nil {
+			t.Fatalf("Uninstall(-purge -yes) error: %v", err)
+		}
+		for _, p := range []string{LinuxApprovalsDropIn, ApprovalsPath, MarkerPath} {
+			if _, statErr := env.sys.Lstat(p); !errors.Is(statErr, os.ErrNotExist) {
+				t.Errorf("expected %s to be removed, err=%v", p, statErr)
+			}
+		}
+		if _, statErr := env.sys.Lstat("/etc/systemd/system/weistack.service.d"); statErr != nil {
+			t.Errorf("non-empty drop-in dir must remain, err=%v", statErr)
+		}
+		if _, statErr := env.sys.Lstat(otherConf); statErr != nil {
+			t.Errorf("other drop-in %s must remain, err=%v", otherConf, statErr)
+		}
+	})
+
+	t.Run("darwin-purge-removes-witness", func(t *testing.T) {
+		env := newFakeLinuxEnv(t)
+		seedInstalledLaunchd(t, env)
+		env.writeFile(ApprovalsPath, []byte("{\"format\":1}\n"), 0o644)
+
+		res, _, err := Uninstall(context.Background(), env.sys, UninstallOptions{Purge: true, Yes: true})
+		if err != nil {
+			t.Fatalf("darwin Uninstall(-purge -yes) error: %v", err)
+		}
+		if _, statErr := env.sys.Lstat(ApprovalsPath); !errors.Is(statErr, os.ErrNotExist) {
+			t.Errorf("expected %s to be removed on macOS purge, err=%v", ApprovalsPath, statErr)
+		}
+		if !slices.Contains(res.Removed, ApprovalsPath) {
+			t.Errorf("expected %s in Removed: %v", ApprovalsPath, res.Removed)
+		}
+		if res.Removed[len(res.Removed)-1] != MarkerPath {
+			t.Errorf("marker must be removed last, got Removed=%v", res.Removed)
+		}
+	})
+}
+
+// A purge that stopped can be run again, wherever it stopped.
+func TestPurgeCanBeRepeated(t *testing.T) {
+	seed := func(t *testing.T) *fakeLinuxEnv {
+		env := newFakeLinuxEnv(t)
+		seedInstalledSystemd(t, env, false)
+		env.writeFile(ApprovalsPath, []byte(approvalsWitnessContent), 0o644)
+		env.writeFile(LinuxApprovalsDropIn, []byte(dropInFor(t, "/usr/local/bin/weistack")), 0o644)
+		return env
+	}
+	userGone := func(env *fakeLinuxEnv) *bool {
+		gone := new(bool)
+		env.failCmd = func(cmdPath string, _ []string) ([]byte, []byte, error, bool) {
+			if cmdPath != "/usr/sbin/userdel" {
+				return nil, nil, nil, false
+			}
+			if *gone {
+				return nil, []byte("userdel: user 'weistack' does not exist\n"), errors.New("exit status 6"), true
+			}
+			*gone = true
+			return nil, nil, nil, true
+		}
+		return gone
+	}
+	purge := func(env *fakeLinuxEnv) (*UninstallResult, error) {
+		res, _, err := Uninstall(context.Background(), env.sys, UninstallOptions{Purge: true, Yes: true})
+		return res, err
+	}
+	wantAllGone := func(t *testing.T, env *fakeLinuxEnv) {
+		t.Helper()
+		for _, p := range []string{MarkerPath, ApprovalsPath, approvalsDropInDir, LinuxStateDir} {
+			if env.has(p) {
+				t.Errorf("%s is left", p)
+			}
+		}
+	}
+
+	for _, blocked := range []string{LinuxApprovalsDropIn, ApprovalsPath} {
+		t.Run("a directory at "+blocked, func(t *testing.T) {
+			env := seed(t)
+			gone := userGone(env)
+			if err := os.Remove(env.hostPath(blocked)); err != nil {
+				t.Fatal(err)
+			}
+			env.mkdir(blocked, 0o755)
+			if _, err := purge(env); err == nil {
+				t.Fatal("the purge removed a directory")
+			}
+			if *gone || !env.has(MarkerPath) {
+				t.Errorf("user gone %v, marker there %v; want neither removed", *gone, env.has(MarkerPath))
+			}
+			if err := os.Remove(env.hostPath(blocked)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := purge(env); err != nil {
+				t.Fatalf("again: %v", err)
+			}
+			wantAllGone(t, env)
+		})
+	}
+	t.Run("the marker stays", func(t *testing.T) {
+		env := seed(t)
+		userGone(env)
+		remove, fail := env.sys.Remove, true
+		env.sys.Remove = func(p string) error {
+			if p == MarkerPath && fail {
+				return errors.New("read-only filesystem")
+			}
+			return remove(p)
+		}
+		if _, err := purge(env); err == nil {
+			t.Fatal("no error")
+		}
+		fail = false
+		res, err := purge(env)
+		if err != nil {
+			t.Fatalf("again: %v", err)
+		}
+		if res.UserDeleted {
+			t.Error("it says that it deleted a user who was gone")
+		}
+		wantAllGone(t, env)
+	})
+	t.Run("another failure of userdel stops it", func(t *testing.T) {
+		env := seed(t)
+		env.failCmd = func(cmdPath string, _ []string) ([]byte, []byte, error, bool) {
+			return nil, []byte("userdel: user weistack is currently used by process 7\n"), errors.New("exit status 8"), cmdPath == "/usr/sbin/userdel"
+		}
+		if _, err := purge(env); err == nil || !strings.Contains(err.Error(), "currently used") || !env.has(MarkerPath) {
+			t.Errorf("%v, marker there %v", err, env.has(MarkerPath))
+		}
+	})
+}
+
+func TestPurgeAndTheDropInDir(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		witness, dropIn bool
+		left            bool
+		reloads         int
+	}{
+		{"both files", true, true, false, 2},
+		{"a person removed approvals.conf", true, false, false, 1},
+		{"approvals never used", false, false, true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newFakeLinuxEnv(t)
+			seedInstalledSystemd(t, env, false)
+			env.mkdir(approvalsDropInDir, 0o755)
+			if tc.witness {
+				env.writeFile(ApprovalsPath, []byte(approvalsWitnessContent), 0o644)
+			}
+			if tc.dropIn {
+				env.writeFile(LinuxApprovalsDropIn, []byte(dropInFor(t, "/usr/local/bin/weistack")), 0o644)
+			}
+			if _, _, err := Uninstall(context.Background(), env.sys, UninstallOptions{Purge: true, Yes: true}); err != nil {
+				t.Fatal(err)
+			}
+			if env.has(approvalsDropInDir) != tc.left {
+				t.Errorf("the directory is there: %v, want %v", env.has(approvalsDropInDir), tc.left)
+			}
+			reloads := 0
+			for _, c := range env.cmds {
+				if slices.Equal(c.Args, []string{"daemon-reload"}) {
+					reloads++
+				}
+			}
+			if reloads != tc.reloads {
+				t.Errorf("%d reloads, want %d", reloads, tc.reloads)
+			}
+		})
+	}
+}
+
+// TestPurgeLeavesAPersonsDropInDir: without approvals, a purge does not
+// look at weistack.service.d, so nothing about it can stop the purge.
+func TestPurgeLeavesAPersonsDropInDir(t *testing.T) {
+	for name, set := range map[string]func(*testing.T, *fakeLinuxEnv){
+		"writable by a group": func(_ *testing.T, env *fakeLinuxEnv) { env.mkdir(approvalsDropInDir, 0o775) },
+		"a symlink": func(t *testing.T, env *fakeLinuxEnv) {
+			env.mkdir("/srv/dropins", 0o755)
+			if err := os.Symlink(env.hostPath("/srv/dropins"), env.hostPath(approvalsDropInDir)); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := newFakeLinuxEnv(t)
+			seedInstalledSystemd(t, env, false)
+			set(t, env)
+			if _, _, err := Uninstall(context.Background(), env.sys, UninstallOptions{Purge: true, Yes: true}); err != nil {
+				t.Fatal(err)
+			}
+			if !env.has(approvalsDropInDir) || env.has(MarkerPath) {
+				t.Errorf("the directory is there: %v, the marker: %v", env.has(approvalsDropInDir), env.has(MarkerPath))
+			}
+		})
+	}
+}

@@ -166,17 +166,18 @@ MCP servers cannot mistake it for another server's.
 
 | Tool | Reads only | |
 | --- | --- | --- |
-| `weistack_whoami` | yes | The agent, its agency, policy, project, region and when its session expires |
-| `weistack_search_operations` | yes | Finds operations by words (`list vpcs`), optionally in one service or only reads or writes. Returns a page of matches, best first (the operation the words name, such as `ListVpcs`, comes first), with `total`, `has_more` and `next_offset`: `limit` is 1 to 50 (20 by default), and `offset` asks for a later page. When no operation matches every word, it returns those that match some, with a `hint` that says so. Words match an operation's name, path and IAM actions, so `reboot server` finds ECS's `BatchAction`, whose body picks start, stop or reboot |
-| `weistack_describe_operation` | yes | One operation: method, path and its parameters, the IAM actions that authorize it, its trace name, whether it only reads, and its service's documentation page |
+| `weistack_whoami` | yes | The agent, its agency, policy, account (`account_id`), project, region and when its session expires |
+| `weistack_search_operations` | yes | Finds operations by words (`list vpcs`), optionally in one service or only reads or writes. Returns a page of matches, best first (the operation the words name, such as `ListVpcs`, comes first), with `total`, `has_more` and `next_offset`: `limit` is 1 to 50 (20 by default), and `offset` asks for a later page. When no operation matches every word, it returns those that match some, with a `hint` that says so. Words match an operation's name, path and IAM actions, so `reboot server` finds ECS's `BatchAction`, whose body picks start, stop or reboot. Everyday words work too: `delete database` finds RDS's `DeleteInstance`, and `disk`, `vm`, `network`, `firewall` and `elastic ip` find what Huawei Cloud calls a volume, a server, a VPC or subnet, a security group and a public IP |
+| `weistack_describe_operation` | yes | One operation: method, path and its parameters, the IAM actions that authorize it, its trace name, whether it only reads, its service's documentation page, and the fields of its request body (see [below](#request-bodies)) |
 | `weistack_call_operation` | no | Calls one operation: `service`, `operation`, `path_params`, `query`, `body`, and `reason`. A `query` value is a string, number or `true`/`false`, or a list of them for a parameter given several times |
 | `weistack_wait_for` | yes | Calls an operation that reads until a field of its response (a dot path, such as `server.status` or `servers.0.status`) has one of `values`, or any value; until it has one of `fail_values`; or, with `gone`, until the operation answers `404`. `timeout_seconds` is 1 to 600 (120 by default), `interval_seconds` 1 to 60 (3). Returns `done`, `failed` or `timed_out`, the field's `value`, the number of calls and the last response. Each call is an ordinary read in the audit log |
 | `weistack_my_activity` | yes | The agent's own calls, as CTS recorded them (ListTraces with the agent's user, `account/agency`), newest first: time, service, trace name, resource, code and rating. `since_minutes` (60 by default, up to seven days), `limit` (1 to 200, 20 by default), `service`, `trace_name`, and `next` for older calls. Needs `cts:trace:list`, which both presets give |
 | `weistack_explain_denial` | yes | Decodes the `encoded_authorization_message` of a `403` with STS DecodeAuthorizationMessage: the action, resources, principal and the reason, and, when the policy reads request tags, the keys of the tags the decision saw (or that it saw none, as when the body did not decode). Needs `sts::decodeAuthorizationMessage`, which both presets give |
 | `weistack_quota_status` | yes | Each service's quota operation, called as the agent: quotas and usage, or the status and error of one the agent may not read |
 
-- `{project_id}` defaults to the agent's project. Each path parameter is
-  escaped, so a value cannot reach another path.
+- `{project_id}` defaults to the agent's project and, for Config's
+  operations (service `rms`), `{domain_id}` to its account. Each path
+  parameter is escaped, so a value cannot reach another path.
 - An operation that writes needs a `reason`, 1 to 500 characters. It is
   recorded with the call in the audit log's `agent` field, with the tool
   call's ID and the client's name, and with anything that looks like a
@@ -204,8 +205,54 @@ The operations come from WeiStack's catalogue, `GET /_weistack/operations`,
 which needs no credentials (it is what [coverage](coverage.md) lists) and
 names the IAM mode. Every route is in it except OBS's, which takes its
 own signatures: an agent reaches OBS with an SDK, not through `weistack mcp`.
-Request body fields are on each service's page; full schemas are not in
-the catalogue yet.
+
+When a call matches an [approval rule](approvals.md), WeiStack answers `403`
+with `WeiStack.0901` to `WeiStack.0905`. `weistack_call_operation` keeps
+`isError` true and returns the server's response body as data, alongside an
+`approval` object (`state`, the approval `id` for `0901` to `0903`, and for
+`0901` and `0902` the `command` that approves the call where WeiStack runs,
+[from its message](approvals.md#errors)) and a `hint` telling the agent that
+a person must approve the call and that it cannot approve it itself.
+`command` is left out, and the hint names `weistack approvals status`
+instead, when `weistack mcp` cannot tell that it is safe to pass on:
+
+- the service's program is not `/usr/local/bin/weistack` or
+  `/usr/local/libexec/weistack/weistack`;
+- its `-host` or `-port` is not the one that `weistack mcp` calls. That is
+  so with `-use-lan`, a mapped port or a tunnel, if WeiStack itself is not on
+  the default port. `localhost`, `127.0.0.1` and `::1` count as different.
+
+No MCP tool approves requests or waits for approval; once a person approves
+the call, the agent sends the same call again.
+
+### Request bodies
+
+`weistack_describe_operation` lists the fields of an operation's JSON
+body, taken from the types WeiStack decodes it into. For `CreateVpc` the
+list starts:
+
+```json
+"body": [
+  { "name": "vpc", "type": "object", "required": "yes" },
+  { "name": "vpc.cidr", "type": "string", "required": "no" },
+  { "name": "vpc.name", "type": "string", "required": "no" }
+]
+```
+
+- `name` is the field's path: `vpc.name` is `name` inside `vpc`,
+  `servers[].id` is `id` in each item of the array `servers`, and a name
+  that starts with `[]` belongs to a body that is itself an array.
+- Objects are listed one level deep, not counting the object that wraps a
+  body such as `{"vpc": {...}}`. `more` marks an object whose own fields
+  are not listed; the service's page has them.
+- `required` says what WeiStack does, which the test suite measures by
+  sending each operation requests with and without its fields: `yes` when
+  it refuses a request without the field, `no` when it accepts one, and
+  `depends` when the other fields decide. A field inside an object is
+  required only when the object is sent. Without `required`, it is not
+  known. Huawei Cloud may require a field that WeiStack does not.
+- An operation without `body` takes none.
+- Search results do not have `body`, to stay short.
 
 ## Rate limit
 
@@ -237,6 +284,12 @@ limit off.
   credentials do on Huawei Cloud; the agency, and the policies made for
   the agent, go then. `-now` deletes them at once, which ends the
   sessions.
+
+  A restored [backup](getting-started.md#5-keep-state-across-restarts)
+  brings back the agents that were revoked or suspended after it was made
+  as they were then, and their agent files work again. Revoke them again
+  with `weistack agent revoke NAME -now`, or suspend them again with
+  `weistack agent suspend NAME`.
 
 `weistack agent list` shows each agent's policy, state (`active`,
 `suspended` with by whom and why, or `revoked` with when it retires) and

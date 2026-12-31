@@ -16,6 +16,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/faults"
 	"github.com/victor-akande/weistack/internal/core/httpx"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 )
 
 // Fault injection: /_weistack/faults adds, lists and removes the
@@ -32,6 +33,11 @@ var (
 	errSlowDown  = apierr.New(http.StatusServiceUnavailable, "SlowDown", "Please reduce your request rate.")
 )
 
+// regionless are the global services a region's outage does not reach.
+// OBS is a global service too, but its endpoints and buckets each have a
+// region, so it is not one of them.
+var regionless = map[string]bool{"iam": true, "sts": true, "eps": true, "rms": true}
+
 // injectFault applies a request fault to r, if one matches. It reports
 // whether it answered the request.
 func (s *Server) injectFault(m *mounted, w http.ResponseWriter, r *http.Request) bool {
@@ -39,11 +45,15 @@ func (s *Server) injectFault(m *mounted, w http.ResponseWriter, r *http.Request)
 		return false
 	}
 	name := m.svc.Name()
-	rule, ok := s.faults.Request(name, r.Method, r.URL.Path)
+	region := reqctx.From(r.Context()).Region
+	if regionless[name] {
+		region = ""
+	}
+	rule, ok := s.faults.Request(name, region, r.Method, r.URL.Path)
 	if !ok {
 		return false
 	}
-	s.log.InfoContext(r.Context(), "fault injected", "fault", rule.ID, "service", name, "status", rule.Status, "delay_ms", rule.DelayMS)
+	s.log.InfoContext(r.Context(), "fault injected", "fault", rule.ID, "service", name, "region", region, "status", rule.Status, "delay_ms", rule.DelayMS)
 	if d := rule.Delay(); d > 0 {
 		t := time.NewTimer(d)
 		select {
@@ -121,6 +131,9 @@ func (s *Server) handleAddFault(w http.ResponseWriter, r *http.Request) error {
 	}
 	if rule.Type == faults.TypeRequest && rule.Service != "" && !slices.Contains(s.names, rule.Service) {
 		return apierr.New(http.StatusBadRequest, "WeiStack.0400", "%s is not an enabled service", rule.Service)
+	}
+	if rule.Region != "" && regionless[rule.Service] {
+		return apierr.New(http.StatusBadRequest, "WeiStack.0400", "%s is a global service: leave region out", rule.Service)
 	}
 	added, err := s.faults.Add(rule)
 	if errors.Is(err, faults.ErrInvalid) {

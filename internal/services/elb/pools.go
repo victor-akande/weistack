@@ -11,8 +11,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/approval"
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/pagination"
 	"github.com/victor-akande/weistack/internal/core/quota"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
@@ -21,6 +24,9 @@ type poolOptional[T any] struct {
 	Set   bool
 	Value *T
 }
+
+// JSONType implements reqbody.Alternatives.
+func (*poolOptional[T]) JSONType() any { return new(T) }
 
 func (o *poolOptional[T]) UnmarshalJSON(data []byte) error {
 	o.Set = true
@@ -539,7 +545,11 @@ func (s *Service) createPool(ctx context.Context, t Tenant, in createPoolInput) 
 			return nil
 		})
 		if err != nil {
-			_ = s.pools(t).Delete(ctx, p.ID)
+			rctx, cancel := reqctx.Rollback(ctx)
+			defer cancel()
+			if derr := s.pools(t).Delete(rctx, p.ID); derr != nil && !errors.Is(derr, store.ErrNotFound) {
+				s.log.ErrorContext(rctx, "rolling back ELB pool failed", "pool_id", p.ID, "error", derr)
+			}
 			return poolDetail{}, err
 		}
 	}
@@ -1015,38 +1025,29 @@ func (s *Service) deletePoolCascade(ctx context.Context, t Tenant, id string) er
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	p, err := s.pools(t).Get(ctx, id)
-	if errors.Is(err, store.ErrNotFound) {
+	p, ok, set, err := s.poolCascadeOf(ctx, t, id)
+	if err != nil {
+		return err
+	}
+	if !ok {
 		return errNotFound("pool", id)
 	}
-	if err != nil {
-		return err
-	}
-
-	mems, err := s.members(t).List(ctx, func(m member) bool { return m.PoolID == id })
-	if err != nil {
-		return err
-	}
-	if p.MemberDeletionProtectionEnable && len(mems) > 0 {
+	if p.MemberDeletionProtectionEnable && len(set.members) > 0 {
 		return errConflict("Member deletion protection is enabled on the pool.")
 	}
 
-	for _, m := range mems {
+	w := authz.Where(ctx, t.Region, t.ProjectID)
+	urn := PoolURN(w.Region, w.AccountID, id)
+	if err := approval.Confirm(ctx, actionDeletePool, []string{urn}, set.entries(w, urn)); err != nil {
+		return err
+	}
+
+	for _, m := range set.members {
 		if err := s.members(t).Delete(ctx, m.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
 	}
-
-	if p.HealthMonitorID != "" {
-		if err := s.healthMonitors(t).Delete(ctx, p.HealthMonitorID); err != nil && !errors.Is(err, store.ErrNotFound) {
-			return err
-		}
-	}
-	hms, err := s.healthMonitors(t).List(ctx, func(hm healthMonitor) bool { return hm.PoolID == id })
-	if err != nil {
-		return err
-	}
-	for _, hm := range hms {
+	for _, hm := range set.monitors {
 		if err := s.healthMonitors(t).Delete(ctx, hm.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}

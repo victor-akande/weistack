@@ -44,6 +44,8 @@ var (
 	errInvalidRange       = apierr.New(http.StatusRequestedRangeNotSatisfiable, "InvalidRange", "The requested range is not satisfiable")
 	errEntityTooLarge     = apierr.New(http.StatusBadRequest, "EntityTooLarge", "Your proposed upload exceeds the maximum allowed object size.")
 	errPreconditionFailed = apierr.New(http.StatusPreconditionFailed, "PreconditionFailed", "At least one of the pre-conditions you specified did not hold")
+	// errBodyReset answers a write whose body a reset has just removed.
+	errBodyReset = apierr.New(http.StatusServiceUnavailable, "ServiceUnavailable", "WeiStack was reset while this was stored, so nothing was stored. Please try again.")
 )
 
 // Multipart uploads.

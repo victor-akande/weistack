@@ -167,7 +167,7 @@ func (s *Service) CreateForELB(ctx context.Context, t vpc.Tenant, lbID, vipPortI
 			UpdatedAt:           now,
 		}
 		if err := s.bandwidths(t).Create(ctx, bw.ID, bw); err != nil {
-			_ = s.releaseAddress(ctx, t.Region, addr)
+			s.rollbackPublicIPCreate(ctx, t, addr, bwID, pipID, ip.ShareType, false, now)
 			return "", "", err
 		}
 	} else {
@@ -176,7 +176,7 @@ func (s *Service) CreateForELB(ctx context.Context, t vpc.Tenant, lbID, vipPortI
 			b.UpdatedAt = now
 			return nil
 		}); err != nil {
-			_ = s.releaseAddress(ctx, t.Region, addr)
+			s.rollbackPublicIPCreate(ctx, t, addr, bwID, pipID, ip.ShareType, false, now)
 			return "", "", err
 		}
 	}
@@ -197,20 +197,33 @@ func (s *Service) CreateForELB(ctx context.Context, t vpc.Tenant, lbID, vipPortI
 		UpdatedAt:           now,
 	}
 	if err := s.publicips(t).Create(ctx, pip.ID, pip); err != nil {
-		_ = s.releaseAddress(ctx, t.Region, addr)
-		if ip.ShareType == ShareTypePer {
-			_ = s.bandwidths(t).Delete(ctx, bwID)
-		} else {
-			_, _ = s.bandwidths(t).Update(ctx, bwID, func(b *bandwidth) error {
-				b.PublicIPIDs = removePublicIPID(b.PublicIPIDs, pipID)
-				b.UpdatedAt = now
-				return nil
-			})
-		}
+		s.rollbackPublicIPCreate(ctx, t, addr, bwID, pipID, ip.ShareType, true, now)
 		return "", "", err
 	}
 
 	return pip.ID, pip.Address, nil
+}
+
+// ReleaseForELB deletes an EIP created for a load balancer (along with its
+// address claim and PER bandwidth, or membership in a WHOLE bandwidth), for
+// rolling back a failed load balancer create. It is a no-op if the EIP is
+// already gone or does not belong to lbID.
+func (s *Service) ReleaseForELB(ctx context.Context, t vpc.Tenant, eipID, lbID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	pip, err := s.publicips(t).Get(ctx, eipID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if pip.ELBLoadBalancerID == "" || pip.ELBLoadBalancerID != lbID {
+		return nil
+	}
+	s.forceReleasePublicIP(ctx, t, pip, s.nowUTC())
+	return nil
 }
 
 // UnbindFromELB unbinds an EIP from a load balancer; the EIP stays in DOWN

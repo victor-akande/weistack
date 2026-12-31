@@ -12,9 +12,14 @@ import (
 	"unicode/utf8"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/approval"
+	"github.com/victor-akande/weistack/internal/core/authz"
+	"github.com/victor-akande/weistack/internal/core/budget"
 	"github.com/victor-akande/weistack/internal/core/cmk"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
+	"github.com/victor-akande/weistack/internal/core/policy"
 	"github.com/victor-akande/weistack/internal/core/quota"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/core/zones"
 	"github.com/victor-akande/weistack/internal/services/eip"
@@ -79,10 +84,11 @@ type plan struct {
 	image   ims.Image
 	az      string
 	subnets []vpc.Subnet // one per NIC
-	groups  []string
+	groups  []string     // nil: the default group
 	rootGB  int
 	tags    []string
-	// rootKey and dataKeys are the KMS keys of encrypted disks.
+	// rootKey and dataKeys are the KMS keys of encrypted disks, or
+	// keyToMake.
 	rootKey  string
 	dataKeys []string
 	// publicIP is the elastic IP to attach to each server's first NIC.
@@ -314,16 +320,7 @@ func (s *Service) validate(ctx context.Context, t Tenant, opt CreateServerOption
 		p.subnets = append(p.subnets, subnet)
 	}
 
-	// Security groups: the project's default group when none is given.
-	if len(opt.SecurityGroups) == 0 {
-		defaults, err := s.network.ListSecurityGroups(ctx, t.vpc(), vpc.ListSecurityGroupsFilter{Names: []string{"default"}})
-		if err != nil {
-			return p, err
-		}
-		for _, g := range defaults {
-			p.groups = append(p.groups, g.ID)
-		}
-	}
+	// Security groups. Without any, CreateServers takes the default one.
 	for _, g := range opt.SecurityGroups {
 		if _, err := s.network.GetSecurityGroup(ctx, t.vpc(), g.ID); isAPIError(err) {
 			return p, errNetworkInvalid("The security group %s does not exist.", g.ID)
@@ -341,26 +338,30 @@ func (s *Service) validate(ctx context.Context, t Tenant, opt CreateServerOption
 	if p.tags, err = buildTags(opt); err != nil {
 		return p, err
 	}
-	if opt.PublicIP != nil && s.eips != nil {
-		if opt.PublicIP.ID != "" && opt.PublicIP.EIP != nil {
-			return p, errInvalidRequest("publicip.id and publicip.eip cannot be set at the same time")
+	if s.eips != nil {
+		if p.publicIP, err = serverIP(opt.PublicIP); err != nil {
+			return p, err
 		}
-		sip := eip.ServerIP{
-			ID:                opt.PublicIP.ID,
-			ReleaseWithServer: opt.PublicIP.DeleteOnTermination,
-		}
-		if opt.PublicIP.EIP != nil {
-			sip.Type = opt.PublicIP.EIP.IPType
-			if opt.PublicIP.EIP.Bandwidth != nil {
-				sip.Size = opt.PublicIP.EIP.Bandwidth.Size
-				sip.ShareType = opt.PublicIP.EIP.Bandwidth.ShareType
-				sip.ChargeMode = opt.PublicIP.EIP.Bandwidth.ChargeMode
-				sip.BandwidthID = opt.PublicIP.EIP.Bandwidth.ID
-			}
-		}
-		p.publicIP = &sip
 	}
 	return p, nil
+}
+
+// serverIP is what a publicip asks for, and nil without one.
+func serverIP(req *CreatePublicIP) (*eip.ServerIP, error) {
+	if req == nil {
+		return nil, nil
+	}
+	if req.ID != "" && req.EIP != nil {
+		return nil, errInvalidRequest("publicip.id and publicip.eip cannot be set at the same time")
+	}
+	ip := &eip.ServerIP{ID: req.ID, ReleaseWithServer: req.DeleteOnTermination}
+	if req.EIP != nil {
+		ip.Type = req.EIP.IPType
+		if bw := req.EIP.Bandwidth; bw != nil {
+			ip.Size, ip.ShareType, ip.ChargeMode, ip.BandwidthID = bw.Size, bw.ShareType, bw.ChargeMode, bw.ID
+		}
+	}
+	return ip, nil
 }
 
 func enterpriseProject(opt CreateServerOption) string {
@@ -414,26 +415,43 @@ func (s *Service) CreateServers(ctx context.Context, t Tenant, opt CreateServerO
 		return Job{}, nil, errQuota("vCPU", want, usedCPUs, s.quotas.Get(quota.ECSCores))
 	}
 
+	if err = s.confirmCreate(ctx, t, &p); err != nil {
+		return Job{}, nil, err
+	}
+
 	now := s.now().UTC().Format(timeLayout)
 	reservation := "r-" + s.ids.Hex32()[:8]
 	servers := make([]Server, 0, p.count)
 	var (
 		savedIDs      []string
 		attachedPorts []string
+		jobID         string
 	)
 	releaseEIPOnRollback := p.publicIP != nil && p.publicIP.ID == ""
 
-	// On any failure, give back every EIP, volume, server record and private address taken so far.
+	// On any failure, give back every job, EIP, volume, server record and
+	// private address taken so far on a detached, bounded context.
 	rollback := func() {
+		rctx, cancel := reqctx.Rollback(ctx)
+		defer cancel()
+		if jobID != "" {
+			if err := s.jobs(t).Delete(rctx, jobID); err != nil && !errors.Is(err, store.ErrNotFound) {
+				s.log.ErrorContext(rctx, "rolling back server create job failed", "job_id", jobID, "error", err)
+			}
+		}
 		if s.eips != nil && len(attachedPorts) > 0 {
-			s.eips.PortsRemoved(ctx, t.vpc(), attachedPorts, releaseEIPOnRollback)
+			s.eips.PortsRemoved(rctx, t.vpc(), attachedPorts, releaseEIPOnRollback, nil)
 		}
 		for _, id := range savedIDs {
-			_ = s.volumes.ReleaseForServer(ctx, t.evs(), id)
-			_ = s.servers(t).Delete(ctx, id)
+			if err := s.volumes.ReleaseForServer(rctx, t.evs(), id); err != nil {
+				s.log.ErrorContext(rctx, "rolling back server volumes failed", "server_id", id, "error", err)
+			}
+			if err := s.servers(t).Delete(rctx, id); err != nil && !errors.Is(err, store.ErrNotFound) {
+				s.log.ErrorContext(rctx, "rolling back server record failed", "server_id", id, "error", err)
+			}
 		}
 		for _, srv := range servers {
-			s.releaseAddresses(ctx, t, srv)
+			s.releaseAddresses(rctx, t, srv)
 		}
 	}
 
@@ -546,6 +564,11 @@ func (s *Service) CreateServers(ctx context.Context, t Tenant, opt CreateServerO
 		rollback()
 		return Job{}, nil, err
 	}
+	jobID = job.JobID
+	if err := ctx.Err(); err != nil {
+		rollback()
+		return Job{}, nil, err
+	}
 	for _, id := range ids {
 		s.scheduleBuild(ctx, t, id, job.JobID)
 	}
@@ -606,6 +629,10 @@ func (s *Service) scheduleBuild(ctx context.Context, t Tenant, serverID, jobID s
 			now := s.now().UTC()
 			failed := fault != nil
 			_, err := s.servers(t).Update(ctx, serverID, func(srv *Server) error {
+				if srv.TaskState == taskStateDeleting {
+					fault = errServerDeleted // accepted meanwhile
+					return nil
+				}
 				srv.TaskState = ""
 				srv.Updated = now.Format(timeLayout)
 				srv.Status = StatusError
@@ -724,32 +751,85 @@ func (s *Service) deleteServers(ctx context.Context, t Tenant, ids []string, del
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	w := authz.Where(ctx, t.Region, t.ProjectID)
+	var (
+		urns []string
+		with []approval.Target
+	)
+	pinned := make(map[string]*PinnedDelete, len(ids))
+	starts := false // whether a server is not being deleted yet
 	for _, id := range ids {
-		if _, err := s.GetServer(ctx, t, id); err != nil {
+		srv, err := s.GetServer(ctx, t, id)
+		if err != nil {
 			return Job{}, err
 		}
+		starts = starts || srv.TaskState != taskStateDeleting
+		set, err := s.setOf(ctx, t, srv, ids, deletePublicIP, deleteVolume)
+		if err != nil {
+			return Job{}, err
+		}
+		urn := ServerURN(w.Region, w.AccountID, id)
+		urns, with = append(urns, urn), append(with, set.entries(w, urn)...)
+		pinned[id] = set.pinned()
 	}
-	job, err := s.newJob(ctx, t, jobDeleteServer, jobDeleteSingleServer, ids)
+	if err := approval.Confirm(ctx, actionDeleteServers, urns, with); err != nil {
+		return Job{}, err
+	}
+	jobCtx := ctx
+	if starts {
+		// Repeats stay limited: they free nothing, and each stores a job.
+		jobCtx = budget.Unlimited(ctx)
+	}
+	job, err := s.newJob(jobCtx, t, jobDeleteServer, jobDeleteSingleServer, ids)
 	if err != nil {
 		return Job{}, err
 	}
+	// The job stands, so the client can no longer cut the rest short.
 	now := s.now().UTC().Format(timeLayout)
-	for _, id := range ids {
-		// Whatever the server was in the middle of is abandoned.
-		s.engine.Cancel(id)
-		s.closeOtherSubJobs(ctx, t, id, job.JobID)
-		if _, err := s.servers(t).Update(ctx, id, func(srv *Server) error {
-			srv.TaskState = "deleting"
+	for i, id := range ids {
+		if err := s.markDeleting(ctx, t, id, job.JobID, func(srv *Server) {
+			srv.TaskState = taskStateDeleting
 			srv.DeletePublicIP = deletePublicIP
 			srv.DeleteVolume = deleteVolume
+			srv.PinnedDelete = pinned[id]
+			srv.Pending = nil
 			srv.Updated = now
-			return nil
-		}); err != nil && !errors.Is(err, store.ErrNotFound) {
+		}); err != nil {
+			// Those that are not marked are not deleted, not after a
+			// restart either: see resumeSubJob.
+			for _, left := range ids[i:] {
+				s.closeSubJob(ctx, t, job.JobID, left, err)
+			}
 			return Job{}, err
 		}
-		s.scheduleDelete(ctx, t, id, job.JobID)
 	}
 	return job, nil
+}
+
+// markDeleting stores what a delete may take along and queues it. It has
+// its own time limit, so that a large batch does not run out of one.
+func (s *Service) markDeleting(ctx context.Context, t Tenant, id, jobID string, mark func(*Server)) error {
+	ctx, cancel := reqctx.Rollback(ctx)
+	defer cancel()
+	if _, err := s.servers(t).Update(ctx, id, func(srv *Server) error {
+		mark(srv)
+		return nil
+	}); err != nil && !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	// Whatever the server was in the middle of is abandoned, but only now:
+	// a server that is not marked goes on with it.
+	s.engine.Cancel(id)
+	s.closeOtherSubJobs(ctx, t, id, jobID)
+	s.scheduleDelete(ctx, t, id, jobID)
+	return nil
+}
+
+// closeSubJob is finishSubJob with a time limit of its own.
+func (s *Service) closeSubJob(ctx context.Context, t Tenant, jobID, serverID string, fault error) {
+	ctx, cancel := reqctx.Rollback(ctx)
+	defer cancel()
+	s.finishSubJob(ctx, t, jobID, serverID, fault)
 }
 
 // closeOtherSubJobs fails the running sub-jobs of a server that belong
@@ -766,9 +846,18 @@ func (s *Service) closeOtherSubJobs(ctx context.Context, t Tenant, serverID, kee
 		return
 	}
 	for _, j := range running {
-		s.finishSubJob(ctx, t, j.JobID, serverID, errors.New("the ECS was deleted"))
+		s.finishSubJob(ctx, t, j.JobID, serverID, errServerDeleted)
 	}
 }
+
+// taskStateDeleting marks a server whose delete was accepted.
+const taskStateDeleting = "deleting"
+
+var (
+	errNotMarked = errors.New("the delete was interrupted before it began")
+	// errServerDeleted ends the other work of a server that is deleted.
+	errServerDeleted = errors.New("the ECS was deleted")
+)
 
 // scheduleDelete queues the removal of one server.
 func (s *Service) scheduleDelete(ctx context.Context, t Tenant, serverID, jobID string) {
@@ -783,6 +872,7 @@ func (s *Service) scheduleDelete(ctx context.Context, t Tenant, serverID, jobID 
 					srv.TaskState = ""
 					srv.DeletePublicIP = false
 					srv.DeleteVolume = false
+					srv.PinnedDelete = nil
 					srv.Status = StatusError
 					return nil
 				})
@@ -793,12 +883,18 @@ func (s *Service) scheduleDelete(ctx context.Context, t Tenant, serverID, jobID 
 				return
 			}
 			srv, err := s.servers(t).Get(ctx, serverID)
+			if err == nil && srv.TaskState != taskStateDeleting {
+				// An earlier delete failed meanwhile and cleared the mark,
+				// and with it what may go along.
+				s.finishSubJob(ctx, t, jobID, serverID, errNotMarked)
+				return
+			}
 			if err == nil {
-				if err := s.volumes.ServerDeleted(ctx, t.evs(), serverID, srv.DeleteVolume); err != nil {
+				if err := s.volumes.ServerDeleted(ctx, t.evs(), serverID, srv.DeleteVolume, srv.PinnedDelete.disks()); err != nil {
 					s.log.ErrorContext(ctx, "releasing server volumes failed", "server_id", serverID, "error", err)
 				}
 				if s.eips != nil {
-					s.eips.PortsRemoved(ctx, t.vpc(), serverPortIDs(srv), srv.DeletePublicIP)
+					s.eips.PortsRemoved(ctx, t.vpc(), serverPortIDs(srv), srv.DeletePublicIP, srv.PinnedDelete.eips())
 				}
 				s.releaseAddresses(ctx, t, srv)
 				err = s.servers(t).Delete(ctx, serverID)
@@ -950,9 +1046,13 @@ func vmState(status string) (state string, power int) {
 	return strings.ToLower(status), 0
 }
 
+// keyToMake stands for the project's evs/default key while it has none.
+const keyToMake = policy.UnknownValue
+
 // diskKey checks the KMS key of a disk the request encrypts
 // (__system__encrypted "1"): the one __system__cmkid names, or the
-// account's evs/default key. It returns "" for a disk not encrypted.
+// project's evs/default key. It makes none, and returns keyToMake for one
+// that is still to be made, and "" for a disk not encrypted.
 func (s *Service) diskKey(ctx context.Context, t Tenant, m *VolumeMetadata) (string, error) {
 	if m == nil || m.Encrypted == "" || m.Encrypted == "0" {
 		if m != nil && m.CMKID != "" {
@@ -966,10 +1066,21 @@ func (s *Service) diskKey(ctx context.Context, t Tenant, m *VolumeMetadata) (str
 	if s.keys == nil {
 		return "", errInvalidRequest("encrypted disks need KMS")
 	}
-	id, err := s.keys.Check(ctx, t.Region, t.ProjectID, m.CMKID, "evs")
+	if m.CMKID == "" {
+		if id, err := cmk.ConditionID(ctx, s.keys, t.Region, t.ProjectID, "", "evs"); err != nil || id == keyToMake {
+			return id, err
+		}
+	}
+	return s.checkKey(ctx, t, m.CMKID)
+}
+
+// checkKey returns the ID of a key for a disk. Without a name it is the
+// project's evs/default key, which it makes if there is none.
+func (s *Service) checkKey(ctx context.Context, t Tenant, name string) (string, error) {
+	id, err := s.keys.Check(ctx, t.Region, t.ProjectID, name, "evs")
 	switch {
 	case errors.Is(err, cmk.ErrNotFound), errors.Is(err, cmk.ErrDisabled):
-		return "", errInvalidRequest("The KMS key %s does not exist or is not enabled.", m.CMKID)
+		return "", errInvalidRequest("The KMS key %s does not exist or is not enabled.", name)
 	case err != nil:
 		return "", err
 	}

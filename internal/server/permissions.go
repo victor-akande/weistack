@@ -66,7 +66,7 @@ func (s *Server) handlePermissions(w http.ResponseWriter, r *http.Request) error
 	var gate *authz.Gate
 	if s.enforcing(r) {
 		out.IAM = "enforce"
-		gate = s.gate(r)
+		gate = s.gate(r, nil)
 	}
 	region := reqctx.From(r.Context()).Region
 	if region == "" {

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/victor-akande/weistack/internal/core/config"
@@ -15,15 +16,22 @@ import (
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
-type fakeBackups struct{ resetErr error }
+type fakeBackups struct {
+	resetErr error
+	missing  []string
+}
 
-func (fakeBackups) Write(_ context.Context, w io.Writer) error {
-	_, err := io.WriteString(w, "archive")
+func (fakeBackups) Write(_ context.Context, w io.Writer, allowMissing bool) error {
+	what := "archive"
+	if allowMissing {
+		what = "archive with gaps"
+	}
+	_, err := io.WriteString(w, what)
 	return err
 }
 
-func (b fakeBackups) BeforeReset(context.Context) (string, error) {
-	return "/data/backups/r", b.resetErr
+func (b fakeBackups) BeforeReset(context.Context) (ResetBackup, error) {
+	return ResetBackup{Path: "/data/backups/r", MissingCount: len(b.missing), Missing: b.missing}, b.resetErr
 }
 
 func newBackupServer(t *testing.T, b Backups) (*Server, store.Store) {
@@ -52,6 +60,18 @@ func TestBackupRoute(t *testing.T) {
 	if w.Code != http.StatusOK || w.Body.String() != "archive" || w.Header().Get("Content-Type") != "application/gzip" {
 		t.Fatalf("GET /_weistack/backup = %d %q %v", w.Code, w.Body.String(), w.Header())
 	}
+	for query, want := range map[string]string{"true": "archive with gaps", "false": "archive"} {
+		w = httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, request(http.MethodGet, "http://localhost/_weistack/backup?allow_missing="+query, ""))
+		if w.Code != http.StatusOK || w.Body.String() != want {
+			t.Errorf("allow_missing=%s: %d %q", query, w.Code, w.Body.String())
+		}
+	}
+	w = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, request(http.MethodGet, "http://localhost/_weistack/backup?allow_missing=some", ""))
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("allow_missing=some: %d %q", w.Code, w.Body.String())
+	}
 	// Never from another machine, even with the administrator's keys.
 	w = httptest.NewRecorder()
 	r := request(http.MethodGet, "http://localhost/_weistack/backup", "")
@@ -65,6 +85,66 @@ func TestBackupRoute(t *testing.T) {
 	plain.Handler().ServeHTTP(w, request(http.MethodGet, "http://localhost/_weistack/backup", ""))
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("GET /_weistack/backup without -persist = %d", w.Code)
+	}
+}
+
+// failingBackups writes wrote and then fails.
+type failingBackups struct {
+	fakeBackups
+	wrote string
+	err   error // nil for one of its own
+}
+
+func (b failingBackups) Write(_ context.Context, w io.Writer, _ bool) error {
+	if b.wrote != "" {
+		_, _ = io.WriteString(w, b.wrote)
+	}
+	if b.err != nil {
+		return b.err
+	}
+	return errors.New("an object is missing")
+}
+
+// TestFailedBackup: a client never takes a failed backup for a whole one.
+func TestFailedBackup(t *testing.T) {
+	t.Parallel()
+	srv, _ := newBackupServer(t, failingBackups{})
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, request(http.MethodGet, "http://localhost/_weistack/backup", ""))
+	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "an object is missing") ||
+		strings.Contains(w.Header().Get("Content-Type"), "gzip") || w.Header().Get("Content-Disposition") != "" {
+		t.Errorf("failed at once: %d %s %v", w.Code, w.Body.String(), w.Header())
+	}
+
+	srv, _ = newBackupServer(t, failingBackups{err: ErrBackupRunning})
+	w = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, request(http.MethodGet, "http://localhost/_weistack/backup", ""))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "another backup is being made") {
+		t.Errorf("while another runs: %d %s", w.Code, w.Body.String())
+	}
+
+	srv, _ = newBackupServer(t, failingBackups{wrote: "half an archive"})
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	res, err := http.Get(ts.URL + "/_weistack/backup")
+	if err == nil {
+		_, err = io.ReadAll(res.Body)
+		_ = res.Body.Close()
+	}
+	if err == nil {
+		t.Error("failed halfway: the client saw no error")
+	}
+}
+
+// TestResetSaysWhatItsBackupLacks: data that was missing before stops no reset.
+func TestResetSaysWhatItsBackupLacks(t *testing.T) {
+	t.Parallel()
+	srv, _ := newBackupServer(t, fakeBackups{missing: []string{"the object a"}})
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, request(http.MethodPost, "http://localhost/_weistack/reset", ""))
+	const want = `{"status":"reset","cancelled_tasks":0,"backup":"/data/backups/r","missing_count":1,"missing":["the object a"]}`
+	if got := strings.TrimSpace(w.Body.String()); w.Code != http.StatusOK || got != want {
+		t.Errorf("reset = %d %s", w.Code, got)
 	}
 }
 

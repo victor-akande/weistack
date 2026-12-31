@@ -7,6 +7,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/authz"
+	"github.com/victor-akande/weistack/internal/core/reqbody"
 	"github.com/victor-akande/weistack/internal/services/vpc"
 )
 
@@ -33,6 +34,7 @@ func (e vpcExtension) RoutesV20(r chi.Router) {
 			Style: apierr.StyleFlatRequestID,
 			Deny:  denied,
 		}))
+		r.Use(reqbody.Use(requestBodies))
 		r.Use(vpc.PathResource)
 		e.s.mountPublicTagRoutes(r, act, gw)
 	})

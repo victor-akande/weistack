@@ -80,11 +80,15 @@ func (s *Service) handleGetBucketACL(c *call) error {
 // handleGetStorageInfo reports the bucket's real size and object count.
 func (s *Service) handleGetStorageInfo(c *call) error {
 	ctx := c.r.Context()
-	if _, err := s.bucketFor(ctx, c.owner, c.target.Bucket); err != nil {
+	b, err := s.bucketFor(ctx, c.owner, c.target.Bucket)
+	if err != nil {
 		return err
 	}
-	objects, err := s.objects(c.target.Bucket).List(ctx, nil)
-	if err != nil {
+	var objects []Object
+	if err := s.inBucket(ctx, c.owner, b, func() (err error) {
+		objects, err = s.objects(b.Name).List(ctx, nil)
+		return err
+	}); err != nil {
 		return err
 	}
 	info := storageInfo{XMLNS: c.dialect.namespace(), ObjectNumber: int64(len(objects))}

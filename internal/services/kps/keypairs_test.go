@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/auth"
 	"github.com/victor-akande/weistack/internal/core/identity"
 )
@@ -545,6 +546,23 @@ func TestKeypairScopeVisibility(t *testing.T) {
 	}
 	if ok, err := e.svc.Exists(ctxB, testRegion, testProject, "shared-domain-kp"); err != nil || !ok {
 		t.Fatalf("Exists(ctxB, shared-domain-kp) = (%v, %v), want (true, nil)", ok, err)
+	}
+
+	// So does what an approval says of a key pair that a call uses.
+	where := approval.Where{AccountID: principalA.AccountID, Region: testRegion, ProjectID: testProject}
+	for name, tt := range map[string]struct {
+		ctx  context.Context
+		pair string
+		want bool
+	}{
+		"alice, her own":     {ctxA, "alice-user-kp", true},
+		"bob, alice's":       {ctxB, "alice-user-kp", false},
+		"bob, the account's": {ctxB, "shared-domain-kp", true},
+	} {
+		entry, ok, err := e.svc.KeyPairEntry(tt.ctx, where, tt.pair, "main")
+		if err != nil || ok != tt.want || ok != (entry.Hash != "") {
+			t.Errorf("%s: %+v, %v, %v", name, entry, ok, err)
+		}
 	}
 
 	// User B cannot reuse alice-user-kp's name (project-wide uniqueness).

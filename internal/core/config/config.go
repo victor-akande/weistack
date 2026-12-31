@@ -200,6 +200,9 @@ type Config struct {
 	// AgentRate is how many requests per second each AI agent's sessions
 	// may make together, with a burst of twice that; 0 is no limit.
 	AgentRate int
+	// Approvals is ApprovalsAuto, or ApprovalsDeny to refuse at once every
+	// call that needs a person's approval, as CI does.
+	Approvals string
 	// ConfigInterval is the interval between periodic Config recorder sweeps.
 	ConfigInterval time.Duration
 	// ConfigRetentionMax caps Config recorder per-item retention in days;
@@ -292,6 +295,7 @@ func defineFlags(fs *flag.FlagSet, env *envReader, cfg *Config, raw *rawFlags) {
 	fs.BoolVar(&cfg.AuditAcceptLoss, "audit-accept-loss", env.bool("AUDIT_ACCEPT_LOSS"), "start even though the audit log was deleted or cut since the last run, recording the loss in the log (for one start, not to keep on)")
 	fs.StringVar(&raw.agentTrip, "agent-trip", env.str("AGENT_TRIP", fmt.Sprintf("%d/%s", DefaultAgentTrip, DefaultAgentTripWindow)), "suspend an AI agent after this many denials within this time, as COUNT/DURATION such as 20/5m (0: never)")
 	fs.IntVar(&cfg.AgentRate, "agent-rate", env.int("AGENT_RATE", DefaultAgentRate), "requests per second each AI agent may make, with a burst of twice that; over it, 429 APIGW.0308 (0: no limit)")
+	fs.StringVar(&cfg.Approvals, "approvals", env.str("APPROVALS", ApprovalsAuto), "calls that need a person's approval: auto (they wait for one) or deny (refused at once, for CI)")
 	fs.DurationVar(&cfg.ConfigInterval, "config-interval", env.duration("CONFIG_INTERVAL", DefaultConfigInterval), "interval between periodic Config recorder sweeps")
 	fs.DurationVar(&cfg.ConfigSnapshotInterval, "config-snapshot-interval", env.duration("CONFIG_SNAPSHOT_INTERVAL", DefaultConfigSnapshotInterval), "interval between Config resource snapshots to a tracker's OBS bucket")
 	fs.DurationVar(&cfg.ConfigNotificationInterval, "config-notification-interval", env.duration("CONFIG_NOTIFICATION_INTERVAL", DefaultConfigNotificationInterval), "interval between Config change files to a tracker's OBS bucket")
@@ -405,6 +409,11 @@ func (c Config) Validate() error {
 	case IAMAccept, IAMEnforce:
 	default:
 		errs = append(errs, fmt.Errorf("iam mode %q must be accept or enforce", c.IAM))
+	}
+	switch c.Approvals {
+	case ApprovalsAuto, ApprovalsDeny:
+	default:
+		errs = append(errs, fmt.Errorf("approvals %q must be auto or deny", c.Approvals))
 	}
 	switch c.ProxyPassthrough {
 	case "loopback", "all", "none":
@@ -595,6 +604,12 @@ func splitList(s string) []string {
 const (
 	IAMAccept  = "accept"
 	IAMEnforce = "enforce"
+)
+
+// Approvals modes.
+const (
+	ApprovalsAuto = "auto"
+	ApprovalsDeny = "deny"
 )
 
 // Output formats.

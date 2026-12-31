@@ -619,15 +619,9 @@ func (s *Service) handleDeleteSubscriptionsByTopic(w http.ResponseWriter, r *htt
 	})
 }
 
-// deleteSubscriptionsOf deletes every subscription belonging to topicName.
+// deleteSubscriptionsOf deletes the given subscriptions.
 // Caller holds s.mu.
-func (s *Service) deleteSubscriptionsOf(ctx context.Context, t Tenant, topicName string) error {
-	subs, err := s.subscriptions(t).List(ctx, func(sub Subscription) bool {
-		return sub.TopicName == topicName
-	})
-	if err != nil {
-		return err
-	}
+func (s *Service) deleteSubscriptionsOf(ctx context.Context, t Tenant, subs []Subscription) error {
 	for _, sub := range subs {
 		if err := s.subscriptions(t).Delete(ctx, sub.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err

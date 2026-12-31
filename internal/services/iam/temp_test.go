@@ -1,6 +1,7 @@
 package iam
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -301,4 +302,53 @@ func (e *env) signedSession(t *testing.T, c identity.Credentials, token, method,
 	var out map[string]any
 	_ = json.Unmarshal(w.Body.Bytes(), &out)
 	return w.Code, out
+}
+
+// Temporary credentials carry the permanent key at their root, and its
+// user, through every session made from them. A token without the two
+// still works, and names none.
+func TestTemporaryCredentialsCarryTheirRoot(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	issue := func(p identity.Principal) (identity.Principal, identity.TemporaryCredentials) {
+		t.Helper()
+		c, err := e.svc.IssueTemporary(t.Context(), p, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, _, ok := e.svc.Temporary(t.Context(), c.AccessKey, c.SecurityToken)
+		if !ok {
+			t.Fatalf("the credentials of %+v do not resolve", p)
+		}
+		return got, c
+	}
+	user := identity.Principal{AccountID: testAccount.ID, Admin: true, RootKey: "HPUAROOT", RootUser: "ann", RootUserID: "u-1"}
+	p, _ := issue(user)
+	for hop := range 3 {
+		if p.RootKey != "HPUAROOT" || p.RootUser != "ann" || p.RootUserID != "u-1" || !p.Temporary {
+			t.Fatalf("after %d sessions: root %q of %q", hop+1, p.RootKey, p.RootUser)
+		}
+		next, ok := identity.Principal{AccountID: testAccount.ID, Admin: true, RootKey: "HPUAOTHER"}.DerivedFrom(p)
+		if !ok {
+			t.Fatal("the chain is too long")
+		}
+		p, _ = issue(next)
+	}
+	if p.Via == nil || len(p.Via.Links) != 3 {
+		t.Fatalf("lineage = %+v, want 3 sessions", p.Via)
+	}
+
+	user.RootKey, user.RootUser, user.RootUserID = "", "", ""
+	old, c := issue(user)
+	raw, err := base64.RawURLEncoding.DecodeString(c.SecurityToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := e.svc.vault.Open(raw, securityTokenLabel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(plain, "root_key") || strings.Contains(plain, "root_user") || old.RootKey != "" || old.RootUser != "" || old.RootUserID != "" {
+		t.Errorf("a token without a root names one: %+v", old)
+	}
 }

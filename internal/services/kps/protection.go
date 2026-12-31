@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"golang.org/x/crypto/ssh"
@@ -47,12 +46,6 @@ func verifyKeyPairMatch(pubKeyStr, privPEM string) error {
 	return nil
 }
 
-func kmsKeyResource(urn string) authz.Resource {
-	region, rest, _ := strings.Cut(urn, ":")
-	account, id, _ := strings.Cut(rest, ":key/")
-	return authz.Resource{URN: "kms:" + region + ":" + account + ":KeyId:" + id}
-}
-
 func (s *Service) resolveKMSKeyID(ctx context.Context, t Tenant, enc *encryptionWire) (string, error) {
 	switch {
 	case enc.KMSKeyID != "":
@@ -68,7 +61,66 @@ func (s *Service) resolveKMSKeyID(ctx context.Context, t Tenant, enc *encryption
 	}
 }
 
-func (s *Service) sealPrivateKey(ctx context.Context, r *http.Request, t Tenant, kp *Keypair, privatePEM string, enc *encryptionWire) error {
+// kmsChecked carries the KMS permissions already verified in a call's
+// combined authz.CheckAll so sealPrivateKey does not ask a second time unless
+// the key actually used differs from what was checked.
+type kmsChecked struct {
+	keyID    string
+	hasKeyID bool
+	keyURNs  map[string]bool
+	list     bool
+}
+
+func (s *Service) resolveKMSCreateAuthz(ctx context.Context, t Tenant, enc *encryptionWire) (keyID, resolvedURN string, ok bool, err error) {
+	if enc == nil || enc.Type != "kms" {
+		return "", "", false, nil
+	}
+	if enc.KMSKeyID == "" && enc.KMSKeyName == "" {
+		return "", "", false, errParam
+	}
+	if s.keys == nil {
+		return "", "", false, errEncryptFailed
+	}
+	keyID, err = s.resolveKMSKeyID(ctx, t, enc)
+	if err != nil {
+		return "", "", false, err
+	}
+	resolver, hasResolver := s.keys.(cmk.Resolver)
+	if !hasResolver {
+		return keyID, "", false, nil
+	}
+	resolvedURN, err = resolver.Resolve(ctx, t.Region, keyID, "kps")
+	if err != nil {
+		return "", "", false, errEncryptFailed
+	}
+	return keyID, resolvedURN, true, nil
+}
+
+// checkKMSKey checks what sealing with a KMS key needs, on the key that
+// NewDataKey would use, except for what checked has already. It makes
+// nothing, neither a data key nor the default key, so that a refused
+// request changes nothing.
+func (s *Service) checkKMSKey(ctx context.Context, r *http.Request, t Tenant, keyID string, checked kmsChecked) error {
+	resolver, ok := s.keys.(cmk.Resolver)
+	if !ok {
+		return errEncryptFailed
+	}
+	urn, err := resolver.Resolve(ctx, t.Region, keyID, "kps")
+	if err != nil {
+		return errEncryptFailed
+	}
+	if !checked.keyURNs[urn] {
+		if err := authz.CheckDependency(r, "kms", "kms:cmk:createDataKey", authz.Resource{URN: urn}); err != nil {
+			return err
+		}
+	}
+	if checked.list {
+		return nil
+	}
+	return authz.CheckDependency(r, "kms", "kms:cmk:list")
+}
+
+func (s *Service) sealPrivateKey(ctx context.Context, r *http.Request, t Tenant, kp *Keypair, privatePEM string, enc *encryptionWire, checked kmsChecked) error {
 	if enc == nil {
 		return errParam
 	}
@@ -93,39 +145,21 @@ func (s *Service) sealPrivateKey(ctx context.Context, r *http.Request, t Tenant,
 		if s.keys == nil {
 			return errEncryptFailed
 		}
-		keyID, err := s.resolveKMSKeyID(ctx, t, enc)
-		if err != nil {
-			return err
+		keyID := checked.keyID
+		if !checked.hasKeyID {
+			var err error
+			if keyID, err = s.resolveKMSKeyID(ctx, t, enc); err != nil {
+				return err
+			}
 		}
-		resolvedFirst := false
-		if resolver, ok := s.keys.(cmk.Resolver); ok {
-			resolved, resolveErr := resolver.Resolve(ctx, t.Region, keyID, "kps")
-			if resolveErr != nil {
-				return errEncryptFailed
-			}
-			if r != nil {
-				if err := authz.CheckDependency(r, "kms", "kms:cmk:createDataKey", authz.Resource{URN: resolved}); err != nil {
-					return err
-				}
-			}
-			resolvedFirst = true
+		if err := s.checkKMSKey(ctx, r, t, keyID, checked); err != nil {
+			return err
 		}
 		dk, err := s.keys.NewDataKey(ctx, t.Region, keyID, "kps")
 		if err != nil {
 			return errEncryptFailed
 		}
 		defer clear(dk.Plain)
-
-		if r != nil {
-			if !resolvedFirst {
-				if err := authz.CheckDependency(r, "kms", "kms:cmk:createDataKey", kmsKeyResource(dk.KeyURN)); err != nil {
-					return err
-				}
-			}
-			if err := authz.CheckDependency(r, "kms", "kms:cmk:list"); err != nil {
-				return err
-			}
-		}
 
 		if len(dk.Sealed) == 0 || len(dk.Sealed) > maxSealedDataKeyLen {
 			return errEncryptFailed
@@ -148,7 +182,7 @@ func (s *Service) sealPrivateKey(ctx context.Context, r *http.Request, t Tenant,
 	}
 }
 
-func (s *Service) openPrivateKey(ctx context.Context, r *http.Request, t Tenant, kp Keypair) (string, error) {
+func (s *Service) openPrivateKey(ctx context.Context, r *http.Request, t Tenant, kp Keypair, checkedKeyURNs map[string]bool) (string, error) {
 	if len(kp.SealedKey) == 0 {
 		return "", errNoPrivateKey
 	}
@@ -163,8 +197,8 @@ func (s *Service) openPrivateKey(ctx context.Context, r *http.Request, t Tenant,
 		if s.keys == nil {
 			return "", errEncryptFailed
 		}
-		if r != nil {
-			res := authz.Resource{URN: "kms:" + t.Region + ":" + s.accountID(ctx) + ":KeyId:" + kp.KMSKeyID}
+		res := authz.Resource{URN: "kms:" + t.Region + ":" + s.accountID(ctx) + ":KeyId:" + kp.KMSKeyID}
+		if !checkedKeyURNs[res.URN] {
 			if err := authz.CheckDependency(r, "kms", "kms:cmk:decryptDataKey", res); err != nil {
 				return "", err
 			}
@@ -233,34 +267,65 @@ func (s *Service) handleImportPrivateKey(w http.ResponseWriter, r *http.Request,
 		return cmp.Or(checkKeypairs(r, "kps:SSHKeyPair:importPrivateKey"), error(errParam))
 	}
 	reportKeypair(r, req.Keypair.Name)
-	if err := checkKeypairs(r, "kps:SSHKeyPair:importPrivateKey", req.Keypair.Name); err != nil {
-		return err
-	}
+
+	ctx := r.Context()
+	items := []authz.Item{keypairAuthItem("kps:SSHKeyPair:importPrivateKey", req.Keypair.Name)}
+	var (
+		kp      Keypair
+		checked kmsChecked
+		invalid error
+	)
 	if req.Keypair.Name == "" ||
 		req.Keypair.KeyProtection == nil ||
 		req.Keypair.KeyProtection.PrivateKey == "" ||
 		req.Keypair.KeyProtection.Encryption == nil {
-		return errParam
+		invalid = errParam
 	}
-
-	ctx := r.Context()
-	kp, err := s.getKeypair(ctx, t, req.Keypair.Name)
-	if err != nil {
+	if invalid == nil {
+		var err error
+		kp, err = s.getKeypair(ctx, t, req.Keypair.Name)
+		if err != nil {
+			invalid = err
+		}
+	}
+	if invalid == nil {
+		if err := verifyKeyPairMatch(kp.PublicKey, req.Keypair.KeyProtection.PrivateKey); err != nil {
+			invalid = err
+		}
+	}
+	if invalid == nil && req.Keypair.KeyProtection.Encryption.Type == "kms" {
+		keyID, resolvedURN, ok, err := s.resolveKMSCreateAuthz(ctx, t, req.Keypair.KeyProtection.Encryption)
+		if err != nil {
+			invalid = err
+		} else if ok {
+			items = append(items,
+				authz.Item{Action: "kms:cmk:createDataKey", Service: "kms", Resources: []authz.Resource{{URN: resolvedURN}}},
+				authz.Item{Action: "kms:cmk:list", Service: "kms"},
+			)
+			checked = kmsChecked{
+				keyID:    keyID,
+				hasKeyID: true,
+				keyURNs:  map[string]bool{resolvedURN: true},
+				list:     true,
+			}
+		}
+	}
+	if err := authz.CheckAll(r, items...); err != nil {
 		return err
 	}
-	if err := verifyKeyPairMatch(kp.PublicKey, req.Keypair.KeyProtection.PrivateKey); err != nil {
-		return err
+	if invalid != nil {
+		return invalid
 	}
 
 	next := kp
-	if err := s.sealPrivateKey(ctx, r, t, &next, req.Keypair.KeyProtection.PrivateKey, req.Keypair.KeyProtection.Encryption); err != nil {
+	if err := s.sealPrivateKey(ctx, r, t, &next, req.Keypair.KeyProtection.PrivateKey, req.Keypair.KeyProtection.Encryption, checked); err != nil {
 		return err
 	}
 
 	now := s.clock().UTC().UnixMilli()
-	_, err = s.keypairs(t).Update(ctx, kp.Name, func(cur *Keypair) error {
-		if !s.isVisible(ctx, *cur) {
-			return errNotFound
+	_, err := s.keypairs(t).Update(ctx, kp.Name, func(cur *Keypair) error {
+		if !s.isVisible(ctx, *cur) || cur.PublicKey != kp.PublicKey {
+			return errNotFound // or another one has its name since
 		}
 		cur.Protection = next.Protection
 		cur.KMSKeyID = next.KMSKeyID
@@ -286,16 +351,24 @@ func (s *Service) handleExportPrivateKey(w http.ResponseWriter, r *http.Request,
 		return cmp.Or(checkKeypairs(r, "kps:SSHKeyPair:exportPrivateKey"), error(errParam))
 	}
 	reportKeypair(r, req.Keypair.Name)
-	if err := checkKeypairs(r, "kps:SSHKeyPair:exportPrivateKey", req.Keypair.Name); err != nil {
-		return err
-	}
 
 	ctx := r.Context()
-	kp, err := s.getKeypair(ctx, t, req.Keypair.Name)
-	if err != nil {
+	items := []authz.Item{keypairAuthItem("kps:SSHKeyPair:exportPrivateKey", req.Keypair.Name)}
+	kp, lookupErr := s.getKeypair(ctx, t, req.Keypair.Name)
+	var checkedKeys map[string]bool
+	if lookupErr == nil && len(kp.SealedKey) > 0 && kp.Protection == "kms" && s.keys != nil {
+		keyURN := "kms:" + t.Region + ":" + s.accountID(ctx) + ":KeyId:" + kp.KMSKeyID
+		items = append(items, authz.Item{Action: "kms:cmk:decryptDataKey", Service: "kms", Resources: []authz.Resource{{URN: keyURN}}})
+		checkedKeys = map[string]bool{keyURN: true}
+	}
+	if err := authz.CheckAll(r, items...); err != nil {
 		return err
 	}
-	privPEM, err := s.openPrivateKey(ctx, r, t, kp)
+	if lookupErr != nil {
+		return lookupErr
+	}
+
+	privPEM, err := s.openPrivateKey(ctx, r, t, kp, checkedKeys)
 	if err != nil {
 		return err
 	}
@@ -318,8 +391,8 @@ func (s *Service) handleClearPrivateKey(w http.ResponseWriter, r *http.Request, 
 
 	now := s.clock().UTC().UnixMilli()
 	_, err = s.keypairs(t).Update(ctx, kp.Name, func(cur *Keypair) error {
-		if !s.isVisible(ctx, *cur) {
-			return errNotFound
+		if !s.isVisible(ctx, *cur) || cur.PublicKey != kp.PublicKey {
+			return errNotFound // or another one has its name since
 		}
 		cur.Protection = ""
 		cur.KMSKeyID = ""
@@ -353,50 +426,6 @@ func formatFailedReason(err error) string {
 	return string(raw)
 }
 
-func (s *Service) checkBatchImportKMS(ctx context.Context, r *http.Request, t Tenant, items []createKeypairRequest) error {
-	if !authz.Enforced(r) || s.keys == nil {
-		return nil
-	}
-	for _, item := range items {
-		if item.Keypair == nil || item.Keypair.KeyProtection == nil || item.Keypair.KeyProtection.Encryption == nil {
-			continue
-		}
-		enc := item.Keypair.KeyProtection.Encryption
-		if enc.Type != "kms" || (enc.KMSKeyID == "" && enc.KMSKeyName == "") {
-			continue
-		}
-		keyID, err := s.resolveKMSKeyID(ctx, t, enc)
-		if err != nil {
-			continue
-		}
-		resolvedFirst := false
-		if resolver, ok := s.keys.(cmk.Resolver); ok {
-			resolved, resolveErr := resolver.Resolve(ctx, t.Region, keyID, "kps")
-			if resolveErr != nil {
-				continue
-			}
-			if err := authz.CheckDependency(r, "kms", "kms:cmk:createDataKey", authz.Resource{URN: resolved}); err != nil {
-				return err
-			}
-			resolvedFirst = true
-		}
-		dk, err := s.keys.NewDataKey(ctx, t.Region, keyID, "kps")
-		if err != nil {
-			continue
-		}
-		clear(dk.Plain)
-		if !resolvedFirst {
-			if err := authz.CheckDependency(r, "kms", "kms:cmk:createDataKey", kmsKeyResource(dk.KeyURN)); err != nil {
-				return err
-			}
-		}
-		if err := authz.CheckDependency(r, "kms", "kms:cmk:list"); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (s *Service) handleBatchImportKeypair(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var items []createKeypairRequest
 	if err := httpx.DecodeJSON(r, &items); err != nil || len(items) == 0 || len(items) > maxBatchKeypairs {
@@ -408,12 +437,37 @@ func (s *Service) handleBatchImportKeypair(w http.ResponseWriter, r *http.Reques
 			names[i] = item.Keypair.Name
 		}
 	}
-	if err := checkKeypairs(r, "kps:SSHKeyPair:create", names...); err != nil {
-		return err
-	}
 
 	ctx := r.Context()
-	if err := s.checkBatchImportKMS(ctx, r, t, items); err != nil {
+	authItems := []authz.Item{keypairAuthItem("kps:SSHKeyPair:create", names...)}
+	itemKeyIDs := make([]string, len(items))
+	itemHasKeyID := make([]bool, len(items))
+	checkedURNs := map[string]bool{}
+	needList := false
+	for i, item := range items {
+		if item.Keypair == nil || item.Keypair.KeyProtection == nil || item.Keypair.KeyProtection.Encryption == nil {
+			continue
+		}
+		enc := item.Keypair.KeyProtection.Encryption
+		if enc.Type != "kms" || (enc.KMSKeyID == "" && enc.KMSKeyName == "") {
+			continue
+		}
+		keyID, resolvedURN, ok, err := s.resolveKMSCreateAuthz(ctx, t, enc)
+		if err != nil || !ok {
+			continue
+		}
+		itemKeyIDs[i] = keyID
+		itemHasKeyID[i] = true
+		if !checkedURNs[resolvedURN] {
+			checkedURNs[resolvedURN] = true
+			authItems = append(authItems, authz.Item{Action: "kms:cmk:createDataKey", Service: "kms", Resources: []authz.Resource{{URN: resolvedURN}}})
+		}
+		needList = true
+	}
+	if needList {
+		authItems = append(authItems, authz.Item{Action: "kms:cmk:list", Service: "kms"})
+	}
+	if err := authz.CheckAll(r, authItems...); err != nil {
 		return err
 	}
 
@@ -422,7 +476,7 @@ func (s *Service) handleBatchImportKeypair(w http.ResponseWriter, r *http.Reques
 		SucceededKeypairs: []createKeypairResponse{},
 	}
 
-	for _, item := range items {
+	for i, item := range items {
 		if item.Keypair == nil {
 			resp.FailedKeypairs = append(resp.FailedKeypairs, failedKeypairWire{
 				KeypairName:  "",
@@ -430,7 +484,16 @@ func (s *Service) handleBatchImportKeypair(w http.ResponseWriter, r *http.Reques
 			})
 			continue
 		}
-		kp, privKey, err := s.createKeypair(ctx, r, t, *item.Keypair)
+		var checked kmsChecked
+		if itemHasKeyID[i] {
+			checked = kmsChecked{
+				keyID:    itemKeyIDs[i],
+				hasKeyID: true,
+				keyURNs:  checkedURNs,
+				list:     needList,
+			}
+		}
+		kp, privKey, err := s.createKeypair(ctx, r, t, *item.Keypair, checked)
 		if err != nil {
 			if apierr.From(err).Status == http.StatusForbidden {
 				return err
@@ -467,26 +530,50 @@ func (s *Service) handleBatchExportPrivateKey(w http.ResponseWriter, r *http.Req
 			names[i] = item.Keypair.Name
 		}
 	}
-	if err := checkKeypairs(r, "kps:SSHKeyPair:exportPrivateKey", names...); err != nil {
+
+	ctx := r.Context()
+	authItems := []authz.Item{keypairAuthItem("kps:SSHKeyPair:exportPrivateKey", names...)}
+	loaded := make([]Keypair, 0, len(items))
+	checkedKeys := map[string]bool{}
+	var invalid error
+	for _, item := range items {
+		if item.Keypair == nil || item.Keypair.Name == "" {
+			invalid = errParam
+			break
+		}
+		kp, err := s.getKeypair(ctx, t, item.Keypair.Name)
+		if err != nil {
+			invalid = err
+			break
+		}
+		if len(kp.SealedKey) == 0 {
+			invalid = errNoPrivateKey
+			break
+		}
+		if kp.Protection == "kms" && s.keys != nil {
+			keyURN := "kms:" + t.Region + ":" + s.accountID(ctx) + ":KeyId:" + kp.KMSKeyID
+			if !checkedKeys[keyURN] {
+				checkedKeys[keyURN] = true
+				authItems = append(authItems, authz.Item{Action: "kms:cmk:decryptDataKey", Service: "kms", Resources: []authz.Resource{{URN: keyURN}}})
+			}
+		}
+		loaded = append(loaded, kp)
+	}
+	if err := authz.CheckAll(r, authItems...); err != nil {
 		return err
+	}
+	if invalid != nil {
+		return invalid
 	}
 
 	type exportedEntry struct {
 		name string
 		pem  string
 	}
-	ctx := r.Context()
-	entries := make([]exportedEntry, 0, len(items))
-	seen := make(map[string]struct{}, len(items))
-	for _, item := range items {
-		if item.Keypair == nil || item.Keypair.Name == "" {
-			return errParam
-		}
-		kp, err := s.getKeypair(ctx, t, item.Keypair.Name)
-		if err != nil {
-			return err
-		}
-		privPEM, err := s.openPrivateKey(ctx, r, t, kp)
+	entries := make([]exportedEntry, 0, len(loaded))
+	seen := make(map[string]struct{}, len(loaded))
+	for _, kp := range loaded {
+		privPEM, err := s.openPrivateKey(ctx, r, t, kp, checkedKeys)
 		if err != nil {
 			return err
 		}

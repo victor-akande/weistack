@@ -56,6 +56,10 @@ service's "Identity Policy-based Authorization" table and checked on the
 operation's API page. A route whose action depends on its body declares
 `authz.Defer()` and calls `authz.Check` once it knows; one Huawei documents
 as needing no permission declares `authz.Public()`.
+Under `-iam=enforce` a request whose permission nothing has decided cannot
+write to the store and is answered `500 WeiStack.0500`, so a handler checks
+before it acts. One that lets callers act on what is their own calls
+`authz.Own` on that path.
 `internal/app/authz_coverage_test.go` fails for a route that declares
 nothing.
 
@@ -104,6 +108,13 @@ Rules that keep the emulator correct under load:
    misses. Creates record the new resource with `SetResource`.
    `TestEveryRouteIsTraced` fails until every route is traced, and the
    canary test fails if a secret reaches the audit log.
+
+8. An operation with a request body has its type in the service's
+   `requestBodies` (`bodies.go`), which `r.Use(reqbody.Use(requestBodies))`
+   hands to the routes, and an example of the smallest request WeiStack
+   accepts in `internal/app/request_examples_test.go`. Then
+   `go test ./internal/app -run TestRequiredBodyFields -update` records
+   which fields it requires. `weistack_describe_operation` shows both.
 
 A new service starts from an issue and an approved design: see
 "Proposing and adding a service" in [CONTRIBUTING.md](../CONTRIBUTING.md).

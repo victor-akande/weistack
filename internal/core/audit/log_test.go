@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -450,6 +451,53 @@ func TestRotationByDate(t *testing.T) {
 	}
 	if segs, _ := listSegments(opts.Dir); len(segs) != 3 {
 		t.Fatalf("segments = %+v", segs)
+	}
+	verify(t, opts)
+}
+
+// TestKeepSegments: nothing is pruned while somebody copies the log, and the
+// prune that was put off runs once the last one is done.
+func TestKeepSegments(t *testing.T) {
+	t.Parallel()
+	c := newClock()
+	opts := testOptions(t, c)
+	opts.Retention = 72 * time.Hour
+	synced := make(chan struct{}, 1)
+	opts.onSync = func() {
+		select {
+		case synced <- struct{}{}:
+		default:
+		}
+	}
+	l := open(t, opts)
+	for range 5 { // a segment a day
+		record(t, l, 3)
+		c.Add(24 * time.Hour)
+	}
+	record(t, l, 1)
+	before, _ := listSegments(opts.Dir)
+	one, two := l.KeepSegments(), l.KeepSegments()
+	one()
+	one() // a second call is nothing
+	if err := l.pruneNow(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if segs, _ := listSegments(opts.Dir); len(segs) != len(before) {
+		t.Fatalf("%d segments of %d are left while somebody copies them", len(segs), len(before))
+	}
+	two()
+	for {
+		if segs, _ := listSegments(opts.Dir); len(segs) == len(before)-2 {
+			break
+		}
+		select {
+		case <-synced: // the prune's own event is synced after it
+		case <-time.After(10 * time.Second):
+			t.Fatal("the prune that was put off did not run")
+		}
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
 	}
 	verify(t, opts)
 }
@@ -924,5 +972,23 @@ func TestReadsSeeEarlierEvents(t *testing.T) {
 	}
 	if evs, _, err := l.Query(ctx, Filter{Kinds: []string{KindAPI}}); err != nil || len(evs) != 1 {
 		t.Fatalf("Query on a closed log = %d events, %v", len(evs), err)
+	}
+}
+
+// TestIdleQueueIsSmall: the queue's room for a burst must not cost memory
+// before events are queued. It held 3.3 MB, which an idle emulator kept,
+// resident on some starts and not on others. It is not parallel, so
+// nothing else allocates meanwhile.
+func TestIdleQueueIsSmall(t *testing.T) {
+	const most = 128 << 10
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	l := newLog(Options{})
+	runtime.ReadMemStats(&after)
+	if cap(l.ch) != queueLen {
+		t.Fatalf("the queue holds %d requests, want %d", cap(l.ch), queueLen)
+	}
+	if got := after.TotalAlloc - before.TotalAlloc; got > most {
+		t.Errorf("a new log allocates %d bytes, want at most %d", got, most)
 	}
 }

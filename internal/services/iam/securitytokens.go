@@ -98,6 +98,9 @@ func (s *Service) handleCreateSecurityToken(w http.ResponseWriter, r *http.Reque
 			tokenID, d = id.Token.ID, id.Token.DurationSeconds
 		}
 		p, err = s.tokenCaller(r, tokenID)
+		if err == nil {
+			authz.Own(r) // the credentials act as the caller, who needs no permission
+		}
 	case slices.Equal(id.Methods, []string{"assume_role"}):
 		reqctx.From(r.Context()).SetOperation("CreateTemporaryAccessKeyByAgency")
 		if id.AssumeRole == nil {

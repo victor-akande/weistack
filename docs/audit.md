@@ -8,7 +8,7 @@ show. `weistack audit` and `GET /_weistack/audit` read it.
 
 One event per request, whatever its outcome: allowed, denied by IAM,
 refused (a quota, the data limit, an injected fault, an agent's rate
-limit, the host guard), or
+limit, the host guard, a call that waits for a person's approval), or
 failed. Requests to the admin API (`/_weistack/...`) are recorded too,
 reading the audit log included. WeiStack records events of its own as
 well, of kind `system`:
@@ -25,7 +25,16 @@ well, of kind `system`:
 | `agent.resumed` | A suspended agent was resumed |
 | `agent.revoked` | An agent was revoked: its user and key are gone, and its sessions run until `retire_at` |
 | `agent.retired` | A revoked agent's agency, and the policies made for it, were deleted, once its last session expired (or at once with `--now`) |
-| `admin.reset` | `POST /_weistack/reset`; the detail names the reset's backup and the transitions it cancelled |
+| `bucket.adopting` | The administrator is about to adopt an OBS bucket made without a known key (`weistack obs adopt`); the detail names the bucket and the account. It is written before anything changes. The `AdoptBuckets` request it links to says who asked, and status 200 that the bucket was adopted |
+| `approval.requested` | A call that an approval rule names was held back, and waits for a person |
+| `approval.approved`, `approval.denied` | A person decided. `approval.approved` is on disk before the approval counts |
+| `approval.used` | An approved call was let through. It is on disk before the call runs, and an approval is used once |
+| `approval.expired` | Nobody decided, or nobody sent the approved call again, in time |
+| `approval.invalidated` | An approval ended unused: the rules changed or cannot be read, what the call acts on changed, its agent was stopped, or the clock was set back; `approval.reason` says which |
+| `approval.unavailable` | The record of the approval rules is missing or damaged, so nothing can be approved until it is repaired; the detail names the file and what to do |
+| `approval.rules_changed` | New approval rules were applied; the detail has their number and SHA-256, and when. The command writes the rules, and the server records them here, at its next start if it was not running |
+| `approval.authority_reset` | Every approval rule was removed with `weistack approvals init -reset`; the detail says when |
+| `admin.reset` | `POST /_weistack/reset`; the detail names the reset's backup, the transitions it cancelled and, if any, how many stored items had no data left to back up |
 
 An event holds:
 
@@ -49,7 +58,8 @@ An event holds:
   no authorization ran for (no route, an operation WeiStack does not
   emulate, `/_weistack/health`) is `not_checked`; v0.5.0 recorded such
   requests with an empty decision, which means the same. What decided is
-  in `by` (see [Decision sources](#decision-sources));
+  in `by` (see [Decision sources](#decision-sources)). `approval` is the
+  ID of the approval a call waits for, or was let through by;
 - `links`: the request ID (`X-Request-Id`) and the W3C trace and span
   IDs, which tie the event to WeiStack's own log and to your traces;
 - `agent`, only for a call made through [`weistack mcp`](agents.md#connect-an-mcp-client):
@@ -61,8 +71,13 @@ An event holds:
   characters) is replaced by `HIDDEN_DUE_TO_SECURITY_REASONS`. CTS does
   not show them: Huawei's traces have no such fields. Events written
   before v0.6 have none;
+- `approval`, only on the `approval.*` events: its `id`, `state` and
+  `digest` (tells one request from another: a keyed hash of the request
+  and who sent it, with a key that is new at every start), the `rules` that named the call, its service,
+  method and path, the resources (`targets`), who asked, and the reason
+  it ended;
 - `request` and `response`: the JSON bodies with every secret field
-  replaced by `HIDDEN_DUE_TO_SECURITY_REASONS`, when they are kept;
+  replaced by `HIDDEN_DUE_TO_SECURITY_REASONS`, when they are kept (below);
 - `prev_hash` and `hash`: the chain.
 
 **Secrets are never recorded.** No raw body, query string or header is
@@ -78,17 +93,19 @@ keys, secret values or object data.
 | `policy` | An identity policy or permission; `policy` and `statement` name it |
 | `session_policy` | The session policy of temporary credentials |
 | `grant` | A resource-based permission (a KMS grant) |
-| `self` | A user reading itself (its details, groups or projects) |
+| `self` | A user acting on what is its own: reading itself (its details, groups or projects), or its access keys |
 | `public` | A route that needs no permission |
 | `foreign_project` | The project belongs to another account |
 | `refused` | A rule of the operation itself, such as an agency's trust |
 | `authentication` | The signature or token was missing or wrong |
 | `host_guard` | The Host-header guard (an unknown host name, a cross-site request to the admin API), or an admin operation from another machine (`-lan`) |
 | `endpoint_guard` | An outbound endpoint WeiStack will not send to, such as an SMN subscription to a refused address |
+| `unchecked` | WeiStack itself: the operation did not check its permission, so it was refused with `500 WeiStack.0500`. This is a bug: please report it |
 | `quota` | A quota; the detail names it |
 | `data_budget` | The data limit |
 | `fault` | An injected fault; the detail names the rule |
 | `rate` | An [AI agent](agents.md) over its rate limit (`-agent-rate`) |
+| `approval` | An approval rule: a person has to approve the call, or refused it, or it cannot be approved now; the detail is the error code |
 
 ## Where it is kept
 
@@ -183,23 +200,37 @@ resource, and their authentication failures no operation.
 An API event keeps the request and response bodies, stripped of secrets
 (below), when all of these hold:
 
-- the body is JSON: its `Content-Type` is `application/json` or a
-  `+json` type;
+- the body is JSON. A response's `Content-Type` must say so
+  (`application/json` or a `+json` type);
 - it is at most 16 KiB. A larger body is not kept at all, rather than
   cut: a cut JSON document cannot be stripped safely;
-- it is one complete JSON document. A request body is copied as the
-  service reads it, so one the service does not read to the end (it
-  refused the request first) is not kept either.
+- it is one complete JSON object or array. A request body is copied as it
+  is read, so one that is not read to the end (the request was refused
+  first) is not kept either.
+
+For a request body the type does not matter, only that it is JSON. When
+WeiStack read a request body that is not kept, `request` is a JSON string
+that says why, such as `"(not kept: larger than 16 KiB)"`. A request that
+matches no operation leaves such a string too: which of its fields are
+secret is not known.
+
+A body can name a field more than once, in any mix of upper and lower
+case. Each is kept, numbered in the order sent: the second `name` is
+written as `name (repeated 2)`. Usually the last value takes effect, but
+objects are merged, and a `null` can leave the earlier value in place. A
+field that was really sent with such a name has `(as sent)` after it.
 
 These are never kept: query strings and headers, request or response;
 the bodies of the admin API (`/_weistack/...`), which can carry state,
 keys and backups; OBS bodies (objects, and OBS's XML), whatever their
-type; and bodies of any other type, such as XML or zip archives. The
+type; and bodies that are not JSON, such as XML or zip archives. The
 event still records the status and the number of bytes sent.
 
 Keeping a body costs at most 16 KiB of memory for each side of a
-request in flight, and never delays it: nothing is read ahead of the
-service.
+request in flight, and never delays it: nothing is read ahead for the
+log. The server itself reads a body before the service does to check its
+signature, and up to 16 KiB of it with approval rules in force, since a
+person approves that exact body.
 
 ## Secrets
 
@@ -359,7 +390,8 @@ events or WeiStack's own events such as `audit.started`.
 log first; its manifest records `audit_last_seq`, the newest event already
 on disk, and every event up to it is in the archive (events recorded while
 the archive was written may follow, and the last of them may be cut short,
-which the next start repairs and records as `audit.recovered`).
+which the next start repairs and records as `audit.recovered`). Pruning by
+`-audit-retention` waits while a backup is made.
 `weistack restore` prints it (`audit_last_seq` in JSON).
 
 After a restore, the log is the archive's, and the first start records

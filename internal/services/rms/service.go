@@ -27,6 +27,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/ids"
 	"github.com/victor-akande/weistack/internal/core/inventory"
 	"github.com/victor-akande/weistack/internal/core/recorder"
+	"github.com/victor-akande/weistack/internal/core/reqbody"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 )
 
@@ -145,6 +146,7 @@ func (s *Service) Version() string {
 // regions need none.
 func (s *Service) Routes(r chi.Router) {
 	r.Use(authz.Service(authz.ServiceOptions{Name: "rms", Global: true, Style: apierr.StyleFlat, Deny: deny}))
+	r.Use(reqbody.Use(requestBodies))
 	list, get := authz.Action("rms:resources:list"), authz.Action("rms:resources:get")
 	r.Route("/v1/resource-manager/domains/{domain_id}", func(r chi.Router) {
 		r.With(reqctx.Op("ListAllResources"), list).Get("/all-resources", s.handle(s.handleListAll))

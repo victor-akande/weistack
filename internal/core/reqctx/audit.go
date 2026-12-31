@@ -91,7 +91,17 @@ func (i *Info) SetDecision(d audit.Decision) {
 	case audit.OutcomeDenied, audit.OutcomeRefused:
 		return
 	}
+	if d.Approval == "" {
+		d.Approval = i.draft.Decision.Approval
+	}
 	i.draft.Decision = d
+}
+
+// SetApproval records the approval the request used, beside its decision.
+func (i *Info) SetApproval(id string) {
+	i.mu.Lock()
+	i.draft.Decision.Approval = id
+	i.mu.Unlock()
 }
 
 // SetError records the error the response carries.

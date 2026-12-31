@@ -123,7 +123,7 @@ func (s *Service) handleNovaCreateKeypair(w http.ResponseWriter, r *http.Request
 		in.KeyProtection = prot
 	}
 
-	out, err := s.keypairs.NovaCreate(r.Context(), t.Region, t.ProjectID, in)
+	out, err := s.keypairs.NovaCreate(r, t.Region, t.ProjectID, in)
 	if err != nil {
 		return err
 	}

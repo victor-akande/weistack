@@ -6,6 +6,9 @@ package cmk
 import (
 	"context"
 	"errors"
+	"strings"
+
+	"github.com/victor-akande/weistack/internal/core/policy"
 )
 
 // Errors a service maps to its own documented codes.
@@ -50,4 +53,43 @@ type Keys interface {
 // that does not exist yet resolves to the URN with key ID "*".
 type Resolver interface {
 	Resolve(ctx context.Context, region, keyID, service string) (string, error)
+}
+
+// DefaultFinder finds a service's default key without making it.
+type DefaultFinder interface {
+	// DefaultKeyID returns the ID of the service's default key in the
+	// project, or "" when it does not exist yet.
+	DefaultKeyID(ctx context.Context, region, projectID, service string) (string, error)
+}
+
+// BareID takes the key ID out of OBS's longer form,
+// <region>:<account-id>:key/<key-id>, which Keys also accepts.
+func BareID(id string) string {
+	if _, after, ok := strings.Cut(id, ":key/"); ok {
+		return after
+	}
+	return id
+}
+
+// ConditionID is the key ID that policy conditions on an encryption key
+// (ecs:KmsKeyId, evs:KmsKeyId) compare for a request naming keyID, or
+// naming none for the service's default key. It is a pure lookup, so that
+// a refused request changes nothing: a default key that does not exist
+// yet is policy.UnknownValue, which the evaluator refuses to guess.
+// A named key is given as named, usable or not: the operation refuses one
+// that is not.
+func ConditionID(ctx context.Context, keys Keys, region, projectID, keyID, service string) (string, error) {
+	if keyID != "" {
+		return BareID(keyID), nil
+	}
+	if f, ok := keys.(DefaultFinder); ok {
+		id, err := f.DefaultKeyID(ctx, region, projectID, service)
+		if err != nil {
+			return "", err
+		}
+		if id != "" {
+			return id, nil
+		}
+	}
+	return policy.UnknownValue, nil
 }

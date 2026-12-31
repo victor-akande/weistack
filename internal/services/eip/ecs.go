@@ -35,6 +35,7 @@ func (s *Service) AttachToServer(ctx context.Context, t vpc.Tenant, portID, serv
 		pip, err := s.updatePublicIP(ctx, t, ip.ID, updatePublicIPSpec{
 			PortIDPresent: true,
 			PortID:        &portID,
+			ForServer:     true,
 		})
 		if err != nil {
 			return "", err
@@ -134,7 +135,7 @@ func (s *Service) AttachToServer(ctx context.Context, t vpc.Tenant, portID, serv
 			UpdatedAt:           now,
 		}
 		if err := s.bandwidths(t).Create(ctx, bw.ID, bw); err != nil {
-			_ = s.releaseAddress(ctx, t.Region, addr)
+			s.rollbackPublicIPCreate(ctx, t, addr, bwID, pipID, ip.ShareType, false, now)
 			return "", err
 		}
 	} else {
@@ -143,7 +144,7 @@ func (s *Service) AttachToServer(ctx context.Context, t vpc.Tenant, portID, serv
 			b.UpdatedAt = now
 			return nil
 		}); err != nil {
-			_ = s.releaseAddress(ctx, t.Region, addr)
+			s.rollbackPublicIPCreate(ctx, t, addr, bwID, pipID, ip.ShareType, false, now)
 			return "", err
 		}
 	}
@@ -163,16 +164,7 @@ func (s *Service) AttachToServer(ctx context.Context, t vpc.Tenant, portID, serv
 		ReleaseWithPort:     ip.ReleaseWithServer,
 	}
 	if err := s.publicips(t).Create(ctx, pip.ID, pip); err != nil {
-		_ = s.releaseAddress(ctx, t.Region, addr)
-		if ip.ShareType == ShareTypePer {
-			_ = s.bandwidths(t).Delete(ctx, bwID)
-		} else {
-			_, _ = s.bandwidths(t).Update(ctx, bwID, func(b *bandwidth) error {
-				b.PublicIPIDs = removePublicIPID(b.PublicIPIDs, pipID)
-				b.UpdatedAt = now
-				return nil
-			})
-		}
+		s.rollbackPublicIPCreate(ctx, t, addr, bwID, pipID, ip.ShareType, true, now)
 		return "", err
 	}
 
@@ -182,8 +174,10 @@ func (s *Service) AttachToServer(ctx context.Context, t vpc.Tenant, portID, serv
 
 // PortsRemoved releases or unbinds every EIP attached to one of portIDs.
 // An EIP is released when release is true or its ReleaseWithPort flag is set;
-// otherwise it is unbound and transitions to DOWN.
-func (s *Service) PortsRemoved(ctx context.Context, t vpc.Tenant, portIDs []string, release bool) {
+// otherwise it is unbound and transitions to DOWN. What is not in only is
+// unbound, and so is an EIP that has a new bandwidth of its own; nil has no
+// such limit.
+func (s *Service) PortsRemoved(ctx context.Context, t vpc.Tenant, portIDs []string, release bool, only *Pinned) {
 	if len(portIDs) == 0 {
 		return
 	}
@@ -214,12 +208,16 @@ func (s *Service) PortsRemoved(ctx context.Context, t vpc.Tenant, portIDs []stri
 			continue
 		}
 		if release || pip.ReleaseWithPort {
-			s.forceReleasePublicIP(ctx, t, pip, now)
-			continue
+			bws, err := s.dedicated(ctx, t, pip)
+			if err != nil {
+				s.log.ErrorContext(ctx, "reading EIP bandwidth for removed port failed", "publicip_id", pip.ID, "error", err)
+			}
+			if only.allows(pip, bws, err) {
+				s.forceReleasePublicIP(ctx, t, pip, now)
+				continue
+			}
 		}
-		if pip.Status == StatusPendingCreate {
-			s.engine.Cancel(pip.ID)
-		}
+		creating := pip.Status == StatusPendingCreate
 		pip.PortID = ""
 		pip.PrivateIP = ""
 		pip.Status = StatusDown
@@ -227,6 +225,10 @@ func (s *Service) PortsRemoved(ctx context.Context, t vpc.Tenant, portIDs []stri
 		pip.UpdatedAt = now
 		if err := s.publicips(t).Put(ctx, pip.ID, pip); err != nil {
 			s.log.ErrorContext(ctx, "unbinding EIP for removed port failed", "publicip_id", pip.ID, "error", err)
+			continue
+		}
+		if creating {
+			s.engine.Cancel(pip.ID)
 		}
 	}
 }
@@ -248,11 +250,11 @@ func (s *Service) AddressesByPort(ctx context.Context, t vpc.Tenant) (map[string
 }
 
 func (s *Service) forceReleasePublicIP(ctx context.Context, t Tenant, pip publicIP, now time.Time) {
-	s.engine.Cancel(pip.ID)
 	if err := s.publicips(t).Delete(ctx, pip.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
 		s.log.ErrorContext(ctx, "deleting EIP for removed port failed", "publicip_id", pip.ID, "error", err)
 		return
 	}
+	s.engine.Cancel(pip.ID)
 	if err := s.releaseAddress(ctx, t.Region, pip.Address); err != nil {
 		s.log.ErrorContext(ctx, "releasing EIP address for removed port failed", "publicip_id", pip.ID, "error", err)
 	}

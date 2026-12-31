@@ -30,7 +30,7 @@ func TestReportResources(t *testing.T) {
 	e.ok(t, "disable-key", ref(disabledID))
 
 	pendingID := e.newKey(t, `{"key_alias":"pending-key"}`)
-	e.ok(t, "schedule-key-deletion", fmt.Sprintf(`{"key_id":%q,"pending_days":%q}`, pendingID, strconv.Itoa(maxPendingDays)))
+	e.ok(t, "schedule-key-deletion", fmt.Sprintf(`{"key_id":%q,"pending_days":%q}`, pendingID, strconv.Itoa(MaxPendingDays)))
 
 	expiredID := e.newKey(t, `{"key_alias":"expired-key"}`)
 	e.ok(t, "schedule-key-deletion", fmt.Sprintf(`{"key_id":%q,"pending_days":%q}`, expiredID, strconv.Itoa(minPendingDays)))

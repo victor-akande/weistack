@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -132,12 +133,8 @@ func (s *Server) authenticate(m *mounted, w http.ResponseWriter, r *http.Request
 }
 
 // gate is the authorization gate for r's authenticated caller.
-func (s *Server) gate(r *http.Request) *authz.Gate {
-	principal := auth.FromContext(r.Context()).Principal
-	account := principal.AccountID
-	if account == "" && s.dir != nil {
-		account = s.dir.Account().ID
-	}
+func (s *Server) gate(r *http.Request, ask *approver) *authz.Gate {
+	principal, account := auth.FromContext(r.Context()).Principal, s.accountOf(r.Context())
 	ip := r.RemoteAddr
 	if host, _, err := net.SplitHostPort(ip); err == nil {
 		ip = host
@@ -150,7 +147,18 @@ func (s *Server) gate(r *http.Request) *authz.Gate {
 	if s.accounts != nil {
 		o.ProjectOwner = s.accounts.ProjectOwner
 	}
+	if ask != nil {
+		o.Approver = ask
+	}
 	return authz.NewGate(o)
+}
+
+// accountOf is the account ID of ctx's caller.
+func (s *Server) accountOf(ctx context.Context) string {
+	if id := auth.FromContext(ctx).Principal.AccountID; id != "" || s.dir == nil {
+		return id
+	}
+	return s.dir.Account().ID
 }
 
 // verify returns the identity r's credentials prove, or the error to
@@ -181,6 +189,7 @@ func (s *Server) verifyToken(r *http.Request, id auth.Identity) (auth.Identity, 
 	case err != nil:
 		return id, err
 	}
+	p.RootKey, p.RootUser, p.RootUserID = identity.RootPassword, p.UserName, p.UserID
 	id.Known, id.Principal, id.Verified = true, p, true
 	return id, nil
 }
@@ -233,6 +242,7 @@ type credential struct {
 func (s *Server) credentials(r *http.Request, ak string) (credential, bool) {
 	if p, known := s.dir.Lookup(ak); known {
 		secret, has := s.dir.Secret(ak)
+		p.RootKey, p.RootUser, p.RootUserID = ak, p.UserName, p.UserID
 		return credential{s: s, ak: ak, principal: p, secret: secret}, has && !p.Disabled
 	}
 	token := auth.SecurityToken(r)
@@ -240,6 +250,9 @@ func (s *Server) credentials(r *http.Request, ak string) (credential, bool) {
 		return credential{}, false
 	}
 	p, secret, ok := s.temporary.Temporary(r.Context(), ak, token)
+	if p.RootKey == "" { // issued before v0.8: bound to itself
+		p.RootKey = ak
+	}
 	return credential{s: s, ak: ak, principal: p, secret: secret, temporary: true}, ok
 }
 

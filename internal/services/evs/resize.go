@@ -129,7 +129,11 @@ func (s *Service) resizeVolume(ctx context.Context, t Tenant, volumeID string, n
 		cur.UpdatedAt = volNow
 		return nil
 	}); err != nil {
-		_ = s.jobs(t).Delete(ctx, jobID)
+		rctx, cancel := reqctx.Rollback(ctx)
+		defer cancel()
+		if derr := s.jobs(t).Delete(rctx, jobID); derr != nil && !errors.Is(derr, store.ErrNotFound) {
+			s.log.ErrorContext(rctx, "rolling back resize job failed", "volume_id", volumeID, "job_id", jobID, "error", derr)
+		}
 		return "", err
 	}
 
@@ -142,9 +146,7 @@ func (s *Service) checkResize(ctx context.Context, t Tenant, v volume, newSize i
 		return err
 	}
 	if v.Status == statusInUse {
-		s.mu.Lock()
-		srv := s.servers
-		s.mu.Unlock()
+		srv := s.getServers()
 		if srv != nil && len(v.Attachments) > 0 {
 			info, err := srv.ServerForVolume(ctx, t, v.Attachments[0].ServerID)
 			if err != nil {

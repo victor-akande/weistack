@@ -67,7 +67,7 @@ type Log struct {
 	mu     sync.RWMutex
 	closed bool
 
-	ch       chan request
+	ch       chan *request // pointers: an idle queue then holds no memory for events
 	quit     chan struct{}
 	done     chan struct{}
 	closeErr error // set by the writer before done closes
@@ -75,6 +75,11 @@ type Log struct {
 	err     atomic.Pointer[error] // the writer's failure, sticky
 	lastSeq atomic.Uint64
 	size    atomic.Int64
+
+	// keepMu guards keepers, the callers of KeepSegments that are not done.
+	// Pruning holds it, so it never runs beside one of them.
+	keepMu  sync.Mutex
+	keepers int
 
 	// w is the writer, which only its goroutine may touch: tests reach it
 	// from Options.beforeHandle.
@@ -105,7 +110,7 @@ func Open(opts Options) (*Log, error) {
 	w := &writer{l: l}
 	l.w = w
 	if err := w.open(); err != nil {
-		_ = lock.Close()
+		_ = releaseLock(lock)
 		return nil, err
 	}
 	go w.run()
@@ -130,7 +135,7 @@ func newLog(opts Options) *Log {
 		opts:   opts,
 		now:    opts.Now,
 		logger: opts.Logger,
-		ch:     make(chan request, opts.queueLen),
+		ch:     make(chan *request, opts.queueLen),
 		quit:   make(chan struct{}),
 		done:   make(chan struct{}),
 	}
@@ -334,12 +339,12 @@ func (l *Log) Record(ctx context.Context, e Event) error {
 	if l.opts.Sync {
 		done = make(chan error, 1)
 	}
-	return l.send(ctx, request{op: opEvent, e: e, done: done})
+	return l.send(ctx, &request{op: opEvent, e: e, done: done})
 }
 
 // Flush returns once every event queued before it is on disk.
 func (l *Log) Flush(ctx context.Context) error {
-	return l.send(ctx, request{op: opFlush, done: make(chan error, 1)})
+	return l.send(ctx, &request{op: opFlush, done: make(chan error, 1)})
 }
 
 // written returns once every event queued before it is written to the
@@ -347,7 +352,7 @@ func (l *Log) Flush(ctx context.Context) error {
 // Query and Select call it, so a read sees every event recorded before
 // it, such as the one of a request a client has just had answered.
 func (l *Log) written(ctx context.Context) error {
-	return l.send(ctx, request{op: opWritten, done: make(chan error, 1)})
+	return l.send(ctx, &request{op: opWritten, done: make(chan error, 1)})
 }
 
 // readable waits for written, unless ctx ends. A closed or failed log is
@@ -357,12 +362,27 @@ func (l *Log) readable(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// pruneNow runs retention pruning now, for tests of the hourly run.
-func (l *Log) pruneNow(ctx context.Context) error {
-	return l.send(ctx, request{op: opPrune, done: make(chan error, 1)})
+// KeepSegments stops retention pruning until the returned function is
+// called, so that whoever copies the log finds every segment it has listed.
+// A prune that falls due meanwhile runs soon after. It waits for a prune
+// that is under way.
+func (l *Log) KeepSegments() (done func()) {
+	l.keepMu.Lock()
+	defer l.keepMu.Unlock()
+	l.keepers++
+	return sync.OnceFunc(func() {
+		l.keepMu.Lock()
+		defer l.keepMu.Unlock()
+		l.keepers--
+	})
 }
 
-func (l *Log) send(ctx context.Context, r request) error {
+// pruneNow runs retention pruning now, for tests of the hourly run.
+func (l *Log) pruneNow(ctx context.Context) error {
+	return l.send(ctx, &request{op: opPrune, done: make(chan error, 1)})
+}
+
+func (l *Log) send(ctx context.Context, r *request) error {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	if l.closed {
@@ -402,6 +422,17 @@ func (l *Log) failure() error {
 // serving changes it cannot account for.
 func (l *Log) Failed() bool { return l.err.Load() != nil }
 
+// releaseLock gives up the lock and closes the file. Closing alone is not
+// enough at once: a program that this process starts at that moment has a
+// copy of the open file until it runs, and the copy would keep the lock.
+func releaseLock(f *os.File) error {
+	err := unlockFile(f)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
 func (l *Log) setErr(err error) { l.err.CompareAndSwap(nil, &err) }
 
 // Close flushes, writes a checkpoint and closes the files. A second Close
@@ -417,7 +448,7 @@ func (l *Log) Close() error {
 	close(l.quit)
 	<-l.done
 	err := l.closeErr
-	if cerr := l.lock.Close(); err == nil {
+	if cerr := releaseLock(l.lock); err == nil {
 		err = cerr
 	}
 	return err

@@ -107,6 +107,8 @@ type Store interface {
 	Get(ctx context.Context, scope Scope, id string) (Record, error)
 	// List returns every record in the scope in creation order.
 	List(ctx context.Context, scope Scope) ([]Record, error)
+	// Any reports whether the scope holds a record, without reading them.
+	Any(ctx context.Context, scope Scope) (bool, error)
 	// Create inserts a new record or returns ErrExists.
 	Create(ctx context.Context, scope Scope, id string, data []byte) (Record, error)
 	// Put inserts or unconditionally replaces a record.

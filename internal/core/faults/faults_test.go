@@ -43,6 +43,9 @@ func TestCheck(t *testing.T) {
 		{Type: TypeRequest, Service: "vpc", DelayMS: MaxDelayMS + 1},
 		{Type: TypeRequest, Service: "vpc", DelayMS: 10, Code: "X"},
 		{Type: TypeRequest, Service: "vpc", Status: 503, Transition: "x"},
+		{Type: TypeRequest, Region: "af-south-1"},
+		{Type: TypeRequest, Region: "Johannesburg", Status: 503},
+		{Type: TypeLifecycle, Transition: "ecs.server.build", Region: "af-south-1"},
 	} {
 		if err := Check(r); !errors.Is(err, ErrInvalid) {
 			t.Errorf("Check(%+v) = %v", r, err)
@@ -53,6 +56,8 @@ func TestCheck(t *testing.T) {
 		{Type: TypeLifecycle, Transition: "*", Resource: "abc", Times: 0},
 		{Type: TypeRequest, Service: "vpc", Status: 429, Path: "/v1/*/vpcs", Method: "post"},
 		{Type: TypeRequest, Service: "vpc", DelayMS: 50},
+		{Type: TypeRequest, Region: "af-south-1", Status: 503},
+		{Type: TypeRequest, Service: "vpc", Region: "af-south-1", DelayMS: 50},
 	} {
 		if err := Check(r); err != nil {
 			t.Errorf("Check(%+v) = %v", r, err)
@@ -99,14 +104,14 @@ func TestRequestFaults(t *testing.T) {
 	for _, c := range []struct{ svc, method, path string }{
 		{"ecs", "POST", "/v1/p/vpcs"}, {"vpc", "GET", "/v1/p/vpcs"}, {"vpc", "POST", "/v1/p/subnets"}, {"vpc", "POST", "/v1/p/vpcs/x"},
 	} {
-		if _, ok := g.Request(c.svc, c.method, c.path); ok {
+		if _, ok := g.Request(c.svc, "", c.method, c.path); ok {
 			t.Errorf("matched %+v", c)
 		}
 	}
-	if r, ok := g.Request("vpc", "POST", "/v1/p/vpcs"); !ok || r.Status != 429 || r.Remaining != 0 {
+	if r, ok := g.Request("vpc", "", "POST", "/v1/p/vpcs"); !ok || r.Status != 429 || r.Remaining != 0 {
 		t.Errorf("Request = %+v, %v", r, ok)
 	}
-	if _, ok := g.Request("vpc", "POST", "/v1/p/vpcs"); ok {
+	if _, ok := g.Request("vpc", "", "POST", "/v1/p/vpcs"); ok {
 		t.Error("a spent fault applied again")
 	}
 	mustAdd(t, g, Rule{Type: TypeRequest, Service: "obs", Status: 503, Times: 3})
@@ -131,4 +136,34 @@ func mustAdd(t *testing.T, g *Registry, r Rule) Rule {
 		t.Fatalf("Add(%+v) = %v", r, err)
 	}
 	return added
+}
+
+func TestRegionFaults(t *testing.T) {
+	t.Parallel()
+	const down, up = "af-south-1", "ap-southeast-3"
+	for _, c := range []struct {
+		name            string
+		rule            Rule
+		service, region string
+		method          string
+		want            bool
+	}{
+		{"any service of the region", Rule{Region: down}, "ecs", down, "GET", true},
+		{"another region", Rule{Region: down}, "ecs", up, "GET", false},
+		{"a global service", Rule{Region: down}, "iam", "", "GET", false},
+		{"the service in the region", Rule{Region: down, Service: "vpc"}, "vpc", down, "GET", true},
+		{"another service", Rule{Region: down, Service: "vpc"}, "ecs", down, "GET", false},
+		{"the service elsewhere", Rule{Region: down, Service: "vpc"}, "vpc", up, "GET", false},
+		{"another method", Rule{Region: down, Method: "POST"}, "vpc", down, "GET", false},
+		{"no region in the rule", Rule{Service: "vpc"}, "vpc", up, "GET", true},
+	} {
+		g := New(nil)
+		c.rule.Type, c.rule.Status, c.rule.Times = TypeRequest, 503, 1
+		if _, err := g.Add(c.rule); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if _, got := g.Request(c.service, c.region, c.method, "/v1/p/x"); got != c.want {
+			t.Errorf("%s: applied = %v, want %v", c.name, got, c.want)
+		}
+	}
 }

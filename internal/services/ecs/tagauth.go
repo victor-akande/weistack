@@ -80,11 +80,17 @@ func createRequestTags(opt *CreateServerOption) []authz.RequestTag {
 }
 
 // checkServerCreate authorizes ecs:cloudServers:createServers under
-// Rule H: the new instance as "*" and the body's tags.
-func checkServerCreate(r *http.Request, opt *CreateServerOption) error {
+// Rule H: the new instance as "*", the body's tags, and its disks'
+// encryption.
+func (s *Service) checkServerCreate(r *http.Request, t Tenant, opt *CreateServerOption) error {
+	keys, err := s.createDiskKeys(r, t, opt)
+	if err != nil {
+		return err
+	}
 	return authz.CheckRequest(r, "ecs:cloudServers:createServers", authz.Request{
 		Resources: []authz.Resource{{Type: "instance", Path: "*"}},
 		Tags:      createRequestTags(opt),
+		Keys:      keys,
 	})
 }
 

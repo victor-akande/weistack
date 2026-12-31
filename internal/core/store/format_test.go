@@ -1,11 +1,13 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -142,6 +144,199 @@ func TestMigrationBacksUpThenUpgradesStepByStep(t *testing.T) {
 	old, _ := backup.Get(context.Background(), testScope, "vpc-1")
 	if string(old.Data) != `{"name":"old"}` {
 		t.Fatalf("backup record = %s", old.Data)
+	}
+}
+
+// upgradeV01 upgrades the file at path, and checks the copy of the original
+// that the upgrade left at backup.
+func upgradeV01(t *testing.T, path, backup string) {
+	t.Helper()
+	b, err := OpenBolt(path)
+	if err != nil {
+		t.Fatalf("upgrading: %v", err)
+	}
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	err = SnapshotFile(backup, func(s Snapshot) error {
+		if s.Format != 1 {
+			t.Errorf("%s is format %d, want 1", backup, s.Format)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("the copy of the original: %v", err)
+	}
+	if _, err := os.Stat(path + ".format1.bak.tmp"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the unfinished copy is still there: %v", err)
+	}
+}
+
+// TestUpgradeAfterAKilledCopy: a start killed while it copied the original
+// leaves only the temporary file, which the next start replaces.
+func TestUpgradeAfterAKilledCopy(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "weistack.db")
+	writeV01(t, path)
+	if err := os.WriteFile(path+".format1.bak.tmp", bytes.Repeat([]byte("torn"), 1<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	upgradeV01(t, path, path+".format1.bak")
+}
+
+// TestFailedCopyStopsTheUpgrade: without a whole copy under its name,
+// nothing is upgraded.
+func TestFailedCopyStopsTheUpgrade(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "weistack.db")
+	writeV01(t, path)
+	if err := os.MkdirAll(filepath.Join(path+".format1.bak.tmp", "kept"), 0o700); err != nil { // the copy cannot be written
+		t.Fatal(err)
+	}
+	if _, err := OpenBolt(path); err == nil || !strings.Contains(err.Error(), "backing up") {
+		t.Fatalf("upgrading without a copy: %v", err)
+	}
+	if _, err := os.Stat(path + ".format1.bak"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a failed copy has the final name: %v", err)
+	}
+	b, err := openBolt(path, 1, nil)
+	if err != nil {
+		t.Fatalf("the original after a failed copy: %v", err)
+	}
+	_ = b.Close()
+}
+
+// TestCopyFollowsNoLink: a link under the temporary name is replaced, and
+// the file it names stays as it is.
+func TestCopyFollowsNoLink(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path, other := filepath.Join(dir, "weistack.db"), filepath.Join(dir, "other")
+	writeV01(t, path)
+	if err := os.WriteFile(other, []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, path+".format1.bak.tmp"); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	upgradeV01(t, path, path+".format1.bak")
+	if got, err := os.ReadFile(other); err != nil || string(got) != "mine" {
+		t.Errorf("the file behind the link holds %d bytes, %v", len(got), err)
+	}
+	if info, err := os.Lstat(path + ".format1.bak"); err != nil || !info.Mode().IsRegular() {
+		t.Errorf("the copy is no regular file: %v, %v", info, err)
+	}
+}
+
+// TestTornCopyIsKept: earlier releases wrote the copy under its final name.
+// One they left torn stays as it is, and a whole one is made beside it.
+func TestTornCopyIsKept(t *testing.T) {
+	t.Parallel()
+	whole := filepath.Join(t.TempDir(), "whole.db")
+	writeV01(t, whole)
+	raw, err := os.ReadFile(whole)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := os.Getpagesize()
+	for name, size := range map[string]int{"empty": 0, "in the first page": 100, "one page": page, "two pages": 2 * page, "three pages": 3 * page} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "weistack.db")
+			writeV01(t, path)
+			torn := path + ".format1.bak"
+			if err := os.WriteFile(torn, raw[:size], 0o600); err != nil {
+				t.Fatal(err)
+			}
+			upgradeV01(t, path, torn+".2")
+			if got, err := os.ReadFile(torn); err != nil || !bytes.Equal(got, raw[:size]) {
+				t.Errorf("the torn copy changed: %d bytes, %v; want %d", len(got), err, size)
+			}
+		})
+	}
+}
+
+// TestWholeCopyIsUsedAgain: a start killed between the copy and the upgrade
+// does not make a second copy.
+func TestWholeCopyIsUsedAgain(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "weistack.db")
+	writeV01(t, path)
+	fail := map[uint64]migration{1: func(*bolt.Tx) error { return errors.New("killed") }}
+	if _, err := openBolt(path, 2, fail); err == nil {
+		t.Fatal("the upgrade did not fail")
+	}
+	before, err := os.ReadFile(path + ".format1.bak")
+	if err != nil {
+		t.Fatal(err)
+	}
+	upgradeV01(t, path, path+".format1.bak")
+	if after, err := os.ReadFile(path + ".format1.bak"); err != nil || !bytes.Equal(before, after) {
+		t.Errorf("the copy changed: %v", err)
+	}
+	if _, err := os.Stat(path + ".format1.bak.2"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a second copy was made: %v", err)
+	}
+}
+
+// TestSizeFallsWithDeletes: the pages of deleted records do not count, just
+// after the delete and after the file is opened again, and new records use
+// them before the file grows.
+func TestSizeFallsWithDeletes(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "weistack.db")
+	b, err := OpenBolt(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty := b.Size()
+	const n, size = 200, 10 << 10
+	data := bytes.Repeat([]byte("x"), size)
+	fill := func() {
+		t.Helper()
+		for i := range n {
+			if _, err := b.Create(ctx, testScope, strconv.Itoa(i), data); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	fill()
+	full := b.Size()
+	if full < empty+n*size {
+		t.Fatalf("Size with %d records of %d bytes = %d, empty %d", n, size, full, empty)
+	}
+	for i := range n {
+		if err := b.Delete(ctx, testScope, strconv.Itoa(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	freed := b.Size()
+	if freed > full-n*size || freed <= 0 {
+		t.Errorf("Size after deleting everything = %d, before %d", freed, full)
+	}
+	file, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if b, err = OpenBolt(path); err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if got := b.Size(); got > full-n*size || got <= 0 {
+		t.Errorf("Size after opening the file again = %d, before %d", got, freed)
+	}
+	fill()
+	again, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Size() != file.Size() {
+		t.Errorf("the file grew from %d to %d bytes for records that fit in its free pages", file.Size(), again.Size())
 	}
 }
 
@@ -324,5 +519,19 @@ func TestFormat1To2Migration(t *testing.T) {
 	// A format-2 file opened by format-1 code is refused with ErrNewerFormat.
 	if _, err := openBolt(path, 1, nil); !errors.Is(err, ErrNewerFormat) {
 		t.Fatalf("openBolt(format 1) = %v, want ErrNewerFormat", err)
+	}
+}
+
+// A second program on the same file is told why it cannot open it.
+func TestOpenBoltInUse(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "weistack.db")
+	b, err := OpenBolt(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = b.Close() }()
+	_, err = OpenBolt(path)
+	if err == nil || !strings.Contains(err.Error(), "weistack.db: timeout: another program has it open") {
+		t.Fatalf("opening an open database: %v", err)
 	}
 }

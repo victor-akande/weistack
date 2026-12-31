@@ -65,7 +65,7 @@ weistack
 | `-persist` | `WEISTACK_PERSIST` | off | Keep state on disk across restarts |
 | `-data-dir` | `WEISTACK_DATA_DIR` | `~/.local/share/weistack` (`/data` in the image) | Where `-persist` keeps state and object data. macOS: `~/Library/Application Support/weistack`; Windows: `%LocalAppData%\weistack` |
 | `-vault-key-file` | `WEISTACK_VAULT_KEY_FILE` | `vault-key.json` in `-data-dir` | With `-persist`, the key that seals stored secret keys, KMS key material and servers' user data, kept apart from the data. Move the existing file there; WeiStack refuses to start while a key is also left in the data directory |
-| `-max-data-bytes` | `WEISTACK_MAX_DATA_BYTES` | `21474836480` (20 GiB) | Most data WeiStack keeps: records, object data and the audit log, on disk or in memory. Past it, new resources and uploads get 507 `WeiStack.0507`; changes and deletes still work, and the audit log goes on recording. `0` is no limit. Reset backups are not counted |
+| `-max-data-bytes` | `WEISTACK_MAX_DATA_BYTES` | `21474836480` (20 GiB) | Most data WeiStack keeps: records, object data and the audit log, on disk or in memory. Past it, new resources and uploads get 507 `WeiStack.0507`; changes and deletes still work, WeiStack still starts, and the audit log goes on recording. The public images, the default security group and the CTS system tracker are created on first use in a region or project, so on a full WeiStack listing them for the first time fails. `0` is no limit. Reset backups are not counted. While a backup is made, objects that are deleted or replaced still count: their space is free when the backup ends. The database file never shrinks: space that deleted records leave is used again but stays on disk, so if objects then fill the limit, the disk can hold about twice as much |
 | `-audit-sync` | `WEISTACK_AUDIT_SYNC` | off | Write each [audit](audit.md) event to disk (fsync) before its request finishes, in place of batches every 200 ms |
 | `-audit-retention` | `WEISTACK_AUDIT_RETENTION` | `720h` (30 days) | How long the [audit log](audit.md) keeps events, as a Go duration such as `720h` (`30d` does not parse). At least `168h` |
 | `-audit-accept-loss` | `WEISTACK_AUDIT_ACCEPT_LOSS` | off | Start even though the [audit log](audit.md#the-anchor) was deleted, cut or rewritten since the last run, recording the loss in the log. For one start, not to keep on |
@@ -74,6 +74,7 @@ weistack
 | `-config-interval` | `WEISTACK_CONFIG_INTERVAL` | `5m0s` | How often the [Config](services/rms.md) resource recorder sweeps for changes no request made, besides the capture that follows each change |
 | `-config-retention-max` | `WEISTACK_CONFIG_RETENTION_MAX` | `0` | Most days the [Config](services/rms.md) recorder keeps history, whatever a recorder's `retention_period_in_days` asks; `0` is no cap |
 | `-agent-rate` | `WEISTACK_AGENT_RATE` | `10` | Requests per second each [AI agent](agents.md) may make, all its sessions together, with a burst of twice that; over it, `429 APIGW.0308` with `Retry-After`. `0` is no limit |
+| `-approvals` | `WEISTACK_APPROVALS` | `auto` | What happens to a call that an approval rule names. `auto`: it is refused until a person approves it, and then let through once; one that WeiStack cannot show exactly, with all that it acts on, is refused at once with `WeiStack.0904` (see [Approvals](enforce.md#approvals)). `deny`: it is refused at once and nothing waits, for CI. Without approval rules it changes nothing |
 | `-agent-trip` | `WEISTACK_AGENT_TRIP` | `20/5m0s` | Suspend an [AI agent](agents.md) after this many denials of its sessions within this time, as `COUNT/DURATION`; `0` never does |
 
 ### Proxy and TLS
@@ -105,7 +106,8 @@ weistack
 | `weistack ca [-lan]` | Print the proxy CA's certificate, or with `-lan` the certificate other machines trust for `-lan`, and where it is kept |
 | `weistack ca rotate [proxy\|lan]` | Replace both CAs, or one, with new ones; restart WeiStack and trust the new certificates in place of the old |
 | `weistack admin METHOD PATH [BODY]` | Call the admin API, signed with the administrator's keys, for example `weistack admin GET services` |
-| `weistack backup [FILE]` | Archive the data directory, whether WeiStack is running on it or not; `-` writes to stdout |
+| `weistack obs adopt BUCKET...\|-all [-dry-run]` | Give the primary account the OBS buckets made without a known access key, which nobody reaches under `-iam=enforce` (see [Checking credentials](enforce.md#buckets-made-without-a-key)); `-dry-run` lists every such bucket, and why one cannot be adopted, in both modes |
+| `weistack backup [FILE]` | Archive the data directory, whether WeiStack is running on it or not; `-` writes to stdout, and `-allow-missing` goes on where data of stored objects is missing |
 | `weistack restore FILE` | Unpack an archive into an empty data directory |
 | `weistack audit verify` | Check the [audit log](audit.md)'s every record, chain and checkpoint; exit `5` with the first bad sequence when it was tampered with |
 | `weistack audit tail [-n 50] [-follow]` | Print the newest audit events, and with `-follow` the ones after |
@@ -134,7 +136,9 @@ an object for each command except `admin`, which passes the response
 body through unchanged, and `audit tail`, which prints one event per line. The status notes that commands print to stderr
 in `text` mode (such as where credentials came from or what `backup`
 wrote) are omitted, since their fields are in the JSON. Log lines may
-still go to stderr.
+still go to stderr, and so do the notes of `restore`: about agents that
+work again, approval rules that the backup does not hold, stored data
+that it lacks, and partial copies that a stopped restore left.
 
 ### Exit codes
 
@@ -148,7 +152,7 @@ for a data directory problem, and `1` for anything else.
 | `1` | `internal` | Anything not below |
 | `2` | `usage` | A bad flag or flag value, a missing or extra argument, or an unknown `-output` value |
 | `3` | `unreachable` | No WeiStack answered: the HTTP request failed before any response, such as a refused connection, a timeout or a DNS failure |
-| `4` | `api` | WeiStack answered with a status outside 2xx (`admin`, `healthcheck`, and `backup` when it asks a running server) |
+| `4` | `api` | WeiStack answered with a status outside 2xx (`admin`, `agent`, `obs`, `healthcheck`, and `backup` when it asks a running server) |
 | `5` | `data` | The data directory, the TLS directory, the credentials or a backup archive is the problem: missing, not WeiStack's, in use, not empty (`restore`), written by a newer release, unsafe permissions, or a damaged archive |
 | `5` | `tampered` | `audit verify` found a record, link or checkpoint that does not verify; the JSON error adds `"seq"`, the first event that does not |
 
@@ -161,7 +165,8 @@ for a data directory problem, and `1` for anything else.
 | `ca` | `{"path": "<dir>/ca.pem", "certificate_pem": "-----BEGIN..."}` |
 | `credentials` | `{"source": "<from>", "created": false, "access_key": "...", "secret_key": "...", "env": {"HUAWEICLOUD_SDK_AK": "...", "HUAWEICLOUD_SDK_SK": "...", "HW_ACCESS_KEY": "...", "HW_SECRET_KEY": "..."}}` (`"created": true` when `-create` created new keys, `"created": false` otherwise; `env` has those four keys) |
 | `admin` | The response body, unchanged, on 2xx. Every admin endpoint answers JSON except `metrics`, `ca` and `backup`, whose bytes pass through unchanged in both modes |
-| `backup` | `{"file": "<path>", "data_dir": "<dir>", "from": "server"}` when a running WeiStack made it, or `"from": "directory"` when read from the directory |
+| `obs adopt` | `{"dry_run": false, "account_id": "...", "buckets": [{"name": "my-bucket", "status": "adopted", "reason": "...", "owner": "anonymous", "region": "...", "created": "...", "adopted_by": "...", "adopted_at": "..."}]}` (`adopted_by` and `adopted_at` only for an adopted bucket; a dry run's `status` is one of those in [Checking credentials](enforce.md#buckets-made-without-a-key)) |
+| `backup` | `{"file": "<path>", "data_dir": "<dir>", "from": "server"}` when a running WeiStack made it, or `"from": "directory"` when read from the directory; with `-allow-missing`, also `missing_count` and `missing` if the backup lacks data |
 | `restore` | `{"data_dir": "<dir>", "made_by": "<version>", "made_at": "<RFC 3339 UTC>", "vault_key": true, "audit_last_seq": 42}` (`vault_key` is `false` when the archive holds no vault key; `audit_last_seq` is the newest audit event the archive holds, `0` for archives made before v0.5) |
 | `audit verify` | `{"intact": true, "dir": "<dir>/audit", "events": 42, "first_seq": 1, "last_seq": 42, "segments": 1, "checkpoints": 2, "truncated": false}` |
 | `audit tail` | One audit event per line, oldest first (see [Audit log](audit.md)) |
@@ -224,7 +229,7 @@ only headers:
 | --- | --- | --- |
 | `X-Request-Id` | Always | The request's ID. It also appears in WeiStack's log. |
 | `traceresponse` | Always | W3C Trace Context: `00-<trace-id>-<span-id>-<flags>`. Send a `traceparent` header and the request joins your trace. Without one, WeiStack starts a new trace. WeiStack's log records both IDs as `trace_id` and `span_id`, which links your own traces, an agent's for example, to what WeiStack did. |
-| `X-WeiStack-Hint` | On some errors | What to do about the error, in one line. Examples: which setting refused a request, which fault rule injected an error, how to sign a request. A permission denial's hint says where to decode the explanation, not what it says. |
+| `X-WeiStack-Hint` | On some errors, and on a v3 security group rule sent with port fields the API does not define | What to do about it, in one line. Examples: which setting refused a request, which fault rule injected an error, how to sign a request. A permission denial's hint says where to decode the explanation, not what it says. |
 
 Every header can be read by pages in a browser (CORS).
 
@@ -232,12 +237,12 @@ Every header can be read by pages in a browser (CORS).
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /_weistack/health` | Liveness and version. `503` with `status: unavailable` when the [audit log](audit.md) cannot be written, since WeiStack then refuses changes |
+| `GET /_weistack/health` | Liveness and version. `503` with `status: unavailable` when the [audit log](audit.md) cannot be written, since WeiStack then refuses changes. While approval rules are in force, or may be and cannot be read, a caller on the same machine also gets `approvals`: the `mode`, whether calls can be approved now (`ready`) and the number of `rules` |
 | `GET /_weistack/services` | Enabled services, default region, project ID and account |
 | `GET /_weistack/inventory` | Every resource, with its tags and relationships, in the shape of Huawei Cloud's Config (see [Inventory](inventory.md)) |
 | `GET /_weistack/state` | Dump of every stored resource as JSON |
-| `POST /_weistack/reset` | Wipe all state, pending transitions and injected faults; with `-persist`, after keeping a backup in `backups/` in the data directory |
-| `GET /_weistack/backup` | A backup of the persisted data, as `.tar.gz` (only with `-persist`; `weistack backup` fetches it, and `weistack restore` restores it) |
+| `POST /_weistack/reset` | Wipe all state, pending transitions and injected faults; with `-persist`, after keeping a backup in `backups/` in the data directory; `missing_count` and `missing` in the answer say what it lacks |
+| `GET /_weistack/backup` | A backup of the persisted data, as `.tar.gz` (only with `-persist`; `weistack backup` fetches it, and `weistack restore` restores it; `?allow_missing=true` is `-allow-missing`, and `409` means that another backup is being made) |
 | `GET /_weistack/ca` | The proxy's CA certificate, as PEM |
 | `GET /_weistack/lan-ca` | With `-lan`, the certificate of the CA that `-lan`'s listener presents, as PEM |
 | `GET /_weistack/operations` | The catalogue of operations: service, name, method, path, IAM actions, trace name, read-only |
@@ -245,18 +250,27 @@ Every header can be read by pages in a browser (CORS).
 | `GET /_weistack/accounts` | Every account: the primary one and those added |
 | `POST /_weistack/accounts` | Add an account, `{"name": "partner"}`; returns its root user's keys |
 | `GET /_weistack/audit` | The [audit log](audit.md)'s events, newest first, filtered by `since`, `until`, `request_id`, `trace_id`, `principal`, `resource_id`, `operation`, `outcome` and `kind`, paged with `limit` and `marker` |
+| `POST /_weistack/obs/adopt` | Adopt buckets made without a known access key, `{"buckets": ["my-bucket"]}` or `{"all": true}`; with `"dry_run": true`, only say where each bucket stands. Adopting works only under `-iam=enforce`, and only with the administrator's own key (see [Checking credentials](enforce.md#buckets-made-without-a-key)) |
 | `POST /_weistack/config/capture` | Run one Config capture now, for every account with a resource recorder, and return when it is written, so a test reads history without waiting (see [Config](services/rms.md)) |
 | `GET /_weistack/config/history` | An account's recorded Config history as WeiStack stores it, oldest first, with what Huawei's history API does not show: `commit_seq`, `generation_id`, `source` and the `request_id` of the change that triggered the capture. Filtered by `account_id` (default: the primary account) and `resource_id`, paged with `after` (a `commit_seq`) and `limit` (1 to 1000) |
 | `GET /_weistack/metrics` | Prometheus metrics (only with `-metrics`) |
+| `GET /_weistack/approvals` | The calls that wait for a person's approval, and those decided lately, with the number of rules in force and whether calls can be approved now |
+| `GET /_weistack/approvals/{id}` | The state of one approval, for whoever made the call: `pending`, `approved`, `denied`, `expired`, `invalidated` or `used` |
+| `GET /_weistack/approvals/{id}/details` | One approval in full: the request as it was received, who sent it, and the resources it acts on |
+| `POST /_weistack/approvals/{id}/approve`, `.../deny` | Decide, `{"shown": "..."}` with the SHA-256, in hex, of the body of `details` exactly as you received it. The answer counts only for what was shown: if WeiStack has anything else under that ID, it answers `409` and decides nothing. An approval lets the same request through once |
 | `GET`, `POST`, `DELETE /_weistack/faults` | List, add and clear injected faults; `DELETE /_weistack/faults/{id}` removes one (see [Injecting faults](faults.md)) |
 
 Under `-iam=enforce`, and always over `-lan`, every endpoint but `health`,
-`ca`, `operations` and `permissions` needs the administrator's
-credentials. `permissions` needs any valid signature, and answers about
-the signer only. `weistack admin` signs the
-call with them, for example `weistack admin POST reset` (see
-[Checking credentials](enforce.md)). With `-iam=accept` the admin API is
-open to anyone who can reach the port: keep it to yourself.
+`ca`, `operations`, `permissions` and `approvals/{id}` needs the
+administrator's credentials. `permissions` needs any valid signature,
+and answers about the signer only. `approvals/{id}` answers only the
+identity that made the call. The other approvals endpoints take only the
+administrator's own access key, not a token or temporary credentials,
+and only from the same machine; with `-iam=accept` they answer nobody.
+`weistack admin` signs the call with them, for example `weistack admin
+POST reset` (see [Checking credentials](enforce.md)). With `-iam=accept`
+the admin API is open to anyone who can reach the port: keep it to
+yourself.
 
 ## Accounts and the administrator
 

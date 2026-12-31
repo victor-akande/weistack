@@ -66,7 +66,7 @@ What a trace holds:
 | `trace_name`, `resource_type` | The trace catalogue: Huawei's names, or a derived one where Huawei lists none |
 | `service_type` | `ECS`, `VPC`, ... (`IAM` for STS, `DEW` for KMS, CSMS and KPS) |
 | `resource_id`, `resource_name` | The resource the request acted on, when known |
-| `request`, `response` | The JSON bodies, with every secret replaced by `HIDDEN_DUE_TO_SECURITY_REASONS`; never a query string, header or non-JSON body |
+| `request`, `response` | The JSON bodies, with every secret replaced by `HIDDEN_DUE_TO_SECURITY_REASONS`; never a query string, header or non-JSON body. When a request body was not kept, `request` is a string that says why |
 | `code` | The HTTP status, as a string |
 | `location_info` | The error code of a failed request (`VPC.0101`) |
 | `api_version` | The path's version segment (`v3`) |
@@ -111,7 +111,7 @@ A project has one management tracker, `system`, and up to
 
 - **The system tracker exists from the start**, enabled, as if CTS had
   been switched on. It is stored the first time the project's trackers
-  are used (listed, created, changed or tagged), with an ID and creation
+  are listed, or changed by a call that succeeds, with an ID and creation
   time that then stay the same. Terraform's `huaweicloud_cts_tracker` finds
   it and updates it. It can be disabled, and deleted
   (`tracker_type=system`); creating it again gives a new one.
@@ -173,6 +173,37 @@ digits, spaces and `_.:=+-@`, values `/` too; keys starting `_sys_` are
 refused). A malformed tag is `400 CTS.0003` and an unknown tracker `404
 CTS.0214`. `ListFilterResources` matches tag keys (and values, when given)
 exactly and `resource_name` as a substring.
+
+## Permissions
+
+Under `-iam=enforce`, updating or deleting a tracker or a notification is
+checked on the ones the request changes, by ID:
+`cts:<region>:<account-id>:tracker:<tracker-id>` for `cts:tracker:update` and
+`cts:tracker:delete`, and
+`cts:<region>:<account-id>:notification:<notification-id>` for
+`cts:notification:update` and `cts:notification:delete`. A policy can so
+protect one tracker, or let a user change only one:
+
+```json
+{"Version": "5.0", "Statement": [
+  {"Effect": "Allow", "Action": ["cts:*:*"]},
+  {"Effect": "Deny", "Action": ["cts:tracker:update", "cts:tracker:delete"],
+   "Resource": ["cts:*:*:tracker:<tracker-id>"]}
+]}
+```
+
+- `ListTrackers` and `ListNotifications` show the IDs.
+- A delete of several (`DeleteTracker` without a name, or a list of
+  `notification_id`) needs the permission on every one. If one is refused,
+  nothing is deleted.
+- A malformed request, or one for a tracker name that does not exist, needs
+  the permission on every tracker (`tracker:*`); without it the answer is the
+  denial, not the error. An unknown `notification_id` is checked as given.
+- A system tracker that has not been stored yet has no ID, and is checked as
+  `tracker:*`. List the trackers once to give it one.
+
+Tagging is checked on the tracker its path names. Creating is checked without
+a resource, as Huawei's action table has none for it.
 
 ## Inventory
 

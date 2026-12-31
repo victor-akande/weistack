@@ -6,6 +6,8 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/victor-akande/weistack/internal/core/approval"
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/quota"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
@@ -221,6 +223,16 @@ func (s *Service) AddPublicIPsIntoSharedBandwidth(ctx context.Context, t Tenant,
 	if !s.quotas.Allows(quota.VPCShareBandwidthIP, len(bw.PublicIPIDs), len(pips)) {
 		quota.Refuse(ctx, quota.VPCShareBandwidthIP)
 		return bandwidth{}, errSharedBandwidthModify()
+	}
+
+	bws, err := s.dedicated(ctx, t, pips...)
+	if err != nil {
+		return bandwidth{}, err
+	}
+	w := authz.Where(ctx, t.Region, t.ProjectID)
+	urn := BandwidthURN(w.Region, w.AccountID, id)
+	if err := approval.Confirm(ctx, actionInsert, []string{urn}, bandwidthEntries(w, bws, urn)); err != nil {
+		return bandwidth{}, err
 	}
 
 	now := s.nowUTC()

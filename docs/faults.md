@@ -79,7 +79,8 @@ Invoke-RestMethod -Method Post -Uri "http://localhost:8780/_weistack/faults" -Co
 
 | Field | Meaning |
 | --- | --- |
-| `service` | An enabled service, as `/_weistack/services` names it |
+| `service` | An enabled service, as `/_weistack/services` names it; optional with a `region` |
+| `region` | Optional: only requests to this region, such as `af-south-1`; any if omitted |
 | `method` | Optional: an HTTP method; any if omitted |
 | `path` | Optional: a path pattern where `*` matches one segment, such as `/v1/*/vpcs`; any if omitted |
 | `status` | The error's HTTP status, 400 to 599; omit it to only delay |
@@ -97,6 +98,42 @@ Without a `code`, the error is a documented one where Huawei has one:
 
 OBS errors are XML; the others are JSON with `error_code`, `error_msg`
 and `request_id`.
+
+### A region outage
+
+A request fault with a `region` and no `service` applies to every service
+of that region, so you can test what your setup does when a whole region
+is down:
+
+```bash
+# Every request to af-south-1 fails, until the fault is removed.
+curl -X POST http://localhost:8780/_weistack/faults \
+  -d '{"type": "request", "region": "af-south-1", "status": 503, "times": 0}'
+```
+
+On Windows PowerShell:
+
+```powershell
+# Every request to af-south-1 fails, until the fault is removed.
+Invoke-RestMethod -Method Post -Uri "http://localhost:8780/_weistack/faults" -ContentType 'application/json' -Body '{"type": "request", "region": "af-south-1", "status": 503, "times": 0}' | ConvertTo-Json -Depth 10
+```
+
+- The region is the one in the endpoint's name, such as
+  `vpc.af-south-1.myhuaweicloud.com`. A request whose address names no
+  region, such as `/vpc/...` on `localhost`, is in WeiStack's own region
+  (`-region`), and so is every request to a `-service-ports` listener.
+- WeiStack does not check that the region exists: a misspelled one is
+  accepted and never applies. `hits`, in the list of faults, shows whether
+  a fault has applied.
+- Global services (IAM, STS, EPS and Config) belong to no region: the
+  outage does not reach them, and a fault that names one of them takes no
+  `region`. OBS endpoints do name a region, so OBS is part of the outage.
+- For OBS, too, the endpoint counts, not where the bucket is: WeiStack
+  answers for a bucket on any region's endpoint, so a bucket in the failed
+  region can still be read through another region's.
+- Only requests fail. Resources keep their state, and work already
+  started, such as a server being built, still finishes.
+- When several faults match a request, the oldest one applies.
 
 ## Managing faults
 

@@ -59,11 +59,12 @@ func newIsolatedCLIDoctorSystem() *cliFakeDoctorSystem {
 			Port:     8780,
 		},
 		openErrs: map[string]error{
-			"/var/lib/weistack/tls/ca-key.pem":      &os.PathError{Op: "open", Path: "/var/lib/weistack/tls/ca-key.pem", Err: syscall.EACCES},
-			"/var/lib/weistack/tls/lan-ca-key.pem":  &os.PathError{Op: "open", Path: "/var/lib/weistack/tls/lan-ca-key.pem", Err: syscall.EACCES},
-			"/var/lib/weistack/data/vault-key.json": &os.PathError{Op: "open", Path: "/var/lib/weistack/data/vault-key.json", Err: syscall.EACCES},
-			"/var/lib/weistack/data/weistack.db":    &os.PathError{Op: "open", Path: "/var/lib/weistack/data/weistack.db", Err: syscall.EACCES},
-			"/proc/4321/environ":                    &os.PathError{Op: "open", Path: "/proc/4321/environ", Err: syscall.EACCES},
+			"/var/lib/weistack/tls/ca-key.pem":             &os.PathError{Op: "open", Path: "/var/lib/weistack/tls/ca-key.pem", Err: syscall.EACCES},
+			"/var/lib/weistack/tls/lan-ca-key.pem":         &os.PathError{Op: "open", Path: "/var/lib/weistack/tls/lan-ca-key.pem", Err: syscall.EACCES},
+			"/var/lib/weistack/tls/admin-credentials.json": &os.PathError{Op: "open", Path: "/var/lib/weistack/tls/admin-credentials.json", Err: syscall.EACCES},
+			"/var/lib/weistack/data/vault-key.json":        &os.PathError{Op: "open", Path: "/var/lib/weistack/data/vault-key.json", Err: syscall.EACCES},
+			"/var/lib/weistack/data/weistack.db":           &os.PathError{Op: "open", Path: "/var/lib/weistack/data/weistack.db", Err: syscall.EACCES},
+			"/proc/4321/environ":                           &os.PathError{Op: "open", Path: "/proc/4321/environ", Err: syscall.EACCES},
 		},
 		openDirResult: map[string][]string{
 			"/var/lib/systemd/coredump": {},

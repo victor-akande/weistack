@@ -170,7 +170,11 @@ identity permission.
 Operations that seal or open values also check KMS dependencies on the key
 `kms:<region>:<account-id>:KeyId:<key-id>`:
 
-- `CreateSecret` and `CreateSecretVersion` require `kms:cmk:createDataKey`;
+- `CreateSecret` and `CreateSecretVersion` require `kms:cmk:createDataKey`,
+  and so does `UpdateSecret` when it gives the secret another `kms_key_id`,
+  on the new key. Huawei's page lists no such permission for `UpdateSecret`;
+  WeiStack asks for it so that nobody can point a secret at a key they may
+  not use;
 - `ShowSecretVersion` and `UploadSecretBlob` require `kms:cmk:decryptDataKey`;
 - `DownloadSecretBlob` requires `kms:cmk:createDataKey` and
   `kms:cmk:decryptDataKey`.

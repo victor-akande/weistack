@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/inventory"
 	"github.com/victor-akande/weistack/internal/core/recorder"
@@ -19,6 +20,16 @@ import (
 // nothing (tag filters such as ListNatGatewayByTag, counts, queries), so
 // they do not trigger a Config capture (A4).
 var readOnlyPOSTPrefixes = []string{"List", "Show", "Count", "Query", "Run", "Search", "Check", "Get", "Describe"}
+
+// credentialOperations only issue temporary credentials: they change no
+// resource Config records, so they do not trigger a capture or count as
+// one of the changes that did (#342). Permanent access keys are not here:
+// making one changes what IAM stores.
+var credentialOperations = map[string]bool{
+	"AssumeAgency":             true, // STS
+	"KeystoneCreateUserToken":  true, // IAM tokens
+	"CreateTemporaryAccessKey": true, // IAM temporary access keys
+}
 
 // ConfigReader is a service that serves Config's data (RMS): the server
 // gives it the inventory and the resource recorder once both exist.
@@ -38,7 +49,7 @@ func (s *Server) newRecorder(opts Options) (*recorder.Recorder, error) {
 		reserved = s.dir.Account().ID
 	}
 	return recorder.New(recorder.Options{
-		Store:             opts.Store,
+		Store:             authz.GuardStore(opts.Store),
 		Source:            recorder.InventorySource(s.inventory, s.log),
 		IDs:               opts.IDs,
 		Logger:            s.log,
@@ -73,7 +84,7 @@ func (s *Server) recordConfig(next http.Handler) http.Handler {
 			return
 		}
 		info := reqctx.From(r.Context())
-		if r.Method == http.MethodPost && readOnlyOperation(info.Operation()) {
+		if op := info.Operation(); r.Method == http.MethodPost && (readOnlyOperation(op) || credentialOperations[op]) {
 			return
 		}
 		s.recorder.Notify(info.RequestID)

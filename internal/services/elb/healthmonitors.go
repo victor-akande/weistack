@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/victor-akande/weistack/internal/core/pagination"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
@@ -286,7 +287,11 @@ func (s *Service) createHealthMonitor(ctx context.Context, t Tenant, in createHe
 		return nil
 	})
 	if err != nil {
-		_ = s.healthMonitors(t).Delete(ctx, hm.ID)
+		rctx, cancel := reqctx.Rollback(ctx)
+		defer cancel()
+		if derr := s.healthMonitors(t).Delete(rctx, hm.ID); derr != nil && !errors.Is(derr, store.ErrNotFound) {
+			s.log.ErrorContext(rctx, "rolling back ELB health monitor failed", "healthmonitor_id", hm.ID, "error", derr)
+		}
 		return healthMonitor{}, err
 	}
 	return hm, nil

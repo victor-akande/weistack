@@ -117,7 +117,8 @@ func encodeKey(key string, encode bool) string {
 
 func (s *Service) handleListObjects(c *call) error {
 	ctx := c.r.Context()
-	if _, err := s.bucketFor(ctx, c.owner, c.target.Bucket); err != nil {
+	b, err := s.bucketFor(ctx, c.owner, c.target.Bucket)
+	if err != nil {
 		return err
 	}
 	q := c.r.URL.Query()
@@ -170,8 +171,11 @@ func (s *Service) handleListObjects(c *call) error {
 		res.Marker = &marker
 	}
 
-	page, err := s.listObjects(ctx, c.target.Bucket, prefix, delimiter, after, limit)
-	if err != nil {
+	var page listing
+	if err := s.inBucket(ctx, c.owner, b, func() (err error) {
+		page, err = s.listObjects(ctx, b.Name, prefix, delimiter, after, limit)
+		return err
+	}); err != nil {
 		return err
 	}
 	res.IsTruncated = page.Truncated

@@ -53,6 +53,7 @@ func TestLoadDefaults(t *testing.T) {
 		AgentTrip:                  DefaultAgentTrip,
 		AgentTripWindow:            DefaultAgentTripWindow,
 		AgentRate:                  DefaultAgentRate,
+		Approvals:                  ApprovalsAuto,
 		ConfigInterval:             DefaultConfigInterval,
 		ConfigSnapshotInterval:     DefaultConfigSnapshotInterval,
 		ConfigNotificationInterval: DefaultConfigNotificationInterval,
@@ -241,6 +242,30 @@ func TestAgentTripFlag(t *testing.T) {
 	for _, bad := range []string{"20", "x/5m", "0/5m", "20/x", "20/-1m", "20/0s"} {
 		if _, err := Load([]string{"-agent-trip", bad}, env(nil), io.Discard); err == nil {
 			t.Errorf("-agent-trip %s: no error", bad)
+		}
+	}
+}
+
+func TestApprovalsFlag(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		args []string
+		env  map[string]string
+		want string
+	}{
+		"by default":                {nil, nil, ApprovalsAuto},
+		"the flag":                  {[]string{"-approvals", "deny"}, nil, ApprovalsDeny},
+		"the environment":           {nil, map[string]string{"WEISTACK_APPROVALS": "deny"}, ApprovalsDeny},
+		"the flag over environment": {[]string{"-approvals=auto"}, map[string]string{"WEISTACK_APPROVALS": "deny"}, ApprovalsAuto},
+	} {
+		if got, err := Load(tt.args, env(tt.env), io.Discard); err != nil || got.Approvals != tt.want {
+			t.Errorf("%s: %q, %v, want %q", name, got.Approvals, err, tt.want)
+		}
+	}
+	for _, bad := range []string{"", "yes", "Deny"} {
+		_, err := Load([]string{"-approvals", bad}, env(nil), io.Discard)
+		if want := fmt.Sprintf("approvals %q must be auto or deny", bad); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("-approvals %q: %v, want %q", bad, err, want)
 		}
 	}
 }

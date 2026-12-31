@@ -122,8 +122,8 @@ without control characters or `*<>\=`.
 | CreateGrant | `POST .../create-grant` | Yes | `grantee_principal_type` `user` (default) or `domain` |
 | ListGrants | `POST .../list-grants` | Yes | `limit` (up to 100) and `marker` |
 | CancelGrant (revoke) | `POST .../revoke-grant` | Yes | |
-| CancelSelfGrant (retire) | `POST .../retire-grant` | Yes | By the retiring principal, or a grantee allowed `retire-grant` |
-| ListRetirableGrants | `POST .../list-retirable-grants` | Yes | The grants the caller may retire |
+| CancelSelfGrant (retire) | `POST .../retire-grant` | Yes | By the user that made the grant, its retiring principal, or its grantee if it holds `retire-grant`; for any other grant of the key, a policy must allow it |
+| ListRetirableGrants | `POST .../list-retirable-grants` | Yes | The grants that name the caller as retiring principal |
 
 A grant lets a user, or every caller of another account (`domain`), use
 a key for its `operations`: `create-datakey`,
@@ -133,15 +133,28 @@ a key for its `operations`: `create-datakey`,
 
 - **A grant is a permission.** Its grantee may perform those operations
   on the key with no IAM policy, also under `-iam=enforce`, as Huawei
-  documents grants. Anything else on the key still needs IAM.
+  documents grants. Anything else on the key still needs IAM. An explicit
+  Deny in a policy that applies to the grantee wins over a grant, and an
+  STS session policy must allow the operation on the key too. Both also hold
+  for the maker and the retiring principal that retire a grant. Conditions on
+  `g:ResourceTag` see the key's tags, also in another account's policies, so
+  a grantee's account can test which tags a key has.
+- A caller that only a grant allows to `create-grant` may grant the
+  operations its own grants of the key hold, and no others (`KMS.0306`), nor
+  one that a Deny or its STS session policy keeps from the caller itself. One
+  that a policy of the key's account allows may grant any, also with a
+  session policy that allows `kms:cmk:createGrant` and no other operation:
+  leave that action out to prevent it.
 - **Another account** names the key by its ID in requests to its own
   project, and decrypts what the key's owner encrypted (and the reverse).
   Without a grant, another account's key is not found (`KMS.0207`).
 - Grantees and retiring principals are 1 to 64 letters and digits
   (`KMS.2402`); a key has at most 100 grants (`KMS.2404`). Default keys
   cannot be granted (`KMS.0211`). `issuing_principal` is the user that
-  made the grant, or the account for the root user and the administrator.
-- Revoking or retiring a grant ends the grantee's access at once.
+  made the grant, or the account for the administrator and the root user of
+  the default account.
+- Revoking or retiring a grant ends that grant at once. Grants that its
+  grantee made stay, so list the key's grants and revoke those too.
 
 ## Services that use KMS
 

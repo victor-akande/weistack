@@ -108,7 +108,14 @@ wait_for "/ecs/v1/$project/cloudservers/$server" "['server']['status']" ACTIVE
 job=$(call POST "/ims/v2/cloudimages/action" "{\"name\": \"fixture-image\", \"instance_id\": \"$server\"}" | field "['job_id']")
 wait_for "/ims/v1/$project/jobs/$job" "['status']" SUCCESS
 
-owner=(-H "Authorization: OBS AKFIXTURE:c2ln")
+# The fixture's buckets have an owner WeiStack does not know. With
+# WEISTACK_FIXTURE_OWNER=administrator they are the administrator's, who can
+# then read them under -iam=enforce.
+owner_key=AKFIXTURE
+if [[ "${WEISTACK_FIXTURE_OWNER:-}" == administrator ]]; then
+	owner_key="$(field "['access_key']" <"$work/tls/admin-credentials.json")"
+fi
+owner=(-H "Authorization: OBS $owner_key:c2ln")
 call PUT /obs/fixture-bucket "" "${owner[@]}" >/dev/null
 call PUT /obs/fixture-bucket/notes/hello.txt "written by WeiStack v${version}" "${owner[@]}" -H "Content-Type: text/plain" >/dev/null
 
@@ -193,8 +200,10 @@ if at_least 0.4.0; then
 	}
 	keypair_fingerprint=$(call POST "/kms/v3/$project/keypairs" \
 		"$(keypair_body fixture-keypair '{"type": "default"}')" | field "['keypair']['fingerprint']")
+	# In a variable of its own: bash 3.2, on macOS, breaks the nested quotes.
+	by_kms="{\"type\": \"kms\", \"kms_key_id\": \"$kms_key\"}"
 	kms_keypair_fingerprint=$(call POST "/kms/v3/$project/keypairs" \
-		"$(keypair_body fixture-keypair-kms "{\"type\": \"kms\", \"kms_key_id\": \"$kms_key\"}")" | field "['keypair']['fingerprint']")
+		"$(keypair_body fixture-keypair-kms "$by_kms")" | field "['keypair']['fingerprint']")
 
 	secret_value="kept by WeiStack v${version}"
 	secret=$(call POST "/kms/v1/$project/secrets" "{\"name\": \"fixture-secret\", \"secret_string\": \"$secret_value\"}" |
@@ -214,7 +223,7 @@ if at_least 0.5.0; then
 	# code's events continue its chain.
 	user_data="#!/bin/sh
 echo configured by WeiStack v${version}"
-	encoded_user_data=$(printf '%s' "$user_data" | base64 -w0)
+	encoded_user_data=$(printf '%s' "$user_data" | base64 | tr -d '\n')
 	user_data_server=$(call POST "/ecs/v1.1/$project/cloudservers" "{\"server\": {\"name\": \"fixture-user-data\",
 		\"imageRef\": \"455b5860-f96d-5d89-baaa-ec6adb758c5b\", \"flavorRef\": \"s6.large.2\", \"vpcid\": \"$vpc\",
 		\"nics\": [{\"subnet_id\": \"$subnet\"}], \"root_volume\": {\"volumetype\": \"GPSSD\"},
@@ -308,7 +317,7 @@ pid=""
 grep -E 'level=(WARN|ERROR)' "$work/log" && { echo "the emulator logged warnings or errors" >&2; exit 1; }
 cat >"$out/ids.json" <<JSON
 {"project": "$project", "vpc": "$vpc", "subnet": "$subnet", "security_group": "$group", "server": "$server",
- "image_job": "$job", "bucket": "fixture-bucket", "object": "notes/hello.txt", "bucket_owner": "AKFIXTURE", "rds": "$rds"$extra}
+ "image_job": "$job", "bucket": "fixture-bucket", "object": "notes/hello.txt", "bucket_owner": "$owner_key", "rds": "$rds"$extra}
 JSON
 ls -l "$out"
 echo "fixture written by $(cd "$work" && ./weistack version)"

@@ -11,6 +11,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/victor-akande/weistack/internal/core/approval"
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
 	"github.com/victor-akande/weistack/internal/core/quota"
@@ -105,12 +107,12 @@ type deleteVolumeResponse struct {
 func (s *Service) handleCreateVolume(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var body createVolumeRequestBody
 	if err := httpx.DecodeJSON(r, &body); err != nil {
-		if denied := checkVolumeCreate(r, nil); denied != nil {
+		if denied := s.checkVolumeCreate(r, t, nil); denied != nil {
 			return denied
 		}
 		return errInvalidRequest
 	}
-	if err := checkVolumeCreate(r, body.Volume); err != nil {
+	if err := s.checkVolumeCreate(r, t, body.Volume); err != nil {
 		return err
 	}
 	if body.Volume == nil {
@@ -237,6 +239,22 @@ func (s *Service) handleCreateVolume(w http.ResponseWriter, r *http.Request, t T
 		return err
 	}
 
+	where := authz.Where(r.Context(), t.Region, t.ProjectID)
+	entries, err := s.createEntries(r.Context(), where, &body, "")
+	if err == nil {
+		err = approval.Confirm(r.Context(), actionCreateVolume, []string{""}, entries)
+	}
+	if err == nil && base.KMSKeyID == keyToMake {
+		base.KMSKeyID, err = s.checkKey(r.Context(), t, "")
+		for i := range vols {
+			vols[i].KMSKeyID = base.KMSKeyID
+		}
+	}
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+
 	var j job
 	if count == 1 {
 		j, err = s.newVolumeJob(r.Context(), t, jobTypeCreateVolume, vols[0])
@@ -248,6 +266,7 @@ func (s *Service) handleCreateVolume(w http.ResponseWriter, r *http.Request, t T
 		return err
 	}
 
+	var created []string
 	for i := range vols {
 		vols[i].Pending = &pending{
 			Op:       "create",
@@ -255,9 +274,20 @@ func (s *Service) handleCreateVolume(w http.ResponseWriter, r *http.Request, t T
 			AttachTo: body.ServerID,
 		}
 		if err := s.volumes(t).Create(r.Context(), vols[i].ID, vols[i]); err != nil {
+			rctx, cancel := reqctx.Rollback(r.Context())
+			for _, id := range created {
+				if derr := s.volumes(t).Delete(rctx, id); derr != nil && !errors.Is(derr, store.ErrNotFound) {
+					s.log.ErrorContext(rctx, "rolling back created volume failed", "volume_id", id, "error", derr)
+				}
+			}
+			if derr := s.jobs(t).Delete(rctx, j.JobID); derr != nil && !errors.Is(derr, store.ErrNotFound) {
+				s.log.ErrorContext(rctx, "rolling back create volume job failed", "job_id", j.JobID, "error", derr)
+			}
+			cancel()
 			s.mu.Unlock()
 			return err
 		}
+		created = append(created, vols[i].ID)
 	}
 	s.mu.Unlock()
 
@@ -317,38 +347,10 @@ func (s *Service) handleUpdateVolume(w http.ResponseWriter, r *http.Request, t T
 
 func (s *Service) handleDeleteVolume(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	id := chi.URLParam(r, "volume_id")
-
-	s.mu.Lock()
-	v, err := s.volumes(t).Get(r.Context(), id)
-	if errors.Is(err, store.ErrNotFound) {
-		s.mu.Unlock()
-		return errVolumeNotFound
-	}
-	if err != nil {
-		s.mu.Unlock()
-		return err
-	}
-	if !canDeleteVolume(v) {
-		s.mu.Unlock()
-		return errDeleteInvalidStatus
-	}
-	j, err := s.newVolumeJob(r.Context(), t, jobTypeDeleteVolume, v)
-	if err != nil {
-		s.mu.Unlock()
-		return err
-	}
-	now := s.now().UTC().Format(volumeTimeLayout)
-	_, err = s.volumes(t).Update(r.Context(), id, func(cur *volume) error {
-		cur.Status = statusDeleting
-		cur.Pending = &pending{Op: "delete", JobID: j.JobID}
-		cur.UpdatedAt = now
-		return nil
-	})
-	s.mu.Unlock()
+	j, err := s.deleteVolume(r.Context(), t, id)
 	if err != nil {
 		return err
 	}
-
 	s.scheduleDelete(r.Context(), t, id, j.JobID)
 	reqctx.From(r.Context()).SetJob(j.JobID)
 	return httpx.WriteJSON(w, http.StatusOK, deleteVolumeResponse{JobID: j.JobID})
@@ -476,9 +478,10 @@ func (s *Service) checkVolumeQuotaLocked(ctx context.Context, t Tenant, wantCoun
 }
 
 func (s *Service) getServers() Servers {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.servers
+	if srv := s.servers.Load(); srv != nil {
+		return *srv
+	}
+	return nil
 }
 
 func validateTags(tags map[string]string) error {

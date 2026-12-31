@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"hash"
 	"io"
-	"net/http"
 	"strconv"
 	"strings"
 
@@ -29,19 +28,6 @@ import (
 // object. When credentials are enforced, the request carries a
 // sigcheck.ChunkVerifier and each chunk's signature is checked as the
 // chunk ends; otherwise they are ignored.
-
-// isAWSChunked reports whether a request body uses the encoding.
-func isAWSChunked(r *http.Request) bool {
-	if strings.HasPrefix(r.Header.Get("x-amz-content-sha256"), "STREAMING-") {
-		return true
-	}
-	for _, enc := range r.Header.Values("Content-Encoding") {
-		if strings.Contains(enc, "aws-chunked") {
-			return true
-		}
-	}
-	return false
-}
 
 var errBadChunk = errors.New("obs: malformed aws-chunked body")
 

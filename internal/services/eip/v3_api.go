@@ -171,14 +171,7 @@ func (s *Service) handleUpdatePublicIPV3(w http.ResponseWriter, r *http.Request,
 		return errInvalidV3Input("")
 	}
 	id := chi.URLParam(r, "publicip_id")
-	pip, err := s.updatePublicIPV3(r.Context(), t, id, updatePublicIPV3Spec{
-		Alias:                req.PublicIP.Alias,
-		Description:          req.PublicIP.Description,
-		AssociateTypePresent: req.PublicIP.associateTypePresent,
-		AssociateType:        req.PublicIP.AssociateInstanceType,
-		AssociateIDPresent:   req.PublicIP.associateIDPresent,
-		AssociateID:          req.PublicIP.AssociateInstanceID,
-	})
+	pip, err := s.updatePublicIPV3(r.Context(), t, id, req.PublicIP.spec())
 	if err != nil {
 		return err
 	}
@@ -271,6 +264,7 @@ func (s *Service) bindPublicIPLocked(ctx context.Context, t Tenant, pip *publicI
 		pip.PortID = port.ID
 		pip.PrivateIP = port.IP
 		pip.Status = StatusActive
+		pip.ReleaseWithPort = false // it was for the server it was made with
 	}
 	return nil
 }
@@ -283,6 +277,7 @@ func unbindPublicIPLocked(pip *publicIP) error {
 		pip.PortID = ""
 		pip.PrivateIP = ""
 		pip.Status = StatusDown
+		pip.ReleaseWithPort = false
 	}
 	return nil
 }
@@ -334,6 +329,7 @@ func (s *Service) disassociatePublicIP(ctx context.Context, t Tenant, id string)
 		pip.PortID = ""
 		pip.PrivateIP = ""
 		pip.Status = StatusDown
+		pip.ReleaseWithPort = false
 		pip.UpdatedAt = s.nowUTC()
 		if err := s.publicips(t).Put(ctx, pip.ID, pip); err != nil {
 			return publicIP{}, err
@@ -351,6 +347,17 @@ type updatePublicIPV3Spec struct {
 	AssociateID          *string
 }
 
+// binds reports whether the update binds the EIP: it names what to.
+func (spec updatePublicIPV3Spec) binds() bool {
+	return derefString(spec.AssociateType) != "" && derefString(spec.AssociateID) != ""
+}
+
+// unbinds reports whether the update unbinds the EIP: both are there, and
+// both are null or "".
+func (spec updatePublicIPV3Spec) unbinds() bool {
+	return spec.AssociateTypePresent && spec.AssociateIDPresent && derefString(spec.AssociateType) == "" && derefString(spec.AssociateID) == ""
+}
+
 func (s *Service) updatePublicIPV3(ctx context.Context, t Tenant, id string, spec updatePublicIPV3Spec) (publicIP, error) {
 	if spec.Alias != nil && *spec.Alias != "" && !validName(*spec.Alias) {
 		return publicIP{}, errInvalidV3Input("alias is invalid")
@@ -364,27 +371,16 @@ func (s *Service) updatePublicIPV3(ctx context.Context, t Tenant, id string, spe
 		}
 	}
 
-	var (
-		bindPortID string
-		doBind     bool
-		doUnbind   bool
-	)
+	doBind, doUnbind := spec.binds(), spec.unbinds()
+	bindPortID := derefString(spec.AssociateID)
 	if spec.AssociateTypePresent || spec.AssociateIDPresent {
 		typeVal := derefString(spec.AssociateType)
-		idVal := derefString(spec.AssociateID)
-		switch {
-		case spec.AssociateTypePresent && spec.AssociateIDPresent && typeVal == "" && idVal == "":
-			doUnbind = true
-		case typeVal != "":
+		if typeVal != "" {
 			if err := validateAssociateInstanceType(typeVal); err != nil {
 				return publicIP{}, err
 			}
-			if idVal == "" {
-				return publicIP{}, errInvalidV3Input("")
-			}
-			doBind = true
-			bindPortID = idVal
-		default:
+		}
+		if !doBind && !doUnbind {
 			return publicIP{}, errInvalidV3Input("")
 		}
 	}
@@ -416,11 +412,25 @@ func (s *Service) updatePublicIPV3(ctx context.Context, t Tenant, id string, spe
 	if spec.Description != nil {
 		pip.Description = *spec.Description
 	}
+	if err := confirmUpdate(ctx, t, pip, doBind, doUnbind); err != nil {
+		return publicIP{}, err
+	}
 	pip.UpdatedAt = s.nowUTC()
 	if err := s.publicips(t).Put(ctx, pip.ID, pip); err != nil {
 		return publicIP{}, err
 	}
 	return pip, nil
+}
+
+func (u *updatePublicIPOptionV3Wire) spec() updatePublicIPV3Spec {
+	return updatePublicIPV3Spec{
+		Alias:                u.Alias,
+		Description:          u.Description,
+		AssociateTypePresent: u.associateTypePresent,
+		AssociateType:        u.AssociateInstanceType,
+		AssociateIDPresent:   u.associateIDPresent,
+		AssociateID:          u.AssociateInstanceID,
+	}
 }
 
 func derefString(p *string) string {

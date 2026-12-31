@@ -71,6 +71,23 @@ func TestPermissionWithTagDenies(t *testing.T) {
 	}
 }
 
+// A Deny on a disk's encryption or key depends on the request, as one on
+// tags does (#195).
+func TestPermissionWithDiskKeyDenies(t *testing.T) {
+	t.Parallel()
+	const (
+		all  = `{"Effect":"Allow","Action":["evs:*:*"]}`
+		deny = `{"Effect":"Deny","Action":["evs:volumes:create"],"Condition":{"StringNotEquals":{"evs:KmsKeyId":["k"]}}}`
+	)
+	create := policy.Request{Action: "evs:volumes:create"}
+	if got := permission(create, policies(t, []string{all, deny})); got != Depends {
+		t.Errorf("allow and a deny unless one key: %s, want %s", got, Depends)
+	}
+	if got := permission(create, policies(t, []string{deny})); got != Denied {
+		t.Errorf("only the deny: %s, want %s", got, Denied)
+	}
+}
+
 // rank orders permissions from the narrowest.
 func rank(p Permission) int {
 	switch p {

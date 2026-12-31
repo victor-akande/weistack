@@ -82,6 +82,12 @@ func (r *Recorder) Run(ctx context.Context) {
 			}
 		case <-timerChan(debounce):
 			debounce = nil
+			// A kick still waiting is from this burst: its mutation was
+			// counted before the kick, so this capture covers it.
+			select {
+			case <-r.kick:
+			default:
+			}
 			capture()
 		case <-timerChan(followUp):
 			followUp = nil

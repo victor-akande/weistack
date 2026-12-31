@@ -10,8 +10,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/victor-akande/weistack/internal/core/approval"
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/pagination"
 	"github.com/victor-akande/weistack/internal/core/quota"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
 
@@ -31,6 +34,9 @@ type l7Optional[T any] struct {
 	Set   bool
 	Value *T
 }
+
+// JSONType implements reqbody.Alternatives.
+func (*l7Optional[T]) JSONType() any { return new(T) }
 
 func (o *l7Optional[T]) UnmarshalJSON(data []byte) error {
 	o.Set = true
@@ -697,10 +703,16 @@ func (s *Service) l7CreatePolicy(ctx context.Context, t Tenant, in l7CreatePolic
 			UpdatedAt:    now,
 		}
 		if err := s.l7Rules(t).Create(ctx, r.ID, r); err != nil {
+			rctx, cancel := reqctx.Rollback(ctx)
+			defer cancel()
 			for _, createdID := range ruleIDs {
-				_ = s.l7Rules(t).Delete(ctx, createdID)
+				if derr := s.l7Rules(t).Delete(rctx, createdID); derr != nil && !errors.Is(derr, store.ErrNotFound) {
+					s.log.ErrorContext(rctx, "rolling back ELB L7 rule failed", "l7policy_id", pol.ID, "l7rule_id", createdID, "error", derr)
+				}
 			}
-			_ = s.l7Policies(t).Delete(ctx, pol.ID)
+			if derr := s.l7Policies(t).Delete(rctx, pol.ID); derr != nil && !errors.Is(derr, store.ErrNotFound) {
+				s.log.ErrorContext(rctx, "rolling back ELB L7 policy failed", "l7policy_id", pol.ID, "error", derr)
+			}
 			return l7PolicyDetail{}, err
 		}
 		ruleIDs = append(ruleIDs, r.ID)
@@ -985,6 +997,19 @@ func (s *Service) l7UpdatePolicy(ctx context.Context, t Tenant, id string, in l7
 		pol.Priority = &p
 	}
 
+	var existingRules []l7Rule
+	if replaceRules {
+		existingRules, err = s.l7PolicyRules(ctx, t, pol.ID)
+		if err != nil {
+			return l7PolicyDetail{}, err
+		}
+	}
+	w := authz.Where(ctx, t.Region, t.ProjectID)
+	urn := L7PolicyURN(w.Region, w.AccountID, pol.ID)
+	if err := approval.Confirm(ctx, actionUpdateL7Policy, []string{urn}, l7RuleEntries(w, existingRules, urn)); err != nil {
+		return l7PolicyDetail{}, err
+	}
+
 	now := s.nowUTC()
 	pol.UpdatedAt = now
 	if err := s.l7Policies(t).Put(ctx, pol.ID, pol); err != nil {
@@ -992,10 +1017,6 @@ func (s *Service) l7UpdatePolicy(ctx context.Context, t Tenant, id string, in l7
 	}
 
 	if replaceRules {
-		existingRules, err := s.l7Rules(t).List(ctx, func(r l7Rule) bool { return r.PolicyID == pol.ID })
-		if err != nil {
-			return l7PolicyDetail{}, err
-		}
 		for _, old := range existingRules {
 			if err := s.l7Rules(t).Delete(ctx, old.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
 				return l7PolicyDetail{}, err
@@ -1042,8 +1063,13 @@ func (s *Service) l7DeletePolicy(ctx context.Context, t Tenant, id string) error
 		return err
 	}
 
-	rules, err := s.l7Rules(t).List(ctx, func(r l7Rule) bool { return r.PolicyID == id })
+	rules, err := s.l7PolicyRules(ctx, t, id)
 	if err != nil {
+		return err
+	}
+	w := authz.Where(ctx, t.Region, t.ProjectID)
+	urn := L7PolicyURN(w.Region, w.AccountID, id)
+	if err := approval.Confirm(ctx, actionDeleteL7Policy, []string{urn}, l7RuleEntries(w, rules, urn)); err != nil {
 		return err
 	}
 	for _, r := range rules {

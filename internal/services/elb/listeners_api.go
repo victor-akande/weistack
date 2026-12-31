@@ -18,6 +18,9 @@ type lsnOptField[T any] struct {
 	val  T
 }
 
+// JSONType implements reqbody.Alternatives.
+func (*lsnOptField[T]) JSONType() any { return new(T) }
+
 func (o *lsnOptField[T]) UnmarshalJSON(data []byte) error {
 	o.set = true
 	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {

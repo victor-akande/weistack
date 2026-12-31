@@ -113,15 +113,12 @@ func setTags(k *tracker, add []tag) error {
 	return nil
 }
 
-// updateTags changes the tags of the tracker the route names. The
-// system tracker exists from the start, so its tags can be set before
-// anything else asked for it.
+// updateTags changes the tags of the tracker the route names. A system
+// tracker not made yet has no ID a caller could name, and is not made
+// here: the caller may not be allowed to change anything.
 func (s *Service) updateTags(ctx context.Context, r *http.Request, t tenant, id, action string, requestTags func([]tag) []authz.RequestTag, fn func(*tracker) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := s.systemTracker(ctx, t); err != nil {
-		return readFailed(err)
-	}
 	_, err := s.trackers(t).Update(ctx, id, func(cur *tracker) error {
 		resourceTags := make([]authz.Tag, len(cur.Tags))
 		for i, item := range cur.Tags {
@@ -178,13 +175,15 @@ func ctsRequestTags(stored, add []tag, keys []*string, deleting bool) []authz.Re
 	return out
 }
 
+type batchCreateTagsBody struct {
+	Tags []tagItem `json:"tags"`
+}
+
 // handleBatchCreateTags is POST /v3/{project_id}/cts-tracker/
 // {resource_id}/tags/create. It answers 200 with no body, as
 // documented.
 func (s *Service) handleBatchCreateTags(w http.ResponseWriter, r *http.Request, t tenant) error {
-	var b struct {
-		Tags []tagItem `json:"tags"`
-	}
+	var b batchCreateTagsBody
 	if err := httpx.DecodeJSON(r, &b); err != nil {
 		if authErr := authz.CheckRequest(r, "cts:tag:create", authz.Request{Resources: []authz.Resource{{Type: "tracker", Path: chi.URLParam(r, "resource_id")}}}); authErr != nil {
 			return authErr
@@ -205,14 +204,16 @@ func (s *Service) handleBatchCreateTags(w http.ResponseWriter, r *http.Request, 
 	return nil
 }
 
+type batchDeleteTagsBody struct {
+	Tags []tagItem `json:"tags"`
+}
+
 // handleBatchDeleteTags is DELETE /v3/{project_id}/cts-tracker/
 // {resource_id}/tags/delete, with the tags in the body: by key, or by
 // key and value when a value is given. Tags the tracker lacks are
 // skipped.
 func (s *Service) handleBatchDeleteTags(w http.ResponseWriter, r *http.Request, t tenant) error {
-	var b struct {
-		Tags []tagItem `json:"tags"`
-	}
+	var b batchDeleteTagsBody
 	if err := httpx.DecodeJSON(r, &b); err != nil {
 		if authErr := authz.CheckRequest(r, "cts:tag:delete", authz.Request{Resources: []authz.Resource{{Type: "tracker", Path: chi.URLParam(r, "resource_id")}}}); authErr != nil {
 			return authErr
@@ -249,11 +250,13 @@ func (s *Service) handleBatchDeleteTags(w http.ResponseWriter, r *http.Request, 
 	return nil
 }
 
+type addTagBody struct {
+	Tag *tagItem `json:"tag"`
+}
+
 // handleAddTag is POST /v3/{project_id}/cts-tracker/{resource_id}/tags.
 func (s *Service) handleAddTag(w http.ResponseWriter, r *http.Request, t tenant) error {
-	var b struct {
-		Tag *tagItem `json:"tag"`
-	}
+	var b addTagBody
 	if err := httpx.DecodeJSON(r, &b); err != nil || b.Tag == nil {
 		if authErr := authz.CheckRequest(r, "cts:resourceTag:create", authz.Request{Resources: []authz.Resource{{Type: "tracker", Path: chi.URLParam(r, "resource_id")}}}); authErr != nil {
 			return authErr
@@ -378,6 +381,9 @@ type flexInt struct {
 	set bool
 	n   int
 }
+
+// JSONType implements reqbody.Alternatives.
+func (*flexInt) JSONType() any { return "integer or string" }
 
 func (f *flexInt) UnmarshalJSON(b []byte) error {
 	s := strings.Trim(string(b), `"`)

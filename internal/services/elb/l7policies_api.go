@@ -20,6 +20,9 @@ type l7FlexInt struct {
 	Value int
 }
 
+// JSONType implements reqbody.Alternatives.
+func (*l7FlexInt) JSONType() any { return "integer or string" }
+
 func (f *l7FlexInt) UnmarshalJSON(data []byte) error {
 	trimmed := strings.TrimSpace(string(data))
 	if trimmed == "" || trimmed == "null" {

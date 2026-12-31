@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/approval"
 )
 
 const novaKeypairsPath = "/v2.1/{project}/os-keypairs"
@@ -43,7 +44,14 @@ func (f *fakeKeypairs) Exists(_ context.Context, region, projectID, name string)
 	return ok, nil
 }
 
-func (f *fakeKeypairs) NovaCreate(_ context.Context, region, projectID string, req NovaCreateKeypairInput) (NovaKeypairOutput, error) {
+func (f *fakeKeypairs) KeyPairEntry(_ context.Context, w approval.Where, name, of string) (approval.Target, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	kp, ok := f.records[fakeKey(w.Region, w.ProjectID, name)]
+	return approval.Target{Of: of, Effect: approval.EffectUses, Hash: approval.HashOf(kp.detail.PublicKey), Name: "key pair " + name}, ok, nil
+}
+
+func (f *fakeKeypairs) NovaCreate(_ *http.Request, region, projectID string, req NovaCreateKeypairInput) (NovaKeypairOutput, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 

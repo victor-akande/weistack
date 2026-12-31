@@ -16,28 +16,8 @@ esac
 
 perm() { if [[ $os == linux ]]; then sudo stat -c '%a' "$1"; else sudo stat -f '%Lp' "$1"; fi; }
 
-create_agent() {
-	if [[ $os == linux ]]; then
-		sudo useradd -m -s /bin/bash "$agent"
-	else
-		sudo dscl . -create "/Users/$agent"
-		sudo dscl . -create "/Users/$agent" UserShell /bin/bash
-		sudo dscl . -create "/Users/$agent" UniqueID 5011
-		sudo dscl . -create "/Users/$agent" PrimaryGroupID 20
-		sudo dscl . -create "/Users/$agent" NFSHomeDirectory "/Users/$agent"
-		sudo mkdir -p "/Users/$agent"
-		sudo chown 5011:20 "/Users/$agent"
-	fi
-}
-
-remove_agent() {
-	if [[ $os == linux ]]; then
-		sudo userdel -r "$agent" 2>/dev/null || true
-	else
-		sudo dscl . -delete "/Users/$agent" 2>/dev/null || true
-		sudo rm -rf "/Users/$agent"
-	fi
-}
+# shellcheck source=.github/scripts/agent-user.sh
+source "$(dirname "${BASH_SOURCE[0]}")/agent-user.sh"
 
 flush_groups() { if [[ $os == darwin ]]; then sudo dscacheutil -flushcache; fi; }
 
@@ -104,3 +84,14 @@ sudo chmod "$key_mode" "$key"
 sudo chmod "$tls_mode" "$state/tls"
 sudo chmod "$state_mode" "$state"
 expect_pass "with the CA key's permissions restored"
+
+# Able to read the administrator's access keys.
+creds="$state/tls/admin-credentials.json"
+creds_mode=$(perm "$creds")
+sudo chmod o+x "$state" "$state/tls"
+sudo chmod o+r "$creds"
+expect_fail "able to read the administrator's keys" admin-credentials-open
+sudo chmod "$creds_mode" "$creds"
+sudo chmod "$tls_mode" "$state/tls"
+sudo chmod "$state_mode" "$state"
+expect_pass "with the administrator's keys closed again"

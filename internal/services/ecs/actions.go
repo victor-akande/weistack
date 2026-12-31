@@ -222,6 +222,10 @@ func (s *Service) scheduleOp(ctx context.Context, t Tenant, serverID string, op 
 			now := s.now().UTC()
 			failed := fault != nil
 			_, err := s.servers(t).Update(ctx, serverID, func(srv *Server) error {
+				if srv.TaskState == taskStateDeleting {
+					fault = errServerDeleted // accepted meanwhile
+					return nil
+				}
 				srv.TaskState, srv.Pending = "", nil
 				srv.Updated = now.Format(timeLayout)
 				if failed {

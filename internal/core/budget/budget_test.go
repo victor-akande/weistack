@@ -87,6 +87,55 @@ func TestStore(t *testing.T) {
 	}
 }
 
+// TestStoreExistingRecord: on a full store, creating a record that is
+// already there answers what it always does, and changes nothing.
+func TestStoreExistingRecord(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	mem := store.NewMemory()
+	b := New(4)
+	b.Track(mem.Size)
+	s := Store(mem, b)
+	scope := store.Scope{Region: "r", ProjectID: "p", Kind: "k"}
+	if _, err := s.Create(ctx, scope, "a", []byte("1234")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Create(ctx, scope, "a", []byte("5678")); !errors.Is(err, store.ErrExists) {
+		t.Errorf("Create of an existing record on a full store: %v, want ErrExists", err)
+	}
+	if rec, err := s.Get(ctx, scope, "a"); err != nil || string(rec.Data) != "1234" {
+		t.Errorf("the existing record = %q, %v", rec.Data, err)
+	}
+	if _, err := s.Create(ctx, scope, "b", []byte("1")); !errors.Is(err, apierr.ErrDataFull) {
+		t.Errorf("Create of a new record on a full store: %v", err)
+	}
+	if _, err := s.Create(ctx, store.Scope{}, "a", []byte("1")); !errors.Is(err, store.ErrInvalidScope) {
+		t.Errorf("Create in an invalid scope on a full store: %v", err)
+	}
+}
+
+func TestStoreUnlimited(t *testing.T) {
+	t.Parallel()
+	mem := store.NewMemory()
+	b := New(1)
+	b.Track(mem.Size)
+	s := Store(mem, b)
+	scope := store.Scope{Region: "r", ProjectID: "p", Kind: "k"}
+	ctx := Unlimited(context.Background())
+	if _, err := s.Create(ctx, scope, "a", []byte("1234")); err != nil {
+		t.Errorf("Create: %v", err)
+	}
+	if _, err := s.Create(ctx, scope, "a", []byte("1234")); !errors.Is(err, store.ErrExists) {
+		t.Errorf("Create of an existing record: %v", err)
+	}
+	if _, err := s.Put(ctx, scope, "b", []byte("1234")); err != nil {
+		t.Errorf("Put: %v", err)
+	}
+	if _, err := s.Create(context.Background(), scope, "c", []byte("1")); !errors.Is(err, apierr.ErrDataFull) {
+		t.Errorf("Create without Unlimited: %v", err)
+	}
+}
+
 func TestInternalPassesDataFullThrough(t *testing.T) {
 	t.Parallel()
 	e := apierr.Internal(errors.Join(errors.New("writing"), apierr.ErrDataFull))

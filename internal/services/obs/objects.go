@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/sigcheck"
 	"github.com/victor-akande/weistack/internal/core/store"
@@ -51,30 +52,35 @@ var storedHeaders = []string{"Cache-Control", "Content-Disposition", "Content-En
 // objects returns the collection of one bucket's objects. Each bucket
 // has its own, so listing a bucket never reads another's.
 func (s *Service) objects(bucket string) store.Collection[Object] {
-	return store.Of[Object](s.store, store.Scope{Region: globalRegion, ProjectID: store.Global, Kind: "obs.object." + bucket})
+	return store.Of[Object](s.store, objectScope(bucket))
 }
 
-// getObject returns an object of a bucket the caller owns.
-func (s *Service) getObject(ctx context.Context, owner, bucket, key string) (Object, error) {
-	if _, err := s.bucketFor(ctx, owner, bucket); err != nil {
-		return Object{}, err
-	}
-	obj, err := s.objects(bucket).Get(ctx, key)
-	if errors.Is(err, store.ErrNotFound) {
-		return Object{}, errNoSuchKey
-	}
-	return obj, err
+func objectScope(bucket string) store.Scope {
+	return store.Scope{Region: globalRegion, ProjectID: store.Global, Kind: kindObjectPrefix + bucket}
 }
 
-// putObject installs obj as the bucket's object, replacing and
-// discarding any previous body under the same key.
-func (s *Service) putObject(ctx context.Context, bucket string, obj Object) error {
-	objects := s.objects(bucket)
-	old, err := objects.Get(ctx, obj.Key)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
+// getObject returns an object of a bucket the caller owns, and the bucket.
+func (s *Service) getObject(ctx context.Context, owner, bucket, key string) (b Bucket, obj Object, err error) {
+	if b, err = s.bucketFor(ctx, owner, bucket); err != nil {
+		return Bucket{}, Object{}, err
+	}
+	err = s.inBucket(ctx, owner, b, func() (err error) {
+		obj, err = s.objects(bucket).Get(ctx, key)
+		if errors.Is(err, store.ErrNotFound) {
+			return errNoSuchKey
+		}
 		return err
-	}
-	if err := objects.Put(ctx, obj.Key, obj); err != nil {
+	})
+	return b, obj, err
+}
+
+// putObject, which runs in the bucket (inBucket), installs obj as the
+// bucket's object, replacing and discarding any previous body under the same
+// key. confirm, if given, is told what is under the key, and can refuse:
+// nothing comes between that and the write.
+func (s *Service) putObject(ctx context.Context, bucket string, obj Object, confirm func(now lookedUp) error) error {
+	old, err := s.swapObject(ctx, bucket, obj, confirm)
+	if err != nil {
 		return err
 	}
 	if old.Blob != "" && old.Blob != obj.Blob {
@@ -85,21 +91,86 @@ func (s *Service) putObject(ctx context.Context, bucket string, obj Object) erro
 	return nil
 }
 
-// deleteObject removes an object and its body. Deleting a key that does
-// not exist succeeds, as in S3.
-func (s *Service) deleteObject(ctx context.Context, bucket, key string) error {
-	objects := s.objects(bucket)
-	obj, err := objects.Get(ctx, key)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil
-	}
+// swapObject stores obj's record and returns the one it replaced, if any.
+func (s *Service) swapObject(ctx context.Context, bucket string, obj Object, confirm func(now lookedUp) error) (Object, error) {
+	s.objectMu.Lock()
+	defer s.objectMu.Unlock()
+	old, err := s.lookUp(ctx, bucket, obj.Key)
 	if err != nil {
-		return err
+		return Object{}, err
 	}
-	if err := objects.Delete(ctx, key); err != nil && !errors.Is(err, store.ErrNotFound) {
-		return err
+	if confirm != nil {
+		if err := confirm(old); err != nil {
+			return Object{}, err
+		}
 	}
-	return s.blobs.remove(obj.Blob)
+	if obj.Blob != "" && obj.Blob != old.object.Blob && !s.blobs.has(obj.Blob) {
+		return Object{}, errBodyReset
+	}
+	return old.object, s.objects(bucket).Put(ctx, obj.Key, obj)
+}
+
+// confirmPut asks whether an upload or a copy may replace what is there now.
+func confirmPut(ctx context.Context, b Bucket) func(lookedUp) error {
+	return func(now lookedUp) error {
+		return approval.Confirm(ctx, actionPutObject, []string{ObjectURN(b.Name, now.key)}, putEntries(b, now))
+	}
+}
+
+// deleteObjects, which runs in the bucket b (inBucket), removes the objects
+// of keys and their bodies, and returns what failed for each. Deleting a key
+// that does not exist succeeds, as in S3. When err is not nil, all were
+// refused and nothing was deleted.
+func (s *Service) deleteObjects(ctx context.Context, b Bucket, keys []string) (failed []error, err error) {
+	taken, failed, err := s.takeObjects(ctx, b, keys)
+	if err != nil {
+		return nil, err
+	}
+	for i, o := range taken {
+		if o.Blob != "" {
+			failed[i] = s.blobs.remove(o.Blob)
+		}
+	}
+	return failed, nil
+}
+
+// takeObjects removes the records of the objects of keys and returns them.
+// All are looked at, and confirmed together, before the first goes, and no
+// other write comes between.
+func (s *Service) takeObjects(ctx context.Context, b Bucket, keys []string) (taken []Object, failed []error, err error) {
+	s.objectMu.Lock()
+	defer s.objectMu.Unlock()
+	failed = make([]error, len(keys))
+	now := make([]lookedUp, len(keys))
+	var urns []string
+	var entries []approval.Target
+	for i, key := range keys {
+		if now[i], failed[i] = s.lookUp(ctx, b.Name, key); failed[i] == nil {
+			urns = append(urns, ObjectURN(b.Name, key))
+			entries = append(entries, deleteEntry(b, now[i]))
+		}
+	}
+	if len(urns) == 0 {
+		return nil, failed, nil
+	}
+	if err := approval.Confirm(ctx, actionDeleteObject, urns, entries); err != nil {
+		return nil, nil, err
+	}
+	taken = make([]Object, len(keys))
+	for i, l := range now {
+		if !l.found {
+			continue
+		}
+		err := s.objects(b.Name).Delete(ctx, l.key)
+		switch {
+		case errors.Is(err, store.ErrNotFound): // named twice
+		case err != nil:
+			failed[i] = err
+		default:
+			taken[i] = l.object
+		}
+	}
+	return taken, failed, nil
 }
 
 // userMeta collects user metadata from request headers of either dialect.
@@ -178,7 +249,7 @@ func (s *Service) handlePutObject(c *call) error {
 	}
 	obj := Object{Key: c.target.Key, Blob: blob, Size: size, ETag: sum, Modified: s.now().UTC(), SSE: enc}
 	describe(&obj, c.r.Header)
-	if err := s.putObject(ctx, c.target.Bucket, obj); err != nil {
+	if err := s.inBucket(ctx, c.owner, b, func() error { return s.putObject(ctx, b.Name, obj, confirmPut(ctx, b)) }); err != nil {
 		s.discard(ctx, blob)
 		return err
 	}
@@ -203,13 +274,13 @@ func (s *Service) receive(c *call, wrap func(io.Writer) io.Writer) (blob string,
 		}
 		wantMD5 = hex.EncodeToString(decoded)
 	}
-	if c.r.ContentLength > s.maxObjectSize && !isAWSChunked(c.r) {
+	if c.r.ContentLength > s.maxObjectSize && !sigcheck.AWSChunked(c.r) {
 		return "", 0, "", errEntityTooLarge
 	}
 
 	var body io.Reader = c.r.Body
 	wantSize := int64(-1)
-	if isAWSChunked(c.r) {
+	if sigcheck.AWSChunked(c.r) {
 		body = newAWSChunkedReader(c.r.Body, sigcheck.ChunkVerifierFrom(c.r.Context()))
 		if raw := c.r.Header.Get("x-amz-decoded-content-length"); raw != "" {
 			n, ok := nonNegative(raw)
@@ -297,11 +368,7 @@ func (s *Service) handleCopyObject(c *call, source string) error {
 	if len(c.target.Key) > maxKeyBytes {
 		return errKeyTooLong
 	}
-	src, err := s.getObject(ctx, c.owner, srcBucket, srcKey)
-	if err != nil {
-		return err
-	}
-	srcBucketRec, err := s.bucketFor(ctx, c.owner, srcBucket)
+	srcBucketRec, src, err := s.getObject(ctx, c.owner, srcBucket, srcKey)
 	if err != nil {
 		return err
 	}
@@ -321,6 +388,13 @@ func (s *Service) handleCopyObject(c *call, source string) error {
 	if directive == "REPLACE" {
 		describe(&dst, c.r.Header)
 	}
+	// Reading an encrypted source needs its key. This is checked before a
+	// data key is made for the copy, which can make the default key.
+	if src.SSE.encrypted() {
+		if err := authz.CheckDependency(c.r, "kms", "kms:cmk:decryptDataKey", keyResource(src.SSE.KeyURN)); err != nil {
+			return err
+		}
+	}
 	// The copy is encrypted as the request or the target bucket says, not
 	// as its source was.
 	enc, err := s.encryptionFor(c, b)
@@ -328,11 +402,16 @@ func (s *Service) handleCopyObject(c *call, source string) error {
 		return err
 	}
 	dst.SSE = enc
+	// The copy is made of the record read above, whatever is there by now.
+	if err := approval.Confirm(ctx, actionGetObject, []string{ObjectURN(srcBucket, srcKey)},
+		sourceEntries(srcBucketRec, lookedUp{key: srcKey, object: src, found: true})); err != nil {
+		return err
+	}
 	if err := s.copyBody(c, srcBucketRec.Region, src, b.Region, dst); err != nil {
 		return err
 	}
-	if err := s.putObject(ctx, c.target.Bucket, dst); err != nil {
-		_ = s.blobs.remove(dst.Blob)
+	if err := s.inBucket(ctx, c.owner, b, func() error { return s.putObject(ctx, b.Name, dst, confirmPut(ctx, b)) }); err != nil {
+		s.discard(ctx, dst.Blob)
 		return err
 	}
 	c.writeSSEHeaders(enc)
@@ -469,7 +548,7 @@ func (c *call) writeObjectHeaders(obj Object) {
 
 // handleGetObject serves GET and HEAD of an object.
 func (s *Service) handleGetObject(c *call) error {
-	obj, err := s.getObject(c.r.Context(), c.owner, c.target.Bucket, c.target.Key)
+	b, obj, err := s.getObject(c.r.Context(), c.owner, c.target.Bucket, c.target.Key)
 	if err != nil {
 		return err
 	}
@@ -492,10 +571,6 @@ func (s *Service) handleGetObject(c *call) error {
 	if c.r.Method != http.MethodHead {
 		var block cipher.Block
 		if obj.SSE.encrypted() {
-			b, err := s.bucketFor(c.r.Context(), c.owner, c.target.Bucket)
-			if err != nil {
-				return err
-			}
 			if block, err = s.readKey(c, b.Region, obj.SSE); err != nil {
 				return err
 			}
@@ -533,10 +608,17 @@ func (s *Service) handleGetObject(c *call) error {
 
 func (s *Service) handleDeleteObject(c *call) error {
 	ctx := c.r.Context()
-	if _, err := s.bucketFor(ctx, c.owner, c.target.Bucket); err != nil {
+	b, err := s.bucketFor(ctx, c.owner, c.target.Bucket)
+	if err != nil {
 		return err
 	}
-	if err := s.deleteObject(ctx, c.target.Bucket, c.target.Key); err != nil {
+	if err := s.inBucket(ctx, c.owner, b, func() error {
+		failed, err := s.deleteObjects(ctx, b, []string{c.target.Key})
+		if err != nil {
+			return err
+		}
+		return failed[0]
+	}); err != nil {
 		return err
 	}
 	c.w.WriteHeader(http.StatusNoContent)
@@ -572,7 +654,8 @@ type deleteResult struct {
 
 func (s *Service) handleDeleteObjects(c *call) error {
 	ctx := c.r.Context()
-	if _, err := s.bucketFor(ctx, c.owner, c.target.Bucket); err != nil {
+	b, err := s.bucketFor(ctx, c.owner, c.target.Bucket)
+	if err != nil {
 		return err
 	}
 	raw, err := io.ReadAll(io.LimitReader(c.r.Body, maxConfigBody))
@@ -584,15 +667,42 @@ func (s *Service) handleDeleteObjects(c *call) error {
 		return errMalformedXML
 	}
 
+	keys := make([]string, len(req.Objects))
+	for i, o := range req.Objects {
+		keys[i] = o.Key
+	}
+	denied, err := mayDelete(c.r, c.target.Bucket, keys)
+	if err != nil {
+		return err
+	}
+
+	var allowed []string
+	for i, key := range keys {
+		if denied[i] == nil {
+			allowed = append(allowed, key)
+		}
+	}
+	var failed []error
+	if len(allowed) > 0 {
+		if err := s.inBucket(ctx, c.owner, b, func() (err error) {
+			failed, err = s.deleteObjects(ctx, b, allowed)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+
 	res := deleteResult{XMLNS: c.dialect.namespace()}
-	for _, o := range req.Objects {
-		// Each key is authorized on its own; a refused one is reported
-		// in the result, as OBS reports per-key errors.
-		if !mayDelete(c.r, c.target.Bucket, o.Key) {
+	for i, o := range req.Objects {
+		// A key policy refused is reported in the result, as OBS reports
+		// per-key errors.
+		if denied[i] != nil {
 			res.Errors = append(res.Errors, deleteError{Key: o.Key, Code: errAccessDenied.Code, Message: errAccessDenied.Message})
 			continue
 		}
-		if err := s.deleteObject(ctx, c.target.Bucket, o.Key); err != nil {
+		err := failed[0]
+		failed = failed[1:]
+		if err != nil {
 			s.log.ErrorContext(ctx, "batch delete of one object failed", "key", o.Key, "error", err)
 			res.Errors = append(res.Errors, deleteError{Key: o.Key, Code: "InternalError", Message: "We encountered an internal error. Please try again."})
 			continue
@@ -607,15 +717,10 @@ func (s *Service) handleDeleteObjects(c *call) error {
 
 // copyBody stores dst's body as a copy of src's: a link to the same
 // bytes when neither is encrypted, or else read in clear and written
-// under dst's encryption.
+// under dst's encryption. The caller has checked the right to src's key.
 func (s *Service) copyBody(c *call, srcRegion string, src Object, dstRegion string, dst Object) error {
 	if !src.SSE.encrypted() && !dst.SSE.encrypted() {
 		return s.blobs.link(src.Blob, dst.Blob)
-	}
-	if src.SSE.encrypted() {
-		if err := authz.CheckDependency(c.r, "kms", "kms:cmk:decryptDataKey", keyResource(src.SSE.KeyURN)); err != nil {
-			return err
-		}
 	}
 	in, err := s.plainReader(c, srcRegion, src.Blob, src.SSE)
 	if err != nil {

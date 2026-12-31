@@ -247,3 +247,56 @@ func TestCSMSRefusedCreateMakesNoDefaultKey(t *testing.T) {
 		t.Errorf("refused create left a secret: %d", status)
 	}
 }
+
+// Pointing a secret at a KMS key needs the permission to seal with that key,
+// as creating a secret with it does; an update that keeps the key needs none.
+func TestUpdateSecretChecksTheNewKey(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	const path = "/v1/{project}/secrets/s"
+	first := tagCreateSecret(t, e, "s", "value").KMSKeyID
+	newKey := func(alias string) string {
+		status, out := e.call(t, http.MethodPost, "/v1.0/{project}/kms/create-key", `{"key_alias":"`+alias+`"}`)
+		if status != http.StatusOK {
+			t.Fatalf("create-key = %d %s", status, out)
+		}
+		return decodeInto[struct {
+			KeyInfo struct {
+				KeyID string `json:"key_id"`
+			} `json:"key_info"`
+		}](t, out).KeyInfo.KeyID
+	}
+	a, b := newKey("a"), newKey("b")
+	statement := func(effect, action, resource string) string {
+		return `{"Effect":"` + effect + `","Action":["` + action + `"],"Resource":["` + resource + `"]}`
+	}
+	urn := func(key string) string { return "kms:" + testRegion + ":" + e.dir.Account().ID + ":KeyId:" + key }
+	const seal = "kms:cmk:createDataKey"
+	expect := func(doc, body string, want int, key string) {
+		t.Helper()
+		status, out, _ := csmsTagDo(t, e, nil, doc, http.MethodPut, path, body)
+		if status != want {
+			t.Errorf("update %s = %d %s, want %d", body, status, out, want)
+		}
+		_, out = e.call(t, http.MethodGet, path, "")
+		if got := decodeInto[secretResponse](t, out).Secret.KMSKeyID; got != key {
+			t.Errorf("after update %s: key %s, want %s", body, got, key)
+		}
+	}
+	stored := first
+	for _, doc := range []string{statement("Allow", seal, urn(a)), statement("Allow", seal, "*") + "," + statement("Deny", seal, urn(b))} {
+		doc = `{"Version":"5.0","Statement":[` + statement("Allow", "csms:secret:update", "*") + "," + doc + `]}`
+		expect(doc, `{"kms_key_id":"`+b+`","description":"d"}`, http.StatusForbidden, stored)
+		stored = a
+		expect(doc, `{"kms_key_id":"`+a+`"}`, http.StatusOK, stored)
+	}
+	only := `{"Version":"5.0","Statement":[` + statement("Allow", "csms:secret:update", "*") + `]}`
+	expect(only, `{"description":"d2"}`, http.StatusOK, stored)
+	// Sending the key that the secret has changes nothing, so it needs no
+	// permission; it still has to be a key that can be used.
+	expect(only, `{"kms_key_id":"`+stored+`","description":"d3"}`, http.StatusOK, stored)
+	if status, out := e.call(t, http.MethodPost, "/v1.0/{project}/kms/disable-key", `{"key_id":"`+stored+`"}`); status != http.StatusOK {
+		t.Fatalf("disable-key = %d %s", status, out)
+	}
+	expect(only, `{"kms_key_id":"`+stored+`"}`, http.StatusBadRequest, stored)
+}

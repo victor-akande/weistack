@@ -52,10 +52,12 @@ type groupChange struct {
 	DomainID    *string `json:"domain_id"`
 }
 
+type groupBody struct {
+	Group *groupChange `json:"group"`
+}
+
 func readGroupBody(r *http.Request) (groupChange, error) {
-	var b struct {
-		Group *groupChange `json:"group"`
-	}
+	var b groupBody
 	if err := decodeClassic(r, &b); err != nil {
 		return groupChange{}, err
 	}

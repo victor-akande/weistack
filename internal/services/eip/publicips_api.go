@@ -35,6 +35,10 @@ func (u *updatePublicIPOptionWire) UnmarshalJSON(data []byte) error {
 	return dec.Decode(&u.updatePublicIPOption)
 }
 
+func (u *updatePublicIPOptionWire) spec() updatePublicIPSpec {
+	return updatePublicIPSpec{PortIDPresent: u.portIDPresent, PortID: u.PortID, IPVersion: u.IPVersion, Alias: u.Alias}
+}
+
 func (s *Service) handleCreatePublicIP(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	var req createPublicIPRequest
 	if err := decode(r, &req, errInvalidPublicIP); err != nil {
@@ -100,12 +104,7 @@ func (s *Service) handleUpdatePublicIP(w http.ResponseWriter, r *http.Request, t
 	if req.PublicIP == nil {
 		return errInvalidPublicIP("publicip is required")
 	}
-	spec := updatePublicIPSpec{
-		PortIDPresent: req.PublicIP.portIDPresent,
-		PortID:        req.PublicIP.PortID,
-		IPVersion:     req.PublicIP.IPVersion,
-		Alias:         req.PublicIP.Alias,
-	}
+	spec := req.PublicIP.spec()
 	// CTS names a binding and an unbinding apart (bindEip, unbindEip);
 	// an update that does neither stays UpdatePublicip.
 	switch {

@@ -240,6 +240,7 @@ func parseStatement(version string, raw json.RawMessage) (statement, *Error) {
 		for _, c := range st.conds {
 			st.tags.resource = st.tags.resource || c.tags.resource
 			st.tags.request = st.tags.request || c.tags.request
+			st.tags.disk = st.tags.disk || c.tags.disk
 		}
 		for _, r := range st.res {
 			for _, k := range variableKeys(r.raw) {

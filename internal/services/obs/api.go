@@ -22,7 +22,7 @@ import (
 // Each operation's IAM action is checked once the operation is known
 // (authz.go).
 func (s *Service) Routes(r chi.Router) {
-	r.Use(authz.Service(authz.ServiceOptions{Name: "obs", Global: true, NoAccount: true, Style: apierr.StyleXML, Deny: denied}))
+	r.Use(authz.Service(serviceOptions))
 	r.With(authz.Defer()).Handle("/*", http.HandlerFunc(s.serve))
 }
 
@@ -298,7 +298,7 @@ func (s *Service) handleCreateBucket(c *call) error {
 	if withSSE {
 		e := bucketSSE{Algorithm: enc.Algorithm, DataAlgorithm: enc.DataAlgorithm, KeyID: enc.KeyID,
 			ProjectID: c.r.Header.Get("x-obs-sse-kms-key-project-id")}
-		if err := s.setBucketEncryption(c, &e); err != nil {
+		if err := s.setBucketEncryption(c, b, &e); err != nil {
 			return err
 		}
 	}

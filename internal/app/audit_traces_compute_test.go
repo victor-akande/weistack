@@ -217,10 +217,11 @@ func TestComputeTraces(t *testing.T) {
 	rdsPath := "/rds/v3/" + p + "/instances/" + rdsID
 	computeAwait(t, admin, rdsList, `"status":"ACTIVE"`)
 	admin.mustDo(t, http.MethodPost, rdsPath+"/action", `{"restart":{}}`, http.StatusAccepted)
-	computeAwait(t, admin, rdsList, `"status":"ACTIVE"`)
 	nobody.mustDo(t, http.MethodPost, rdsPath+"/action", `{"restart":{}}`, http.StatusForbidden)
 	nobody.mustDo(t, http.MethodDelete, rdsPath, "", http.StatusForbidden)
-	admin.mustDo(t, http.MethodDelete, rdsPath, "", http.StatusAccepted)
+	// The nodes show ACTIVE throughout, so the list does not tell when the
+	// restart is over: the delete does.
+	netSettle(t, admin, http.MethodDelete, rdsPath, "", http.StatusAccepted)
 	want = append(want, computeTrace{operation: "CreateInstance", outcome: audit.OutcomeAllowed, name: "createInstance", resource: "instance", id: rdsID, resourceName: "trace-rds"})
 	expect("StartInstanceRestartAction", audit.OutcomeAllowed, "instanceRestart", "instance", rdsID)
 	expect("StartInstanceRestartAction", audit.OutcomeDenied, "instanceRestart", "instance", rdsID)

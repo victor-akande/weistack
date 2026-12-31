@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 
@@ -83,6 +84,11 @@ func (a authzService) Routes(r chi.Router) {
 		})
 		r.With(reqctx.Op("ShowThing"), authz.Action("vpc:vpcs:get", authz.Param("vpc", "id"))).Get("/v1/{project_id}/things/{id}", func(w http.ResponseWriter, req *http.Request) {
 			apierr.Write(w, req, apierr.StyleFlat, apierr.New(http.StatusNotFound, "VPC.0202", "no such thing").WithHint("secret internals"))
+		})
+		r.With(authz.Public()).Get("/v1/long", func(w http.ResponseWriter, req *http.Request) {
+			long := "a" + strings.Repeat("\u00e9", audit.MaxResource)
+			reqctx.From(req.Context()).SetResource(long, long)
+			w.WriteHeader(http.StatusOK)
 		})
 		r.With(authz.Action("vpc:vpcs:list")).Get("/v1/panic", func(http.ResponseWriter, *http.Request) { panic("kaboom") })
 		r.With(authz.Public()).Get("/v1/full", func(w http.ResponseWriter, req *http.Request) {
@@ -459,6 +465,23 @@ func TestAuditRecordsUncheckedRequests(t *testing.T) {
 	}
 }
 
+// A handler can take the resource from the request, before it is checked: the
+// event keeps the start of one that is too long to be a name.
+func TestAuditCutsALongResource(t *testing.T) {
+	t.Parallel()
+	e := newAuditEnv(t, config.IAMAccept, nil)
+	code, ev := e.send(t, http.MethodGet, "http://vpc.localhost/v1/long", "", "")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d", code)
+	}
+	for _, got := range []string{ev.Op.ResourceID, ev.Op.ResourceName} {
+		// Each character has two bytes, and the first begins at 1.
+		if len(got) != audit.MaxResource-1 || !utf8.ValidString(got) || !strings.HasPrefix(got, "a\u00e9") {
+			t.Errorf("the event keeps %d bytes, valid %v, want %d", len(got), utf8.ValidString(got), audit.MaxResource-1)
+		}
+	}
+}
+
 func TestAuditNamesTheResourceADeniedCreateAskedFor(t *testing.T) {
 	t.Parallel()
 	e := newAuditEnv(t, config.IAMEnforce, nil)
@@ -496,5 +519,16 @@ func TestAuditNamesTheResourceADeniedCreateAskedFor(t *testing.T) {
 	})
 	if code != http.StatusCreated || ev.Op.ResourceID != "thing-1" || ev.Op.ResourceName != "first" {
 		t.Errorf("allowed create = %d, resource %q %q", code, ev.Op.ResourceID, ev.Op.ResourceName)
+	}
+}
+
+// An event keeps the start of a very long path, whoever sends it.
+func TestAuditClipsThePath(t *testing.T) {
+	t.Parallel()
+	e := newAuditEnv(t, config.IAMAccept, nil)
+	path := "/vpc/v1/" + strings.Repeat("x", 100_000)
+	_, ev := e.send(t, http.MethodGet, path, "", "")
+	if len(ev.Op.Path) != audit.MaxPath || !strings.HasPrefix(ev.Op.Path, "/v1/xxx") && !strings.HasPrefix(ev.Op.Path, "/vpc/v1/xxx") {
+		t.Errorf("the event keeps %d bytes of the path: %.20q", len(ev.Op.Path), ev.Op.Path)
 	}
 }

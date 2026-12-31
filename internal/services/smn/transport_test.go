@@ -269,7 +269,7 @@ func TestTransportHTTPSTLSServerWithRootCAs(t *testing.T) {
 	pool := x509.NewCertPool()
 	pool.AddCert(srv.Certificate())
 
-	status, err := e.svc.deliverHTTP(context.Background(), Runtime{RootCAs: pool}, srv.URL+"/tls", http.Header{}, []byte(`{"ok":true}`))
+	status, err := e.svc.deliverHTTP(context.Background(), Runtime{RootCAs: func() *x509.CertPool { return pool }}, srv.URL+"/tls", http.Header{}, []byte(`{"ok":true}`))
 	if err != nil {
 		t.Fatalf("deliverHTTP with RootCAs: %v", err)
 	}

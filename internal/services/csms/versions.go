@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
@@ -42,50 +43,83 @@ func (s *Service) listVersionsForSecret(ctx context.Context, t Tenant, sec Secre
 	return out, nil
 }
 
+type createVersionRequest struct {
+	SecretBinary  *string   `json:"secret_binary"`
+	SecretString  *string   `json:"secret_string"`
+	VersionStages *[]string `json:"version_stages"`
+	ExpireTime    *int64    `json:"expire_time"`
+}
+
 func (s *Service) handleCreateSecretVersion(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	ctx := r.Context()
 	secretName := chi.URLParam(r, "secret_name")
+
+	var (
+		b       createVersionRequest
+		rawVal  []byte
+		isBin   bool
+		invalid error
+	)
 	if !nameRE.MatchString(secretName) {
-		return errParam
+		invalid = errParam
 	}
-
-	var b struct {
-		SecretBinary  *string   `json:"secret_binary"`
-		SecretString  *string   `json:"secret_string"`
-		VersionStages *[]string `json:"version_stages"`
-		ExpireTime    *int64    `json:"expire_time"`
+	if invalid == nil {
+		if err := decodeJSON(r, &b); err != nil {
+			invalid = err
+		}
 	}
-	if err := decodeJSON(r, &b); err != nil {
-		return err
+	if invalid == nil {
+		var err error
+		rawVal, isBin, err = decodeSecretValue(b.SecretString, b.SecretBinary)
+		if err != nil {
+			invalid = err
+		} else {
+			defer clear(rawVal)
+		}
 	}
-
-	rawVal, isBin, err := decodeSecretValue(b.SecretString, b.SecretBinary)
-	if err != nil {
-		return err
-	}
-	defer clear(rawVal)
-
-	if b.VersionStages != nil {
+	if invalid == nil && b.VersionStages != nil {
 		stages := *b.VersionStages
-		if len(stages) == 0 {
-			return errParam
-		}
-		if len(stages) > maxStagesPerSecret {
-			return errStageQuota
-		}
-		seen := make(map[string]struct{}, len(stages))
-		for _, st := range stages {
-			if !nameRE.MatchString(st) {
-				return errParam
+		switch {
+		case len(stages) == 0:
+			invalid = errParam
+		case len(stages) > maxStagesPerSecret:
+			invalid = errStageQuota
+		default:
+			seen := make(map[string]struct{}, len(stages))
+			for _, st := range stages {
+				if !nameRE.MatchString(st) {
+					invalid = errParam
+					break
+				}
+				if _, dup := seen[st]; dup {
+					invalid = errParam
+					break
+				}
+				seen[st] = struct{}{}
 			}
-			if _, dup := seen[st]; dup {
-				return errParam
-			}
-			seen[st] = struct{}{}
 		}
 	}
-	if b.ExpireTime != nil && *b.ExpireTime < 0 {
-		return errParam
+	if invalid == nil && b.ExpireTime != nil && *b.ExpireTime < 0 {
+		invalid = errParam
+	}
+
+	items := []authz.Item{
+		{Action: "csms:secret:createVersion", Resources: []authz.Resource{{Type: "secretName", Path: secretName}}},
+	}
+	var checkedKeyURN string
+	if invalid == nil {
+		if sec, err := s.secrets(t).Get(ctx, secretName); err == nil && sec.State == stateEnabled {
+			if kmsItem, resolvedURN, ok := s.resolveKMSKeyForAuthz(r, t.Region, sec.KMSKeyID); ok {
+				items = append(items, kmsItem)
+				checkedKeyURN = resolvedURN
+			}
+		}
+	}
+	if err := authz.CheckAll(r, items...); err != nil {
+		return err
+	}
+	if invalid != nil {
+		return invalid
 	}
 
 	sec, err := s.secrets(t).Get(ctx, secretName)
@@ -99,7 +133,7 @@ func (s *Service) handleCreateSecretVersion(w http.ResponseWriter, r *http.Reque
 		return errScheduledDeleteState
 	}
 
-	resolvedKeyID, plainKey, sealedKey, err := s.newVersionDataKey(r, t.Region, sec.KMSKeyID)
+	resolvedKeyID, plainKey, sealedKey, err := s.newVersionDataKey(r, t.Region, sec.KMSKeyID, checkedKeyURN)
 	if err != nil {
 		return err
 	}
@@ -279,46 +313,58 @@ func (s *Service) handleListSecretVersions(w http.ResponseWriter, r *http.Reques
 func (s *Service) handleShowSecretVersion(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	ctx := r.Context()
 	secretName := chi.URLParam(r, "secret_name")
+	versionID := chi.URLParam(r, "version_id")
+	items := []authz.Item{
+		{Action: "csms:secret:getVersion", Resources: []authz.Resource{{Type: "secretName", Path: secretName}}},
+	}
+
+	var (
+		sec           Secret
+		ver           Version
+		readErr       error
+		checkedKeyURN string
+	)
+	if nameRE.MatchString(secretName) && (versionID == "latest" || versionIDRE.MatchString(versionID)) {
+		sec, readErr = s.secrets(t).Get(ctx, secretName)
+		if readErr == nil && sec.State == stateEnabled {
+			if versionID == "latest" {
+				var all []Version
+				all, readErr = s.listVersionsForSecret(ctx, t, sec)
+				if readErr == nil && len(all) == 0 {
+					readErr = store.ErrNotFound
+				} else if readErr == nil {
+					ver = all[len(all)-1]
+				}
+			} else {
+				ver, readErr = s.versions(t).Get(ctx, versionStoreKey(sec.Name, versionID))
+			}
+		}
+		if readErr == nil && sec.State == stateEnabled && s.keys != nil {
+			keyURN := "kms:" + t.Region + ":" + s.accountID(ctx) + ":KeyId:" + ver.KMSKeyID
+			items = append(items, authz.Item{Action: "kms:cmk:decryptDataKey", Service: "kms", Resources: []authz.Resource{{URN: keyURN}}})
+			checkedKeyURN = keyURN
+		}
+	}
+	if err := authz.CheckAll(r, items...); err != nil {
+		return err
+	}
 	if !nameRE.MatchString(secretName) {
 		return errParam
 	}
-	versionID := chi.URLParam(r, "version_id")
 	if versionID != "latest" && !versionIDRE.MatchString(versionID) {
 		return errParam
 	}
-
-	sec, err := s.secrets(t).Get(ctx, secretName)
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(readErr, store.ErrNotFound) {
 		return errNotFound
 	}
-	if err != nil {
-		return err
+	if readErr != nil {
+		return readErr
 	}
 	if sec.State != stateEnabled {
 		return errStateNotEnabled
 	}
 
-	var ver Version
-	if versionID == "latest" {
-		all, err := s.listVersionsForSecret(ctx, t, sec)
-		if err != nil {
-			return err
-		}
-		if len(all) == 0 {
-			return errNotFound
-		}
-		ver = all[len(all)-1]
-	} else {
-		ver, err = s.versions(t).Get(ctx, versionStoreKey(sec.Name, versionID))
-		if errors.Is(err, store.ErrNotFound) {
-			return errNotFound
-		}
-		if err != nil {
-			return err
-		}
-	}
-
-	plainKey, err := s.openVersionDataKey(r, t.Region, s.accountID(ctx), ver.KMSKeyID, ver.SealedKey)
+	plainKey, err := s.openVersionDataKey(r, t.Region, s.accountID(ctx), ver.KMSKeyID, ver.SealedKey, checkedKeyURN)
 	if err != nil {
 		return err
 	}
@@ -360,6 +406,10 @@ func (s *Service) handleShowSecretVersion(w http.ResponseWriter, r *http.Request
 	return httpx.WriteJSON(w, http.StatusOK, versionResponse{Version: view})
 }
 
+type updateVersionRequest struct {
+	ExpireTime *int64 `json:"expire_time"`
+}
+
 func (s *Service) handleUpdateVersion(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	ctx := r.Context()
 	secretName := chi.URLParam(r, "secret_name")
@@ -368,9 +418,7 @@ func (s *Service) handleUpdateVersion(w http.ResponseWriter, r *http.Request, t 
 		return errParam
 	}
 
-	var b struct {
-		ExpireTime *int64 `json:"expire_time"`
-	}
+	var b updateVersionRequest
 	if err := decodeJSON(r, &b); err != nil {
 		return err
 	}
@@ -437,6 +485,10 @@ func (s *Service) handleShowSecretStage(w http.ResponseWriter, r *http.Request, 
 	})
 }
 
+type updateStageRequest struct {
+	VersionID string `json:"version_id"`
+}
+
 func (s *Service) handleUpdateSecretStage(w http.ResponseWriter, r *http.Request, t Tenant) error {
 	ctx := r.Context()
 	secretName := chi.URLParam(r, "secret_name")
@@ -445,9 +497,7 @@ func (s *Service) handleUpdateSecretStage(w http.ResponseWriter, r *http.Request
 		return errParam
 	}
 
-	var b struct {
-		VersionID string `json:"version_id"`
-	}
+	var b updateStageRequest
 	if err := decodeJSON(r, &b); err != nil {
 		return err
 	}

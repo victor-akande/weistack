@@ -7,6 +7,8 @@ import (
 	"sort"
 	"time"
 
+	"github.com/victor-akande/weistack/internal/core/approval"
+	"github.com/victor-akande/weistack/internal/core/auth"
 	"github.com/victor-akande/weistack/internal/core/quota"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
@@ -17,43 +19,73 @@ const timeLayout = "2006-01-02T15:04:05.000Z"
 // Bucket is the stored record of a bucket.
 type Bucket struct {
 	Name string `json:"name"`
-	// Owner is the access key that created the bucket.
+	// ID tells the bucket from any other made under its name, before or
+	// after. Buckets made by v0.7 and earlier have none.
+	ID string `json:"id,omitempty"`
+	// Owner is who created the bucket, as caller names them. It never
+	// changes.
 	Owner string `json:"owner"`
 	// Region is the bucket's location.
 	Region  string    `json:"region"`
 	Created time.Time `json:"created"`
 	// Encryption is the bucket's default encryption, if any.
 	Encryption *bucketSSE `json:"encryption,omitempty"`
+	// AdoptedBy is the account that adopted the bucket, at AdoptedAt
+	// (adopt.go). The bucket is then that account's, whatever Owner says:
+	// read the owner through owner().
+	AdoptedBy string     `json:"adopted_by,omitempty"`
+	AdoptedAt *time.Time `json:"adopted_at,omitempty"`
+}
+
+// owner is who the bucket belongs to: the account that adopted it, or
+// whoever created it.
+func (b Bucket) owner() string {
+	if b.AdoptedBy != "" {
+		return auth.AccountOwnerPrefix + b.AdoptedBy
+	}
+	return b.Owner
+}
+
+// CanCreateBucket returns the error that CreateBucket would give now, nil
+// if it would make the bucket. full says that the error is the quota's; the
+// caller records it if the request is refused for it. It writes nothing and
+// takes no lock.
+func (s *Service) CanCreateBucket(ctx context.Context, owner, name string) (full bool, err error) {
+	if !validBucketName(name) {
+		return false, errInvalidBucketName
+	}
+	existing, err := s.buckets().Get(ctx, name)
+	switch {
+	case err == nil && existing.owner() == owner:
+		return false, errBucketOwnedByYou
+	case err == nil:
+		return false, errBucketExists
+	case !errors.Is(err, store.ErrNotFound):
+		return false, err
+	}
+	owned, err := s.buckets().List(ctx, func(b Bucket) bool { return b.owner() == owner })
+	if err != nil {
+		return false, err
+	}
+	if !s.quotas.Allows(quota.OBSBuckets, len(owned), 1) {
+		return true, errTooManyBuckets
+	}
+	return false, nil
 }
 
 // CreateBucket creates a bucket owned by owner in region.
 func (s *Service) CreateBucket(ctx context.Context, owner, region, name string) (Bucket, error) {
-	if !validBucketName(name) {
-		return Bucket{}, errInvalidBucketName
-	}
-
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
-	existing, err := s.buckets().Get(ctx, name)
-	switch {
-	case err == nil && existing.Owner == owner:
-		return Bucket{}, errBucketOwnedByYou
-	case err == nil:
-		return Bucket{}, errBucketExists
-	case !errors.Is(err, store.ErrNotFound):
-		return Bucket{}, err
+	full, err := s.CanCreateBucket(ctx, owner, name)
+	if full {
+		quota.Refuse(ctx, quota.OBSBuckets)
 	}
-	owned, err := s.buckets().List(ctx, func(b Bucket) bool { return b.Owner == owner })
 	if err != nil {
 		return Bucket{}, err
 	}
-	if !s.quotas.Allows(quota.OBSBuckets, len(owned), 1) {
-		quota.Refuse(ctx, quota.OBSBuckets)
-		return Bucket{}, errTooManyBuckets
-	}
-	b := Bucket{Name: name, Owner: owner, Region: region, Created: s.now().UTC()}
-	if err := s.buckets().Create(ctx, name, b); err != nil {
+	b := Bucket{Name: name, ID: s.ids.UUID(), Owner: owner, Region: region, Created: s.now().UTC()}
+	if err := s.storeNewBucket(ctx, b); err != nil {
 		return Bucket{}, err
 	}
 	return b, nil
@@ -69,10 +101,31 @@ func (s *Service) bucketFor(ctx context.Context, owner, name string) (Bucket, er
 	if err != nil {
 		return Bucket{}, err
 	}
-	if b.Owner != owner {
+	if b.owner() != owner {
 		return Bucket{}, errAccessDenied
 	}
 	return b, nil
+}
+
+// inBucket runs fn, which reads or changes what the bucket b holds, if b,
+// which owner was found to own earlier in the request, still exists and is
+// still owner's. No bucket is created, deleted or adopted while fn runs. A
+// bucket made again under b's name since then is another bucket, even if it
+// is the same owner's: the request is not for it, and fails as on a bucket
+// that is gone. fn must not take s.mu.
+func (s *Service) inBucket(ctx context.Context, owner string, b Bucket, fn func() error) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	now, err := s.buckets().Get(ctx, b.Name)
+	switch {
+	case errors.Is(err, store.ErrNotFound), err == nil && now.ID != b.ID:
+		return errNoSuchBucket
+	case err != nil:
+		return err
+	case now.owner() != owner:
+		return errAccessDenied
+	}
+	return fn()
 }
 
 // BucketAccount reports whether a bucket exists and the account that
@@ -87,12 +140,12 @@ func (s *Service) BucketAccount(ctx context.Context, name string) (account strin
 	if err != nil {
 		return "", false, err
 	}
-	return s.bucketAccount(b.Owner), true, nil
+	return s.bucketAccount(b.owner()), true, nil
 }
 
 // ListBuckets returns the buckets owned by owner, sorted by name.
 func (s *Service) ListBuckets(ctx context.Context, owner string) ([]Bucket, error) {
-	out, err := s.buckets().List(ctx, func(b Bucket) bool { return b.Owner == owner })
+	out, err := s.buckets().List(ctx, func(b Bucket) bool { return b.owner() == owner })
 	if err != nil {
 		return nil, err
 	}
@@ -100,27 +153,27 @@ func (s *Service) ListBuckets(ctx context.Context, owner string) ([]Bucket, erro
 	return out, nil
 }
 
-// DeleteBucket removes an empty bucket.
+// DeleteBucket removes an empty bucket. While it has s.mu for writing, no
+// object is written or removed.
 func (s *Service) DeleteBucket(ctx context.Context, owner, name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if _, err := s.bucketFor(ctx, owner, name); err != nil {
-		return err
-	}
-	page, err := s.listObjects(ctx, name, "", "", "", 1)
+	b, err := s.bucketFor(ctx, owner, name)
 	if err != nil {
 		return err
 	}
-	if len(page.Objects) > 0 {
-		return errBucketNotEmpty
-	}
 	// OBS also refuses to delete a bucket that holds parts of uploads in
 	// progress; they must be completed or aborted first.
-	if pending, err := s.hasUploads(ctx, name); err != nil {
+	for _, scope := range []store.Scope{objectScope(name), uploadScope(name)} {
+		if held, err := s.store.Any(ctx, scope); err != nil {
+			return err
+		} else if held {
+			return errBucketNotEmpty
+		}
+	}
+	if err := approval.Confirm(ctx, actionDeleteBucket, []string{BucketURN(name)}, bucketEntries(b)); err != nil {
 		return err
-	} else if pending {
-		return errBucketNotEmpty
 	}
 	return s.buckets().Delete(ctx, name)
 }

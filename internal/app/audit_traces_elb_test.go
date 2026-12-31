@@ -268,6 +268,12 @@ func TestAuditTracesELBCertificateKeys(t *testing.T) {
 // elbSelfSignedPEM returns a self-signed server certificate and its key.
 func elbSelfSignedPEM(t *testing.T) (certPEM, keyPEM string) {
 	t.Helper()
+	return elbCertificatePEM(t, false)
+}
+
+// elbCertificatePEM is elbSelfSignedPEM, for a CA certificate with ca.
+func elbCertificatePEM(t *testing.T, ca bool) (certPEM, keyPEM string) {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -278,6 +284,7 @@ func elbSelfSignedPEM(t *testing.T) (certPEM, keyPEM string) {
 		DNSNames:     []string{"traced.example.com"},
 		NotBefore:    time.Now().Add(-time.Hour),
 		NotAfter:     time.Now().Add(24 * time.Hour),
+		IsCA:         ca, BasicConstraintsValid: ca,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {

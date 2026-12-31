@@ -18,6 +18,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/auth"
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/ids"
@@ -40,6 +41,7 @@ func (f *fakeService) Name() string    { return f.name }
 func (f *fakeService) Version() string { return "v1" }
 
 func (f *fakeService) Routes(r chi.Router) {
+	r.Use(authz.Public())
 	// Echoes what the service saw, so tests can assert on routing.
 	r.Get("/v1/{project_id}/things", func(w http.ResponseWriter, req *http.Request) {
 		info := reqctx.From(req.Context())
@@ -59,6 +61,11 @@ func (f *fakeService) Routes(r chi.Router) {
 			return
 		}
 		_, _ = w.Write(body)
+	})
+	// An operation named by the path, sent as POST.
+	r.Post("/v1/operations/{operation}", func(w http.ResponseWriter, req *http.Request) {
+		reqctx.From(req.Context()).SetOperation(chi.URLParam(req, "operation"))
+		w.WriteHeader(http.StatusCreated)
 	})
 	// A query sent as POST, like Huawei's tag filters.
 	r.Post("/v1/things/resource_instances/action", func(w http.ResponseWriter, req *http.Request) {

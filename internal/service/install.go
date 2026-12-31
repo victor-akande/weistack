@@ -301,19 +301,19 @@ func runTool(ctx context.Context, s *System, cmd ...string) error {
 	}
 	_, stderr, err := s.Run(ctx, cmd[0], cmd[1:]...)
 	if err != nil {
-		msg := strings.TrimSpace(string(stderr))
-		if msg != "" {
-			return &Error{
-				Kind: KindData,
-				Err:  fmt.Errorf("%s failed: %s: %w", strings.Join(cmd, " "), msg, err),
-			}
-		}
-		return &Error{
-			Kind: KindData,
-			Err:  fmt.Errorf("%s failed: %w", strings.Join(cmd, " "), err),
-		}
+		return toolError(cmd, stderr, err)
 	}
 	return nil
+}
+
+func toolError(cmd []string, stderr []byte, err error) error {
+	if msg := strings.TrimSpace(string(stderr)); msg != "" {
+		err = fmt.Errorf("%s: %w", msg, err)
+	}
+	return &Error{
+		Kind: KindData,
+		Err:  fmt.Errorf("%s failed: %w", strings.Join(cmd, " "), err),
+	}
 }
 
 // applyLaunchdInstall writes the launchd plist and marker, synchronizes the
@@ -344,6 +344,15 @@ func applyLaunchdInstall(
 		return nil, err
 	}
 	fileChanges = append(fileChanges, FileChange{Path: MarkerPath, Change: markerChange})
+
+	// A record that root does not know of gets root's witness.
+	if !s.HasApprovalsWitness() && s.approvalsRecordIn(finalMarker.StateDir) {
+		change, err := writeManagedFile(s, ApprovalsPath, []byte(approvalsWitnessContent), rootUID, rootGID)
+		if err != nil {
+			return nil, err
+		}
+		fileChanges = append(fileChanges, FileChange{Path: ApprovalsPath, Change: change})
+	}
 
 	_, _, printErr := s.Run(ctx, launchctlPath, "print", darwinJobTarget)
 	loaded := printErr == nil

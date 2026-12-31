@@ -351,6 +351,7 @@ func TestValidateCreateMetadata(t *testing.T) {
 			}
 			switch keyID {
 			case "":
+				t.Error("validating makes the default key")
 				return "default-evs-key", nil
 			case "enabled-key":
 				return "enabled-key", nil
@@ -372,7 +373,7 @@ func TestValidateCreateMetadata(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if res.KMSKeyID != "default-evs-key" || !res.Passthrough {
+		if res.KMSKeyID != keyToMake || !res.Passthrough {
 			t.Fatalf("unexpected result: %+v", res)
 		}
 		if len(res.Metadata) != 1 || res.Metadata["create_for_volume_id"] != "vol-123" {

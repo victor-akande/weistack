@@ -18,7 +18,7 @@ func FuzzRestore(f *testing.F) {
 	f.Fuzz(func(t *testing.T, data []byte) {
 		parent := t.TempDir()
 		dir := filepath.Join(parent, "data")
-		_, err := Restore(strings.NewReader(string(data)), dir, store.FormatVersion)
+		_, err := Restore(strings.NewReader(string(data)), dir, store.FormatVersion, nil)
 		entries, _ := os.ReadDir(parent)
 		switch {
 		case err != nil && len(entries) != 0:

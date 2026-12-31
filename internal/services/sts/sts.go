@@ -19,6 +19,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/identity"
+	"github.com/victor-akande/weistack/internal/core/reqbody"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 )
 
@@ -77,6 +78,7 @@ func (s *Service) Version() string {
 // denial needs sts::decodeAuthorizationMessage.
 func (s *Service) Routes(r chi.Router) {
 	r.Use(authz.Service(authz.ServiceOptions{Name: "sts", Global: true, Style: apierr.StyleFlat, Deny: denied}))
+	r.Use(reqbody.Use(requestBodies))
 	r.With(reqctx.Op("GetCallerIdentity"), authz.Public()).Get("/v5/caller-identity", s.handleCallerIdentity)
 	r.With(reqctx.Op("DecodeAuthorizationMessage"), authz.Action("sts::decodeAuthorizationMessage")).Post("/v5/decode-authorization-message", s.handleDecode)
 	// The agency comes from the body: the handler checks
@@ -106,12 +108,14 @@ func denied(d *authz.Denial) *apierr.Error {
 // maxEncodedMessage is the documented limit of encoded_message.
 const maxEncodedMessage = 10240
 
+type decodeMessageRequest struct {
+	EncodedMessage string `json:"encoded_message"`
+}
+
 // handleDecode serves POST /v5/decode-authorization-message: the plain
 // explanation of a denial this emulator encoded.
 func (s *Service) handleDecode(w http.ResponseWriter, r *http.Request) {
-	var b struct {
-		EncodedMessage string `json:"encoded_message"`
-	}
+	var b decodeMessageRequest
 	if err := httpx.DecodeJSON(r, &b); err != nil || b.EncodedMessage == "" || len(b.EncodedMessage) > maxEncodedMessage {
 		apierr.Write(w, r, apierr.StyleFlat, errMalformedMessage)
 		return

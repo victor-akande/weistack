@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/agents"
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/audit"
+	"github.com/victor-akande/weistack/internal/core/authority"
 	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
@@ -26,6 +28,10 @@ type backupOutput struct {
 	File    string `json:"file"`
 	DataDir string `json:"data_dir"`
 	From    string `json:"from"`
+	// MissingCount is how many stored items the archive has no data of
+	// (-allow-missing), and Missing names them, as many as its manifest does.
+	MissingCount int      `json:"missing_count,omitempty"`
+	Missing      []string `json:"missing,omitempty"`
 }
 
 type restoreOutput struct {
@@ -67,12 +73,38 @@ func extractOutFlag(args []string) (outFile string, rest []string, err error) {
 	return outFile, rest, nil
 }
 
+// extractAllowMissing takes -allow-missing out of a backup's arguments.
+func extractAllowMissing(args []string) (allow bool, rest []string, err error) {
+	rest = make([]string, 0, len(args))
+	for i, a := range args {
+		if a == "--" {
+			return allow, append(rest, args[i:]...), nil
+		}
+		name, value, hasValue := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(a, "-"), "-"), "=")
+		switch {
+		case !strings.HasPrefix(a, "-") || name != "allow-missing":
+			rest = append(rest, a)
+		case !hasValue:
+			allow = true
+		default:
+			if allow, err = strconv.ParseBool(value); err != nil {
+				return false, nil, fmt.Errorf("invalid value %q for -allow-missing", value)
+			}
+		}
+	}
+	return allow, rest, nil
+}
+
 // backupCommand archives the data directory: weistack backup [FILE | -out FILE]
-// [flags], FILE "-" for stdout. A data directory no WeiStack has open is
+// [-allow-missing] [flags], FILE "-" for stdout. A data directory no WeiStack has open is
 // read directly; one in use is archived by the WeiStack running on it,
 // through its admin API.
 func backupCommand(ctx context.Context, env Env) error {
 	outFile, rawArgs, err := extractOutFlag(env.Args[1:])
+	if err != nil {
+		return usageError(err)
+	}
+	allowMissing, rawArgs, err := extractAllowMissing(rawArgs)
 	if err != nil {
 		return usageError(err)
 	}
@@ -84,7 +116,7 @@ func backupCommand(ctx context.Context, env Env) error {
 		return err
 	}
 	if len(rest) > 1 {
-		return usageError(fmt.Errorf("usage: weistack backup [FILE] [-out FILE] [flags]; unexpected argument %q", rest[1]))
+		return usageError(fmt.Errorf("usage: weistack backup [FILE] [-out FILE] [-allow-missing] [flags]; unexpected argument %q", rest[1]))
 	}
 	var file string
 	if len(rest) == 1 {
@@ -108,13 +140,17 @@ func backupCommand(ctx context.Context, env Env) error {
 	}
 
 	from := "directory"
+	var made backup.Manifest
 	write := func(w io.Writer) error {
 		snapshot := func(fn func(store.Snapshot) error) error { return store.SnapshotFile(db, fn) }
 		lastSeq, err := audit.LastSeqIn(filepath.Join(cfg.DataDir, auditDir))
 		if err != nil {
 			return fmt.Errorf("backup: the audit log: %w", err)
 		}
-		_, err = backup.Write(w, backupSource(cfg, snapshot, lastSeq))
+		rules, _ := authority.Peek(authorityOptions(cfg, env.inService()))
+		src := backupSource(cfg, snapshot, lastSeq, rules)
+		src.AllowMissing = allowMissing
+		made, err = backup.Write(w, src)
 		return err
 	}
 	if err := probeOffline(db); errors.Is(err, store.ErrInUse) {
@@ -122,13 +158,20 @@ func backupCommand(ctx context.Context, env Env) error {
 		if cfg.Output != config.OutputJSON {
 			fmt.Fprintf(env.Stderr, "%s is in use; asking the WeiStack on port %d for the backup\n", db, cfg.Port)
 		}
-		write = func(w io.Writer) error { return backupFromServer(ctx, cfg, env, w) }
+		write = func(w io.Writer) (err error) {
+			made, err = backupFromServer(ctx, cfg, env, w, allowMissing)
+			return err
+		}
 	} else if err != nil {
 		return dataError(err)
 	}
 
 	if file == "-" {
-		return dataError(write(env.Stdout))
+		if err := write(env.Stdout); err != nil {
+			return dataError(err)
+		}
+		noteMissing(env, "the backup does not have the data of %d stored items, which is missing: %s\n", made)
+		return nil
 	}
 	dest := file
 	if outFile != "" {
@@ -146,14 +189,20 @@ func backupCommand(ctx context.Context, env Env) error {
 			return dataError(fmt.Errorf("backup: %w", cerr))
 		}
 		dest = outFile
-	} else if err := writeArchive(file, write); err != nil {
+	} else if err := writeArchive(file, write, func(err error) {
+		fmt.Fprintf(env.Stderr, "the backup is complete, but may not survive a power loss yet: %v\n", err)
+	}); err != nil {
 		return dataError(fmt.Errorf("backup: %w", err))
 	}
+	noteMissing(env, "the backup does not have the data of %d stored items, which is missing: %s\n", made)
 	if cfg.Output == config.OutputJSON {
 		return writeJSON(env.Stdout, backupOutput{
 			File:    dest,
 			DataDir: cfg.DataDir,
 			From:    from,
+
+			MissingCount: made.MissingCount,
+			Missing:      made.Missing,
 		})
 	}
 	fmt.Fprintf(env.Stderr, "backed up %s to %s\n", cfg.DataDir, dest)
@@ -165,19 +214,77 @@ func probeOffline(db string) error {
 	return store.SnapshotFile(db, func(store.Snapshot) error { return nil })
 }
 
-func backupFromServer(ctx context.Context, cfg config.Config, env Env, w io.Writer) error {
-	res, err := adminRequest(ctx, cfg, env, http.MethodGet, adminPrefixPath+"/backup", "")
+// noteMissing says with format what a backup lacks, if it lacks anything.
+func noteMissing(env Env, format string, m backup.Manifest) {
+	if m.MissingCount > 0 && env.Stderr != nil {
+		fmt.Fprintf(env.Stderr, format, m.MissingCount, m.MissingItems(true))
+	}
+}
+
+const missingInBackup = "this backup was made without the data of %d stored items, which was missing already: %s\n"
+
+// backupFromServer writes the running WeiStack's backup to w and returns its
+// manifest.
+func backupFromServer(ctx context.Context, cfg config.Config, env Env, w io.Writer, allowMissing bool) (backup.Manifest, error) {
+	path := adminPrefixPath + "/backup"
+	if allowMissing {
+		path += "?allow_missing=true"
+	}
+	res, err := adminRequest(ctx, cfg, env, http.MethodGet, path, "")
 	if err != nil {
-		return fmt.Errorf("backup: %w", err)
+		return backup.Manifest{}, fmt.Errorf("backup: %w", err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
 		out, _ := io.ReadAll(io.LimitReader(res.Body, 1<<16))
-		return apiError(res.StatusCode, out, res.Header.Get(apierr.HintHeader),
+		return backup.Manifest{}, apiError(res.StatusCode, out, res.Header.Get(apierr.HintHeader),
 			fmt.Errorf("backup: the WeiStack on port %d answered %s: %s", cfg.Port, res.Status, bytes.TrimSpace(out)))
 	}
-	_, err = io.Copy(w, res.Body)
-	return err
+	// The manifest comes first, and is far smaller than this.
+	var start bytes.Buffer
+	if _, err := io.CopyN(io.MultiWriter(w, &start), res.Body, 1<<18); err != nil && !errors.Is(err, io.EOF) {
+		return backup.Manifest{}, err
+	}
+	if _, err := io.Copy(w, res.Body); err != nil {
+		return backup.Manifest{}, err
+	}
+	m, err := backup.ReadManifest(&start)
+	if err != nil {
+		return backup.Manifest{}, fmt.Errorf("backup: what the WeiStack on port %d sent is not a backup: %w", cfg.Port, err)
+	}
+	return m, nil
+}
+
+const restoredAgentsNote = "agents revoked or suspended since this backup was made work again: " +
+	"revoke them again with weistack agent revoke NAME -now, or suspend them with weistack agent suspend NAME"
+
+// noteRestoredRules says that approval rules were not restored, where the
+// backup comes from a WeiStack that had some and this one has none.
+func noteRestoredRules(env Env, cfg config.Config, m backup.Manifest) {
+	if !m.ApprovalRules || env.Stderr == nil {
+		return
+	}
+	if _, usable := authority.Peek(authorityOptions(cfg, env.inService())); usable {
+		return
+	}
+	apply := "weistack approvals rules apply FILE"
+	if env.inService() {
+		apply = "sudo weistack approvals rules apply - -service < FILE"
+	}
+	fmt.Fprintf(env.Stderr, "approval rules were in use when this backup was made; a backup never holds them, and there are none in %s: "+
+		"until you apply yours again with %s, no call waits for a person's approval\n", tlsDir(cfg), apply)
+}
+
+// notePartialRestores names what killed restores into dir left behind. It
+// removes nothing: another restore may be running.
+func notePartialRestores(env Env, dir string) {
+	if env.Stderr == nil {
+		return
+	}
+	for _, p := range backup.Partial(dir) {
+		fmt.Fprintf(env.Stderr, "%s is left over from a restore that was stopped, and can hold a vault key; "+
+			"nothing uses it: remove it, unless another restore is running now\n", p)
+	}
 }
 
 // restoreCommand unpacks an archive into the data directory, which must
@@ -215,18 +322,19 @@ func restoreCommand(ctx context.Context, env Env) error {
 		defer func() { _ = f.Close() }()
 		r = f
 	}
-	m, err := backup.Restore(r, cfg.DataDir, store.FormatVersion)
-	if err != nil {
-		return dataError(err)
-	}
 	archive := filepath.Base(file)
 	if file == "-" {
 		archive = "stdin"
 	}
-	if err := markRestored(cfg.DataDir, restoredMark{Archive: archive, AuditLastSeq: m.AuditLastSeq, Time: time.Now().UTC()}); err != nil {
-		return dataError(fmt.Errorf("restore: marking the restore for the audit log: %w", err))
+	notePartialRestores(env, cfg.DataDir)
+	m, err := backup.Restore(r, cfg.DataDir, store.FormatVersion, markAs(archive, time.Now))
+	if err != nil {
+		return dataError(err)
 	}
 	if cfg.Output == config.OutputJSON {
+		fmt.Fprintln(env.Stderr, restoredAgentsNote)
+		noteRestoredRules(env, cfg, m)
+		noteMissing(env, missingInBackup, m)
 		return writeJSON(env.Stdout, restoreOutput{
 			DataDir:  cfg.DataDir,
 			MadeBy:   m.Version,
@@ -241,12 +349,28 @@ func restoreCommand(ctx context.Context, env Env) error {
 	if !m.VaultKey {
 		fmt.Fprintln(env.Stderr, "the backup holds no vault key: it was kept apart (-vault-key-file); start WeiStack with that same key file")
 	}
+	fmt.Fprintln(env.Stderr, restoredAgentsNote)
+	noteRestoredRules(env, cfg, m)
+	noteMissing(env, missingInBackup, m)
 	return nil
+}
+
+// markAs returns what marks unpacked data for the audit log before it is in
+// its place, so that no restore is there without its mark.
+func markAs(archive string, now func() time.Time) func(string, backup.Manifest) error {
+	return func(dir string, m backup.Manifest) error {
+		err := markRestored(dir, restoredMark{Archive: archive, AuditLastSeq: m.AuditLastSeq, Time: now().UTC()})
+		if err != nil {
+			return fmt.Errorf("marking the restore for the audit log: %w", err)
+		}
+		return nil
+	}
 }
 
 func restoreServiceUnpack(env Env, cfg config.Config, stamp string) error {
 	dest := filepath.Join(env.serviceStateDir(), "data.restoring-"+stamp)
-	m, err := backup.Restore(env.stdinReader(), dest, store.FormatVersion)
+	notePartialRestores(env, filepath.Join(env.serviceStateDir(), "data"))
+	m, err := backup.Restore(env.stdinReader(), dest, store.FormatVersion, markAs("stdin", env.serviceNow))
 	if err != nil {
 		_ = os.RemoveAll(dest)
 		return dataError(err)
@@ -255,14 +379,12 @@ func restoreServiceUnpack(env Env, cfg config.Config, stamp string) error {
 		_ = os.RemoveAll(dest)
 		return dataError(errors.New("the archive holds no vault key (it was made with -vault-key-file), so the service could not unseal it"))
 	}
-	if err := markRestored(dest, restoredMark{Archive: "stdin", AuditLastSeq: m.AuditLastSeq, Time: env.serviceNow().UTC()}); err != nil {
-		_ = os.RemoveAll(dest)
-		return dataError(fmt.Errorf("restore: marking the restore for the audit log: %w", err))
-	}
 	if cfg.Output != config.OutputJSON && env.Stderr != nil {
 		fmt.Fprintf(env.Stderr, "unpacked a backup made by WeiStack %s on %s into %s\n",
 			m.Version, m.Created.UTC().Format(time.RFC3339), dest)
 	}
+	noteRestoredRules(env, cfg, m)
+	noteMissing(env, missingInBackup, m)
 	return nil
 }
 

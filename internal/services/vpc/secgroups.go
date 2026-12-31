@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/victor-akande/weistack/internal/core/approval"
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/quota"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
@@ -25,21 +27,39 @@ const (
 	maxTags             = 20
 )
 
+// DefaultSecurityGroups returns the project's groups named "default": none
+// when nothing has made one yet, which ListSecurityGroups would. It takes no
+// lock.
+func (s *Service) DefaultSecurityGroups(ctx context.Context, t Tenant) ([]SecurityGroup, error) {
+	return s.secGroups(t).List(ctx, func(g SecurityGroup) bool { return g.Name == defaultSecGroupName })
+}
+
+// EnsureDefaultSecurityGroup is DefaultSecurityGroups that makes the group
+// when there is none, and reports whether it did.
+func (s *Service) EnsureDefaultSecurityGroup(ctx context.Context, t Tenant) (groups []SecurityGroup, made bool, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ensureDefaultSecGroup(ctx, t)
+}
+
 // ensureDefaultSecGroup creates the project's "default" security group
 // the first time security groups are used in it, as every real project
 // has one. The caller must hold s.mu.
-func (s *Service) ensureDefaultSecGroup(ctx context.Context, t Tenant) error {
-	existing, err := s.secGroups(t).List(ctx, func(g SecurityGroup) bool { return g.Name == defaultSecGroupName })
+func (s *Service) ensureDefaultSecGroup(ctx context.Context, t Tenant) (groups []SecurityGroup, made bool, err error) {
+	existing, err := s.DefaultSecurityGroups(ctx, t)
 	if err != nil || len(existing) > 0 {
-		return err
+		return existing, false, err
 	}
-	_, err = s.insertSecGroup(ctx, t, SecurityGroup{
+	g, err := s.insertSecGroup(ctx, t, SecurityGroup{
 		Name:                defaultSecGroupName,
 		Description:         "Default security group",
 		EnterpriseProjectID: defaultEnterpriseProjectID,
 		Tags:                []Tag{},
 	})
-	return err
+	if err != nil {
+		return nil, false, err
+	}
+	return []SecurityGroup{g.SecurityGroup}, true, nil
 }
 
 // insertSecGroup stores a group with the four rules every new group
@@ -125,7 +145,7 @@ func (s *Service) CreateSecurityGroup(ctx context.Context, t Tenant, opt CreateS
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.ensureDefaultSecGroup(ctx, t); err != nil {
+	if _, _, err := s.ensureDefaultSecGroup(ctx, t); err != nil {
 		return SecurityGroupInfo{}, err
 	}
 	if err := checkQuota(ctx, s.quotas, s.secGroups(t), quota.VPCSecurityGroup, 1, errSecGroupQuotaExceeded); err != nil {
@@ -157,10 +177,7 @@ func matchAny(allowed []string, v string) bool {
 // ListSecurityGroups returns the project's groups, without rules, in
 // creation order. The first call in a project creates its default group.
 func (s *Service) ListSecurityGroups(ctx context.Context, t Tenant, f ListSecurityGroupsFilter) ([]SecurityGroup, error) {
-	s.mu.Lock()
-	err := s.ensureDefaultSecGroup(ctx, t)
-	s.mu.Unlock()
-	if err != nil {
+	if _, _, err := s.EnsureDefaultSecurityGroup(ctx, t); err != nil {
 		return nil, err
 	}
 	return s.secGroups(t).List(ctx, func(g SecurityGroup) bool {
@@ -222,13 +239,16 @@ func (s *Service) DeleteSecurityGroup(ctx context.Context, t Tenant, id string) 
 	if g.Name == defaultSecGroupName {
 		return errSecGroupConflict("The default security group cannot be deleted.")
 	}
-	rules, err := s.secGroupRules(t).List(ctx, func(r SecurityGroupRule) bool {
-		return r.SecurityGroupID == id || (r.RemoteGroupID != nil && *r.RemoteGroupID == id)
-	})
+	set, err := s.secGroupCascadeOf(ctx, t, id)
 	if err != nil {
 		return err
 	}
-	for _, r := range rules {
+	w := authz.Where(ctx, t.Region, t.ProjectID)
+	urn := securityGroupURN(w.Region, w.AccountID, id)
+	if err := approval.Confirm(ctx, actionDeleteSecGroup, []string{urn}, set.entries(w, urn)); err != nil {
+		return err
+	}
+	for _, r := range set.rules {
 		if err := s.secGroupRules(t).Delete(ctx, r.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}

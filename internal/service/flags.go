@@ -53,6 +53,7 @@ var Allowed = map[string]string{
 	"services":                     "enabled services",
 	"agent-rate":                   "per-agent request rate limit",
 	"agent-trip":                   "per-agent denial trip threshold",
+	"approvals":                    "whether calls can wait for a person's approval",
 	"audit-retention":              "audit log retention duration",
 	"audit-sync":                   "fsync each audit event before responding",
 	"config-interval":              "interval between periodic Config recorder sweeps",

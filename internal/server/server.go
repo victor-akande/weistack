@@ -15,12 +15,14 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/victor-akande/weistack/internal/core/actions"
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/auth"
 	"github.com/victor-akande/weistack/internal/core/authz"
@@ -94,6 +96,9 @@ type Options struct {
 	// Agents keeps AI agents' identities (IAM). Nil leaves the admin API
 	// without /_weistack/agents.
 	Agents Agents
+	// Buckets adopts OBS buckets made without a known key (OBS). Nil
+	// leaves the admin API without /_weistack/obs/adopt.
+	Buckets BucketAdopter
 	// AgentRate is how many requests per second each AI agent may make,
 	// with a burst of twice that; 0 is no limit (#202).
 	AgentRate int
@@ -122,6 +127,12 @@ type Options struct {
 	// LANCA is the CA of -lan's listener, served at /_weistack/lan-ca;
 	// nil without -lan.
 	LANCA *tlsca.Authority
+	// Approvals gives the approval rules in force. Nil: there are none.
+	Approvals ApprovalSource
+	// Dependents list what goes with a call, by its action, so that a
+	// person sees it. Without one, a call that takes something along
+	// cannot be approved.
+	Dependents map[string]approval.Lister
 	// Isolation is the server's start-up isolation view, reported in
 	// GET /_weistack/health. When nil, ServerView is derived from Config.IAM
 	// and SeparatedUser is false.
@@ -153,11 +164,25 @@ func (s *Server) addTagLookups(name string, svc Service) error {
 
 // Backups archive the persisted data.
 type Backups interface {
-	// Write writes an archive of the data as it is now.
-	Write(ctx context.Context, w io.Writer) error
+	// Write writes an archive of the data as it is now. It fails if data is
+	// missing, unless allowMissing, and with ErrBackupRunning while another
+	// call of it runs.
+	Write(ctx context.Context, w io.Writer, allowMissing bool) error
 	// BeforeReset keeps an archive of the data that a reset is about to
-	// wipe, and returns where.
-	BeforeReset(ctx context.Context) (string, error)
+	// wipe, without what is missing. It does not wait for a Write.
+	BeforeReset(ctx context.Context) (ResetBackup, error)
+}
+
+// ErrBackupRunning says that another backup is being made.
+var ErrBackupRunning = errors.New("another backup is being made; try again when it has ended")
+
+// ResetBackup is the archive that a reset made.
+type ResetBackup struct {
+	Path string
+	// MissingCount is how many stored items had no data left to archive, and
+	// Missing names some of them.
+	MissingCount int
+	Missing      []string
 }
 
 // Server routes requests to services and serves the admin API.
@@ -187,6 +212,7 @@ type Server struct {
 	sealer    authz.Sealer
 	accounts  Accounts
 	agents    Agents
+	buckets   BucketAdopter
 	agentRate *agentLimiter
 	temporary auth.TemporaryResolver
 	faults    *faults.Registry
@@ -208,6 +234,15 @@ type Server struct {
 	catalogue catalogue
 	// isolation is the start-up isolation view reported by /_weistack/health.
 	isolation IsolationView
+
+	// approvals holds the calls that wait for a person; nil without an
+	// ApprovalSource.
+	approvals      *approval.Store
+	approveWith    approval.Command
+	approvalSource ApprovalSource
+	listers        map[string]approval.Lister
+	approvalMu     sync.Mutex
+	approvalEpoch  string // of the rules the approvals were asked under
 	// pid is the server process ID, included in health only for loopback requests.
 	pid int
 }
@@ -279,6 +314,7 @@ func New(opts Options) (*Server, error) {
 	s.perms, s.sealer = opts.Permissions, opts.Sealer
 	s.accounts = opts.Accounts
 	s.agents = opts.Agents
+	s.buckets = opts.Buckets
 	s.agentRate = newAgentLimiter(opts.AgentRate)
 	s.temporary = opts.Temporary
 	s.backups = opts.Backups
@@ -294,6 +330,9 @@ func New(opts Options) (*Server, error) {
 		s.now = time.Now
 	}
 	s.started = s.now()
+	if err := s.newApprovals(opts.Approvals, opts.Dependents); err != nil {
+		return nil, err
+	}
 	if opts.Isolation != nil {
 		s.isolation = *opts.Isolation
 	}

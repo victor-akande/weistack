@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -18,14 +19,18 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/actions"
 	"github.com/victor-akande/weistack/internal/core/audit"
+	"github.com/victor-akande/weistack/internal/core/auth"
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/core/identity"
 	"github.com/victor-akande/weistack/internal/core/ids"
+	"github.com/victor-akande/weistack/internal/core/inventory"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
+	"github.com/victor-akande/weistack/internal/core/recorder"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/core/vault"
+	"github.com/victor-akande/weistack/internal/server"
 )
 
 // noGrants is a provider for a principal that holds nothing.
@@ -93,7 +98,8 @@ var paramRE = regexp.MustCompile(`\{[^}]+\}`)
 type probe struct {
 	service, version string
 	method, route    string
-	gate             *authz.Gate
+	gate             *authz.Gate // nil when probed without one
+	approver         authz.Approver
 	info             *reqctx.Info
 	res              *httptest.ResponseRecorder
 }
@@ -110,6 +116,80 @@ func probeRoutes(t *testing.T, body string, visit func(probe)) {
 // probeRoutesAs is probeRoutes for a principal holding what grants
 // answers.
 func probeRoutesAs(t *testing.T, body string, grants authz.Provider, visit func(probe)) {
+	t.Helper()
+	probeRoutesWith(t, probeOptions{body: body, grants: grants}, visit)
+}
+
+// probeOptions say how probeRoutesWith calls each route.
+type probeOptions struct {
+	body string
+	// grants is what the principal holds; nil calls the routes without a
+	// gate, as -iam=accept does.
+	grants authz.Provider
+	// sealer takes the explanations of denials; nil uses the vault.
+	sealer authz.Sealer
+	// param is the value of a path parameter, by name; nil gives every
+	// parameter the value p1.
+	param func(name string) string
+	// approver makes the approver of each request; nil makes none.
+	approver func() authz.Approver
+}
+
+// probeRoutesWith is probeRoutes with every choice open.
+func probeRoutesWith(t *testing.T, o probeOptions, visit func(probe)) {
+	t.Helper()
+	if o.param == nil {
+		o.param = func(string) string { return "p1" }
+	}
+	b := newRouteBench(t, o.grants)
+	b.approver = o.approver
+	if o.sealer != nil {
+		b.sealer = o.sealer
+	}
+	for _, mr := range b.routes {
+		if mr.service == "obs" && mr.method != http.MethodGet {
+			continue // one catch-all route
+		}
+		path := paramRE.ReplaceAllStringFunc(strings.ReplaceAll(mr.route, "/*", "/bucket/key"),
+			func(p string) string { return o.param(strings.Trim(p, "{}")) })
+		visit(b.call(mr, path, strings.NewReader(o.body)))
+	}
+}
+
+// benchRoute is one route of a service.
+type benchRoute struct {
+	service, version string
+	method, route    string
+	router           http.Handler
+	middlewares      chi.Middlewares
+}
+
+// routeBench holds every service, in memory and without the server
+// around them, so that a test sees what a route records.
+type routeBench struct {
+	account identity.Account
+	// principal is who calls: someone with no identity of their own, by
+	// default.
+	principal identity.Principal
+	// known says that services see the principal as the signer of the
+	// request, not only the authorization gate.
+	known bool
+	// grants is what the principal holds; nil calls the routes without a
+	// gate.
+	grants authz.Provider
+	// approver makes the approver of each request; nil makes none.
+	approver func() authz.Approver
+	vault    *vault.Vault
+	// sealer takes the explanations of denials; the vault, by default.
+	sealer authz.Sealer
+	log    *slog.Logger
+	region string
+	engine *lifecycle.Engine
+	// routes are in order of service and path.
+	routes []benchRoute
+}
+
+func newRouteBench(t *testing.T, grants authz.Provider) *routeBench {
 	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	acct, err := identity.NewAccount()
@@ -131,43 +211,88 @@ func probeRoutesAs(t *testing.T, body string, grants authz.Provider, visit func(
 	cfg := config.Config{Region: "ap-southeast-1", SeedDir: t.TempDir(), IAM: config.IAMEnforce}
 	st := store.NewMemory()
 	t.Cleanup(func() { _ = st.Close() })
+	engine := lifecycle.New(lifecycle.Options{Logger: log})
 	services, _, err := buildServices(t.Context(), cfg, "0123456789abcdef0123456789abcdef", t.TempDir(), st, nil,
-		lifecycle.New(lifecycle.Options{Logger: log}), ids.New(), log, identity.NewDirectory(acct, adm), vlt, audit.DirReader(t.TempDir()), audit.Discard)
+		engine, ids.New(), log, identity.NewDirectory(acct, adm), vlt, audit.DirReader(t.TempDir()), audit.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
 	sort.Slice(services, func(i, j int) bool { return services[i].Name() < services[j].Name() })
 
+	b := &routeBench{account: acct, principal: identity.Principal{AccountID: acct.ID, UserID: "u1", UserName: "nobody"}, grants: grants, vault: vlt, sealer: vlt, log: log, region: cfg.Region, engine: engine}
+	inv := inventory.New(inventory.Options{})
+	rec, err := recorder.New(recorder.Options{Store: st, Source: recorder.InventorySource(inv, log), Logger: log})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, svc := range services {
+		if c, ok := svc.(server.ConfigReader); ok {
+			c.BindConfig(inv, rec)
+		}
 		r := chi.NewRouter()
 		svc.Routes(r)
-		var routes [][2]string
-		if err := chi.Walk(r, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
-			routes = append(routes, [2]string{method, route})
+		var routes []benchRoute
+		if err := chi.Walk(r, func(method, route string, _ http.Handler, mws ...func(http.Handler) http.Handler) error {
+			routes = append(routes, benchRoute{svc.Name(), svc.Version(), method, route, r, mws})
 			return nil
 		}); err != nil {
 			t.Fatal(err)
 		}
-		sort.Slice(routes, func(i, j int) bool { return routes[i][1]+routes[i][0] < routes[j][1]+routes[j][0] })
-		for _, mr := range routes {
-			method, route := mr[0], mr[1]
-			if svc.Name() == "obs" && method != http.MethodGet {
-				continue // one catch-all route
-			}
-			path := paramRE.ReplaceAllString(strings.ReplaceAll(route, "/*", "/bucket/key"), "p1")
-			gate := authz.NewGate(authz.GateOptions{
-				Principal: identity.Principal{AccountID: acct.ID, UserID: "u1", UserName: "nobody"},
-				Account:   acct.ID, Provider: grants, Sealer: vlt, Log: log,
-			})
-			req := httptest.NewRequest(method, path, strings.NewReader(body))
-			req.Header.Set("Content-Type", "application/json")
-			info := &reqctx.Info{RequestID: "r", Service: svc.Name(), Region: cfg.Region}
-			ctx := reqctx.With(req.Context(), info)
-			w := httptest.NewRecorder()
-			r.ServeHTTP(w, req.WithContext(authz.WithGate(ctx, gate)))
-			visit(probe{service: svc.Name(), version: svc.Version(), method: method, route: route, gate: gate, info: info, res: w})
-		}
+		sort.Slice(routes, func(i, j int) bool { return routes[i].route+routes[i].method < routes[j].route+routes[j].method })
+		b.routes = append(b.routes, routes...)
 	}
+	return b
+}
+
+// operation returns the operation mr's route names, before its handler
+// runs.
+func (b *routeBench) operation(mr benchRoute) string {
+	op, _ := b.declares(mr)
+	return op
+}
+
+// declared returns the type mr's body is declared to have, or nil.
+func (b *routeBench) declared(mr benchRoute) reflect.Type {
+	_, typ := b.declares(mr)
+	return typ
+}
+
+// declares runs mr's middleware without its handler, as the operation
+// catalogue does.
+func (b *routeBench) declares(mr benchRoute) (operation string, body reflect.Type) {
+	info := &reqctx.Info{}
+	stop := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+	h := chi.Chain(mr.middlewares...).Handler(stop)
+	r := httptest.NewRequest(mr.method, "/", http.NoBody)
+	h.ServeHTTP(httptest.NewRecorder(), r.WithContext(reqctx.With(r.Context(), info)))
+	return info.Operation(), info.DeclaredBody(info.Operation())
+}
+
+// call sends one request to a route, at path, as a principal holding
+// what the bench's grants answer.
+func (b *routeBench) call(mr benchRoute, path string, body io.Reader) probe {
+	var ap authz.Approver
+	if b.approver != nil {
+		ap = b.approver()
+	}
+	req := httptest.NewRequest(mr.method, path, body)
+	req.Header.Set("Content-Type", "application/json")
+	info := &reqctx.Info{RequestID: "r", Service: mr.service, Region: b.region}
+	ctx := auth.WithIdentity(reqctx.With(req.Context(), info), auth.Identity{Scheme: auth.SchemeNone, Known: b.known, Principal: b.principal})
+	var gate *authz.Gate
+	if b.grants != nil {
+		gate = authz.NewGate(authz.GateOptions{
+			Principal: b.principal,
+			Account:   b.account.ID, Provider: b.grants, Sealer: b.sealer, Log: b.log, Approver: ap,
+		})
+	}
+	w := httptest.NewRecorder()
+	if req = req.WithContext(ctx); gate != nil {
+		gate.Serve(mr.router, w, req)
+	} else {
+		mr.router.ServeHTTP(w, req)
+	}
+	return probe{service: mr.service, version: mr.version, method: mr.method, route: mr.route, gate: gate, approver: ap, info: info, res: w}
 }
 
 func TestEveryRouteIsAuthorized(t *testing.T) {
@@ -175,7 +300,7 @@ func TestEveryRouteIsAuthorized(t *testing.T) {
 	probeRoutes(t, "{}", func(p probe) {
 		name := p.service + " " + p.method + " " + p.route
 		seen[name] = true
-		if !p.gate.Consulted() {
+		if !p.gate.Consulted() && !p.gate.Deferred() {
 			t.Errorf("%s: no action declared", name)
 			return
 		}

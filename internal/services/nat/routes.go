@@ -7,6 +7,7 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
 	"github.com/victor-akande/weistack/internal/core/authz"
+	"github.com/victor-akande/weistack/internal/core/reqbody"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/services/vpc"
 )
@@ -28,6 +29,7 @@ func (s *Service) Routes(r chi.Router) {
 			Style: apierr.StyleFlatRequestID,
 			Deny:  denied,
 		}))
+		r.Use(reqbody.Use(requestBodies))
 		r.Use(vpc.PathResource)
 
 		// §3.1 Public NAT gateways, §3.2 SNAT rules, §3.3 DNAT rules.

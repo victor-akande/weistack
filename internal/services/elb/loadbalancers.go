@@ -8,8 +8,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/approval"
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/pagination"
 	"github.com/victor-akande/weistack/internal/core/quota"
+	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/core/zones"
 	"github.com/victor-akande/weistack/internal/services/eip"
@@ -483,6 +486,11 @@ func (s *Service) createLoadBalancer(ctx context.Context, t Tenant, in createLoa
 		virsubnets = []string{vipSubnet.ID}
 	}
 
+	w := authz.Where(ctx, t.Region, t.ProjectID)
+	if err := approval.Confirm(ctx, actionCreateLB, []string{""}, createLBEntries(w, bindEIPID, wholeBWID, "")); err != nil {
+		return loadBalancer{}, err
+	}
+
 	lbID := s.ids.UUID()
 	var (
 		vipAddress string
@@ -500,18 +508,14 @@ func (s *Service) createLoadBalancer(ctx context.Context, t Tenant, in createLoa
 	eipIDs := []string{}
 	if hasPublicIPIDs {
 		if _, err := s.eips.BindToELB(ctx, t, bindEIPID, lbID, vipPortID, vipAddress); err != nil {
-			if vipAddress != "" {
-				_ = s.vpc.ReleaseIP(ctx, t, vipSubnet.ID, vipAddress)
-			}
+			s.rollbackVIP(ctx, t, lbID, vipSubnet.ID, vipAddress)
 			return loadBalancer{}, mapEIPError(err, bindEIPID, "")
 		}
 		eipIDs = []string{bindEIPID}
 	} else if hasPublicIP {
 		newEIPID, _, err := s.eips.CreateForELB(ctx, t, lbID, vipPortID, vipAddress, serverIP)
 		if err != nil {
-			if vipAddress != "" {
-				_ = s.vpc.ReleaseIP(ctx, t, vipSubnet.ID, vipAddress)
-			}
+			s.rollbackVIP(ctx, t, lbID, vipSubnet.ID, vipAddress)
 			return loadBalancer{}, mapEIPError(err, "", wholeBWID)
 		}
 		eipIDs = []string{newEIPID}
@@ -562,15 +566,49 @@ func (s *Service) createLoadBalancer(ctx context.Context, t Tenant, in createLoa
 		UpdatedAt:                now,
 	}
 	if err := s.loadBalancers(t).Create(ctx, lb.ID, lb); err != nil {
-		for _, eid := range eipIDs {
-			_ = s.eips.UnbindFromELB(ctx, t, eid, lbID)
-		}
-		if vipAddress != "" {
-			_ = s.vpc.ReleaseIP(ctx, t, vipSubnet.ID, vipAddress)
-		}
+		s.rollbackLoadBalancerCreate(ctx, t, lbID, vipSubnet.ID, vipAddress, eipIDs, hasPublicIP)
 		return loadBalancer{}, err
 	}
 	return lb, nil
+}
+
+// elbEIPReleaser is optionally implemented by PublicIPs (*eip.Service) to
+// delete a brand-new EIP created during a failed load balancer create.
+type elbEIPReleaser interface {
+	ReleaseForELB(ctx context.Context, t vpc.Tenant, eipID, lbID string) error
+}
+
+func (s *Service) rollbackVIP(ctx context.Context, t Tenant, lbID, subnetID, ip string) {
+	if ip == "" {
+		return
+	}
+	rctx, cancel := reqctx.Rollback(ctx)
+	defer cancel()
+	if err := s.vpc.ReleaseIP(rctx, t, subnetID, ip); err != nil {
+		s.log.ErrorContext(rctx, "rolling back ELB VIP address failed", "loadbalancer_id", lbID, "ip", ip, "error", err)
+	}
+}
+
+func (s *Service) rollbackLoadBalancerCreate(ctx context.Context, t Tenant, lbID, subnetID, vipAddress string, eipIDs []string, createdEIP bool) {
+	rctx, cancel := reqctx.Rollback(ctx)
+	defer cancel()
+	releaser, canRelease := s.eips.(elbEIPReleaser)
+	for _, eid := range eipIDs {
+		var err error
+		if createdEIP && canRelease {
+			err = releaser.ReleaseForELB(rctx, t, eid, lbID)
+		} else {
+			err = s.eips.UnbindFromELB(rctx, t, eid, lbID)
+		}
+		if err != nil {
+			s.log.ErrorContext(rctx, "rolling back ELB public IP failed", "loadbalancer_id", lbID, "eip_id", eid, "error", err)
+		}
+	}
+	if vipAddress != "" {
+		if err := s.vpc.ReleaseIP(rctx, t, subnetID, vipAddress); err != nil {
+			s.log.ErrorContext(rctx, "rolling back ELB VIP address failed", "loadbalancer_id", lbID, "ip", vipAddress, "error", err)
+		}
+	}
 }
 
 func (s *Service) getLoadBalancer(ctx context.Context, t Tenant, id string) (loadBalancer, error) {
@@ -1089,111 +1127,56 @@ func (s *Service) deleteLoadBalancerForce(ctx context.Context, t Tenant, id stri
 	if lb.DeletionProtectionEnable {
 		return errConflict("The load balancer has deletion protection enabled.")
 	}
-	protectedPools, err := s.pools(t).List(ctx, func(p pool) bool {
-		return p.LoadBalancerID == lb.ID && p.MemberDeletionProtectionEnable
-	})
+	set, err := s.loadBalancerCascade(ctx, t, lb.ID)
 	if err != nil {
 		return err
 	}
-	for _, p := range protectedPools {
-		members, err := s.members(t).List(ctx, func(m member) bool { return m.PoolID == p.ID })
-		if err != nil {
-			return err
+	for _, p := range set.pools {
+		if !p.MemberDeletionProtectionEnable {
+			continue
 		}
-		if len(members) > 0 {
+		if slices.ContainsFunc(set.members, func(m member) bool { return m.PoolID == p.ID }) {
 			return errConflict("Member deletion protection is enabled on the pool.")
 		}
 	}
 
-	// 1. Delete L7 rules and L7 policies belonging to this load balancer's listeners.
-	lsns, err := s.listeners(t).List(ctx, func(l listener) bool {
-		return l.LoadBalancerID == lb.ID
-	})
-	if err != nil {
+	w := authz.Where(ctx, t.Region, t.ProjectID)
+	urn := loadBalancerURN(w.Region, w.AccountID, lb.ID)
+	if err := approval.Confirm(ctx, actionDeleteLB, []string{urn}, set.entries(w, urn)); err != nil {
 		return err
 	}
-	if len(lsns) > 0 {
-		lsnSet := make(map[string]struct{}, len(lsns))
-		for _, l := range lsns {
-			lsnSet[l.ID] = struct{}{}
-		}
-		policies, err := s.l7Policies(t).List(ctx, func(p l7Policy) bool {
-			_, ok := lsnSet[p.ListenerID]
-			return ok
-		})
-		if err != nil {
+
+	// 1. Delete L7 rules and L7 policies belonging to this load balancer's listeners.
+	for _, r := range set.rules {
+		if err := s.l7Rules(t).Delete(ctx, r.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
-		if len(policies) > 0 {
-			polSet := make(map[string]struct{}, len(policies))
-			for _, pol := range policies {
-				polSet[pol.ID] = struct{}{}
-			}
-			rules, err := s.l7Rules(t).List(ctx, func(r l7Rule) bool {
-				_, ok := polSet[r.PolicyID]
-				return ok
-			})
-			if err != nil {
-				return err
-			}
-			for _, r := range rules {
-				if err := s.l7Rules(t).Delete(ctx, r.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
-					return err
-				}
-			}
-			for _, pol := range policies {
-				if err := s.l7Policies(t).Delete(ctx, pol.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
-					return err
-				}
-			}
+	}
+	for _, pol := range set.policies {
+		if err := s.l7Policies(t).Delete(ctx, pol.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
 		}
 	}
 
 	// 2. Delete members, health monitors, and pools belonging to this load balancer.
-	pls, err := s.pools(t).List(ctx, func(p pool) bool {
-		return p.LoadBalancerID == lb.ID
-	})
-	if err != nil {
-		return err
+	for _, m := range set.members {
+		if err := s.members(t).Delete(ctx, m.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
 	}
-	if len(pls) > 0 {
-		poolSet := make(map[string]struct{}, len(pls))
-		for _, p := range pls {
-			poolSet[p.ID] = struct{}{}
-		}
-		mems, err := s.members(t).List(ctx, func(m member) bool {
-			_, ok := poolSet[m.PoolID]
-			return ok
-		})
-		if err != nil {
+	for _, hm := range set.monitors {
+		if err := s.healthMonitors(t).Delete(ctx, hm.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
-		for _, m := range mems {
-			if err := s.members(t).Delete(ctx, m.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
-				return err
-			}
-		}
-		hms, err := s.healthMonitors(t).List(ctx, func(hm healthMonitor) bool {
-			_, ok := poolSet[hm.PoolID]
-			return ok
-		})
-		if err != nil {
+	}
+	for _, p := range set.pools {
+		if err := s.pools(t).Delete(ctx, p.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
-		}
-		for _, hm := range hms {
-			if err := s.healthMonitors(t).Delete(ctx, hm.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
-				return err
-			}
-		}
-		for _, p := range pls {
-			if err := s.pools(t).Delete(ctx, p.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
-				return err
-			}
 		}
 	}
 
 	// 3. Delete listeners belonging to this load balancer.
-	for _, l := range lsns {
+	for _, l := range set.listeners {
 		if err := s.listeners(t).Delete(ctx, l.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}

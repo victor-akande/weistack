@@ -58,21 +58,16 @@ func (s *Service) Resolve(ctx context.Context, region, keyID, service string) (s
 	t := s.projectOf(ctx, region)
 	urn := func(id string) string { return "kms:" + region + ":" + t.Account.ID + ":KeyId:" + id }
 	if keyID == "" {
-		alias := service + "/default"
-		keys, err := s.keys(region).List(ctx, func(k key) bool {
-			return k.AccountID == t.Account.ID && k.ProjectID == t.ProjectID && k.Default && k.Alias == alias
-		})
+		id, err := s.DefaultKeyID(ctx, region, t.ProjectID, service)
 		if err != nil {
 			return "", err
 		}
-		for _, k := range keys {
-			if !s.gone(k) {
-				return urn(k.ID), nil
-			}
+		if id != "" {
+			return urn(id), nil
 		}
 		return urn("*"), nil
 	}
-	id := bareKeyID(keyID)
+	id := cmk.BareID(keyID)
 	if !keyIDRE.MatchString(id) {
 		return "", cmk.ErrNotFound
 	}
@@ -86,4 +81,22 @@ func (s *Service) Resolve(ctx context.Context, region, keyID, service string) (s
 		return "", cmk.ErrNotFound
 	}
 	return urn(k.ID), nil
+}
+
+// DefaultKeyID implements cmk.DefaultFinder: unlike defaultKey it creates
+// nothing.
+func (s *Service) DefaultKeyID(ctx context.Context, region, projectID, service string) (string, error) {
+	account, alias := s.account(ctx).ID, service+"/default"
+	keys, err := s.keys(region).List(ctx, func(k key) bool {
+		return k.AccountID == account && k.ProjectID == projectID && k.Default && k.Alias == alias
+	})
+	if err != nil {
+		return "", err
+	}
+	for _, k := range keys {
+		if !s.gone(k) {
+			return k.ID, nil
+		}
+	}
+	return "", nil
 }

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/victor-akande/weistack/internal/core/approval"
+	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/pagination"
 	"github.com/victor-akande/weistack/internal/core/quota"
 	"github.com/victor-akande/weistack/internal/core/store"
@@ -1275,33 +1277,23 @@ func (s *Service) deleteListenerForce(ctx context.Context, t Tenant, id string) 
 		return err
 	}
 
-	policies, err := s.l7Policies(t).List(ctx, func(p l7Policy) bool {
-		return p.ListenerID == id || p.RedirectListenerID == id
-	})
+	set, err := s.listenerCascadeOf(ctx, t, id)
 	if err != nil {
 		return err
 	}
-	if len(policies) > 0 {
-		policyIDs := make(map[string]struct{}, len(policies))
-		for _, p := range policies {
-			policyIDs[p.ID] = struct{}{}
-		}
-		rules, err := s.l7Rules(t).List(ctx, func(r l7Rule) bool {
-			_, ok := policyIDs[r.PolicyID]
-			return ok
-		})
-		if err != nil {
+	w := authz.Where(ctx, t.Region, t.ProjectID)
+	urn := ListenerURN(w.Region, w.AccountID, id)
+	if err := approval.Confirm(ctx, actionDeleteListener, []string{urn}, set.entries(w, urn)); err != nil {
+		return err
+	}
+	for _, r := range set.rules {
+		if err := s.l7Rules(t).Delete(ctx, r.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
-		for _, r := range rules {
-			if err := s.l7Rules(t).Delete(ctx, r.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
-				return err
-			}
-		}
-		for _, p := range policies {
-			if err := s.l7Policies(t).Delete(ctx, p.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
-				return err
-			}
+	}
+	for _, p := range set.policies {
+		if err := s.l7Policies(t).Delete(ctx, p.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
 		}
 	}
 

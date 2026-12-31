@@ -73,6 +73,7 @@ unexpectedly fails as "cannot run", so an unknown is never a pass.
 | Check | Passes when |
 |---|---|
 | `ca-key-open`, `lan-ca-key-open` | the CA keys cannot be opened |
+| `admin-credentials-open` | the administrator's access keys (`admin-credentials.json`) cannot be opened |
 | `vault-key-open`, `db-open` | the vault key and the database cannot be opened |
 | `data-list` | the data directory cannot be listed |
 | `state-write` | the state directory cannot be written |

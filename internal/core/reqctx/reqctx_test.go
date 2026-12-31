@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestRoundTrip(t *testing.T) {
@@ -46,5 +47,30 @@ func TestOperationConcurrent(t *testing.T) {
 	wg.Wait()
 	if got := info.Operation(); got != "ListVpcs" {
 		t.Fatalf("Operation() = %q", got)
+	}
+}
+
+func TestRollbackDetachesCancellationWithDeadline(t *testing.T) {
+	t.Parallel()
+
+	info := &Info{RequestID: "req-rollback", Service: "ecs", Region: "ap-southeast-1"}
+	parent, cancelParent := context.WithCancel(With(context.Background(), info))
+	cancelParent()
+
+	rctx, cancel := Rollback(parent)
+	defer cancel()
+
+	if err := rctx.Err(); err != nil {
+		t.Fatalf("Rollback context already done: %v", err)
+	}
+	if got := From(rctx); got != info {
+		t.Fatalf("Rollback dropped request Info: got %p, want %p", got, info)
+	}
+	deadline, ok := rctx.Deadline()
+	if !ok {
+		t.Fatal("Rollback context has no deadline")
+	}
+	if remaining := time.Until(deadline); remaining <= 0 || remaining > RollbackTimeout+time.Second {
+		t.Fatalf("Rollback deadline remaining = %v, want within (0, %v]", remaining, RollbackTimeout)
 	}
 }

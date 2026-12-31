@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/victor-akande/weistack/internal/core/budget"
 	"github.com/victor-akande/weistack/internal/core/httpx"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
@@ -34,6 +35,9 @@ func (s *Service) ServerForVolume(ctx context.Context, t evs.Tenant, id string) 
 	return evs.ServerInfo{AvailabilityZone: srv.AvailabilityZone, Status: srv.Status}, nil
 }
 
+// ServerURN implements evs.Servers.
+func (s *Service) ServerURN(region, account, id string) string { return ServerURN(region, account, id) }
+
 // AttachVolume implements evs.Servers, attaching an available volume to
 // serverID using the same path as AttachServerVolume.
 func (s *Service) AttachVolume(ctx context.Context, t evs.Tenant, serverID, volumeID string) error {
@@ -52,14 +56,20 @@ type attachVolumeOption struct {
 }
 
 func (s *Service) handleAttachVolume(w http.ResponseWriter, r *http.Request, t Tenant) error {
+	serverID := chi.URLParam(r, "server_id")
 	var req attachVolumeRequest
 	if err := decode(r, &req); err != nil {
+		if denied := checkServerPathOnly(r, serverID, "ecs:cloudServers:attach"); denied != nil {
+			return denied
+		}
+		return err
+	}
+	if err := s.checkAttach(r, t, serverID, req.VolumeAttachment); err != nil {
 		return err
 	}
 	if req.VolumeAttachment == nil || req.VolumeAttachment.VolumeID == "" {
 		return errInvalidRequest("volumeAttachment.volumeId is required")
 	}
-	serverID := chi.URLParam(r, "server_id")
 	jobID, err := s.attachVolume(r.Context(), t, serverID, req.VolumeAttachment.VolumeID, req.VolumeAttachment.Device, req.DryRun)
 	if err != nil {
 		return err
@@ -96,7 +106,9 @@ func (s *Service) attachVolume(ctx context.Context, t Tenant, serverID, volumeID
 	}
 
 	if err := s.newVolumeJob(ctx, t, jobID, jobAttachVolume, serverID); err != nil {
-		s.volumes.FinishAttach(ctx, t.evs(), volumeID, jobID, err)
+		rctx, cancel := reqctx.Rollback(ctx)
+		defer cancel()
+		s.volumes.FinishAttach(rctx, t.evs(), volumeID, jobID, err)
 		return "", err
 	}
 	s.scheduleAttach(ctx, t, volumeID, serverID, jobID)
@@ -146,8 +158,10 @@ func (s *Service) detachVolume(ctx context.Context, t Tenant, serverID, volumeID
 			return "", err
 		}
 	}
-	if err := s.newVolumeJob(ctx, t, jobID, jobDetachVolume, serverID); err != nil {
-		s.volumes.FinishDetach(ctx, t.evs(), volumeID, jobID, err)
+	if err := s.newVolumeJob(budget.Unlimited(ctx), t, jobID, jobDetachVolume, serverID); err != nil {
+		rctx, cancel := reqctx.Rollback(ctx)
+		defer cancel()
+		s.volumes.FinishDetach(rctx, t.evs(), volumeID, jobID, err)
 		return "", err
 	}
 	s.scheduleDetach(ctx, t, volumeID, serverID, jobID)

@@ -1,6 +1,7 @@
 package vpc
 
 import (
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -151,6 +152,35 @@ type updateSecurityGroupRequest struct {
 type createSecurityGroupRuleRequest struct {
 	DryRun            bool                           `json:"dry_run"`
 	SecurityGroupRule *CreateSecurityGroupRuleOption `json:"security_group_rule"`
+
+	// ignoredPorts are the port fields of other APIs that the rule was
+	// sent with, which v3 does not define.
+	ignoredPorts []string
+}
+
+// otherPortFields are the names other APIs (v1 and Neutron) and clients
+// use for a rule's ports. v3 has only multiport.
+var otherPortFields = []string{"port_range_min", "port_range_max", "ports"}
+
+// UnmarshalJSON decodes the request, noting the port fields it ignores.
+func (c *createSecurityGroupRuleRequest) UnmarshalJSON(data []byte) error {
+	type request createSecurityGroupRuleRequest // without this method
+	if err := json.Unmarshal(data, (*request)(c)); err != nil {
+		return err
+	}
+	var sent struct {
+		Rule map[string]json.RawMessage `json:"security_group_rule"`
+	}
+	if err := json.Unmarshal(data, &sent); err != nil {
+		return err
+	}
+	c.ignoredPorts = nil
+	for _, name := range otherPortFields {
+		if _, ok := sent.Rule[name]; ok {
+			c.ignoredPorts = append(c.ignoredPorts, name)
+		}
+	}
+	return nil
 }
 
 type securityGroupResponse struct {

@@ -65,66 +65,91 @@ func (s *Service) handleCreateSecret(w http.ResponseWriter, r *http.Request, t T
 	if err := decodeJSON(r, &b); err != nil {
 		return err
 	}
-	if err := authz.CheckRequest(r, "csms:secret:create", authz.Request{Resources: []authz.Resource{{Type: "secretName", Path: b.Name}}}); err != nil {
-		return err
-	}
-	if !nameRE.MatchString(b.Name) {
-		return errParam
-	}
 
-	if b.SecretType != nil && *b.SecretType != "" && *b.SecretType != secretTypeCommon {
+	var (
+		desc    string
+		rawVal  []byte
+		isBin   bool
+		epID    = "0"
+		subs    []string
+		invalid error
+	)
+	if !nameRE.MatchString(b.Name) {
+		invalid = errParam
+	}
+	if invalid == nil && b.SecretType != nil && *b.SecretType != "" && *b.SecretType != secretTypeCommon {
 		switch *b.SecretType {
 		case "RDS", "RDS-FG", "GaussDB-FG":
-			return errNotImplemented("secret_type " + *b.SecretType)
+			invalid = errNotImplemented("secret_type " + *b.SecretType)
 		default:
-			return errParam
+			invalid = errParam
 		}
 	}
-	if b.AutoRotation != nil && *b.AutoRotation {
-		return errNotImplemented("auto_rotation")
+	if invalid == nil && b.AutoRotation != nil && *b.AutoRotation {
+		invalid = errNotImplemented("auto_rotation")
 	}
-	if b.RotationPeriod != nil && *b.RotationPeriod != "" {
-		return errNotImplemented("rotation_period")
+	if invalid == nil && b.RotationPeriod != nil && *b.RotationPeriod != "" {
+		invalid = errNotImplemented("rotation_period")
 	}
-	if b.RotationConfig != nil && *b.RotationConfig != "" {
-		return errNotImplemented("rotation_config")
+	if invalid == nil && b.RotationConfig != nil && *b.RotationConfig != "" {
+		invalid = errNotImplemented("rotation_config")
 	}
-	if b.RotationFuncURN != nil && *b.RotationFuncURN != "" {
-		return errNotImplemented("rotation_func_urn")
+	if invalid == nil && b.RotationFuncURN != nil && *b.RotationFuncURN != "" {
+		invalid = errNotImplemented("rotation_func_urn")
 	}
-
-	var desc string
-	if b.Description != nil {
+	if invalid == nil && b.Description != nil {
 		if len(*b.Description) > maxDescriptionBytes {
-			return errParam
+			invalid = errParam
+		} else {
+			desc = *b.Description
 		}
-		desc = *b.Description
 	}
-
-	rawVal, isBin, err := decodeSecretValue(b.SecretString, b.SecretBinary)
-	if err != nil {
-		return err
+	if invalid == nil {
+		var err error
+		rawVal, isBin, err = decodeSecretValue(b.SecretString, b.SecretBinary)
+		if err != nil {
+			invalid = err
+		} else {
+			defer clear(rawVal)
+		}
 	}
-	defer clear(rawVal)
-
-	epID := "0"
-	if b.EnterpriseProjectID != nil && *b.EnterpriseProjectID != "" {
+	if invalid == nil && b.EnterpriseProjectID != nil && *b.EnterpriseProjectID != "" {
 		if !epIDRE.MatchString(*b.EnterpriseProjectID) {
-			return errParam
+			invalid = errParam
+		} else {
+			epID = *b.EnterpriseProjectID
 		}
-		epID = *b.EnterpriseProjectID
 	}
-
-	subs, err := parseEventSubscriptions(b.EventSubscriptions)
-	if err != nil {
-		return err
+	if invalid == nil {
+		var err error
+		subs, err = parseEventSubscriptions(b.EventSubscriptions)
+		if err != nil {
+			invalid = err
+		}
 	}
 
 	var kmsKeyID string
 	if b.KMSKeyID != nil {
 		kmsKeyID = *b.KMSKeyID
 	}
-	resolvedKeyID, plainKey, sealedKey, err := s.newVersionDataKey(r, t.Region, kmsKeyID)
+	items := []authz.Item{
+		{Action: "csms:secret:create", Resources: []authz.Resource{{Type: "secretName", Path: b.Name}}},
+	}
+	var checkedKeyURN string
+	if invalid == nil {
+		if kmsItem, resolvedURN, ok := s.resolveKMSKeyForAuthz(r, t.Region, kmsKeyID); ok {
+			items = append(items, kmsItem)
+			checkedKeyURN = resolvedURN
+		}
+	}
+	if err := authz.CheckAll(r, items...); err != nil {
+		return err
+	}
+	if invalid != nil {
+		return invalid
+	}
+
+	resolvedKeyID, plainKey, sealedKey, err := s.newVersionDataKey(r, t.Region, kmsKeyID, checkedKeyURN)
 	if err != nil {
 		return err
 	}
@@ -358,7 +383,7 @@ func (s *Service) handleUpdateSecret(w http.ResponseWriter, r *http.Request, t T
 
 	var resolvedKeyID string
 	if b.KMSKeyID != nil && *b.KMSKeyID != "" {
-		resolvedKeyID, err = s.checkUsableKMSKey(r, t.Region, *b.KMSKeyID)
+		resolvedKeyID, err = s.checkUsableKMSKey(r, t, cur.KMSKeyID, *b.KMSKeyID)
 		if err != nil {
 			return err
 		}
@@ -420,7 +445,6 @@ func (s *Service) handleDeleteSecret(w http.ResponseWriter, r *http.Request, t T
 			return err
 		}
 		secID = sec.ID
-		s.engine.Cancel(sec.ID)
 
 		prefix := sec.Name + "/"
 		verScope := store.Scope{Region: t.Region, ProjectID: t.ProjectID, Kind: kindVersion}
@@ -442,6 +466,7 @@ func (s *Service) handleDeleteSecret(w http.ResponseWriter, r *http.Request, t T
 			}
 			return err
 		}
+		s.engine.Cancel(sec.ID)
 		return nil
 	}()
 	if err != nil {

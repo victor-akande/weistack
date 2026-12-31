@@ -83,6 +83,52 @@ The CI suites drive permissions with the SDK too: a user in a group with
 `Deny` overrides the group's `Allow`, and IAM, STS and OBS refuse with
 their own codes.
 
+## Buckets made without a key
+
+By default an unsigned request can create an OBS bucket, and so can an
+access key WeiStack does not know. Such a bucket belongs to no account, so
+after a restart with `-iam=enforce` every request for it gets 403
+`AccessDenied`, the administrator's included. The administrator can adopt
+these buckets for the primary account:
+
+```bash
+weistack obs adopt -dry-run    # list them all; nothing changes
+weistack obs adopt my-bucket   # adopt one, or several by name
+weistack obs adopt -all        # adopt every one that can be
+```
+
+The dry run works in both modes, so you can look before you restart with
+`-iam=enforce`. It says where each bucket stands:
+
+| Status | Meaning |
+| --- | --- |
+| `would_adopt` | Made without a key, or with a key no account has: adopting takes it |
+| `adopted` | Adopted already |
+| `key_active` | The key that made it is now an account's. It cannot be adopted, and nobody reaches it |
+| `key_inactive` | The key that made it is an account's inactive key. It cannot be adopted |
+| `account_owned` | An account made it (shown only when you name it) |
+| `not_found` | There is no such bucket (shown only when you name it) |
+
+Give the command the flags the server was started with. From then on the
+bucket is the primary account's, in both modes: it is listed with the
+account's own, IAM policies decide who may use it, and it counts in the
+bucket quota (adopting is never refused by the quota, but the next bucket
+you create may be). Whoever made it without a known key no longer reaches
+it, and there is no command to undo this.
+
+- Adopting works only under `-iam=enforce`, and only with the administrator's
+  own key: not with temporary credentials, nor as an IAM user or an agent.
+- A bucket that belongs to an account is refused, and so is one whose key
+  has since become an account's, active or not. If a name you give is
+  refused, none is adopted.
+- Anyone who could reach WeiStack in the default mode could have made
+  these buckets. Look at what a bucket holds before you rely on it.
+- The audit log gets a `bucket.adopting` event for each, before anything
+  changes. If one cannot be written, the answer is 503 `WeiStack.0503` and
+  no bucket is adopted: free disk space, restart WeiStack, and run the
+  command again.
+- An older release ignores the adoption: it treats the bucket as before.
+
 ## What is checked
 
 | Signature | Sent by | Where |
@@ -181,13 +227,21 @@ were issued with: a request must be allowed by both, even for a root
 user's or the administrator's. STS's session policies apply to every
 service; classic IAM's, as Huawei documents, to OBS only.
 
+**A KMS grant** lets its grantee use a key without a policy that allows it;
+a `Deny` that applies to the grantee still wins, and an STS session policy
+must allow it too (see [KMS: grants](services/kms.md#grants)).
+
 Evaluation follows Huawei's documented rules: a request is denied unless a
-statement allows it, and a `Deny` anywhere wins. Statements may name
+statement allows it, and a `Deny` anywhere wins. Once policy allows a
+request, optional [approval rules](approvals.md) can hold it back until
+the administrator approves that exact call. Statements may name
 resources (`vpc:*:*:vpc:<id>`, `obs:*:*:object:my-bucket/logs/*`) and use
 conditions with the global keys `g:UserId`, `g:UserName`, `g:DomainId`,
 `g:DomainName`, `g:ProjectId`, `g:ProjectName`, `g:CurrentTime`,
-`g:SourceIp` and `g:MFAPresent` (always `false`); other keys are absent,
-so an `...IfExists` condition on them holds and a plain one does not.
+`g:SourceIp` and `g:MFAPresent` (always `false`), and with the keys on
+[tags](#tag-conditions) and [disk encryption](#encryption-keys-of-disks);
+[most others](#not-covered) are absent, so an `...IfExists` condition on
+them holds and a plain one does not.
 
 A user's permissions are gathered once per scope and kept until a change
 is made through IAM, which takes effect on the next request. Evaluating
@@ -201,6 +255,12 @@ Some operations need no permission, as Huawei documents: signing in,
 listing one's own projects and domains, changing one's own password and
 contact details, reading oneself, managing one's own access keys, polling
 an ECS job, and asking STS who one is.
+
+In the classic IAM API a user may do the following for itself even where a
+policy denies it: create, list, read, update and delete its own permanent
+access keys, get temporary ones, read its own details, login protection,
+groups and projects, and change its own password and contact details. The
+IAM 5.0 access key operations follow policies.
 
 **A new IAM user can do almost nothing until you grant it something.** This
 includes the SDKs' automatic discovery of the project ID
@@ -237,7 +297,8 @@ IAM 5.0 policies can use `g:ResourceTag/<key>`, `g:RequestTag/<key>` and
   case-insensitive, compare it with `StringEqualsIgnoreCase`.
 - Classic policies (versions 1.0 and 1.1) do not see these keys.
 - Tags come from the resource's own service. A request is refused if a
-  tag lookup fails, or names another account's resource.
+  tag lookup fails, or names another account's resource (other than a KMS
+  key granted to the caller).
 - A service supplies these keys once its tag support ships (the release
   notes say which); until then its tag-conditioned Allows grant nothing.
   IAM users and agencies, and OBS buckets, have no tags in WeiStack.
@@ -246,12 +307,63 @@ IAM 5.0 policies can use `g:ResourceTag/<key>`, `g:RequestTag/<key>` and
   rule is created in it), or on the parent of a resource being created
   (a VPC retagged while a subnet is created in it). A tag write on the
   resource itself is checked on the version it writes.
-- Encrypting a server's disks, a volume or a DB instance with a KMS key
-  checks no KMS action, as on Huawei: its authorization pages list no
-  KMS dependency for these creates. So a KMS key's policy conditions,
-  tag conditions included, do not apply to them. Huawei restricts the
-  key on the create action instead, with `ecs:KmsKeyId`, `evs:KmsKeyId`
-  and `evs:Encrypted`; WeiStack does not supply these keys yet (#195).
+
+### Encryption keys of disks
+
+An IAM 5.0 policy can say which KMS key a disk may use, or that it must be
+encrypted, with these condition keys on the action that creates or attaches
+the disk:
+
+| Key | Type | Actions |
+| --- | --- | --- |
+| `evs:Encrypted` | Boolean | `evs:volumes:create`, `ecs:cloudServers:createServers`, `ecs:cloudServers:attach` |
+| `evs:KmsKeyId` | String | `evs:volumes:create` |
+| `ecs:KmsKeyId` | String, multivalued | `ecs:cloudServers:createServers`, `ecs:cloudServers:attach` |
+
+This policy allows volumes and servers only when every disk is encrypted
+with one key:
+
+```json
+{"Version": "5.0", "Statement": [
+  {"Effect": "Allow", "Action": ["evs:volumes:create"],
+   "Condition": {"StringEquals": {"evs:KmsKeyId": ["<key-id>"]}}},
+  {"Effect": "Allow", "Action": ["ecs:cloudServers:createServers"],
+   "Condition": {"ForAllValues:StringEquals": {"ecs:KmsKeyId": ["<key-id>"]},
+                 "Bool": {"evs:Encrypted": ["true"]}}}
+]}
+```
+
+- **No KMS permission is needed or checked** to create an encrypted disk or
+  DB instance. Huawei's authorization pages for
+  [ECS](https://support.huaweicloud.com/intl/en-us/usermanual-permissions/iam_11_0007.html),
+  [EVS](https://support.huaweicloud.com/intl/en-us/usermanual-permissions/iam_11_0013.html)
+  and
+  [RDS](https://support.huaweicloud.com/intl/en-us/usermanual-permissions/iam_11_0033.html)
+  list no KMS action among the dependencies of these creates. So conditions
+  on the KMS key itself, its tags included, do not apply to them.
+- RDS lists no condition key for creating an instance, so a policy cannot
+  restrict the key of a DB instance.
+- `ecs:KmsKeyId` has one value for each key the server's disks use
+  ([ECS's condition keys](https://support.huaweicloud.com/intl/en-us/api-ecs/ecs_06_0032.html)).
+  In an Allow, use `ForAllValues`, or one matching disk is enough.
+- A refused request creates nothing, not even a default key.
+
+Huawei's pages do not settle the following, so these are WeiStack's choices:
+
+- `evs:Encrypted` is `false` for a disk that is not encrypted. If a server's
+  disks differ, an Allow must hold for both values, and a Deny fires on
+  either.
+- A disk encrypted without naming a key has the ID of the project's
+  `evs/default` key. If that key does not exist yet, its ID is unknown: an
+  Allow holds only if it would for any ID, and a Deny fires if it could for
+  some ID. So a pattern such as `a*` refuses the request in both; `*`
+  matches any ID; and a condition naming a key by its full ID treats the
+  new key as a different one.
+- A volume made from a snapshot has the encryption and key it inherits.
+- A key that is missing, disabled or in another project is compared as the
+  request names it. If the policy allows the request, the service then
+  refuses the key with its own error.
+- Classic policies (versions 1.0 and 1.1) do not see these keys.
 
 ### Denials
 
@@ -293,17 +405,45 @@ were passed). This field is WeiStack's own; Huawei's example has no
 such field. The emulator's log also records every
 denial at the `info` level, with the action, resources, user and reason.
 
+### Approvals
+
+A call that policy allows and an [approval rule](approvals.md) names
+needs a person's approval too. Until it has one, it is refused with 403
+and one of these codes, in the service's envelope:
+
+| Code | Meaning | What to do |
+| --- | --- | --- |
+| `WeiStack.0901` | The call now waits for a person; the message has the approval's ID | Tell the person the ID, and send exactly the same request again once it is approved |
+| `WeiStack.0902` | The same call is waiting already | The same |
+| `WeiStack.0903` | A person denied it | Do not send it again; ask the person |
+| `WeiStack.0904` | It cannot be approved here, and nothing waits; the message says why | Ask the administrator |
+| `WeiStack.0905` | Too many calls are waiting, of this caller or on this server | Wait until a person has answered some |
+
+`WeiStack.0904` has one of these reasons: approvals are off
+(`-approvals=deny`) or not available now, such as when the rules cannot
+be read, or arrived after the request; the request is too large to show,
+cannot be shown, or is a pre-signed URL; it names a resource that does not
+exist, or acts on too many; or WeiStack cannot tell exactly which
+resources it acts on, as when it takes others along.
+
+The administrator's own calls need no approval, unless a session policy
+limits them. A rule that arrives while a request is still being sent
+applies to that request too.
+
 ## Not covered
 
 - **Resource policies.** OBS bucket policies and ACLs are not evaluated,
   and requests without credentials are refused, even to buckets whose ACL
   would allow them.
-- **Service-specific condition keys** (such as `ecs:FlavorId` or
-  `obs:prefix`) are absent from requests.
+- **Most service-specific condition keys** (such as `ecs:FlavorId` or
+  `obs:prefix`) are absent from requests. Those supplied are the
+  [encryption keys of disks](#encryption-keys-of-disks) and Config's
+  ([Config](services/rms.md)).
 - **Some resources named in request bodies.** Operations are checked on
   the resources their path names, and those that take tag condition keys
-  (see "Tag conditions"), act on key pairs, or attach a policy are
-  checked on the ones their body names too. An IAM 5.0 user, group,
+  (see "Tag conditions"), act on key pairs, change or delete CTS's
+  trackers and notifications, or attach a policy are
+  checked on the ones their body or query names too. An IAM 5.0 user, group,
   policy or agency being created is checked on its name
   (`iam::<account-id>:user:<name>`), and a user or group being renamed on
   both names. Any other resource being created, and any other one only

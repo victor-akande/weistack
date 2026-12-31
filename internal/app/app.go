@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -19,14 +20,19 @@ import (
 	"regexp"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/victor-akande/weistack/internal/core/actions"
 	"github.com/victor-akande/weistack/internal/core/apierr"
+	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/audit"
 	"github.com/victor-akande/weistack/internal/core/auth"
+	"github.com/victor-akande/weistack/internal/core/authority"
 	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/budget"
 	"github.com/victor-akande/weistack/internal/core/config"
@@ -92,6 +98,19 @@ type Env struct {
 	banner *bannerHooks
 	// doctor overrides the OS and HTTP client for weistack doctor in tests.
 	doctor *doctorHooks
+	// clock is what a server started from tests goes by, in place of the
+	// system's.
+	clock lifecycle.Clock
+	// noRecorder starts the server without the Config recorder, which has
+	// a kind of clock of its own.
+	noRecorder bool
+}
+
+func (e Env) serverClock() lifecycle.Clock {
+	if e.clock != nil {
+		return e.clock
+	}
+	return lifecycle.SystemClock{}
 }
 
 func (e Env) stdinReader() io.Reader {
@@ -226,6 +245,12 @@ func Run(ctx context.Context, env Env) error {
 			return auditCommand(ctx, env)
 		case "agent":
 			return agentCommand(ctx, env)
+		case "approve":
+			return approveCommand(ctx, env)
+		case "approvals":
+			return approvalsCommand(ctx, env)
+		case "obs":
+			return obsCommand(ctx, env)
 		case "mcp":
 			return mcpCommand(ctx, env)
 		case "service":
@@ -245,11 +270,17 @@ func Run(ctx context.Context, env Env) error {
 	return serve(ctx, cfg, env)
 }
 
+// Injectable hooks for tests.
+var newServerIsolationSource = newRealIsolationSource
+
 func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 	log := newLoggerForEnv(cfg, env)
+	// The server has one clock: whatever it dates, or waits for, goes by it.
+	clock := env.serverClock()
 
-	isoSrc := newRealIsolationSource()
+	isoSrc := newServerIsolationSource()
 	cfg, iso := startupIsolation(cfg, isoSrc)
+	isService := isInstalledService(cfg, isoSrc)
 	iso, err = prepareDataDir(cfg, iso, isoSrc, log)
 	if err != nil {
 		return dataError(err)
@@ -280,7 +311,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 	// stopped: the HTTP servers (below, before serve returns) and the
 	// lifecycle engine (whose deferred stop runs first). Closing writes
 	// the last checkpoint.
-	auditLog, removeAuditDir, err := openAudit(cfg, vlt, st, log)
+	auditLog, removeAuditDir, err := openAudit(cfg, vlt, st, log, clock.Now)
 	if err != nil {
 		return err
 	}
@@ -294,11 +325,24 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		return err
 	}
 
+	// The approval rules in force, from the directory of the
+	// administrator's credentials. Without any it writes nothing.
+	// Only the installed service looks at root's witness.
+	ao := authorityOptions(cfg, isService)
+	ao.Log, ao.Now = log, clock.Now
+	approvals, err := authority.Open(ao)
+	if err != nil {
+		return dataError(err)
+	}
+	if isService {
+		warnMissingRootWitness(ao)
+	}
+
 	// Faults injected through the admin API reach the lifecycle engine
 	// and the server alike. Every task the engine runs records a system
 	// event.
-	injected := faults.New(nil)
-	engine := lifecycle.New(lifecycle.Options{Delay: cfg.LifecycleDelay, Logger: log, Faults: injected, Audit: auditLog})
+	injected := faults.New(clock.Now)
+	engine := lifecycle.New(lifecycle.Options{Delay: cfg.LifecycleDelay, Clock: clock, Logger: log, Faults: injected, Audit: auditLog})
 	engineCtx, stopEngine := context.WithCancel(context.Background())
 	engineDone := make(chan struct{})
 	go func() {
@@ -325,6 +369,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		return err
 	}
 	directory := identity.NewDirectory(account, admin)
+	directory.SetClock(clock.Now)
 	// Services write through the data budget; the server's own uses
 	// (reset, dumps, backups) bypass it. The audit log counts toward it
 	// but is never refused: a full budget refuses service writes first,
@@ -335,6 +380,11 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 	}
 	data.Track(auditLog.Size)
 	services, hosted, err := buildServices(ctx, cfg, projectID, objectDir, budget.Store(st, data), data, engine, gen, log, directory, vlt, auditLog, auditLog)
+	if err != nil {
+		return err
+	}
+
+	dependents, err := approvalListers(services, hosted)
 	if err != nil {
 		return err
 	}
@@ -362,7 +412,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 
 	var backups server.Backups
 	if db, ok := st.(*store.Bolt); ok {
-		backups = &dataBackups{cfg: cfg, db: db, audit: auditLog, log: log, now: time.Now}
+		backups = &dataBackups{cfg: cfg, db: db, audit: auditLog, bodies: obsOf(services), rules: approvals, log: log, now: clock.Now}
 	}
 	srv, err := server.New(server.Options{
 		Config:          cfg,
@@ -378,6 +428,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		Permissions:     permissions(services),
 		Accounts:        accounts(services),
 		Agents:          agentsOf(services),
+		Buckets:         bucketsOf(services),
 		AgentRate:       cfg.AgentRate,
 		Temporary:       temporary(services),
 		Faults:          injected,
@@ -386,10 +437,16 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		Audit:           auditLog,
 		LANCA:           lanCA,
 		Isolation:       &iso,
+		Now:             clock.Now,
+		Approvals:       approvals,
+		Dependents:      dependents,
 		Proxy: server.ProxyOptions{
 			CA: ca, Domains: cfg.ProxyDomains, Bypass: bypass, Passthrough: cfg.ProxyPassthrough,
 		},
 	})
+	if errors.Is(err, server.ErrApprovalsNeedEnforce) {
+		return dataError(err)
+	}
 	if err != nil {
 		return err
 	}
@@ -423,6 +480,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		}
 	}
 	ln := listeners[0]
+	srv.ApproveWith(howToApprove(cfg, env, isService, isoSrc, ln.Addr()))
 	servers := []*http.Server{newHTTPServer(srv.Handler(), log)}
 	bound := [][]net.Listener{listeners}
 	defer func() {
@@ -453,10 +511,10 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		if len(inheritedLAN) > 0 {
 			lanGroup = make([]net.Listener, 0, len(inheritedLAN))
 			for _, l := range inheritedLAN {
-				lanGroup = append(lanGroup, wrapLAN(l, cfg, lanCA, ca, log))
+				lanGroup = append(lanGroup, wrapLAN(l, cfg, lanCA, ca, log, clock.Now))
 			}
 		} else {
-			lan, err := listenLAN(ctx, cfg, lanCA, ca, log)
+			lan, err := listenLAN(ctx, cfg, lanCA, ca, log, clock.Now)
 			if err != nil {
 				return err
 			}
@@ -512,12 +570,21 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 	go func() { defer close(agentsDone); srv.RetireAgents(agentsCtx) }()
 	defer func() { stopAgents(); <-agentsDone }()
 
+	// Approvals expire, and changed rules take effect; this too records
+	// to the audit log, and stops before it closes.
+	approvalsCtx, stopApprovals := context.WithCancel(ctx)
+	approvalsDone := make(chan struct{})
+	go func() { defer close(approvalsDone); srv.RunApprovals(approvalsCtx) }()
+	defer func() { stopApprovals(); <-approvalsDone }()
+
 	// The Config recorder captures changes on its triggers and sweep; it
 	// stops before the store closes.
-	recorderCtx, stopRecorder := context.WithCancel(ctx)
-	recorderDone := make(chan struct{})
-	go func() { defer close(recorderDone); srv.RunRecorder(recorderCtx) }()
-	defer func() { stopRecorder(); <-recorderDone }()
+	if !env.noRecorder {
+		recorderCtx, stopRecorder := context.WithCancel(ctx)
+		recorderDone := make(chan struct{})
+		go func() { defer close(recorderDone); srv.RunRecorder(recorderCtx) }()
+		defer func() { stopRecorder(); <-recorderDone }()
+	}
 
 	if smnSvc := smnOf(services); smnSvc != nil {
 		stopSMN := smnSvc.Start(ctx, smnRuntime(ln.Addr(), lanAddr, cfg.LAN, bound, []*tlsca.Authority{ca, lanCA}, auditLog, injected))
@@ -530,6 +597,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 	// it now: idle memory is then what WeiStack keeps, and it is the same
 	// from run to run.
 	debug.FreeOSMemory()
+	setGCPace(env.Getenv, debug.SetGCPercent)
 	if env.OnReady != nil {
 		env.OnReady(ln.Addr())
 	}
@@ -637,6 +705,24 @@ func agentsOf(services []server.Service) server.Agents {
 	return nil
 }
 
+func bucketsOf(services []server.Service) server.BucketAdopter {
+	for _, svc := range services {
+		if b, ok := svc.(server.BucketAdopter); ok {
+			return b
+		}
+	}
+	return nil
+}
+
+func obsOf(services []server.Service) *obs.Service {
+	for _, svc := range services {
+		if s, ok := svc.(*obs.Service); ok {
+			return s
+		}
+	}
+	return nil
+}
+
 func smnOf(services []server.Service) *smn.Service {
 	for _, svc := range services {
 		if s, ok := svc.(*smn.Service); ok {
@@ -673,19 +759,24 @@ func smnRuntime(mainAddr net.Addr, lanAddr string, lan bool, bound [][]net.Liste
 			}
 		}
 	}
-	pool, err := x509.SystemCertPool()
-	if err != nil || pool == nil {
-		pool = x509.NewCertPool()
-	}
-	for _, ca := range cas {
-		if ca != nil {
-			pool.AppendCertsFromPEM(ca.CertPEM())
+	// Read at the first HTTPS delivery: few emulators make one, and the
+	// system's roots cost every start megabytes to parse.
+	roots := sync.OnceValue(func() *x509.CertPool {
+		pool, err := x509.SystemCertPool()
+		if err != nil || pool == nil {
+			pool = x509.NewCertPool()
 		}
-	}
+		for _, ca := range cas {
+			if ca != nil {
+				pool.AppendCertsFromPEM(ca.CertPEM())
+			}
+		}
+		return pool
+	})
 	return smn.Runtime{
 		BaseURL: baseURL,
 		Own:     own,
-		RootCAs: pool,
+		RootCAs: roots,
 		Audit:   auditLog,
 		Faults:  faults,
 	}
@@ -703,24 +794,27 @@ func tokenChecker(services []server.Service) auth.TokenChecker {
 }
 
 // buildServices constructs every emulated service. New services are
-// added here.
+// added here. They go by the engine's clock.
 func buildServices(
 	ctx context.Context, cfg config.Config, projectID, objectDir string,
 	st store.Store, data *budget.Budget, engine *lifecycle.Engine, gen *ids.Generator, log *slog.Logger, directory *identity.Directory,
 	vlt *vault.Vault, trail audit.Reader, sink audit.Sink,
 ) ([]server.Service, map[string][]inventory.Reporter, error) {
+	// No request writes before its permission is decided.
+	st = authz.GuardStore(st)
+	clock := engine.Clock()
 	// KMS keys encrypt for OBS, ECS disks and RDS: it comes first.
 	kmsSvc, err := kms.New(kms.Deps{
 		Quotas: cfg.Quotas,
 		Store:  st, Logger: log, IDs: gen, Vault: vlt, Directory: directory,
-		DefaultRegion: cfg.Region, DefaultProjectID: projectID,
+		DefaultRegion: cfg.Region, DefaultProjectID: projectID, Now: clock.Now,
 	})
 	if err != nil {
 		return nil, nil, err
 	}
 	csmsSvc, err := csms.New(csms.Deps{
 		Store: st, IDs: gen, Engine: engine, Logger: log, Vault: vlt,
-		Keys: kmsSvc, Quotas: cfg.Quotas, Directory: directory,
+		Keys: kmsSvc, Quotas: cfg.Quotas, Directory: directory, Clock: clock.Now,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -729,7 +823,7 @@ func buildServices(
 	if err := csmsSvc.Resume(ctx); err != nil {
 		return nil, nil, err
 	}
-	vpcSvc, err := vpc.New(vpc.Deps{Quotas: cfg.Quotas, Store: st, Engine: engine, IDs: gen, Logger: log})
+	vpcSvc, err := vpc.New(vpc.Deps{Quotas: cfg.Quotas, Store: st, Engine: engine, IDs: gen, Logger: log, Now: clock.Now})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -738,7 +832,7 @@ func buildServices(
 		return nil, nil, err
 	}
 
-	eipSvc, err := eip.New(eip.Deps{Quotas: cfg.Quotas, Store: st, Engine: engine, IDs: gen, Logger: log, Ports: vpcSvc, MaxPerProject: cfg.EIPMaxPerProject})
+	eipSvc, err := eip.New(eip.Deps{Quotas: cfg.Quotas, Store: st, Engine: engine, IDs: gen, Logger: log, Ports: vpcSvc, MaxPerProject: cfg.EIPMaxPerProject, Now: clock.Now})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -747,7 +841,7 @@ func buildServices(
 	imsSvc, err := ims.New(ims.Deps{
 		Quotas: cfg.Quotas,
 		Store:  st, Engine: engine, IDs: gen, Logger: log,
-		DefaultProjectID: projectID, SeedDir: cfg.SeedDir,
+		DefaultProjectID: projectID, SeedDir: cfg.SeedDir, Now: clock.Now,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -758,7 +852,7 @@ func buildServices(
 
 	evsSvc, err := evs.New(evs.Deps{
 		Quotas: cfg.Quotas,
-		Store:  st, Engine: engine, IDs: gen, Logger: log, Images: imsSvc, Keys: kmsSvc,
+		Store:  st, Engine: engine, IDs: gen, Logger: log, Images: imsSvc, Keys: kmsSvc, Now: clock.Now,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -772,6 +866,7 @@ func buildServices(
 		Store:  st, Engine: engine, IDs: gen, Logger: log, Vault: vlt, SeedDir: cfg.SeedDir,
 		Network: vpcSvc, EIPs: eipSvc, Images: imsSvc, Volumes: evsSvc, Keys: kmsSvc,
 		Quota: ecs.Quota{Servers: cfg.ECSMaxServers, VCPUs: cfg.ECSMaxVCPUs},
+		Now:   clock.Now,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -788,7 +883,7 @@ func buildServices(
 
 	kpsSvc, err := kps.New(kps.Deps{
 		Store: st, IDs: gen, Engine: engine, Logger: log, Vault: vlt,
-		Keys: kmsSvc, Servers: ecsSvc, Directory: directory,
+		Keys: kmsSvc, Servers: ecsSvc, Directory: directory, Clock: clock.Now,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -799,7 +894,7 @@ func buildServices(
 	ecsSvc.SetKeypairs(kpsSvc)
 	kmsSvc.Extend(kpsSvc.KMSExtension())
 
-	natSvc, err := nat.New(nat.Deps{Quotas: cfg.Quotas, Store: st, Engine: engine, IDs: gen, Logger: log, VPC: vpcSvc, EIPs: eipSvc})
+	natSvc, err := nat.New(nat.Deps{Quotas: cfg.Quotas, Store: st, Engine: engine, IDs: gen, Logger: log, VPC: vpcSvc, EIPs: eipSvc, Now: clock.Now})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -808,15 +903,18 @@ func buildServices(
 	}
 	vpcSvc.Extend(natSvc.VPCExtension())
 
-	elbSvc, err := elb.New(elb.Deps{Quotas: cfg.Quotas, Store: st, IDs: gen, Logger: log, Vault: vlt, VPC: vpcSvc, EIPs: eipSvc, Servers: ecsSvc})
+	elbSvc, err := elb.New(elb.Deps{Quotas: cfg.Quotas, Store: st, IDs: gen, Logger: log, Vault: vlt, VPC: vpcSvc, EIPs: eipSvc, Servers: ecsSvc, Now: clock.Now})
 	if err != nil {
 		return nil, nil, err
 	}
 	vpcSvc.Extend(elbSvc.VPCExtension())
 
+	var iamSvc *iam.Service // made below
 	obsSvc, err := obs.New(obs.Deps{
 		Quotas: cfg.Quotas, Store: st, IDs: gen, Logger: log, DataDir: objectDir, Keys: kmsSvc, Budget: data,
 		AccountOf: func(ak string) (string, bool) { p, ok := directory.Lookup(ak); return p.AccountID, ok },
+		KeyHeld:   func(r store.Reader, ak string) (bool, error) { return iamSvc.KeyHeld(r, ak) },
+		Now:       clock.Now,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -824,7 +922,7 @@ func buildServices(
 
 	rdsSvc, err := rds.New(rds.Deps{
 		Quotas: cfg.Quotas,
-		Store:  st, Engine: engine, IDs: gen, Logger: log, Network: vpcSvc, Keys: kmsSvc, MaxInstances: cfg.RDSMaxInstances,
+		Store:  st, Engine: engine, IDs: gen, Logger: log, Network: vpcSvc, Keys: kmsSvc, MaxInstances: cfg.RDSMaxInstances, Now: clock.Now,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -832,11 +930,11 @@ func buildServices(
 	if err := rdsSvc.Resume(ctx); err != nil {
 		return nil, nil, err
 	}
-	iamSvc, err := iam.New(iam.Deps{
+	iamSvc, err = iam.New(iam.Deps{
 		Quotas: cfg.Quotas,
 		IDs:    gen, Vault: vlt,
 		Store: st, Logger: log, Directory: directory, DefaultRegion: cfg.Region, DefaultProjectID: projectID,
-		AgentTrip: cfg.AgentTrip, AgentTripWindow: cfg.AgentTripWindow,
+		AgentTrip: cfg.AgentTrip, AgentTripWindow: cfg.AgentTripWindow, Now: clock.Now,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -848,15 +946,7 @@ func buildServices(
 	if err != nil {
 		return nil, nil, err
 	}
-	epsSvc, err := eps.New(log, time.Now())
-	if err != nil {
-		return nil, nil, err
-	}
-	// CTS reads the audit log; it never writes to it.
-	ctsSvc, err := cts.New(cts.Deps{
-		Store: st, Logger: log, Log: trail, Vault: vlt, Accounts: directory,
-		IDs: gen, Quotas: cfg.Quotas, Buckets: ctsBuckets{obsSvc}, Keys: kmsSvc,
-	})
+	epsSvc, err := eps.New(log, clock.Now())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -869,7 +959,15 @@ func buildServices(
 		smnAllow = append(smnAllow, p)
 	}
 	smnSvc, err := smn.New(smn.Deps{
-		Store: st, IDs: gen, Logger: log, Vault: vlt, Quotas: cfg.Quotas, Directory: directory, Allow: smnAllow,
+		Store: st, IDs: gen, Logger: log, Vault: vlt, Quotas: cfg.Quotas, Directory: directory, Allow: smnAllow, Clock: clock,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	// CTS reads the audit log; it never writes to it.
+	ctsSvc, err := cts.New(cts.Deps{
+		Store: st, Logger: log, Log: trail, Vault: vlt, Accounts: directory,
+		IDs: gen, Quotas: cfg.Quotas, Buckets: ctsBuckets{obsSvc}, Topics: smnSvc, Keys: kmsSvc, Now: clock.Now,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -879,7 +977,7 @@ func buildServices(
 		Buckets: obsSvc, Topics: smnSvc, Agencies: iamSvc, Region: cfg.Region,
 		Publisher: smnSvc, Trust: iamSvc, Audit: sink,
 		Objects: obsSvc, KeylessBuckets: cfg.IAM != config.IAMEnforce, SnapshotInterval: cfg.ConfigSnapshotInterval,
-		ChunkInterval: cfg.ConfigNotificationInterval, IDs: gen,
+		ChunkInterval: cfg.ConfigNotificationInterval, IDs: gen, Now: clock.Now,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -891,6 +989,37 @@ func buildServices(
 	return []server.Service{vpcSvc, natSvc, elbSvc, imsSvc, ecsSvc, evsSvc, obsSvc, rdsSvc, iamSvc, stsSvc, epsSvc, kmsSvc, ctsSvc, smnSvc, rmsSvc}, hosted, nil
 }
 
+// approvalListers asks every service what goes with its calls, those too
+// that are served under another one's name. An action has one lister.
+func approvalListers(services []server.Service, hosted map[string][]inventory.Reporter) (map[string]approval.Lister, error) {
+	all := make([]any, 0, len(services)+len(hosted))
+	for _, svc := range services {
+		all = append(all, svc)
+	}
+	for _, name := range slices.Sorted(maps.Keys(hosted)) {
+		for _, svc := range hosted[name] {
+			all = append(all, svc)
+		}
+	}
+	out := map[string]approval.Lister{}
+	for _, svc := range all {
+		l, ok := svc.(approval.DependentLister)
+		if !ok {
+			continue
+		}
+		for action, list := range l.ApprovalListers() {
+			if _, known := actions.Lookup(action); !known || list == nil {
+				return nil, fmt.Errorf("%T lists what goes with %q, which is no action or has no lister", svc, action)
+			}
+			if out[action] != nil {
+				return nil, fmt.Errorf("two services list what goes with %s: %T is the second", action, svc)
+			}
+			out[action] = list
+		}
+	}
+	return out, nil
+}
+
 // ctsBuckets is OBS as CTS's trackers use it.
 type ctsBuckets struct{ obs *obs.Service }
 
@@ -898,9 +1027,17 @@ func (b ctsBuckets) BucketAccount(ctx context.Context, name string) (string, boo
 	return b.obs.BucketAccount(ctx, name)
 }
 
+func (b ctsBuckets) CanCreateBucket(ctx context.Context, owner, name string) (bool, error) {
+	return b.obs.CanCreateBucket(ctx, owner, name)
+}
+
 func (b ctsBuckets) CreateBucket(ctx context.Context, owner, region, name string) error {
 	_, err := b.obs.CreateBucket(ctx, owner, region, name)
 	return err
+}
+
+func (b ctsBuckets) BucketEntry(ctx context.Context, name, of string) (approval.Target, bool, error) {
+	return b.obs.BucketEntry(ctx, name, of)
 }
 
 // objectDataDir returns the directory for OBS object bodies and a
