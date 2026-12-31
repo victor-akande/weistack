@@ -43,6 +43,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/inventory"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
 	"github.com/victor-akande/weistack/internal/core/netx"
+	"github.com/victor-akande/weistack/internal/core/recorder"
 	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/core/vault"
 	"github.com/victor-akande/weistack/internal/server"
@@ -379,7 +380,8 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		data.Track(sized.Size)
 	}
 	data.Track(auditLog.Size)
-	services, hosted, err := buildServices(ctx, cfg, projectID, objectDir, budget.Store(st, data), data, engine, gen, log, directory, vlt, auditLog, auditLog)
+	writers := recorder.NewWriters()
+	services, hosted, err := buildServices(ctx, cfg, projectID, objectDir, writers.Store(budget.Store(st, data)), data, engine, gen, log, directory, vlt, auditLog, auditLog)
 	if err != nil {
 		return err
 	}
@@ -423,6 +425,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		IDs:             gen,
 		Services:        services,
 		HostedReporters: hosted,
+		ConfigWriters:   writers,
 		Directory:       directory,
 		Tokens:          tokenChecker(services),
 		Permissions:     permissions(services),

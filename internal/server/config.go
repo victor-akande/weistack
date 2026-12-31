@@ -55,6 +55,7 @@ func (s *Server) newRecorder(opts Options) (*recorder.Recorder, error) {
 		Logger:            s.log,
 		ReservedAccountID: reserved,
 		RetentionMaxDays:  s.cfg.ConfigRetentionMax,
+		Writers:           opts.ConfigWriters,
 		SweepInterval:     s.cfg.ConfigInterval,
 		LifecycleDelay:    s.cfg.LifecycleDelay,
 	})
@@ -63,9 +64,17 @@ func (s *Server) newRecorder(opts Options) (*recorder.Recorder, error) {
 // RunRecorder runs the Config recorder's triggers and sweep until ctx ends.
 func (s *Server) RunRecorder(ctx context.Context) {
 	if s.recorder != nil {
+		// What changed while WeiStack was stopped is no request's.
+		if _, err := s.recorder.CaptureAll(ctx); err != nil && ctx.Err() == nil {
+			s.log.WarnContext(ctx, "config recorder capture failed", "error", err)
+		}
 		s.recorder.Run(ctx)
 	}
 }
+
+// agentsPath is the admin path that makes and removes agents, which are
+// IAM users, agencies and policies.
+const agentsPath = "/_weistack/agents"
 
 // recordConfig tells the Config recorder about every successful mutating
 // service request, so it captures the change (A4). It is independent of
@@ -77,17 +86,21 @@ func (s *Server) recordConfig(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sw := &statusWriter{ResponseWriter: w}
 		next.ServeHTTP(sw, r)
-		if !mutating(r.Method) || isAdminPath(r.URL.Path) {
+		info := reqctx.From(r.Context())
+		if !mutating(r.Method) || isAdminPath(r.URL.Path) && !strings.HasPrefix(r.URL.Path, agentsPath+"/") && r.URL.Path != agentsPath {
+			// A list can make a default resource.
+			if s.recorder.Wrote(info.RequestID) {
+				s.recorder.Notify()
+			}
 			return
 		}
 		if code := sw.statusCode(); code < 200 || code > 299 {
 			return
 		}
-		info := reqctx.From(r.Context())
 		if op := info.Operation(); r.Method == http.MethodPost && (readOnlyOperation(op) || credentialOperations[op]) {
 			return
 		}
-		s.recorder.Notify(info.RequestID)
+		s.recorder.Notify()
 	})
 }
 

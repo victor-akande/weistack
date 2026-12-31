@@ -124,6 +124,9 @@ type Options struct {
 	// its resources must not be listed here too: the inventory refuses a
 	// resource reported twice.
 	HostedReporters map[string][]inventory.Reporter
+	// ConfigWriters know which request made each change, for Config's
+	// history; nil leaves its items without request IDs.
+	ConfigWriters *recorder.Writers
 	// LANCA is the CA of -lan's listener, served at /_weistack/lan-ca;
 	// nil without -lan.
 	LANCA *tlsca.Authority

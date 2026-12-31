@@ -238,4 +238,7 @@ func (s *Server) retireAgents(ctx context.Context) {
 	for _, a := range retired {
 		s.recordAgent(nil, "agent.retired", a, "")
 	}
+	if len(retired) > 0 && s.recorder != nil {
+		s.recorder.Notify()
+	}
 }

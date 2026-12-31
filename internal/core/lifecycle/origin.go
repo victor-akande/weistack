@@ -41,10 +41,22 @@ func withOrigin(ctx context.Context, o Origin) context.Context {
 	return context.WithValue(ctx, originKey{}, o)
 }
 
+type unaskedKey struct{}
+
+// Unasked returns ctx for a change that comes from no request, although one
+// carries it out: a request that finds a resource whose time is over removes
+// it. The context keeps the rest, such as the request's permission check.
+func Unasked(ctx context.Context) context.Context {
+	return context.WithValue(ctx, unaskedKey{}, true)
+}
+
 // OriginFrom returns the origin of a task scheduled from ctx: the request
 // in ctx, or, inside a running task's Run, that task's origin. Without
-// either it is empty. Chain In to name the tenant.
+// either, or with Unasked, it is empty. Chain In to name the tenant.
 func OriginFrom(ctx context.Context) Origin {
+	if ctx.Value(unaskedKey{}) != nil {
+		return Origin{}
+	}
 	if info := reqctx.From(ctx); info.RequestID != "" {
 		d := info.Draft()
 		return Origin{
