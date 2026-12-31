@@ -66,6 +66,9 @@ From v0.7.0 it also creates:
   tombstone; `ids.json` records the last `commit_seq`, and the test checks
   that the next capture continues from it
 
+Approval rules, from v0.8.0, are kept beside the CA and not in the data
+directory. Their fixtures are in `internal/core/authority/testdata`.
+
 `ids.json` records their IDs for the test. The CA goes to a scratch
 directory and is not committed: v0.1.0 kept it in the data directory, and
 its private key does not belong in the repository. The RDS password is

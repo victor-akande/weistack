@@ -60,8 +60,8 @@ env:
   GO_VERSION: "1.27.5"
   # The latest release, which the upgrade jobs start from, and its commit.
   # Set both after a release.
-  LAST_RELEASE: "0.7.25"
-  LAST_RELEASE_COMMIT: "303a14e4d27070f8d4e81f27236bf7223bc86bda"
+  LAST_RELEASE: "0.8.0"
+  LAST_RELEASE_COMMIT: "28d966b0d700dd2c492487c447b33bce2a2dbe81"
 
 jobs:
   linux:
