@@ -128,9 +128,11 @@ Invoke-RestMethod -Method Post -Uri "http://localhost:8780/_weistack/faults" -Co
 - Global services (IAM, STS, EPS and Config) belong to no region: the
   outage does not reach them, and a fault that names one of them takes no
   `region`. OBS endpoints do name a region, so OBS is part of the outage.
-- For OBS, too, the endpoint counts, not where the bucket is: WeiStack
-  answers for a bucket on any region's endpoint, so a bucket in the failed
-  region can still be read through another region's.
+- For OBS, too, the endpoint counts. A bucket answers only on its own
+  region's endpoint, so one in the failed region cannot be read through
+  another region's. Two ways to it stay open: an address that names no
+  region, such as `obs.localhost`, and copying one of its objects to a
+  bucket in another region.
 - Only requests fail. Resources keep their state, and work already
   started, such as a server being built, still finishes.
 - When several faults match a request, the oldest one applies.

@@ -23,14 +23,15 @@ func HostBucketAsSent(hostport string) string {
 		host = h
 	}
 	labels := strings.Split(host, ".")
-	// The service label is the last "obs" that is followed by a region
-	// or by "localhost"; a bucket may be called "obs" too.
-	for i := len(labels) - 2; i >= 1; i-- {
+	// The service label is the last "obs" that is followed by a region, by
+	// "localhost" or by the two labels of a domain, as the server's routing
+	// has it; a bucket may be called "obs" too.
+	for i := len(labels) - 2; i >= 0; i-- {
 		if !strings.EqualFold(labels[i], "obs") {
 			continue
 		}
 		next := strings.ToLower(labels[i+1])
-		if regionLabelRE.MatchString(next) || (next == "localhost" && i+2 == len(labels)) {
+		if regionLabelRE.MatchString(next) || next == "localhost" && i+2 == len(labels) || i+3 == len(labels) {
 			return strings.Join(labels[:i], ".")
 		}
 	}

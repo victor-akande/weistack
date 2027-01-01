@@ -63,7 +63,7 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 	if m, region, ok := s.byHost(r.Host); ok {
 		info.Service = m.svc.Name()
 		if region != "" {
-			info.Region = region
+			info.Region, info.EndpointRegion = region, region
 		}
 		s.dispatch(m, w, r, r.URL)
 		return
@@ -218,14 +218,15 @@ func validProjectID(s string) bool {
 // "localhost", or when only the two labels of a domain follow it, as for
 // the region-less hosts of global services such as IAM; those take the
 // default region. So a bucket that happens to be called "vpc" is not
-// mistaken for the VPC service.
+// mistaken for the VPC service. The last such label is the service's: what
+// is before it is a bucket name, which can look like a host name itself.
 func (s *Server) byHost(hostport string) (m *mounted, region string, ok bool) {
 	host := hostport
 	if h, _, err := net.SplitHostPort(hostport); err == nil {
 		host = h
 	}
 	labels := strings.Split(strings.ToLower(host), ".")
-	for i := 0; i+1 < len(labels); i++ {
+	for i := len(labels) - 2; i >= 0; i-- {
 		m, found := s.services[labels[i]]
 		if !found {
 			continue

@@ -82,11 +82,6 @@ backup that only Johannesburg's key can open is of no use tonight.
   their encryption and their loss.
 - **The region fails for requests only.** What was in it is still there
   when it comes back. After a real disaster, it may not be.
-- **WeiStack answers for a bucket on any region's endpoint**
-  ([issue #363](https://github.com/victor-akande/weistack/issues/363)). So
-  Johannesburg's bucket could still be read through Singapore's endpoint,
-  which would be a false rescue. `shop.py` never does that: it reaches
-  each bucket through its own region's endpoint only.
 
 ## Before you start
 
