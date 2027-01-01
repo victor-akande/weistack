@@ -126,6 +126,9 @@ func (s *Service) handleInitiateUpload(c *call) error {
 		if err := approval.Confirm(ctx, actionPutObject, []string{ObjectURN(b.Name, u.Key)}, startEntries(b, u.Key)); err != nil {
 			return err
 		}
+		if err := s.sealUnderDefault(ctx, b.Region, enc); err != nil {
+			return err
+		}
 		return s.uploads(b.Name).Create(ctx, u.ID, u)
 	}); err != nil {
 		return err

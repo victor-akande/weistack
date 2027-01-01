@@ -55,6 +55,13 @@ type Resolver interface {
 	Resolve(ctx context.Context, region, keyID, service string) (string, error)
 }
 
+// Sealer seals a data key that the caller made, so that a service can use
+// one before it knows that its default key is to be made.
+type Sealer interface {
+	// SealDataKey is NewDataKey for the data key plain, of 32 bytes.
+	SealDataKey(ctx context.Context, region, keyID, service string, plain []byte) (DataKey, error)
+}
+
 // DefaultFinder finds a service's default key without making it.
 type DefaultFinder interface {
 	// DefaultKeyID returns the ID of the service's default key in the

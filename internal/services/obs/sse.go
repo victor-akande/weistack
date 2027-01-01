@@ -1,6 +1,7 @@
 package obs
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -60,10 +61,16 @@ type sse struct {
 	// DataKey is the data key, sealed by KMS; IV the body's.
 	DataKey []byte `json:"data_key,omitempty"`
 	IV      []byte `json:"iv,omitempty"`
+
+	// unsealed is the data key while the default key that will seal it does
+	// not exist: sealUnderDefault makes that key once the write is accepted.
+	unsealed []byte
 }
 
 // encrypted reports whether the body is stored encrypted.
-func (e *sse) encrypted() bool { return e != nil && e.Algorithm == sseKMS && len(e.DataKey) > 0 }
+func (e *sse) encrypted() bool {
+	return e != nil && e.Algorithm == sseKMS && len(e.DataKey)+len(e.unsealed) > 0
+}
 
 // sseRequest is the encryption a request asks for.
 type sseRequest struct {
@@ -146,6 +153,15 @@ func (s *Service) newSSE(c *call, region string, req sseRequest) (*sse, error) {
 		}
 		resolvedFirst = true
 	}
+	if resolvedFirst && req.KeyID == "" {
+		missing, err := s.noDefaultKey(c, region)
+		if err != nil {
+			return nil, err
+		}
+		if missing {
+			return newUnsealed(req)
+		}
+	}
 	dk, err := s.keys.NewDataKey(c.r.Context(), region, req.KeyID, kmsService)
 	if err != nil {
 		return nil, kmsError(err)
@@ -162,6 +178,52 @@ func (s *Service) newSSE(c *call, region string, req sseRequest) (*sse, error) {
 		return nil, err
 	}
 	return &sse{Algorithm: sseKMS, DataAlgorithm: req.DataAlgorithm, KeyURN: dk.KeyURN, DataKey: dk.Sealed, IV: iv}, nil
+}
+
+// noDefaultKey reports whether using obs/default would make it, and
+// sealUnderDefault can do so later.
+func (s *Service) noDefaultKey(c *call, region string) (bool, error) {
+	if _, ok := s.keys.(cmk.Sealer); !ok {
+		return false, nil
+	}
+	_, err := s.keys.ResolveAlias(c.r.Context(), region, kmsService+"/default")
+	if errors.Is(err, cmk.ErrNotFound) {
+		return true, nil
+	}
+	return false, err
+}
+
+// newUnsealed is an encryption whose data key no KMS key has sealed yet.
+func newUnsealed(req sseRequest) (*sse, error) {
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return nil, err
+	}
+	iv, err := newIV()
+	if err != nil {
+		return nil, err
+	}
+	return &sse{Algorithm: sseKMS, DataAlgorithm: req.DataAlgorithm, IV: iv, unsealed: key}, nil
+}
+
+// sealUnderDefault seals the data key of e, if it is not sealed yet, with
+// obs/default, which this makes. It is called after the last check of a
+// write, so that a refused one leaves no key behind.
+func (s *Service) sealUnderDefault(ctx context.Context, region string, e *sse) error {
+	if e == nil || e.unsealed == nil {
+		return nil
+	}
+	sealer, ok := s.keys.(cmk.Sealer)
+	if !ok {
+		return errNoKMS
+	}
+	dk, err := sealer.SealDataKey(ctx, region, "", kmsService, e.unsealed)
+	if err != nil {
+		return kmsError(err)
+	}
+	clear(e.unsealed)
+	e.KeyURN, e.DataKey, e.unsealed = dk.KeyURN, dk.Sealed, nil
+	return nil
 }
 
 // keyResource is a KMS key's URN, from OBS's <region>:<account>:key/<id>.
@@ -207,9 +269,12 @@ func (s *Service) cipherFor(c *call, region string, e *sse) (cipher.Block, error
 	if s.keys == nil {
 		return nil, errNoKMS
 	}
-	key, err := s.keys.OpenDataKey(c.r.Context(), region, e.DataKey)
-	if err != nil {
-		return nil, kmsError(err)
+	key := e.unsealed
+	if key == nil {
+		var err error
+		if key, err = s.keys.OpenDataKey(c.r.Context(), region, e.DataKey); err != nil {
+			return nil, kmsError(err)
+		}
 	}
 	if e.DataAlgorithm == dataSM4 {
 		return sm4.NewCipher(key[:16])

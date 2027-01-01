@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/victor-akande/weistack/internal/core/cmk"
 	"github.com/victor-akande/weistack/internal/core/quota"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 )
@@ -497,6 +499,33 @@ func TestSecretConcurrency(t *testing.T) {
 	}
 	if okCount != 1 || dupCount != workers-1 {
 		t.Fatalf("ok=%d dup=%d, want ok=1 dup=%d", okCount, dupCount, workers-1)
+	}
+}
+
+// TestRefusedSecretLeavesNoDefaultKey: csms/default is made only for a
+// secret that is created (#429).
+func TestRefusedSecretLeavesNoDefaultKey(t *testing.T) {
+	limit := 1
+	e := newEnvQuotas(t, quota.For(map[quota.Key]int{quota.CSMSSecret: limit}))
+	status, raw := e.call(t, http.MethodPost, "/v1.0/{project}/kms/create-key", `{"key_alias":"custom-cmk"}`)
+	if status != http.StatusOK {
+		t.Fatalf("create-key: %d %s", status, raw)
+	}
+	key, err := e.kms.ResolveAlias(t.Context(), testRegion, "custom-cmk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const path = "/v1/{project}/secrets"
+	if status, raw = e.call(t, http.MethodPost, path, `{"name":"taken","secret_string":"a","kms_key_id":"`+key+`"}`); status != http.StatusOK {
+		t.Fatalf("create: %d %s", status, raw)
+	}
+	for _, name := range []string{"taken", "over-quota"} {
+		if status, raw = e.call(t, http.MethodPost, path, `{"name":"`+name+`","secret_string":"b"}`); status < 400 || status > 499 {
+			t.Fatalf("create %s: %d %s, want a refusal", name, status, raw)
+		}
+		if _, err := e.kms.ResolveAlias(t.Context(), testRegion, "csms/default"); !errors.Is(err, cmk.ErrNotFound) {
+			t.Fatalf("after the refused secret %s: csms/default: %v, want none", name, err)
+		}
 	}
 }
 

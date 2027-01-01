@@ -149,11 +149,17 @@ func (s *Service) handleCreateSecret(w http.ResponseWriter, r *http.Request, t T
 		return invalid
 	}
 
-	resolvedKeyID, plainKey, sealedKey, err := s.newVersionDataKey(r, t.Region, kmsKeyID, checkedKeyURN)
-	if err != nil {
-		return err
+	var (
+		resolvedKeyID       string
+		plainKey, sealedKey []byte
+		err                 error
+	)
+	defer func() { clear(plainKey) }()
+	if kmsKeyID != "" {
+		if resolvedKeyID, plainKey, sealedKey, err = s.newVersionDataKey(r, t.Region, kmsKeyID, checkedKeyURN); err != nil {
+			return err
+		}
 	}
-	defer clear(plainKey)
 
 	s.mu.Lock()
 	sec, err := func() (Secret, error) {
@@ -172,6 +178,12 @@ func (s *Service) handleCreateSecret(w http.ResponseWriter, r *http.Request, t T
 		if !s.quotas.Allows(quota.CSMSSecret, len(existing), 1) {
 			quota.Refuse(ctx, quota.CSMSSecret)
 			return Secret{}, errSecretQuota
+		}
+		if kmsKeyID == "" {
+			// This can make csms/default, so it comes after the last check.
+			if resolvedKeyID, plainKey, sealedKey, err = s.newVersionDataKey(r, t.Region, "", checkedKeyURN); err != nil {
+				return Secret{}, err
+			}
 		}
 
 		secID := s.ids.UUID()
