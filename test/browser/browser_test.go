@@ -288,6 +288,9 @@ func (e *env) browser() {
 		case *runtime.EventExceptionThrown:
 			problem = fmt.Sprintf("%+v", ev.ExceptionDetails)
 		case *log.EventEntryAdded:
+			if strings.HasSuffix(ev.Entry.URL, "/favicon.ico") {
+				return // Chrome asks for it with some settings, and the page has none
+			}
 			problem = ev.Entry.Text
 		default:
 			return

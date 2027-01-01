@@ -120,6 +120,9 @@ sudo "$bin" backup -service -out "$work/before-upgrade.tar.gz"
 install_service "$new" "upgrading"
 check upgraded
 more on-new
+# v0.8 and older do not start with the approval page's socket, so they are
+# installed after an uninstall, which keeps the data.
+[[ $os != linux ]] || sudo "$bin" service uninstall
 install_service "$old" "going back to $version"
 check back
 more on-old-again
