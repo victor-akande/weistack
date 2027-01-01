@@ -290,6 +290,15 @@ func approvalsRevoke(env Env, args []string) error {
 	if help || err != nil {
 		return err
 	}
+	whose := "" // read before it is gone
+	if a, err := authority.Open(o); err == nil {
+		state, _ := a.State()
+		for _, p := range state.Passkeys {
+			if p.Name() == pos[0] {
+				whose = fmt.Sprintf(" the passkey %s of %s", shown(p.Label), shown(p.Approver))
+			}
+		}
+	}
 	if err := authority.Revoke(o, pos[0]); err != nil {
 		if errors.Is(err, authority.ErrUnknownPasskey) {
 			err = fmt.Errorf("no passkey has the ID %q: see %s", shown(pos[0]), approvalsCall(env, "list"))
@@ -307,7 +316,7 @@ func approvalsRevoke(env Env, args []string) error {
 	if env.Stdout == nil {
 		return nil
 	}
-	says := "Revoked. What it approved and was not used yet is not approved any more.\n"
+	says := "Revoked" + whose + ". What it approved and was not used yet is not approved any more.\n"
 	if left == 0 {
 		says += "No passkey is left, so nothing can be approved. Run: " + approvalsCall(env, "recover") + "\n"
 	}

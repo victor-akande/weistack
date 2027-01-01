@@ -584,7 +584,7 @@ ws approvals revoke e63a5f429212fb23
 ```
 
 ```text
-Revoked. What it approved and was not used yet is not approved any more.
+Revoked the passkey Ben's phone of ben. What it approved and was not used yet is not approved any more.
 ```
 
 Does the phone still count? Build the old copy again. Type `yes`, and wait for

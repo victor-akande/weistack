@@ -109,7 +109,7 @@ func TestPasskeyCommands(t *testing.T) {
 
 	_, errOut = run(exitData, "revoke", "0123")
 	has(errOut, `no passkey has the ID "0123"`)
-	if out, _ = run(exitOK, "revoke", first.Name()); strings.Contains(out, "No passkey is left") {
+	if out, _ = run(exitOK, "revoke", first.Name()); !strings.HasPrefix(out, "Revoked the passkey "+first.Label+" of "+first.Approver+". ") || strings.Contains(out, "No passkey is left") {
 		t.Errorf("revoking one of two: %q", out)
 	}
 	out, _ = run(exitOK, "revoke", second.Name())
