@@ -79,7 +79,7 @@ def same(text):
                           (r"\b[0-9A-Z]{20}\b", "KEY"), (r"\bbuilder-[0-9a-f]{6}\b", "SESSION"),
                           (r"\b[0-9a-f]{16}\b", "HASH"), (r"\d{4}-\d\d-\d\d", "DATE"), (r"\d\d:\d\d:\d\d", "TIME"),
                           (r"\bepoch \d+", "epoch N"), (r"\b\d+ events \(1 to \d+\)", "N events"),
-                          (r"\b\d+ checkpoints", "N checkpoints"), (r"its reason: .*", "its reason: R")):
+                          (r"\b\d+ segments", "N segments"), (r"\b\d+ checkpoints", "N checkpoints"), (r"its reason: .*", "its reason: R")):
         text = re.sub(pattern, name, text)
     return "\n".join(line.rstrip() for line in text.strip("\n").split("\n"))
 

@@ -66,7 +66,7 @@ function Get-Same([string]$Text) {
             @('\bap-[a-z2-9]{16}\b', 'AP'), @('\b[0-9a-f]{32}(in\d\d)?\b', 'ID'), @('\b[0-9A-Z]{20}\b', 'KEY'),
             @('\bbuilder-[0-9a-f]{6}\b', 'SESSION'), @('\b[0-9a-f]{16}\b', 'HASH'), @('\d{4}-\d\d-\d\d', 'DATE'),
             @('\d\d:\d\d:\d\d', 'TIME'), @('\bepoch \d+', 'epoch N'), @('\b\d+ events \(1 to \d+\)', 'N events'),
-            @('\b\d+ checkpoints', 'N checkpoints'), @('its reason: .*', 'its reason: R'))) {
+            @('\b\d+ segments', 'N segments'), @('\b\d+ checkpoints', 'N checkpoints'), @('its reason: .*', 'its reason: R'))) {
         $Text = $Text -creplace $p[0], $p[1]
     }
     (($Text.Trim("`n") -split "`n") | ForEach-Object { $_.TrimEnd() }) -join "`n"
