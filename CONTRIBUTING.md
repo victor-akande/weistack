@@ -1,20 +1,24 @@
 # Contributing to WeiStack
 
-## Workflow: GitHub flow
+## Workflow
 
-`main` is always releasable and is protected: nothing is pushed to it directly.
+Work for the next release is collected on `next`. `main` holds what has been
+released and is protected: nothing is pushed to it directly.
 
-1. Branch from an up-to-date `main`. Name the branch `<type>/<short-topic>`,
-   for example `feat/vpc-subnets` or `fix/ecs-job-status`.
+1. Branch from an up-to-date `next`, and open the pull request against `next`.
+   GitHub suggests `main`, so change the base branch. Name the branch
+   `<type>/<short-topic>`, for example `feat/vpc-subnets` or
+   `fix/ecs-job-status`.
 2. Commit in small steps using [Conventional Commits](https://www.conventionalcommits.org/):
    `feat(ecs): add batch stop`, `fix(vpc): reject overlapping subnets`.
    Types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore`.
 3. Push early and open a pull request (draft is fine) so CI runs.
 4. CI must be green and review threads resolved before merging.
-5. Squash-merge. The pull request title becomes the commit on `main`, so it
+5. Squash-merge. The pull request title becomes the commit on `next`, so it
    must also be a Conventional Commit. The branch is deleted on merge.
 
-Releases are cut by tagging `main` (`vMAJOR.MINOR.PATCH`, semantic versioning).
+For a release, a maintainer merges `next` into `main` and tags `main`
+(`vMAJOR.MINOR.PATCH`, semantic versioning).
 
 ## Releasing
 
@@ -130,15 +134,16 @@ maintainers find themselves.
 3. **Approve.** The project lead reviews the proposed labels, changes
    any they disagree with, removes `awaiting-approval` and assigns the
    issue. Work starts only after that.
-4. **Fix.** Branch `fix/<issue>-<short-topic>` from `main`, for example
+4. **Fix.** Branch `fix/<issue>-<short-topic>` from `next`, for example
    `fix/142-vpc-cidr-overlap`. The pull request says `Fixes #142`, gives
    the root cause, and adds a **regression test that fails without the
    fix**. A change that breaks clients or stored data is marked
    `fix(scope)!:` with a `BREAKING CHANGE:` footer and labelled
    `breaking-change`. Before 1.0, a breaking change waits for the next
    minor release and never ships in a patch release.
-5. **Close.** Merging the pull request closes the issue, and the release
-   notes list it.
+5. **Close.** A maintainer closes the issue once the pull request is
+   merged into `next` (GitHub does this by itself only for `main`), and the
+   release notes list it.
 
 ### Priority
 
