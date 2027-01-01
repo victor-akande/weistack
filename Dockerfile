@@ -35,6 +35,7 @@ LABEL org.opencontainers.image.title="WeiStack" \
       org.opencontainers.image.licenses="Apache-2.0"
 
 COPY --from=build /out/weistack /weistack
+COPY --from=build /src/LICENSE /src/THIRD_PARTY_NOTICES /licenses/
 COPY --from=build --chown=65532:65532 /out/data /data
 
 # Inside a container the emulator must listen on all interfaces to be
