@@ -748,3 +748,55 @@ func TestNamesAreDifferent(t *testing.T) {
 		}
 	}
 }
+
+// TestFullDiskChangesNothing: when a passkey change cannot be written, it
+// reports that, and what was in force before stays in force.
+func TestFullDiskChangesNothing(t *testing.T) {
+	full := errors.New("no space left on device")
+	for name, change := range map[string]func(o Options, a *Authority, inv Invitation) error{
+		"invite":  func(o Options, _ *Authority, _ Invitation) error { return second(Invite(o, "alice", "")) },
+		"recover": func(o Options, _ *Authority, _ Invitation) error { return second(Recover(o, "alice", "")) },
+		"revoke":  func(o Options, _ *Authority, _ Invitation) error { return Revoke(o, Passkey{ID: []byte("one")}.Name()) },
+		"suspend": func(_ Options, a *Authority, _ Invitation) error { return a.Suspend([]byte("one"), "counter") },
+		"used": func(_ Options, a *Authority, _ Invitation) error {
+			k := testKey("one")
+			k.Counter = 9
+			return a.Used(k)
+		},
+		"activate": func(_ Options, a *Authority, inv Invitation) error {
+			return second(a.Activate(inv.ID, []byte("one"), testKey("two"), "two"))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := options(t)
+			mustApply(t, o, testRules)
+			mustEnroll(t, o, "one", "")
+			a := mustOpen(t, o)
+			inv, err := a.Redeem(mustInvite(t, o), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			before, files := mustState(t, o), tree(t, o.TLSDir)
+			old := write
+			defer func() { write = old }()
+			write = func(f *os.File, b []byte) (int, error) {
+				n, _ := f.Write(b[:len(b)/2])
+				return n, full
+			}
+			if err := change(o, a, inv); !errors.Is(err, full) {
+				t.Fatalf("it reports %v", err)
+			}
+			write = old
+			if now := tree(t, o.TLSDir); !maps.Equal(files, now) {
+				t.Errorf("files changed: %v, before %v", now, files)
+			}
+			now, err := a.State()
+			if err != nil || !now.PasskeyMode || now.Epoch != before.Epoch || active(now) != "one" || now.Passkeys[0].Counter != 1 {
+				t.Errorf("in force: %+v, %v", now, err)
+			}
+			if err := change(o, a, inv); err != nil {
+				t.Errorf("again, with room: %v", err)
+			}
+		})
+	}
+}

@@ -51,6 +51,7 @@ var (
 	afterStep = func(string) {}
 	lstat     = lstatFile
 	chmod     = os.Chmod
+	write     = (*os.File).Write
 
 	lockTimeout = 5 * time.Second
 	lockPoll    = 10 * time.Millisecond
@@ -287,7 +288,7 @@ func writeFile(path string, data []byte) (err error) {
 	if err := keepMode(tmp, fileMode); err != nil {
 		return err
 	}
-	if _, err := f.Write(data); err != nil {
+	if _, err := write(f, data); err != nil {
 		return err
 	}
 	if err := f.Sync(); err != nil {
