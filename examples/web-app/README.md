@@ -733,7 +733,7 @@ repository that holds these files. On each pull request it starts
 WeiStack inside the job with the [GitHub Action](../../docs/github-action.md):
 
 ```yaml
-- uses: victor-akande/weistack@v0.7.1
+- uses: victor-akande/weistack@v0.8.0
   id: weistack
   with:
     iam: enforce
