@@ -28,6 +28,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/ids"
 	"github.com/victor-akande/weistack/internal/core/lifecycle"
 	"github.com/victor-akande/weistack/internal/core/policy"
+	"github.com/victor-akande/weistack/internal/core/recorder"
 	"github.com/victor-akande/weistack/internal/core/sigcheck"
 	"github.com/victor-akande/weistack/internal/core/store"
 	"github.com/victor-akande/weistack/internal/server"
@@ -300,7 +301,8 @@ func newAuthzInstance(t *testing.T) *authzInstance {
 		<-done
 	})
 	gen := ids.New()
-	services, hosted, err := buildServices(t.Context(), cfg, authzProject, in.objects, in.store, nil,
+	writers := recorder.NewWriters()
+	services, hosted, err := buildServices(t.Context(), cfg, authzProject, in.objects, writers.Store(in.store), nil,
 		in.engine, gen, log, directory, vlt, audit.DirReader(t.TempDir()), in.sink)
 	if err != nil {
 		t.Fatal(err)
@@ -309,7 +311,7 @@ func newAuthzInstance(t *testing.T) *authzInstance {
 	in.accounts = accounts(services)
 	srv, err := server.New(server.Options{
 		Config: cfg, ProjectID: authzProject, Logger: log, Store: in.store, Engine: in.engine, IDs: gen,
-		Services: services, HostedReporters: hosted, Directory: directory,
+		Services: services, HostedReporters: hosted, ConfigWriters: writers, Directory: directory,
 		Tokens: tokenChecker(services), Permissions: in.grants, Accounts: accounts(services),
 		Agents: agentsOf(services), Temporary: temporary(services), Sealer: vlt, Audit: in.sink,
 	})

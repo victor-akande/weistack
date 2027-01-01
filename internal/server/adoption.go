@@ -108,7 +108,7 @@ func (s *Server) adoptBuckets(r *http.Request, account string, body adoptRequest
 	}
 	// Config sees the buckets' new account without waiting for its sweep.
 	if s.recorder != nil {
-		s.recorder.Notify(reqctx.From(r.Context()).RequestID)
+		s.recorder.Notify()
 	}
 	s.log.InfoContext(r.Context(), "buckets adopted", "count", len(got), "account_id", account)
 	return got, nil

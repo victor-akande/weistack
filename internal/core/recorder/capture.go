@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/victor-akande/weistack/internal/core/ids"
@@ -32,6 +33,9 @@ type CaptureSnapshot struct {
 	// and reported without error in this capture (A3). Types absent from
 	// KnownTypes are treated as unknown and skipped.
 	KnownTypes map[inventory.Type]bool
+	// Incomplete is set when a service failed to report, so that a later
+	// capture may find changes made before this one.
+	Incomplete bool
 }
 
 // Source collects a CaptureSnapshot for the recorder.
@@ -65,6 +69,7 @@ func (s inventorySource) Collect(ctx context.Context) (CaptureSnapshot, error) {
 	return CaptureSnapshot{
 		Resources:  ps.Resources,
 		KnownTypes: ps.KnownTypes,
+		Incomplete: len(ps.Errors) > 0,
 	}, nil
 }
 
@@ -88,6 +93,9 @@ type Options struct {
 	// RetentionMaxDays caps per-item retention in days (-config-retention-max).
 	// 0 means no cap (Q9).
 	RetentionMaxDays int
+	// Writers know which request made a change. Without them, history
+	// items name none.
+	Writers *Writers
 	// Clock supplies wall time and timers. Nil uses real time.
 	Clock Clock
 	// DebounceDelay is the mutation trigger debounce window (default 1s).
@@ -135,15 +143,18 @@ type Recorder struct {
 	sweepInterval     time.Duration
 	lifecycleDelay    time.Duration
 
-	// acctMu guards per-account capture locks so one capture runs at a
-	// time per account.
+	// acctMu guards the per-account locks, which keep an account's capture
+	// and its deliveries apart.
 	acctMu    sync.Mutex
 	acctLocks map[string]*sync.Mutex
 
-	// pendingMu guards pending mutation triggers and request_id tracking (A17).
-	pendingMu        sync.Mutex
-	pendingMutations int
-	pendingRequestID string
+	// captureMu lets one capture run at a time, so that each finds only the
+	// changes made since the one before it.
+	captureMu sync.Mutex
+
+	// pending counts the changes that the next capture is for.
+	pending atomic.Int64
+	writers *Writers
 
 	// hookMu guards hooks, run after every successful CaptureAll.
 	hookMu sync.Mutex
@@ -185,7 +196,11 @@ func New(opts Options) (*Recorder, error) {
 	if sweep <= 0 {
 		sweep = DefaultSweepInterval
 	}
-	return &Recorder{
+	writers := opts.Writers
+	if writers == nil {
+		writers = NewWriters()
+	}
+	r := &Recorder{
 		store:             opts.Store,
 		source:            opts.Source,
 		ids:               gen,
@@ -201,11 +216,19 @@ func New(opts Options) (*Recorder, error) {
 		lifecycleDelay:    opts.LifecycleDelay,
 		acctLocks:         make(map[string]*sync.Mutex),
 		kick:              make(chan struct{}, 1),
-	}, nil
+		writers:           writers,
+	}
+	writers.mu.Lock()
+	writers.onTask = r.Notify
+	writers.mu.Unlock()
+	return r, nil
 }
 
 // SetTracker stores or replaces the recorder configuration for accountID.
 func (r *Recorder) SetTracker(ctx context.Context, accountID string, t Tracker) error {
+	// The next capture can find old changes of the types it adds.
+	r.writers.lose()
+	defer r.writers.lose()
 	if t.UpdatedAt.IsZero() {
 		t.UpdatedAt = r.clock.Now().UTC()
 	}
@@ -233,41 +256,40 @@ func (r *Recorder) accountLock(accountID string) *sync.Mutex {
 	return m
 }
 
-func (r *Recorder) consumePendingRequestID() string {
-	r.pendingMu.Lock()
-	defer r.pendingMu.Unlock()
-	var reqID string
-	if r.pendingMutations == 1 {
-		reqID = r.pendingRequestID
-	}
-	r.pendingMutations = 0
-	r.pendingRequestID = ""
-	return reqID
-}
-
 // CaptureAll runs one synchronous capture for every account that has a Tracker.
 // When no account has a Tracker, it returns immediately without collecting the
 // inventory (Q3 a, A5).
 func (r *Recorder) CaptureAll(ctx context.Context) (CaptureResult, error) {
-	return r.captureAllWithRequest(ctx, r.consumePendingRequestID())
+	out, err := r.captureAll(ctx)
+	if err == nil && out.Accounts > 0 {
+		r.runHooks(ctx)
+	}
+	return out, err
 }
 
-func (r *Recorder) captureAllWithRequest(ctx context.Context, singleRequestID string) (CaptureResult, error) {
+func (r *Recorder) captureAll(ctx context.Context) (out CaptureResult, err error) {
+	r.captureMu.Lock()
+	defer r.captureMu.Unlock()
+	r.pending.Store(0)
+	start := r.writers.now()
+
 	trackers, err := ListTrackers(ctx, r.store)
 	if err != nil {
 		return CaptureResult{}, err
 	}
 	if len(trackers) == 0 {
+		r.writers.captured(start, true, nil)
 		return CaptureResult{}, nil
 	}
 	snap, err := r.source.Collect(ctx)
 	if err != nil {
 		return CaptureResult{}, err
 	}
-	var out CaptureResult
+	read := span{from: start, to: r.writers.now()}
 	for _, tr := range trackers {
-		res, err := r.captureAccountWithSnapshot(ctx, tr, snap, singleRequestID)
+		res, err := r.captureAccountWithSnapshot(ctx, tr, snap, read)
 		if err != nil {
+			r.writers.captured(start, false, nil)
 			return CaptureResult{}, err
 		}
 		out.Accounts++
@@ -279,30 +301,16 @@ func (r *Recorder) captureAllWithRequest(ctx context.Context, singleRequestID st
 			out.HasTransitional = true
 		}
 	}
-	r.runHooks(ctx)
+	known := make(map[string]bool, len(snap.KnownTypes))
+	for typ, ok := range snap.KnownTypes {
+		known[recordKinds[typ]] = ok
+	}
+	r.writers.captured(start, !snap.Incomplete, func(kind string) bool { return known[kind] })
 	return out, nil
 }
 
-// CaptureAccount runs one synchronous capture for a single account if it has
-// a Tracker. Returns a zero result without collecting if the account has none.
-func (r *Recorder) CaptureAccount(ctx context.Context, accountID string) (AccountCaptureResult, error) {
-	return r.captureAccountWithRequest(ctx, accountID, r.consumePendingRequestID())
-}
-
-func (r *Recorder) captureAccountWithRequest(ctx context.Context, accountID, singleRequestID string) (AccountCaptureResult, error) {
-	tr, ok, err := GetTracker(ctx, r.store, accountID)
-	if err != nil || !ok {
-		return AccountCaptureResult{}, err
-	}
-	snap, err := r.source.Collect(ctx)
-	if err != nil {
-		return AccountCaptureResult{}, err
-	}
-	return r.captureAccountWithSnapshot(ctx, tr, snap, singleRequestID)
-}
-
 func (r *Recorder) captureAccountWithSnapshot(
-	ctx context.Context, tr Tracker, snap CaptureSnapshot, singleRequestID string,
+	ctx context.Context, tr Tracker, snap CaptureSnapshot, read span,
 ) (AccountCaptureResult, error) {
 	lock := r.accountLock(tr.AccountID)
 	lock.Lock()
@@ -321,11 +329,11 @@ func (r *Recorder) captureAccountWithSnapshot(
 		if !snap.KnownTypes[item.Type] {
 			continue
 		}
-		if !tr.Selector.Matches(item.Type) {
-			continue
-		}
 		if isTransitional(item) {
 			res.HasTransitional = true
+		}
+		if !tr.Selector.Matches(item.Type) {
+			continue
 		}
 		candidates = append(candidates, item)
 	}
@@ -391,7 +399,7 @@ func (r *Recorder) captureAccountWithSnapshot(
 					Checksum:        checksum,
 					Resource:        resSnap,
 					RelationChanges: diffRelations(nil, resSnap.Relations),
-					RequestID:       singleRequestID,
+					RequestID:       r.writers.madeBy(read, ChangeCreate, recordOf(item.Type, item.RegionID, item.ProjectID, item.ID, item.Name), false),
 					ExpiresAt:       expiresAt,
 					RetentionDays:   retentionDays,
 				})
@@ -438,6 +446,11 @@ func (r *Recorder) captureAccountWithSnapshot(
 				Resource:       effectiveSnap,
 			}
 			batch.StatePuts = append(batch.StatePuts, updatedState)
+			relations := diffRelations(prev.Resource.Relations, effectiveSnap.Relations)
+			// Other records hold relations, a group's rules, and the names
+			// of the projects.
+			elsewhere := len(relations) > 0 || item.Type == inventory.VPCSecurityGroups ||
+				prev.Resource.ProjectName != effectiveSnap.ProjectName || prev.Resource.EpName != effectiveSnap.EpName
 			batch.HistoryItems = append(batch.HistoryItems, HistoryItem{
 				RecordVersion:   RecordVersion,
 				Identity:        prev.Identity,
@@ -446,8 +459,8 @@ func (r *Recorder) captureAccountWithSnapshot(
 				Source:          SourceCapture,
 				Checksum:        currentChecksum,
 				Resource:        effectiveSnap,
-				RelationChanges: diffRelations(prev.Resource.Relations, effectiveSnap.Relations),
-				RequestID:       singleRequestID,
+				RelationChanges: relations,
+				RequestID:       r.writers.madeBy(read, ChangeUpdate, recordOf(item.Type, item.RegionID, item.ProjectID, item.ID, item.Name), elsewhere),
 				ExpiresAt:       expiresAt,
 				RetentionDays:   retentionDays,
 			})
@@ -514,7 +527,7 @@ func (r *Recorder) captureAccountWithSnapshot(
 				Checksum:        delChecksum,
 				Resource:        delSnap,
 				RelationChanges: diffRelations(prev.Resource.Relations, nil),
-				RequestID:       singleRequestID,
+				RequestID:       r.writers.madeBy(read, ChangeDelete, recordOf(typ, prev.Region, prev.ProjectID, prev.ID, prev.Resource.Name), false),
 				DeletedAt:       &delAt,
 				ExpiresAt:       expAt,
 				RetentionDays:   retentionDays,

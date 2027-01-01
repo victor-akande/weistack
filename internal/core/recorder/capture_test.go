@@ -112,7 +112,15 @@ func TestCaptureLifecycleAndRelationCap(t *testing.T) {
 	defer st.Close()
 	clk := &fixedClock{now: time.Date(2026, 12, 19, 8, 0, 0, 0, time.UTC)}
 	src := &fakeSource{}
-	rec := newTestRecorder(t, st, src, clk, nil)
+	writers := NewWriters()
+	rec := newTestRecorder(t, st, src, clk, func(o *Options) { o.Writers = writers })
+	// capture captures after a request has created, updated or deleted srv-1.
+	capture := func(request, change string) (CaptureResult, error) {
+		c := writers.begin(as(t, request))
+		writers.kind(c.note(store.Scope{Kind: "ecs.server"}, "srv-1"), change == ChangeCreate, change == ChangeDelete)
+		c.end(true)
+		return rec.CaptureAll(ctx)
+	}
 
 	if err := rec.SetTracker(ctx, "acct-admin", Tracker{
 		RetentionPeriodInDays: 60,
@@ -142,7 +150,7 @@ func TestCaptureLifecycleAndRelationCap(t *testing.T) {
 		}},
 		KnownTypes: map[inventory.Type]bool{inventory.ECSServers: true, inventory.EVSVolumes: true},
 	})
-	res, err := rec.captureAllWithRequest(ctx, "req-create-1")
+	res, err := capture("req-create-1", ChangeCreate)
 	if err != nil {
 		t.Fatalf("capture 1: %v", err)
 	}
@@ -174,7 +182,7 @@ func TestCaptureLifecycleAndRelationCap(t *testing.T) {
 		}},
 		KnownTypes: map[inventory.Type]bool{inventory.ECSServers: true, inventory.EVSVolumes: true},
 	})
-	res, err = rec.captureAllWithRequest(ctx, "req-update-1")
+	res, err = capture("req-update-1", ChangeUpdate)
 	if err != nil || res.Updates != 1 {
 		t.Fatalf("capture 3 = %+v, %v; want 1 update", res, err)
 	}
@@ -185,7 +193,7 @@ func TestCaptureLifecycleAndRelationCap(t *testing.T) {
 		Resources:  nil,
 		KnownTypes: map[inventory.Type]bool{inventory.ECSServers: true, inventory.EVSVolumes: true},
 	})
-	res, err = rec.captureAllWithRequest(ctx, "req-delete-1")
+	res, err = capture("req-delete-1", ChangeDelete)
 	if err != nil || res.Deletes != 1 {
 		t.Fatalf("capture 4 = %+v, %v; want 1 delete", res, err)
 	}

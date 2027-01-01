@@ -12,12 +12,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/victor-akande/weistack/internal/core/audit"
-	"github.com/victor-akande/weistack/internal/core/recorder"
 	"github.com/victor-akande/weistack/internal/core/reqbody"
 	"github.com/victor-akande/weistack/internal/mcp"
 )
@@ -529,38 +527,28 @@ func TestMCPSignInKeepsTheChangesRequestID(t *testing.T) {
 	// Everything so far is captured, so only what follows is pending.
 	admin(http.MethodPost, "/_weistack/config/capture", "", http.StatusOK)
 
-	// WeiStack also captures by itself, a little after a change, and a VPC
-	// made while it does gets no request ID (#466). So try again: an
-	// agent's sign-in that counts as a change fails every try.
-	var out, want string
-	for try := range 4 {
-		if try > 0 {
-			time.Sleep(2 * recorder.DefaultDebounceDelay)
-		}
-		cs := e.mcpClient(t, "ops", "") // signs in
-		var made mcp.CallOut
-		callTool(t, cs, mcp.ToolCall, map[string]any{
-			"service": "vpc", "operation": "CreateVpc", "reason": "first change",
-			"body": map[string]any{"vpc": map[string]any{"name": "first-" + strconv.Itoa(try), "cidr": "10.0.0.0/16"}},
-		}, &made)
-		id := findString(made.Body, "id")
-		if made.Status != http.StatusOK || id == "" || made.RequestID == "" {
-			t.Fatalf("CreateVpc = %+v", made)
-		}
-		admin(http.MethodPost, "/_weistack/config/capture", "", http.StatusOK)
-
-		var history struct {
-			Items []struct {
-				RequestID string `json:"request_id"`
-			} `json:"items"`
-		}
-		out, want = admin(http.MethodGet, "/_weistack/config/history?resource_id="+id, "", http.StatusOK), made.RequestID
-		if err := json.Unmarshal([]byte(out), &history); err != nil {
-			t.Fatal(err)
-		}
-		if len(history.Items) > 0 && history.Items[0].RequestID == want {
-			return
-		}
+	cs := e.mcpClient(t, "ops", "") // signs in
+	var made mcp.CallOut
+	callTool(t, cs, mcp.ToolCall, map[string]any{
+		"service": "vpc", "operation": "CreateVpc", "reason": "first change",
+		"body": map[string]any{"vpc": map[string]any{"name": "first", "cidr": "10.0.0.0/16"}},
+	}, &made)
+	id := findString(made.Body, "id")
+	if made.Status != http.StatusOK || id == "" || made.RequestID == "" {
+		t.Fatalf("CreateVpc = %+v", made)
 	}
-	t.Errorf("history = %s, want request_id %s", out, want)
+	admin(http.MethodPost, "/_weistack/config/capture", "", http.StatusOK)
+
+	var history struct {
+		Items []struct {
+			RequestID string `json:"request_id"`
+		} `json:"items"`
+	}
+	out := admin(http.MethodGet, "/_weistack/config/history?resource_id="+id, "", http.StatusOK)
+	if err := json.Unmarshal([]byte(out), &history); err != nil {
+		t.Fatal(err)
+	}
+	if len(history.Items) == 0 || history.Items[0].RequestID != made.RequestID {
+		t.Errorf("history = %s, want request_id %s", out, made.RequestID)
+	}
 }

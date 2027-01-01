@@ -10,21 +10,18 @@ import (
 const FollowUpSlack = time.Second
 
 // Notify records a successful mutating request (A4). It never blocks: the
-// capture runs about DebounceDelay later on Run's goroutine. requestID is
-// kept for history items only when exactly one mutation triggered the
-// capture (A17).
-func (r *Recorder) Notify(requestID string) {
-	r.pendingMu.Lock()
-	r.pendingMutations++
-	if r.pendingMutations == 1 {
-		r.pendingRequestID = requestID
-	}
-	r.pendingMu.Unlock()
+// capture runs about DebounceDelay later on Run's goroutine.
+func (r *Recorder) Notify() {
+	r.pending.Add(1)
 	select {
 	case r.kick <- struct{}{}:
 	default:
 	}
 }
+
+// Wrote reports whether a request has changed a resource since the last
+// capture, whatever its method.
+func (r *Recorder) Wrote(requestID string) bool { return r.writers.Wrote(requestID) }
 
 func timerChan(t Timer) <-chan time.Time {
 	if t == nil {
@@ -104,7 +101,5 @@ func (r *Recorder) Run(ctx context.Context) {
 // PendingMutations reports how many successful mutations are waiting for
 // the next capture.
 func (r *Recorder) PendingMutations() int {
-	r.pendingMu.Lock()
-	defer r.pendingMu.Unlock()
-	return r.pendingMutations
+	return int(r.pending.Load())
 }

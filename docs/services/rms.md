@@ -190,9 +190,13 @@ it is written, so a test can read history without waiting.
 `GET /_weistack/config/history` shows an account's history as WeiStack
 stores it, with what Huawei's history API leaves out: `commit_seq`, a
 sequence with no gaps; `generation_id`, which changes when a deleted
-resource's name is used again; `source`; and the `request_id` of the change
-that triggered the capture, when there was exactly one
-([Configuration](../configuration.md)). Requests that only issue temporary
+resource's name is used again; `source`; and the `request_id` of the request
+that made the change ([Configuration](../configuration.md)). A change that
+follows later, such as a server that finishes building or is gone at last,
+has the ID of the request it follows from. An item has no `request_id` when
+no request made the change (a KMS key that goes when its time comes), when
+several requests changed the resource between two captures, or when WeiStack
+cannot be certain. Requests that only issue temporary
 credentials (STS `AssumeAgency`, IAM tokens and temporary access keys) are
 not changes: they trigger no capture and do not count.
 

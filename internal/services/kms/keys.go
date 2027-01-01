@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/victor-akande/weistack/internal/core/lifecycle"
 	"github.com/victor-akande/weistack/internal/core/quota"
 	"github.com/victor-akande/weistack/internal/core/store"
 )
@@ -132,6 +133,12 @@ func (s *Service) gone(k key) bool {
 	return k.State == statePendingDeletion && !s.now().Before(k.DeletionAt)
 }
 
+// purge removes a key that is gone. The request that finds it did not ask for
+// that, so the key's history does not name it.
+func (s *Service) purge(ctx context.Context, t tenant, id string) {
+	_ = s.keys(t.Region).Delete(lifecycle.Unasked(ctx), id)
+}
+
 // find returns the key with that ID in t's project. A key of another
 // project or account is not found, and nor is a deleted one.
 func (s *Service) find(ctx context.Context, t tenant, id string) (key, error) {
@@ -147,7 +154,7 @@ func (s *Service) find(ctx context.Context, t tenant, id string) (key, error) {
 	case k.AccountID != t.Account.ID || k.ProjectID != t.ProjectID:
 		return key{}, errNoKey
 	case s.gone(k):
-		_ = s.keys(t.Region).Delete(ctx, id)
+		s.purge(ctx, t, id)
 		return key{}, errNoKey
 	}
 	return k, nil
@@ -177,7 +184,7 @@ func (s *Service) projectKeys(ctx context.Context, t tenant) ([]key, error) {
 	out := all[:0]
 	for _, k := range all {
 		if s.gone(k) {
-			_ = s.keys(t.Region).Delete(ctx, k.ID)
+			s.purge(ctx, t, k.ID)
 			continue
 		}
 		out = append(out, k)

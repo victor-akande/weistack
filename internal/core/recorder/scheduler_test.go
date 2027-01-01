@@ -118,9 +118,9 @@ func TestNotifyBurstGivesOneDebouncedCapture(t *testing.T) {
 	t.Parallel()
 	rec, clk, src, st := startScheduler(t, func(o *Options) { o.DebounceDelay = 750 * time.Millisecond })
 
-	rec.Notify("req-1")
-	rec.Notify("req-2")
-	rec.Notify("req-3")
+	rec.Notify()
+	rec.Notify()
+	rec.Notify()
 	eventually(t, "the debounce timer", func() bool { return clk.timerCount() == 1 })
 	if d := clk.timer(0).d; d != 750*time.Millisecond {
 		t.Fatalf("debounce timer = %s, want the configured window", d)
@@ -138,27 +138,8 @@ func TestNotifyBurstGivesOneDebouncedCapture(t *testing.T) {
 	if err != nil || len(hist) != 1 {
 		t.Fatalf("history = %v, %v; want one CREATE", hist, err)
 	}
-	if hist[0].RequestID != "" {
-		t.Fatalf("request_id = %q, want empty when three mutations triggered the capture (A17)", hist[0].RequestID)
-	}
 	if clk.timerCount() != 1 {
 		t.Fatalf("a burst created %d debounce timers, want 1", clk.timerCount())
-	}
-}
-
-func TestSingleMutationKeepsItsRequestID(t *testing.T) {
-	t.Parallel()
-	rec, clk, src, st := startScheduler(t, nil)
-	rec.Notify("req-only")
-	eventually(t, "the debounce timer", func() bool { return clk.timerCount() == 1 })
-	clk.timer(0).c <- clk.Now()
-	eventually(t, "one capture in the history", func() bool {
-		h, _ := ListHistory(t.Context(), st, "acct-admin")
-		return src.calls.Load() == 1 && len(h) == 1
-	})
-	hist, err := ListHistory(t.Context(), st, "acct-admin")
-	if err != nil || len(hist) != 1 || hist[0].RequestID != "req-only" {
-		t.Fatalf("history = %+v, %v; want request_id req-only", hist, err)
 	}
 }
 
@@ -169,7 +150,7 @@ func TestTransitionalResourceSchedulesFollowUp(t *testing.T) {
 		Resources:  []inventory.Resource{{Type: inventory.VPCs, ID: "vpc-1", AccountID: "acct-admin", RegionID: "ap-southeast-1", ProjectID: "p1", State: inventory.Processing}},
 		KnownTypes: map[inventory.Type]bool{inventory.VPCs: true},
 	})
-	rec.Notify("req-1")
+	rec.Notify()
 	eventually(t, "the debounce timer", func() bool { return clk.timerCount() == 1 })
 	clk.timer(0).c <- clk.Now()
 	eventually(t, "the follow-up timer", func() bool { return clk.timerCount() == 2 })
