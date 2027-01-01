@@ -341,8 +341,11 @@ func Reset(o Options) (epoch string, err error) {
 			count = "0"
 		}
 		// Before there is a record: if this fails, the server still refuses.
-		if f.created.fault == faultMode {
-			if err := keepMode(f.created.path, fileMode); err != nil {
+		for _, w := range []entry{f.created, f.passkey} {
+			if w.fault != faultMode {
+				continue
+			}
+			if err := keepMode(w.path, fileMode); err != nil {
 				return "", err
 			}
 		}

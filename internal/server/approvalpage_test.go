@@ -419,6 +419,47 @@ func TestAnswersInTheOtherOrder(t *testing.T) {
 	}
 }
 
+// TestPasskeyThatBecameSyncedIsSuspended: a higher counter does not excuse an
+// answer that says something else of the passkey than its registration.
+func TestPasskeyThatBecameSyncedIsSuspended(t *testing.T) {
+	t.Parallel()
+	e := newPageEnv(t, "standard")
+	id := e.ask2(t, "db1")
+	e.dev.Counter = 5
+	a := e.dev.Get(e.site(), e.origin(), e.challenge(t, id, true, ""))
+	a.Flags |= softkey.Synced
+	if code, body := e.sign(t, id, a); code != http.StatusForbidden {
+		t.Errorf("%d %s", code, body)
+	}
+	if s, _ := e.auth.State(); s.Passkeys[0].Active() {
+		t.Error("the passkey is still active")
+	}
+}
+
+// TestNobodyCountsWhileTheRecordIsDamaged: the passkeys of before the damage
+// do not make an approval usable, also in a call that began before it.
+func TestNobodyCountsWhileTheRecordIsDamaged(t *testing.T) {
+	t.Parallel()
+	for name, e := range map[string]*pageEnv{"passkey": newPageEnv(t, "standard"), "administrator": newAdminEnv(t, "standard")} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			given := approval.Approval{Approver: approval.Approver{How: approval.HowAdministrator}}
+			if e.name != "" {
+				given = approval.Approval{Approver: approval.Approver{How: approval.HowPasskey, Passkey: e.name}}
+			}
+			if !e.srv.approversNow().Count(given) {
+				t.Fatal("it does not count before the damage")
+			}
+			if err := os.WriteFile(filepath.Join(e.o.TLSDir, authority.DirName, "authority.json"), []byte("{"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if e.srv.approversNow().Count(given) {
+				t.Error("it counts while the record cannot be read")
+			}
+		})
+	}
+}
+
 // TestRevokedPasskeyApprovalEnds: what a passkey approved is not used once
 // it is revoked, though the other one can still approve.
 func TestRevokedPasskeyApprovalEnds(t *testing.T) {

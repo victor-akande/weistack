@@ -88,6 +88,13 @@ func Suspend(err error) bool {
 	return errors.As(err, &e) && (e.Step == StepCounter || e.Step == StepSynced)
 }
 
+// OldCounter reports whether the counter is the only thing wrong: it is not
+// higher than that of an answer from before.
+func OldCounter(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Step == StepCounter
+}
+
 func refuse(s Step) error { return &Error{Step: s} }
 
 // clientData is what the browser says it signed for.

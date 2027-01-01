@@ -144,6 +144,16 @@ func (s *Server) approvalProblem(state authority.State, problem error) error {
 	return nil
 }
 
+// approversNow is whose approvals count now. While there is a problem that is
+// nobody: what the state says then may be from before it.
+func (s *Server) approversNow() approval.Approvers {
+	state, err := s.approvalState()
+	if s.approvalProblem(state, err) != nil {
+		return approval.Approvers{Passkeys: true}
+	}
+	return state.Approvers()
+}
+
 // approvalsNow is approvalRules with the state that it looked at.
 func (s *Server) approvalsNow(ctx context.Context) (state authority.State, rules *approval.Rules, epoch, blocked string) {
 	state, problem := s.approvalState()

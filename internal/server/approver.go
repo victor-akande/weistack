@@ -154,10 +154,7 @@ func (a *approver) newCall(rules *approval.Rules, blocked string) *approval.Call
 		Store: a.s.approvals, Rules: rules, Principal: id.Principal, Request: req, Asked: askerOf(id, info),
 		Secrets: trace.Secrets, Blocked: blocked, Describe: a.s.describeTargets, Dependents: a.s.dependents(a.unshown == ""),
 		Command: how,
-		Who: func() approval.Approvers {
-			state, _ := a.s.approvalState()
-			return state.Approvers()
-		},
+		Who:     a.s.approversNow,
 	})
 }
 

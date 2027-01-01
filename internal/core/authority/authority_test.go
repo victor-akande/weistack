@@ -749,6 +749,24 @@ func TestReset(t *testing.T) {
 		}
 		wantRules(t, o, "none")
 	})
+	t.Run("missing, and a widened second witness", func(t *testing.T) {
+		needModes(t)
+		o := options(t)
+		mustApply(t, o, testRules)
+		mustWrite(t, o.path(PasskeyWitnessName), witness, 0o644)
+		mustChmod(t, o.path(PasskeyWitnessName), 0o644)
+		remove(t, o.path(DirName))
+		if _, err := Reset(o); err != nil {
+			t.Fatal(err)
+		}
+		a, err := Open(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s, err := a.State(); err != nil || !s.PasskeyMode || s.Rules != nil {
+			t.Fatalf("%+v, %v", s, err)
+		}
+	})
 	t.Run("widened modes", func(t *testing.T) {
 		needModes(t)
 		o := options(t)

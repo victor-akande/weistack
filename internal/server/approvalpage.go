@@ -403,7 +403,7 @@ func (p *approvalPage) signedBy(ctx context.Context, what string, state authorit
 		if passkey.Suspend(err) {
 			// Two answers from two tabs can arrive in the other order. That
 			// is no copy, as long as this one is newer than its question.
-			if was, ok := before[string(k.ID)]; ok && signed.Counter() > was {
+			if was, ok := before[string(k.ID)]; ok && passkey.OldCounter(err) && signed.Counter() > was {
 				return k, used, errPageUsed
 			}
 			if serr := p.source().Suspend(k.ID, err.Error()); serr != nil {

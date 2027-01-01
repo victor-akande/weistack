@@ -264,8 +264,11 @@ warning at its start: run `service install` again.
 **Repairing a missing approvals record:** if you have your own copy of the
 state directory, put `<state>/tls/authority/` and
 `<state>/tls/authority.created` back from it, and
-`<state>/tls/authority.passkey` if it is there, with their owner and modes. An
-archive of `weistack backup` does not help: it leaves `authority/` out.
+`<state>/tls/authority.passkey` if it is there, with their owner and modes.
+An old copy also brings back a passkey that you revoked since: look at
+`sudo /usr/local/bin/weistack approvals list -service` afterwards, and revoke
+it again. An archive of `weistack backup` does not help: it leaves
+`authority/` out.
 Without a copy, reset the record. This command asks you to type `yes`, so
 run it on its own:
 
