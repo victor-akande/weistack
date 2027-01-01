@@ -127,6 +127,18 @@ jobs:
           echo "$out"
           echo "$out" | jq -e '(.files | length) > 0 and all(.files[]; .change == "unchanged")'
 
+      - name: Drop and add -lan, and change the port, on a running service
+        run: |
+          sudo /usr/local/bin/weistack service install
+          systemctl is-active weistack.service weistack.socket
+          test ! -e /etc/systemd/system/weistack-lan.socket
+          sudo /usr/local/bin/weistack service install -- -lan -port=9780
+          systemctl is-active weistack.service weistack.socket weistack-lan.socket
+          curl -fsS http://127.0.0.1:9780/_weistack/health >/dev/null
+          sudo /usr/local/bin/weistack service install -- -lan
+          systemctl is-active weistack.service weistack.socket weistack-lan.socket
+          curl -fsS http://127.0.0.1:8780/_weistack/health >/dev/null
+
       - name: Verify no approvals files without approvals
         run: |
           sudo test ! -e /var/lib/weistack/tls/authority

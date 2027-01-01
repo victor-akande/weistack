@@ -3,6 +3,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -78,6 +79,35 @@ func checkSystemd(ctx context.Context, s *System) (string, int, error) {
 		}
 	}
 	return systemctl, ver, nil
+}
+
+// plannedSocket is a socket unit that the install writes.
+type plannedSocket struct {
+	unit, path string
+	content    []byte
+}
+
+// socketsDiffer reports whether a socket unit on disk is missing or not the
+// one planned, or systemd does not hold its port.
+func socketsDiffer(ctx context.Context, s *System, systemctl string, sockets []plannedSocket) bool {
+	for _, sock := range sockets {
+		if data, err := s.ReadFile(sock.path); err != nil || !bytes.Equal(data, sock.content) {
+			return true
+		}
+		if _, _, err := s.Run(ctx, systemctl, "is-active", "--quiet", sock.unit); err != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// startSocket enables and starts unit. It takes two calls, because systemctl
+// enable --now succeeds even when the start fails.
+func startSocket(ctx context.Context, s *System, systemctl, unit string) error {
+	if err := runTool(ctx, s, systemctl, "enable", unit); err != nil {
+		return err
+	}
+	return runTool(ctx, s, systemctl, "start", unit)
 }
 
 func installPlatform(
@@ -400,6 +430,19 @@ func installPlatform(
 		return nil, nil, err
 	}
 
+	// systemd starts no socket while its service runs, and an active socket
+	// keeps the port it was started with. So the service and its sockets stop
+	// first when a socket is new, changed or down.
+	sockets := []plannedSocket{{"weistack.socket", LinuxSocketPath, socketBytes}}
+	if cfg.LAN {
+		sockets = append(sockets, plannedSocket{"weistack-lan.socket", LinuxLANSocketPath, lanSocketBytes})
+	}
+	stopFirst := hasExistingMarker && !adopting && socketsDiffer(ctx, s, systemctlPath, sockets)
+	stopArgs := []string{"stop", "weistack.service"}
+	for _, sock := range sockets {
+		stopArgs = append(stopArgs, sock.unit)
+	}
+
 	// Build -print plan and return without mutating anything.
 	if opts.Print {
 		planned := []PlannedFile{
@@ -443,15 +486,15 @@ func installPlatform(
 				[]string{systemctlPath, "daemon-reload"},
 			)
 		}
-		cmds = append(cmds,
-			[]string{systemctlPath, "daemon-reload"},
-			[]string{systemctlPath, "enable", "--now", "weistack.socket"},
-		)
-		if cfg.LAN {
-			cmds = append(cmds, []string{systemctlPath, "enable", "--now", "weistack-lan.socket"})
+		cmds = append(cmds, []string{systemctlPath, "daemon-reload"})
+		if stopFirst {
+			cmds = append(cmds, append([]string{systemctlPath}, stopArgs...))
+		}
+		for _, sock := range sockets {
+			cmds = append(cmds, []string{systemctlPath, "enable", sock.unit}, []string{systemctlPath, "start", sock.unit})
 		}
 		cmds = append(cmds, []string{systemctlPath, "enable", "weistack.service"})
-		if hasExistingMarker && !adopting {
+		if hasExistingMarker && !adopting && !stopFirst {
 			cmds = append(cmds, []string{systemctlPath, "restart", "weistack.service"})
 		} else {
 			cmds = append(cmds, []string{systemctlPath, "start", "weistack.service"})
@@ -551,11 +594,8 @@ func installPlatform(
 		return nil
 	}
 
-	if err := writeFile(LinuxSocketPath, socketBytes); err != nil {
-		return nil, nil, err
-	}
-	if cfg.LAN {
-		if err := writeFile(LinuxLANSocketPath, lanSocketBytes); err != nil {
+	for _, sock := range sockets {
+		if err := writeFile(sock.path, sock.content); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -583,18 +623,20 @@ func installPlatform(
 	if err := runTool(ctx, s, systemctlPath, "daemon-reload"); err != nil {
 		return nil, nil, err
 	}
-	if err := runTool(ctx, s, systemctlPath, "enable", "--now", "weistack.socket"); err != nil {
-		return nil, nil, err
+	if stopFirst {
+		if err := runTool(ctx, s, append([]string{systemctlPath}, stopArgs...)...); err != nil {
+			return nil, nil, err
+		}
 	}
-	if cfg.LAN {
-		if err := runTool(ctx, s, systemctlPath, "enable", "--now", "weistack-lan.socket"); err != nil {
+	for _, sock := range sockets {
+		if err := startSocket(ctx, s, systemctlPath, sock.unit); err != nil {
 			return nil, nil, err
 		}
 	}
 	if err := runTool(ctx, s, systemctlPath, "enable", "weistack.service"); err != nil {
 		return nil, nil, err
 	}
-	if hasExistingMarker && !adopting {
+	if hasExistingMarker && !adopting && !stopFirst {
 		if err := runTool(ctx, s, systemctlPath, "restart", "weistack.service"); err != nil {
 			return nil, nil, err
 		}
