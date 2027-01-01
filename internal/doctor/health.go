@@ -17,7 +17,8 @@ import (
 	"github.com/victor-akande/weistack/internal/server"
 )
 
-// Isolation levels reported by doctor. Never includes "Isolated" in v0.7.
+// Isolation levels in a report. Separated and Isolated are fields of their
+// own: the server never says either.
 const (
 	LevelOpen    = server.IsolationOpen
 	LevelChecked = server.IsolationChecked
@@ -35,7 +36,7 @@ const (
 	Scope            = "direct access and the listed privilege routes"
 	ClosingParagraph = "doctor checks direct routes. It cannot rule out a kernel exploit, a root\n" +
 		"compromise or a misconfigured backup. See docs/isolation.md."
-	WindowsNote       = "separated needs a separate Windows account; planned after v1.0"
+	WindowsNote       = "separated and isolated need a separate Windows account; planned after v1.0"
 	UnreachableDetail = "server not reachable"
 )
 
@@ -50,6 +51,8 @@ type Health struct {
 	SeparatedUser bool
 	Verdict       string
 	PID           int
+	// Approvals is nil without approval rules.
+	Approvals *ApprovalsHealth
 }
 
 type healthEnvelope struct {
@@ -60,6 +63,7 @@ type healthEnvelope struct {
 		Verdict       string `json:"verdict"`
 		PID           int    `json:"pid"`
 	} `json:"isolation"`
+	Approvals *ApprovalsHealth `json:"approvals"`
 }
 
 // DefaultURL returns the loopback base URL for the server: the port from the
@@ -211,5 +215,6 @@ func FetchHealth(ctx context.Context, client *http.Client, baseURL string) (Heal
 		SeparatedUser: env.Isolation.SeparatedUser,
 		Verdict:       env.Isolation.Verdict,
 		PID:           env.Isolation.PID,
+		Approvals:     env.Approvals,
 	}, nil
 }

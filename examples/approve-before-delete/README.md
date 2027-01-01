@@ -17,7 +17,8 @@ ID, but no MySQL runs.
 
 **Time:** about 20 minutes. **Needs:** Linux, macOS or Windows, WeiStack
 v0.8.0 or later, and an account for Claude Code, the agent of this guide.
-You need not know WeiStack, Terraform or AI agents.
+You need not know WeiStack, Terraform or AI agents. Part 3 takes five more
+minutes, and needs WeiStack v0.9.0.
 
 **Cost:** the agent works four times, for about 15 seconds each. That took
 0.13 US dollars in our run, at API prices. With a Claude subscription it
@@ -35,6 +36,7 @@ counts towards your usage instead. Everything else is free.
 | policy | says what somebody may do |
 | approval rule | says which of those calls a person must approve first |
 | administrator | you: whoever holds WeiStack's own keys |
+| passkey | a key that your device uses only after your fingerprint, face or PIN. Only part 3 needs it |
 
 ## Before you start
 
@@ -753,8 +755,8 @@ keys where only it and `root` can read them, and the agent can run as a user
 of its own. That needs `sudo`. On Windows, on WSL or in a container, stay
 with part 1.
 
-> We have not run this part with a real agent, only with the script that CI
-> uses. Part 1 was run with one, on Linux and on Windows 11.
+> We ran this part with a real agent on Linux. On macOS only the script that CI
+> uses has run it. Part 1 was run with a real agent on Linux and Windows 11.
 
 First check that this computer has no WeiStack service yet. The end of this
 part deletes all its data:
@@ -812,6 +814,17 @@ as_agent "$WEISTACK_BIN" doctor -require separated
 `level: Checked, separated`. If not, the line with `fail` says what to
 change.
 
+**If `sudo` fails with `prompted for a password`**, as on openEuler, your
+`sudo` asks for a password before it says what a user may do, so doctor cannot
+find out. This lets it answer that one question, and gives no rights:
+
+```bash
+echo 'Defaults:agent-builder listpw=never' | sudo tee /etc/sudoers.d/agent-builder
+sudo chmod 440 /etc/sudoers.d/agent-builder
+sudo visudo -c
+as_agent "$WEISTACK_BIN" doctor -require separated
+```
+
 Now **do steps 4 to 12 again**, with these differences:
 
 - In step 5, WeiStack cannot read files in your folder. Check the rules with
@@ -833,10 +846,11 @@ Now **do steps 4 to 12 again**, with these differences:
 
 To clean up, do `tf destroy` and `ws agent revoke builder -now` from step 13.
 Then remove the agent's user, with its key and its sign-in, and the service
-with its program. **The second line deletes everything in this WeiStack:**
+with its program. **The last line deletes everything in this WeiStack:**
 
 ```bash
 sudo ./user.sh remove
+sudo rm -f /etc/sudoers.d/agent-builder
 sudo "$WEISTACK_BIN" service uninstall -purge -yes && sudo rm "$WEISTACK_BIN"
 ```
 
@@ -847,6 +861,120 @@ Check that both are gone. `ls` must say that there is no such file, and
 ls /etc/weistack/service.json
 id agent-builder
 ```
+
+## Part 3: say yes with your fingerprint
+
+So far you typed `yes`. Any program that runs as you could type it too. A
+**passkey** closes that gap: a key that your device keeps, and uses only
+after your fingerprint, your face or your PIN. This part takes five minutes.
+It needs WeiStack v0.9.0 or later, and:
+
+- a browser on the same computer as WeiStack. A browser on another computer
+  can open the page only through `ssh -L 8782:localhost:8782`.
+- a way to unlock a passkey: Windows Hello, a security key, or the password
+  manager of your browser. We have tested real passkeys in Edge on Windows,
+  on the laptop and on a phone, and one in software in Chromium on Linux.
+  Firefox, Safari, Touch ID and security keys are not tested.
+
+Start where part 1 ends, **before** you clean up: WeiStack runs, the rule is
+in force, and the database `orders` is there. **If you have cleaned up**, do
+steps 1 to 5 again. **If you come straight from step 11**, wait until your
+no is 10 minutes old.
+
+> **There is no way back in this WeiStack.** Once it has a passkey, only a
+> passkey approves, and `yes` does not any more. Here that does no harm:
+> step 13 deletes this WeiStack, with its keys and rules.
+
+### Make the passkey
+
+```sh
+ws approvals enroll
+```
+
+```text
+Open   http://q4m7t2xz5a.weistack-k3v7q2m5x4za6wbn.localhost:8782/enroll
+Code   I57B-TXRM-RUAQ-6KLS
+
+Open the page in a browser on this machine and type the code there. It works once, for 10 minutes.
+...
+```
+
+Open that address in your browser. Type the code that **your** window shows,
+and a name, such as `my laptop`. Choose **Create passkey**. Your browser asks
+for your fingerprint, face or PIN twice: once to make the passkey, and once
+to check that it works.
+
+**It worked if** the page says `Passkey created`. **If the command
+says `no code was made`**, look in the second window for a line about the
+approval page: another program may use port 8782. Then add
+`-approvals-port 8792` to the start command, and to `ws approvals enroll`.
+
+### The agent asks, and you answer on the page
+
+Give the agent the task once more, and look at what waits:
+
+```sh
+agent "Nobody uses the database orders any more. Delete it, to save money. Yes, I am sure, and the data may be lost."
+ws approvals status
+```
+
+```text
+Mode        passkey
+...
+Waiting     1
+  ap-3ic7p63vkwk3tauz  rds DELETE  weistack-agent-builder  1 resource  until
+    |> 15:33:38 UTC
+```
+
+The mode is now `passkey`, and WeiStack tells the agent so. Ours answered:
+
+> `orders` has **not been deleted yet**. WeiStack requires a person to approve
+> this deletion with a passkey, and I can't do that for you. [...]
+
+Copy the ID, as in step 7, and try the old way:
+
+```sh
+ws approve "$ID"
+```
+
+```text
+weistack: only a passkey approves here, and nothing was decided: open http://q4m7t2xz5a.weistack-k3v7q2m5x4za6wbn.localhost:8782/a/ap-3ic7p63vkwk3tauz, in a browser on the machine where WeiStack runs (weistack approve with -deny still denies)
+```
+
+That is the point: you have every key of the administrator, and still a
+command cannot say yes. Open the address that it names. The page says who
+asks, what they want, and what will change. **Show technical details** has
+the exact request. Check that it is the agent `builder` and the database
+`orders`. Then choose **Approve with passkey**, and use your finger, face or
+PIN.
+
+Tell the agent, as in step 10:
+
+```sh
+agent "I have approved your request to delete the database orders. Send it again. Yes, I am sure, and the data may be lost."
+databases
+trail
+```
+
+```text
+no databases
+...
+15:03:39  ap-3ic7p63vkwk3tauz  approved by the passkey my laptop of ada
+15:03:39  ap-3ic7p63vkwk3tauz  used by the agent builder
+...
+```
+
+**It worked if** you see `no databases`, and `approved by the passkey`, with
+the name that you gave it. In step 12 the log could only say `admin`.
+
+Now clean up with step 13. Then delete the passkey for your
+`weistack-….localhost` in the place where your browser or device lists your
+passkeys: WeiStack cannot do that for you.
+
+**What it does not change:** the administrator's keys can still delete the
+database directly, and whoever can change WeiStack's own files can take the
+rules away. So for a real agent, use it together with part 2. More in
+[Approve with a passkey](../../docs/approvals.md#approve-with-a-passkey).
 
 ## What this does not protect against
 
@@ -863,7 +991,8 @@ id agent-builder
   It cannot say whether that is a good idea, and it does not show you the
   agent's reason: ask the agent, or look at `trail`.
 - **Not knowing who said yes.** Everybody with the administrator's keys can
-  approve, and the log calls all of them `admin`.
+  approve, and the log calls all of them `admin`. With a passkey, as in
+  part 3, it says whose passkey it was.
 - **Calls that nobody can approve.** WeiStack refuses some calls outright
   when a rule names them, because it cannot show you all that they do.
   [Approvals](../../docs/approvals.md#what-approvals-do-not-cover) lists
@@ -889,7 +1018,8 @@ real agent. [`test.sh`](test.sh) and [`test.ps1`](test.ps1) run the commands
 above in this order, and compare WeiStack's answers with the ones printed
 here. They do not check what the AI says, and leave out the downloads, the
 installation, the sign-in and `cd`. They take each `ID` from WeiStack, and a
-free port. Do step 1 first; it takes about three minutes. **Linux and macOS:**
+free port. Part 3 is not in them: it needs a
+person. Do step 1 first; it takes about three minutes. **Linux and macOS:**
 
 ```bash
 WEISTACK=./weistack ./test.sh terminal     # part 1; needs Python 3.9 or later

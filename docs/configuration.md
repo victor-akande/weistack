@@ -75,6 +75,7 @@ weistack
 | `-config-retention-max` | `WEISTACK_CONFIG_RETENTION_MAX` | `0` | Most days the [Config](services/rms.md) recorder keeps history, whatever a recorder's `retention_period_in_days` asks; `0` is no cap |
 | `-agent-rate` | `WEISTACK_AGENT_RATE` | `10` | Requests per second each [AI agent](agents.md) may make, all its sessions together, with a burst of twice that; over it, `429 APIGW.0308` with `Retry-After`. `0` is no limit |
 | `-approvals` | `WEISTACK_APPROVALS` | `auto` | What happens to a call that an approval rule names. `auto`: it is refused until a person approves it, and then let through once; one that WeiStack cannot show exactly, with all that it acts on, is refused at once with `WeiStack.0904` (see [Approvals](enforce.md#approvals)). `deny`: it is refused at once and nothing waits, for CI. Without approval rules it changes nothing |
+| `-approvals-port` | `WEISTACK_APPROVALS_PORT` | `8782` | The port of the page where a [passkey](approvals.md#approve-with-a-passkey) approves, on loopback only. `0` picks a free port. If another program has the port, no page is open |
 | `-agent-trip` | `WEISTACK_AGENT_TRIP` | `20/5m0s` | Suspend an [AI agent](agents.md) after this many denials of its sessions within this time, as `COUNT/DURATION`; `0` never does |
 
 ### Proxy and TLS
@@ -237,7 +238,7 @@ Every header can be read by pages in a browser (CORS).
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /_weistack/health` | Liveness and version. `503` with `status: unavailable` when the [audit log](audit.md) cannot be written, since WeiStack then refuses changes. While approval rules are in force, or may be and cannot be read, a caller on the same machine also gets `approvals`: the `mode`, whether calls can be approved now (`ready`) and the number of `rules` |
+| `GET /_weistack/health` | Liveness and version. `503` with `status: unavailable` when the [audit log](audit.md) cannot be written, since WeiStack then refuses changes. While approval rules are in force, or may be and cannot be read, a caller on the same machine also gets `approvals`: the `mode`, whether calls can be approved now (`ready`), the number of `rules`, and what [`weistack doctor`](isolation.md#isolated) needs: `effective_rules` (those that can hold a call), `coverage`, `approver_uids`, `unknown_approvers`, and a `page_nonce` that the approval page answers with too |
 | `GET /_weistack/services` | Enabled services, default region, project ID and account |
 | `GET /_weistack/inventory` | Every resource, with its tags and relationships, in the shape of Huawei Cloud's Config (see [Inventory](inventory.md)) |
 | `GET /_weistack/state` | Dump of every stored resource as JSON |

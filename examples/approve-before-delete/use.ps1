@@ -6,8 +6,10 @@
 # which says what each one does: ws, tf, new_agent, agent, databases, trail
 # and ws_as_agent. It works in Windows PowerShell 5.1 and in PowerShell 7.
 # The administrator's keys never stay in your window and never go to a file.
+# -Folder is for another guide that uses these commands from its own folder.
+param([string]$Folder)
 
-$WsFolder = $PSScriptRoot
+$WsFolder = if ($Folder) { (Resolve-Path $Folder).ProviderPath } else { $PSScriptRoot }
 $WsExe = Join-Path $WsFolder 'weistack.exe'
 $WsPort = if ($env:WEISTACK_PORT) { $env:WEISTACK_PORT } else { '8780' }
 
@@ -94,24 +96,33 @@ function databases {
 }
 
 # The same list as trail.jq makes.
+# Who made a call, as trail names it.
+function Format-Who($Actor) {
+    $who = @($Actor.agency_name, $Actor.user_name, $Actor.principal_urn, 'somebody unknown') | Where-Object { $_ } | Select-Object -First 1
+    $who -replace '.*:user:', '' -replace '^weistack-agent-', 'the agent '
+}
+
 function trail {
     foreach ($line in (Read-Ws audit tail -n 1000 -output json)) {
         $e = $line | ConvertFrom-Json
         $at = Format-Time $e.time
         $op = $e.op.operation
+        $who = Format-Who $e.actor
         if ($e.approval) {
             if ($op -in 'approval.approved', 'approval.denied', 'approval.used') {
-                "$at  $($e.approval.id)  $($op.Replace('approval.', '')) by $($e.actor.user_name -replace '^weistack-agent-', 'the agent ')"
+                if ($e.approval.passkey_label -and $op -ne 'approval.used') { # the agent used it
+                    $who = "the passkey $($e.approval.passkey_label) of $($e.approval.passkey_user)"
+                }
+                "$at  $($e.approval.id)  $($op.Replace('approval.', '')) by $who"
             }
         } elseif ($e.decision.approval -or ($e.actor.agency_name -and $e.agent -and -not $e.op.read_only)) {
             $id = if ($e.decision.approval) { $e.decision.approval } else { '(no approval)      ' }
             $code = if ($e.result.code) { $e.result.code } else { 'accepted' }
-            "$at  $id  $($e.actor.agency_name -replace '^weistack-agent-', 'the agent ') calls ${op}: $($e.result.status) $code"
+            "$at  $id  $who calls ${op}: $($e.result.status) $code"
             "            its reason: $($e.agent.reason)"
         } elseif ($op -eq 'ShowApproval' -and $e.decision.outcome -eq 'denied') {
-            $who = if ($e.actor.user_name) { $e.actor.user_name } else { $e.actor.principal_urn -replace '.*:user:', '' }
             $id = [regex]::Match($e.op.path, 'approvals/(ap-[a-z2-9]+)').Groups[1].Value
-            "$at  $id  $($who -replace '^weistack-agent-', 'the agent ') tries to approve it: $($e.result.status)"
+            "$at  $id  $who tries to approve it: $($e.result.status)"
         }
     }
 }

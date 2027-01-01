@@ -169,8 +169,17 @@ func sudoPromptCheck(ctx context.Context, sys System) Check {
 	case passwordUsable:
 		return failCheck(id, prompt+" and "+detail+" (counts as a rule)", removeSudoFix+", or lock the user's password")
 	default:
-		return cannotRunCheck(id, prompt+"; cannot tell whether the user's password is usable: "+detail, "")
+		return cannotRunCheck(id, prompt+"; cannot tell whether the user's password is usable: "+detail,
+			"let sudo answer without a password: as root, put \"Defaults:"+userName(sys)+" listpw=never\" in a file in /etc/sudoers.d, and run doctor again")
 	}
+}
+
+// userName is the invoking user's name for a command to copy.
+func userName(sys System) string {
+	if _, name, err := sys.CurrentUser(); err == nil && name != "" {
+		return name
+	}
+	return "USER"
 }
 
 type pwState int
@@ -840,13 +849,21 @@ type capHelper struct {
 // what proves the file is snapd's.
 const snapConfineCaps = 1<<0 | 1<<1 | 1<<2 | 1<<3 | 1<<6 | 1<<7 | 1<<19 | 1<<21
 
+// newroleCaps is what openEuler gives newrole, which asks for the caller's
+// password and starts a shell as the same user in another SELinux role. A
+// setuid-root program of a package, such as su, passes in the same way.
+const newroleCaps = 1<<0 | 1<<1 | 1<<2 | 1<<3 | 1<<21
+
 var knownCapHelpers = []capHelper{
 	{Path: "/usr/lib/snapd/snap-confine", Manager: "dpkg", Package: "snapd", Caps: snapConfineCaps},
 	{Path: "/usr/libexec/snapd/snap-confine", Manager: "rpm", Package: "snap-confine", Caps: snapConfineCaps},
+	{Path: "/usr/bin/newrole", Manager: "rpm", Package: "policycoreutils", Caps: newroleCaps},
+	{Path: "/usr/bin/newrole", Manager: "rpm", Package: "policycoreutils-newrole", Caps: newroleCaps},
 }
 
 // knownCapHelper finds p among the known helpers, if its dangerous
-// capabilities stay within the helper's set.
+// capabilities stay within the helper's set. Where distributions have it
+// in different packages, verifyCapHelper finds which one it is.
 func knownCapHelper(p string, set uint32) (capHelper, bool) {
 	var dangerous uint32
 	for bit := range dangerousCaps {
@@ -868,11 +885,9 @@ func verifyCapHelper(ctx context.Context, sys System, h capHelper) (ok bool, det
 	if err != nil {
 		return false, fmt.Sprintf("%s has file capabilities and %s is not available to verify it", h.Path, h.Manager)
 	}
-	var owner, verify []string
+	owner, verify := []string{"-qf", "--queryformat", "%{NAME}", h.Path}, "-V"
 	if h.Manager == "dpkg" {
-		owner, verify = []string{"-S", h.Path}, []string{"--verify", h.Package}
-	} else {
-		owner, verify = []string{"-qf", "--queryformat", "%{NAME}", h.Path}, []string{"-V", h.Package}
+		owner, verify = []string{"-S", h.Path}, "--verify"
 	}
 	stdout, stderr, err := sys.Run(ctx, manager, owner...)
 	if err != nil {
@@ -885,7 +900,9 @@ func verifyCapHelper(ctx context.Context, sys System, h capHelper) (ok bool, det
 	if h.Manager == "dpkg" {
 		pkg, _, _ = strings.Cut(pkg, ":")
 	}
-	if pkg != h.Package {
+	if !slices.ContainsFunc(knownCapHelpers, func(k capHelper) bool {
+		return k.Path == h.Path && k.Manager == h.Manager && k.Package == pkg
+	}) {
 		return false, ""
 	}
 	// Both verifiers print one line per changed file and exit non-zero
@@ -893,8 +910,8 @@ func verifyCapHelper(ctx context.Context, sys System, h capHelper) (ok bool, det
 	// those, and nothing may go to stderr (a file it could not read, a
 	// localized message): otherwise the helper is not proven untouched,
 	// and the check cannot run (C-043-2).
-	stdout, stderr, err = sys.Run(ctx, manager, verify...)
-	cmd := h.Manager + " " + strings.Join(verify, " ")
+	stdout, stderr, err = sys.Run(ctx, manager, verify, pkg)
+	cmd := h.Manager + " " + verify + " " + pkg
 	if err != nil && !isExitError(err) {
 		return false, fmt.Sprintf("%s: %s", cmd, summarizeCmdErr(stderr, stdout, err))
 	}

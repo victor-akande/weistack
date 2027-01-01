@@ -33,6 +33,7 @@ func TestLoadDefaults(t *testing.T) {
 		Host:                       "127.0.0.1",
 		Port:                       8780,
 		LANPort:                    8781,
+		ApprovalsPort:              8782,
 		LANClients:                 DefaultLANClients,
 		Region:                     "ap-southeast-1",
 		ProxyDomains:               []string{"myhuaweicloud.com"},

@@ -140,7 +140,12 @@ const (
 
 	stepDrainRecorded = "drain 1: the entries"
 	stepDrainRecord   = "drain 2: the record"
+
+	stepPasskeyWitness = "the witness of passkey mode" //nolint:gosec // the name of a step
+	stepPasskeyRecord  = "passkeys: the record"
 )
+
+var errNoWayBack = errors.New("this machine approves with passkeys, and never goes back to approving without")
 
 var errNoDir = errors.New("no directory for the approvals record: set -tls-dir")
 
@@ -167,7 +172,7 @@ func begin(o Options) (unlock func(), v verdict, err error) {
 	v, _ = look(o, false)
 	if v.none {
 		// When another process is first, its record is as good.
-		_, err = create(o, &record{Format: Format, Mode: modeAdministrator, Epoch: 1})
+		_, err = create(o, &record{base: base{Format: formatRules, Mode: modeAdministrator, Epoch: 1}})
 	} else {
 		err = v.unusable()
 	}
@@ -209,6 +214,9 @@ func finish(o Options, v verdict, f found) error {
 	if err := writeWitness(f); err != nil {
 		return err
 	}
+	if err := allowMode(o, v.rec.Mode); err != nil {
+		return err
+	}
 	if v.fromNext {
 		if err := takeNext(o); err != nil {
 			return err
@@ -245,7 +253,39 @@ func writeRecord(o Options, r *record) error {
 	if err != nil {
 		return err
 	}
+	if err := allowMode(o, r.Mode); err != nil {
+		return err
+	}
 	return writeFile(o.inside(recordName), b)
+}
+
+// allowMode is asked before a record with this mode is written. It keeps
+// two promises: passkey mode has its witness before its record, and
+// nothing writes administrator mode where passkey mode ever was.
+func allowMode(o Options, mode string) error {
+	w := entry{path: o.path(PasskeyWitnessName)}
+	if err := w.look(); err != nil {
+		return err
+	}
+	if mode == modePasskey {
+		if w.exists {
+			return nil
+		}
+		if err := writeFile(w.path, []byte(witness)); err != nil {
+			return fmt.Errorf("writing %s: %w", w.path, err)
+		}
+		afterStep(stepPasskeyWitness)
+		return nil
+	}
+	old := entry{path: o.inside(recordName)}
+	if err := old.look(); err != nil {
+		return err
+	}
+	old.read()
+	if w.exists || saysPasskey(old.data) {
+		return errNoWayBack
+	}
+	return nil
 }
 
 // Apply replaces the rules, and returns the new Current epoch string. On
@@ -306,7 +346,7 @@ func Reset(o Options) (epoch string, err error) {
 				return "", err
 			}
 		}
-		r := resetRecord(o, nil, count)
+		r := resetRecord(o, nil, count, f.passkey.exists)
 		won, err := create(o, r)
 		if err != nil {
 			return "", err
@@ -344,7 +384,7 @@ func Reset(o Options) (epoch string, err error) {
 			count = strconv.Itoa(len(v.rules.Rules))
 		}
 	}
-	r := resetRecord(o, old, count)
+	r := resetRecord(o, old, count, f.passkey.exists || saysPasskey(f.record.data))
 
 	if err := removeRules(o); err != nil {
 		return "", err
@@ -368,10 +408,7 @@ func (f found) notForReset() error {
 	if f.lookErr != nil {
 		return unreadable(f.lookPath, f.lookErr)
 	}
-	if f.passkey.exists {
-		return newer(f.passkey.path)
-	}
-	for _, e := range []entry{f.dir, f.record, f.rules, f.next, f.created} {
+	for _, e := range []entry{f.dir, f.record, f.rules, f.next, f.created, f.passkey} {
 		if e.exists && (e.fault == faultType || e.fault == faultOwner) {
 			return e.refusal()
 		}
@@ -407,7 +444,7 @@ func repairModes(o Options) error {
 	var files []entry
 	for _, p := range []string{
 		o.inside(recordName), o.inside(rulesName), o.inside(nextName),
-		o.inside(removedName), o.inside(lockName), o.path(WitnessName),
+		o.inside(removedName), o.inside(lockName), o.path(WitnessName), o.path(PasskeyWitnessName),
 	} {
 		e := entry{path: p}
 		if err := e.look(); err != nil {
@@ -429,9 +466,18 @@ func repairModes(o Options) error {
 }
 
 // resetRecord is a record without rules, after old, which is nil when
-// there is none to read.
-func resetRecord(o Options, old *record, removed string) *record {
-	r := &record{Format: Format, Mode: modeAdministrator}
+// there is none to read. A machine that was in passkey mode stays there,
+// without a passkey: only Recover goes on from that.
+func resetRecord(o Options, old *record, removed string, passkeys bool) *record {
+	r := &record{base: base{Format: formatRules, Mode: modeAdministrator}}
+	detail := ""
+	if passkeys {
+		r = r.inPasskeyMode()
+		detail = " mode=" + modePasskey
+		if old != nil {
+			r.UserHandle = old.UserHandle
+		}
+	}
 	if old != nil && old.Epoch < math.MaxInt64-1 {
 		r.Epoch = old.Epoch + 1
 	} else {
@@ -440,7 +486,7 @@ func resetRecord(o Options, old *record, removed string) *record {
 	if old != nil {
 		r.Journal = slices.Clone(old.Journal)
 	}
-	r.Journal = append(r.Journal, newEntry(o.now(), OpAuthorityReset, fmt.Sprintf("epoch=%d rules_removed=%s", r.Epoch, removed)))
+	r.Journal = append(r.Journal, newEntry(o.now(), OpAuthorityReset, fmt.Sprintf("epoch=%d rules_removed=%s", r.Epoch, removed)+detail))
 	return r
 }
 
@@ -463,9 +509,8 @@ type Authority struct {
 	mu sync.Mutex
 	// seen: there was a directory. From then on its absence is a loss.
 	seen bool
-	// The last good rules, and what is wrong since then.
-	rules *approval.Rules
-	epoch string
+	// What was good last, and what is wrong since then.
+	state State
 	err   error
 	// What they were read from, if looking again can tell.
 	from    snapshot
@@ -483,7 +528,7 @@ func Open(o Options) (*Authority, error) {
 	}
 	if v.problem != nil {
 		o.warn("approvals cannot be used", "path", v.problem.Path, "problem", v.problem.Why, "fix", v.problem.Fix)
-	} else if !v.none && (!f.created.exists || v.fromNext) {
+	} else if !v.none && (!f.created.exists || v.fromNext || v.rec.Mode == modePasskey && !f.passkey.exists) {
 		// A command was stopped. Without the witness a later loss of the
 		// directory would look like a new machine, so that has to work.
 		// The rules are in force wherever they lie.
@@ -491,7 +536,7 @@ func Open(o Options) (*Authority, error) {
 		switch {
 		case err == nil:
 			unlock()
-		case !f.created.exists:
+		case !f.created.exists || v.rec.Mode == modePasskey && !f.passkey.exists:
 			return nil, fmt.Errorf("the approvals record has no witness: %w", err)
 		default:
 			o.warn("the approval rules are in force, but not in their place", "path", f.next.path, "error", err)
@@ -499,6 +544,9 @@ func Open(o Options) (*Authority, error) {
 		if v, f = look(o, true); v.refused != nil {
 			return nil, v.refused
 		}
+	}
+	if v.lost {
+		o.warn("nothing can be approved: this machine approves with passkeys, and its record has none", "path", f.record.path, "fix", "run weistack approvals recover")
 	}
 	a.take(v, f)
 	return a, nil
@@ -521,9 +569,9 @@ func (a *Authority) take(v verdict, f found) {
 	case v.refused != nil:
 		a.err = v.refused
 	case v.problem != nil:
-		a.rules, a.epoch, a.err = nil, v.epoch(), &NoRulesError{v.problem}
+		a.state, a.err = v.state(), &NoRulesError{v.problem}
 	default:
-		a.rules, a.epoch, a.err = v.rules, v.epoch(), nil
+		a.state, a.err = v.state(), nil
 	}
 }
 
@@ -532,13 +580,25 @@ func (a *Authority) take(v verdict, f found) {
 // the authority now: a *NoRulesError when a server may go on without
 // rules. It looks at the files on each call, and reads them again when
 // they changed.
+//
+// In passkey mode it returns ErrPasskeyMode with the rules: who does not
+// read State cannot check a passkey, and must not approve.
 func (a *Authority) Current() (*approval.Rules, string, error) {
+	s, err := a.State()
+	if err == nil && s.PasskeyMode && s.Rules != nil {
+		err = ErrPasskeyMode
+	}
+	return s.Rules, s.Epoch, err
+}
+
+// State is Current with the passkeys, all of one moment.
+func (a *Authority) State() (State, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !a.current || stat(a.o).snapshot() != a.from {
 		a.take(look(a.o, a.seen))
 	}
-	return a.rules, a.epoch, a.err
+	return a.state, a.err
 }
 
 // Drain passes each journal entry to record, which returns once it is on

@@ -131,7 +131,7 @@ func TestSudoPasswordPrompt(t *testing.T) {
 		{"linux has password", "linux", false, pw, "alice P 12/19/2026 0 99999 7 -1\n", "", nil, StatusFail, "has a password"},
 		{"linux empty password", "linux", false, pw, "alice NP 12/19/2026 0 99999 7 -1\n", "", nil, StatusFail, "empty password"},
 		{"linux other user's line", "linux", false, pw, "bob L 12/19/2026 0 99999 7 -1\n", "", nil, StatusFail, "cannot run"},
-		{"linux passwd fails", "linux", false, pw, "", "passwd: permission denied\n", exit1, StatusFail, "cannot run"},
+		{"linux passwd fails", "linux", false, pw, "", "passwd: permission denied\n", exit1, StatusFail, "Defaults:alice listpw=never"},
 		{"linux locked but admin group", "linux", true, pw, "alice L 12/19/2026 0 99999 7 -1\n", "", nil, StatusFail, "privileged group"},
 		{"darwin no authority", "darwin", false, ds, "", "No such key: AuthenticationAuthority\n", exit1, StatusPass, "no password"},
 		{"darwin no authority, exit 0", "darwin", false, ds, "No such key: AuthenticationAuthority\n", "", nil, StatusPass, "no password"},
@@ -154,7 +154,7 @@ func TestSudoPasswordPrompt(t *testing.T) {
 			sys.runner.set("sudo -n -l", "", "sudo: a password is required\n", exit1)
 			sys.runner.set(c.cmd, c.out, c.errOut, c.cmdErr)
 			got := checkSudo(context.Background(), sys)
-			if got.Status != c.want || !strings.Contains(got.Detail, c.wantContain) {
+			if got.Status != c.want || !strings.Contains(got.Detail+got.Fix, c.wantContain) {
 				t.Fatalf("got %+v, want %s containing %q", got, c.want, c.wantContain)
 			}
 		})

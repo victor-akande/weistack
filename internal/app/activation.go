@@ -85,79 +85,101 @@ func inheritedSockets(getenv func(string) string, pid int) (map[string][]net.Lis
 }
 
 // validateInheritedSockets checks that the inherited sockets match cfg and
-// the host's loopback addresses, returning the loopback group with
-// 127.0.0.1 first and any lan group.
-func validateInheritedSockets(sockets map[string][]net.Listener, cfg config.Config, hasIPv6 bool) (loopback, lan []net.Listener, err error) {
+// the host's loopback addresses, returning the loopback group and any group
+// of the approval page with 127.0.0.1 first, and any lan group. A service
+// installed before the approval page has no socket for it, and one whose
+// port was taken did not get it: both run, without the page.
+func validateInheritedSockets(sockets map[string][]net.Listener, cfg config.Config, hasIPv6 bool) (loopback, lan, page []net.Listener, err error) {
 	if len(cfg.ServicePorts) > 0 {
-		return nil, nil, fmt.Errorf("-service-ports cannot be used with socket activation")
+		return nil, nil, nil, fmt.Errorf("-service-ports cannot be used with socket activation")
 	}
 	for name := range sockets {
-		if name != "loopback" && name != "lan" {
-			return nil, nil, fmt.Errorf("unexpected inherited socket name %q (want loopback or lan)", name)
+		if name != "loopback" && name != "lan" && name != "approvals" {
+			return nil, nil, nil, fmt.Errorf("unexpected inherited socket name %q (want loopback, lan or approvals)", name)
 		}
 	}
+	loopback, err = loopbackSockets("loopback", sockets["loopback"], cfg.Port, hasIPv6)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if group := sockets["approvals"]; len(group) > 0 {
+		if page, err = loopbackSockets("approvals", group, cfg.ApprovalsPort, hasIPv6); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	lan, err = lanSockets(sockets["lan"], cfg)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return loopback, lan, page, nil
+}
 
+// loopbackSockets checks that group listens on port of both loopback
+// addresses, and of no other one.
+func loopbackSockets(name string, group []net.Listener, port int, hasIPv6 bool) ([]net.Listener, error) {
 	loopbackV4 := netip.MustParseAddr("127.0.0.1")
 	loopbackV6 := netip.MustParseAddr("::1")
 	var v4, v6 net.Listener
-	for _, ln := range sockets["loopback"] {
+	for _, ln := range group {
 		tcp, ok := ln.Addr().(*net.TCPAddr)
 		if !ok {
-			return nil, nil, fmt.Errorf("inherited loopback socket has non-TCP address %q", ln.Addr())
+			return nil, fmt.Errorf("inherited %s socket has non-TCP address %q", name, ln.Addr())
 		}
-		if tcp.Port != cfg.Port {
-			return nil, nil, fmt.Errorf("inherited loopback socket listens on %s, want port %d", ln.Addr(), cfg.Port)
+		if tcp.Port != port {
+			return nil, fmt.Errorf("inherited %s socket listens on %s, want port %d", name, ln.Addr(), port)
 		}
 		addr, ok := netip.AddrFromSlice(tcp.IP)
 		if !ok {
-			return nil, nil, fmt.Errorf("inherited loopback socket has invalid address %q", ln.Addr())
+			return nil, fmt.Errorf("inherited %s socket has invalid address %q", name, ln.Addr())
 		}
 		switch addr.Unmap() {
 		case loopbackV4:
 			if v4 != nil {
-				return nil, nil, fmt.Errorf("duplicate inherited loopback socket for 127.0.0.1:%d", cfg.Port)
+				return nil, fmt.Errorf("duplicate inherited %s socket for 127.0.0.1:%d", name, port)
 			}
 			v4 = ln
 		case loopbackV6:
 			if v6 != nil {
-				return nil, nil, fmt.Errorf("duplicate inherited loopback socket for [::1]:%d", cfg.Port)
+				return nil, fmt.Errorf("duplicate inherited %s socket for [::1]:%d", name, port)
 			}
 			v6 = ln
 		default:
-			return nil, nil, fmt.Errorf("inherited loopback socket listens on %s, want 127.0.0.1:%d or [::1]:%d", ln.Addr(), cfg.Port, cfg.Port)
+			return nil, fmt.Errorf("inherited %s socket listens on %s, want 127.0.0.1:%d or [::1]:%d", name, ln.Addr(), port, port)
 		}
 	}
 	if v4 == nil {
-		return nil, nil, fmt.Errorf("inherited loopback sockets do not include 127.0.0.1:%d", cfg.Port)
+		return nil, fmt.Errorf("inherited %s sockets do not include 127.0.0.1:%d", name, port)
 	}
 	if hasIPv6 && v6 == nil {
-		return nil, nil, fmt.Errorf("inherited loopback sockets do not include [::1]:%d; the host now has IPv6 loopback: run sudo /usr/local/bin/weistack service install again", cfg.Port)
+		return nil, fmt.Errorf("inherited %s sockets do not include [::1]:%d; the host now has IPv6 loopback: run sudo /usr/local/bin/weistack service install again", name, port)
 	}
-	loopback = []net.Listener{v4}
+	group = []net.Listener{v4}
 	if v6 != nil {
-		loopback = append(loopback, v6)
+		group = append(group, v6)
 	}
+	return group, nil
+}
 
-	lanSockets := sockets["lan"]
+func lanSockets(group []net.Listener, cfg config.Config) ([]net.Listener, error) {
 	if !cfg.LAN {
-		if len(lanSockets) > 0 {
-			return nil, nil, fmt.Errorf("inherited lan socket passed, but -lan is not enabled")
+		if len(group) > 0 {
+			return nil, fmt.Errorf("inherited lan socket passed, but -lan is not enabled")
 		}
-		return loopback, nil, nil
+		return nil, nil
 	}
-	if len(lanSockets) == 0 {
-		return nil, nil, fmt.Errorf("missing inherited lan socket for -lan port %d", cfg.LANPort)
+	if len(group) == 0 {
+		return nil, fmt.Errorf("missing inherited lan socket for -lan port %d", cfg.LANPort)
 	}
-	for _, ln := range lanSockets {
+	for _, ln := range group {
 		tcp, ok := ln.Addr().(*net.TCPAddr)
 		if !ok {
-			return nil, nil, fmt.Errorf("inherited lan socket has non-TCP address %q", ln.Addr())
+			return nil, fmt.Errorf("inherited lan socket has non-TCP address %q", ln.Addr())
 		}
 		if tcp.Port != cfg.LANPort {
-			return nil, nil, fmt.Errorf("inherited lan socket listens on %s, want port %d", ln.Addr(), cfg.LANPort)
+			return nil, fmt.Errorf("inherited lan socket listens on %s, want port %d", ln.Addr(), cfg.LANPort)
 		}
 	}
-	return loopback, lanSockets, nil
+	return group, nil
 }
 
 func closeListenerMap(m map[string][]net.Listener) {

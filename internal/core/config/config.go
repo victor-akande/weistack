@@ -58,6 +58,8 @@ const (
 	DefaultRDSMaxInstances  = 20
 	// DefaultLANPort is the HTTPS port -lan opens for other machines.
 	DefaultLANPort = 8781
+	// DefaultApprovalsPort is the port of the page where a passkey approves.
+	DefaultApprovalsPort = 8782
 	// DefaultConfigInterval is the interval between periodic Config recorder
 	// sweeps (-config-interval).
 	DefaultConfigInterval = 5 * time.Minute
@@ -109,6 +111,9 @@ type Config struct {
 	// when that CA is created: host names, addresses or address ranges.
 	// Empty means this machine's host name and interface addresses.
 	LANNames []string
+	// ApprovalsPort is the port of the approval page, on this machine's
+	// loopback addresses and no others. 0 picks a free port.
+	ApprovalsPort int
 	// Port is the TCP port of the single shared listener. 0 picks a free port.
 	Port int
 	// Region is used when a request does not carry one.
@@ -255,6 +260,7 @@ func defineFlags(fs *flag.FlagSet, env *envReader, cfg *Config, raw *rawFlags) {
 	fs.IntVar(&cfg.Port, "port", env.int("PORT", DefaultPort), "port to listen on (0 picks a free port)")
 	fs.BoolVar(&cfg.LAN, "lan", env.bool("LAN"), "serve other machines on -lan-port, over HTTPS, always checking credentials")
 	fs.IntVar(&cfg.LANPort, "lan-port", env.int("LAN_PORT", DefaultLANPort), "the HTTPS port -lan opens on every interface (0 picks a free port)")
+	fs.IntVar(&cfg.ApprovalsPort, "approvals-port", env.int("APPROVALS_PORT", DefaultApprovalsPort), "the port of the page where a passkey approves, on this machine only (0 picks a free port)")
 	fs.StringVar(&raw.lanClients, "lan-clients", env.str("LAN_CLIENTS", ""), "comma-separated address ranges -lan admits, for example 192.168.1.0/24 (default: private and loopback ranges)")
 	fs.StringVar(&raw.lanNames, "lan-names", env.str("LAN_NAMES", ""), "comma-separated host names, addresses or ranges -lan's CA may sign for, fixed when it is created (default: this machine's host name and addresses)")
 	fs.StringVar(&cfg.Region, "region", env.str("REGION", DefaultRegion), "default region")
@@ -387,6 +393,9 @@ func (c Config) Validate() error {
 	if !c.Loopback() && !c.InContainer {
 		errs = append(errs, fmt.Errorf("-host %s would let other machines use WeiStack over plain HTTP; "+
 			"keep it on 127.0.0.1 and add -lan to serve them over HTTPS with credentials checked", c.Host))
+	}
+	if c.ApprovalsPort < 0 || c.ApprovalsPort > 65535 {
+		errs = append(errs, fmt.Errorf("approvals port %d is out of range 0-65535", c.ApprovalsPort))
 	}
 	if c.LAN {
 		if c.LANPort < 0 || c.LANPort > 65535 {

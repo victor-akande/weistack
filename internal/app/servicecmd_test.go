@@ -353,8 +353,8 @@ func TestServiceInstallAndUninstallPrintJSON(t *testing.T) {
 		if err := json.Unmarshal(stdout.Bytes(), &plan); err != nil {
 			t.Fatalf("invalid PrintPlan JSON: %v (stdout=%q)", err, stdout.String())
 		}
-		if len(plan.Files) != 4 {
-			t.Errorf("expected 4 planned files, got %d", len(plan.Files))
+		if len(plan.Files) != 5 {
+			t.Errorf("expected 5 planned files, got %d", len(plan.Files))
 		}
 	})
 }

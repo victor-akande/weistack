@@ -145,11 +145,19 @@ func (a *approver) newCall(rules *approval.Rules, blocked string) *approval.Call
 		}
 	}
 	// The audit log hides the same values.
+	how := a.s.approveWith
+	if state, _ := a.s.approvalState(); state.PasskeyMode && a.s.page != nil {
+		how = a.s.page.command()
+	}
 	trace, _ := a.s.lookupTrace(info.Draft().AuthzService, info.Operation())
 	return approval.NewCall(approval.CallOptions{
 		Store: a.s.approvals, Rules: rules, Principal: id.Principal, Request: req, Asked: askerOf(id, info),
 		Secrets: trace.Secrets, Blocked: blocked, Describe: a.s.describeTargets, Dependents: a.s.dependents(a.unshown == ""),
-		Command: a.s.approveWith,
+		Command: how,
+		Who: func() approval.Approvers {
+			state, _ := a.s.approvalState()
+			return state.Approvers()
+		},
 	})
 }
 

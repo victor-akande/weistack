@@ -27,17 +27,44 @@ type Approval struct {
 	Created  time.Time
 	Expires  time.Time // of the state, while pending, approved or denied
 	Ended    time.Time
-	Reason   string // why it was invalidated
-	How      string // how it was approved: HowAdministrator
-	deciding bool   // an answer is being written to the audit log
+	Reason   string    // why it was invalidated
+	Approver           // who answered
+	High     bool      // a rule of the high tier names it: only a passkey approves
+	Who      Approvers // whose approvals count, when Ask is called
+	deciding bool      // an answer is being written to the audit log
 	until    time.Duration
 	index    *targetIndex  // of Targets
 	seq      uint64        // the order in which approvals ended
 	endedAt  time.Duration // Ended, on the clock of time awake
 }
 
-// HowAdministrator is an approval by `weistack approve`.
-const HowAdministrator = "administrator"
+// How an approval is answered.
+const (
+	HowAdministrator = "administrator" // with `weistack approve`
+	HowPasskey       = "passkey"       // on the approval page
+)
+
+// Approver is who answers: How, and with HowPasskey the passkey's name, its
+// label, and the user of this machine that it was registered for.
+type Approver struct{ How, Passkey, PasskeyLabel, PasskeyUser, PasskeyAttachment string }
+
+// Administrator is the approver of `weistack approve`.
+var Administrator = Approver{How: HowAdministrator}
+
+// Approvers are those whose approvals count now: the administrator, or
+// with Passkeys only the passkeys in Active.
+type Approvers struct {
+	Passkeys bool
+	Active   []string
+}
+
+// Count reports whether the approval that a has still counts.
+func (w Approvers) Count(a Approval) bool {
+	if w.Passkeys {
+		return a.How == HowPasskey && slices.Contains(w.Active, a.Passkey)
+	}
+	return a.How == HowAdministrator
+}
 
 // Asker says which session sent a request, for people and the audit log.
 type Asker struct {
@@ -72,6 +99,7 @@ var (
 	ErrEnded    = errors.New("the approval is not waiting any more, and nothing was decided now: weistack approvals status shows what waits")
 	ErrChanged  = errors.New("the request is not the one that was shown")
 	ErrRecord   = errors.New("the audit log could not be written")
+	ErrHighTier = errors.New("this is a high-risk request, which only a passkey can approve")
 	// ErrUnclear and ErrMissing are Describe's: a target could be more
 	// than one resource, now or later, or is none.
 	ErrUnclear = errors.New("the resource is not clear")
@@ -265,6 +293,12 @@ func (s *Store) Ask(ctx context.Context, want Approval) (Approval, Outcome) {
 		events = append(events, noted{EventInvalidated, s.end(cur, Invalidated, now, "its targets changed")})
 		cur = nil
 	}
+	// The server ends these as soon as it sees a change. This is what
+	// counts: nothing is used that was approved by who may not any more.
+	if cur != nil && cur.State == Approved && !want.Who.Count(*cur) {
+		events = append(events, noted{EventInvalidated, s.end(cur, Invalidated, now, "who approved it cannot approve any more")})
+		cur = nil
+	}
 	out, a := s.ask(&want, cur, now)
 	s.prune()
 	s.mu.Unlock()
@@ -390,7 +424,7 @@ func (s *Store) List() []Approval {
 
 // Decide is a person's answer to the pending approval id, which showed
 // them set. The answer counts only once it is in the audit log.
-func (s *Store) Decide(ctx context.Context, id string, set Digest, approve bool, how string, by Asker) (Approval, error) {
+func (s *Store) Decide(ctx context.Context, id string, set Digest, approve bool, from Approver, by Asker) (Approval, error) {
 	s.mu.Lock()
 	events := s.sweep(s.instant())
 	a := s.byID[id]
@@ -402,6 +436,8 @@ func (s *Store) Decide(ctx context.Context, id string, set Digest, approve bool,
 		err = ErrEnded
 	case a.Set != set:
 		err = ErrChanged
+	case approve && a.High && from.How != HowPasskey:
+		err = ErrHighTier
 	}
 	if err != nil {
 		s.mu.Unlock()
@@ -410,7 +446,7 @@ func (s *Store) Decide(ctx context.Context, id string, set Digest, approve bool,
 	}
 	a.deciding = true
 	next, event := *a, EventDenied
-	next.State, next.How = Denied, how
+	next.State, next.Approver = Denied, from
 	if approve {
 		next.State, event = Approved, EventApproved
 	}
@@ -438,7 +474,7 @@ func (s *Store) Decide(ctx context.Context, id string, set Digest, approve bool,
 		return *a, errors.Join(ErrRecord, recErr)
 	}
 	now := s.instant()
-	a.How = how
+	a.Approver = from
 	if approve {
 		a.State = Approved
 		a.expire(now, s.limits.ApprovedFor)

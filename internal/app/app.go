@@ -212,6 +212,23 @@ func printVersion(env Env) error {
 	}
 }
 
+// commandLike is the command that arg is the start of, or that is the start of
+// arg: approval is approvals, and backups is backup. It is "" without one.
+func commandLike(arg string) string {
+	if len(arg) < 3 {
+		return ""
+	}
+	for _, name := range []string{
+		"version", "healthcheck", "ca", "credentials", "admin", "backup", "restore", "audit",
+		"agent", "approvals", "approve", "obs", "mcp", "service", "doctor",
+	} {
+		if strings.HasPrefix(name, arg) || len(name) > 2 && strings.HasPrefix(arg, name) {
+			return name
+		}
+	}
+	return ""
+}
+
 // Run executes the command line and blocks until the server stops. It
 // returns nil on a clean shutdown (ctx cancelled) or after a one-shot
 // subcommand succeeds.
@@ -258,6 +275,10 @@ func Run(ctx context.Context, env Env) error {
 			return serviceCommand(ctx, env)
 		case "doctor":
 			return doctorCommand(ctx, env)
+		default:
+			if like := commandLike(env.Args[0]); like != "" {
+				return usageError(fmt.Errorf("there is no command %q: did you mean weistack %s?", env.Args[0], like))
+			}
 		}
 	}
 
@@ -462,6 +483,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 	var (
 		listeners    []net.Listener
 		inheritedLAN []net.Listener
+		pageSockets  []net.Listener
 	)
 	inherited, err := inheritedSockets(env.Getenv, os.Getpid())
 	if err != nil {
@@ -469,7 +491,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 	}
 	switch {
 	case inherited != nil:
-		listeners, inheritedLAN, err = validateInheritedSockets(inherited, cfg, netx.HasIPv6Loopback())
+		listeners, inheritedLAN, pageSockets, err = validateInheritedSockets(inherited, cfg, netx.HasIPv6Loopback())
 		if err != nil {
 			closeListenerMap(inherited)
 			return dataError(err)
@@ -509,6 +531,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 	}
 
 	var lanAddr string
+	var lanListener net.Addr
 	if cfg.LAN {
 		var lanGroup []net.Listener
 		if len(inheritedLAN) > 0 {
@@ -525,7 +548,19 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		}
 		servers = append(servers, newHTTPServer(srv.NetworkHandler(), log))
 		bound = append(bound, lanGroup)
-		lanAddr = lanGroup[0].Addr().String()
+		lanAddr, lanListener = lanGroup[0].Addr().String(), lanGroup[0].Addr()
+	}
+	// After the others, so that it never takes a port that one of them needs.
+	page, err := openApprovalPage(ctx, cfg, srv, pagePort{
+		inherited: inherited != nil, sockets: pageSockets, required: requireLoopback,
+		missing: func() string { return noPageSocket(isService, isoSrc) },
+	}, log)
+	if err != nil {
+		return dataError(err)
+	}
+	if page != nil {
+		servers = append(servers, page.server)
+		bound = append(bound, page.listeners)
 	}
 
 	log.Info("weistack started",
@@ -564,7 +599,7 @@ func serve(ctx context.Context, cfg config.Config, env Env) (err error) {
 		}
 	}
 	if env.OnLAN != nil && lanAddr != "" {
-		env.OnLAN(bound[len(bound)-1][0].Addr())
+		env.OnLAN(lanListener)
 	}
 	// Revoked agents are retired once their sessions have expired; the
 	// sweep stops before the audit log closes.

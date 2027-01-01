@@ -32,6 +32,10 @@ test: ## Run all tests with the race detector and coverage
 test-sdk: ## Run the suite driven by Huawei's official Go SDK
 	cd test/sdk && go vet ./... && go test -count=1 -timeout 5m ./...
 
+.PHONY: test-browser
+test-browser: ## Use the approval page in Chromium, with a virtual passkey
+	cd test/browser && go vet ./... && go test -count=1 -timeout 5m ./...
+
 .PHONY: test-terraform
 test-terraform: ## Apply, re-plan and destroy test/terraform through the proxy
 	test/terraform/run.sh
@@ -43,6 +47,14 @@ perf: ## Check cold start, idle memory and latency budgets against a real binary
 .PHONY: cover
 cover: test ## Print the coverage summary
 	go tool cover -func=coverage.out | tail -n 1
+
+.PHONY: notices
+notices: ## Write THIRD_PARTY_NOTICES, the licences of what the binary contains
+	scripts/notices.sh
+
+.PHONY: notices-check
+notices-check: ## Fail if THIRD_PARTY_NOTICES is not current
+	scripts/notices.sh -check
 
 .PHONY: fmt
 fmt: ## Format the code

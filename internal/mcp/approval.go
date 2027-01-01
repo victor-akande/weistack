@@ -17,6 +17,8 @@ type Approval struct {
 	ID      string `json:"id,omitempty"`
 	State   string `json:"state"`
 	Command string `json:"command,omitempty"`
+	// Page is where a person approves it with a passkey, in place of Command.
+	Page string `json:"page,omitempty"`
 }
 
 // approvalNeededHint tells the agent what to do when a call waits for a
@@ -24,6 +26,9 @@ type Approval struct {
 // that a request can influence stays data. The command does come from
 // there, but only in one of the forms that WeiStack gives it.
 const approvalNeededHint = "A person must approve this call. Tell them the command, which is for where WeiStack runs, wait, then make exactly the same call again. You cannot approve it yourself."
+
+// approvalPageHint is for a call that only a passkey approves.
+const approvalPageHint = "A person must approve this call with their passkey. Tell them the page, which they open in a browser on the machine where WeiStack runs, wait, then make exactly the same call again. You cannot approve it yourself."
 
 // approvalImageHint is added when the command is the image's own.
 const approvalImageHint = " The command runs inside WeiStack's container."
@@ -69,6 +74,12 @@ func parseApproval(endpoint string, status int, header http.Header, body []byte)
 		var ownKeys bool
 		if ap.ID != "" {
 			ap.Command, ownKeys = approval.CommandIn(msg, ap.ID, endpoint)
+		}
+		if ap.ID != "" {
+			ap.Page = approval.PageIn(msg, ap.ID)
+		}
+		if ap.Page != "" {
+			return ap, approvalPageHint
 		}
 		if ap.Command == "" {
 			return ap, approvalNoCommandHint

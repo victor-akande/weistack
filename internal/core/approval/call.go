@@ -48,6 +48,8 @@ type CallOptions struct {
 	// runs for every check while there are rules. Nil has none. An error
 	// refuses the call, but see UnlistedError.
 	Dependents func(context.Context, Request, Target) ([]Target, error)
+	// Who tells whose approvals count now. Nil is the administrator's.
+	Who func() Approvers
 	// Command is how the administrator approves the call.
 	Command Command
 }
@@ -187,9 +189,17 @@ func (c *Call) decide(ctx context.Context, targets []Target) (string, error) {
 			}
 		}
 	}
+	var who Approvers
+	if c.o.Who != nil {
+		who = c.o.Who()
+	}
+	high := c.o.Rules.high(rules)
+	if high && !who.Passkeys {
+		return "", c.refuse(errUnavailable(ReasonHigh))
+	}
 	a, out := c.o.Store.Ask(ctx, Approval{
 		Request: c.o.Request, Digest: c.o.Request.Digest(), Rules: rules, Targets: described, Asked: c.o.Asked,
-		Secrets: c.o.Secrets,
+		Secrets: c.o.Secrets, High: high, Who: who,
 	})
 	switch out {
 	case OutcomeUsed:

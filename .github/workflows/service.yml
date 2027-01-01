@@ -104,7 +104,7 @@ jobs:
       - name: Install service with -lan
         run: |
           sudo /usr/local/bin/weistack service install -- -lan
-          systemctl is-active weistack.service weistack.socket weistack-lan.socket
+          systemctl is-active weistack.service weistack.socket weistack-lan.socket weistack-approvals.socket
 
       # Before anything restarts it: a first start must already know that it
       # runs separated (#350).
@@ -130,13 +130,13 @@ jobs:
       - name: Drop and add -lan, and change the port, on a running service
         run: |
           sudo /usr/local/bin/weistack service install
-          systemctl is-active weistack.service weistack.socket
+          systemctl is-active weistack.service weistack.socket weistack-approvals.socket
           test ! -e /etc/systemd/system/weistack-lan.socket
           sudo /usr/local/bin/weistack service install -- -lan -port=9780
-          systemctl is-active weistack.service weistack.socket weistack-lan.socket
+          systemctl is-active weistack.service weistack.socket weistack-lan.socket weistack-approvals.socket
           curl -fsS http://127.0.0.1:9780/_weistack/health >/dev/null
           sudo /usr/local/bin/weistack service install -- -lan
-          systemctl is-active weistack.service weistack.socket weistack-lan.socket
+          systemctl is-active weistack.service weistack.socket weistack-lan.socket weistack-approvals.socket
           curl -fsS http://127.0.0.1:8780/_weistack/health >/dev/null
 
       - name: Verify no approvals files without approvals
@@ -146,7 +146,7 @@ jobs:
           sudo test ! -e /etc/weistack/approvals.json
           sudo test ! -e /etc/systemd/system/weistack.service.d/approvals.conf
           sudo test ! -e /etc/systemd/system/weistack.service.d
-          ! grep -F "approvals" /etc/systemd/system/weistack.service
+          sudo test ! -e /var/lib/weistack/tls/authority.passkey
 
       - name: Verify socket prevents port squatting when service stops
         run: |
@@ -160,6 +160,41 @@ jobs:
           fi
           sudo systemctl start weistack.service
           systemctl is-active weistack.service
+
+      - name: Verify the approval page and its port
+        run: |
+          page() { curl -s -o /dev/null -w '%{http_code}' -H "Host: localhost:$1" "http://$2:$1/enroll"; }
+          test "$(page 8782 127.0.0.1)" = 200
+          sudo systemctl stop weistack.service
+          rc=0
+          out=$(timeout 3 python3 -m http.server 8782 --bind 127.0.0.1 2>&1) || rc=$?
+          echo "$out"
+          if [ "$rc" -eq 0 ] || [ "$rc" -eq 124 ]; then
+            echo "unexpectedly bound 127.0.0.1:8782 while weistack-approvals.socket is active (rc=$rc)"
+            exit 1
+          fi
+          sudo systemctl start weistack.service
+
+          # Taken by another program: the service runs, the install says so.
+          python3 -m http.server 9782 --bind 127.0.0.1 >/dev/null 2>&1 &
+          other=$!
+          sleep 1
+          rc=0
+          out=$(sudo /usr/local/bin/weistack service install -- -lan -approvals-port=9782 2>&1) || rc=$?
+          echo "$out"
+          test "$rc" -ne 0
+          echo "$out" | grep -F "is port 9782 in use?"
+          systemctl is-active weistack.service weistack.socket weistack-lan.socket
+          curl -fsS http://127.0.0.1:8780/_weistack/health >/dev/null
+          kill "$other"
+          wait "$other" || true
+
+          sudo /usr/local/bin/weistack service install -- -lan -approvals-port=9782
+          test "$(page 9782 127.0.0.1)" = 200
+          sudo /usr/local/bin/weistack service install -- -lan -approvals=deny
+          sudo test ! -e /etc/systemd/system/weistack-approvals.socket
+          sudo /usr/local/bin/weistack service install -- -lan
+          systemctl is-active weistack.service weistack.socket weistack-lan.socket weistack-approvals.socket
 
       - name: Verify failing service keeps sockets active
         run: |
@@ -187,7 +222,7 @@ jobs:
           sudo rm -rf /etc/systemd/system/weistack.service.d
           sudo systemctl daemon-reload
           sudo systemctl restart weistack.service
-          systemctl is-active weistack.service weistack.socket weistack-lan.socket
+          systemctl is-active weistack.service weistack.socket weistack-lan.socket weistack-approvals.socket
 
       - name: Exercise -service operator commands
         run: |
@@ -514,7 +549,7 @@ jobs:
           sudo test ! -e /etc/systemd/system/weistack.service.d/approvals.conf
           sudo test ! -e /etc/systemd/system/weistack.service.d
 
-      - name: Verify upgrade from v0.7.0 without approvals leaves units unchanged
+      - name: Verify upgrade from v0.7.0 only adds the approval page's socket
         run: |
           tmp="$(mktemp -d)"
           cleanup() { rm -rf "$tmp"; }
@@ -530,7 +565,8 @@ jobs:
 
           sudo install -m 0755 "$saved_bin" /usr/local/bin/weistack
           sudo /usr/local/bin/weistack service install -- -lan
-          diff -u "$tmp/v070.service" /etc/systemd/system/weistack.service
+          systemctl is-active weistack.service weistack.socket weistack-lan.socket weistack-approvals.socket
+          sed 's/ weistack-approvals\.socket//' /etc/systemd/system/weistack.service | diff -u "$tmp/v070.service" -
           diff -u "$tmp/v070.socket" /etc/systemd/system/weistack.socket
           diff -u "$tmp/v070-lan.socket" /etc/systemd/system/weistack-lan.socket
           sudo test ! -e /var/lib/weistack/tls/authority
@@ -597,7 +633,7 @@ jobs:
           test -n "$before"
 
           sudo /usr/local/bin/weistack service install
-          systemctl is-active weistack.service weistack.socket weistack-lan.socket
+          systemctl is-active weistack.service weistack.socket weistack-lan.socket weistack-approvals.socket
           ls /etc/systemd/system/weistack.service.bak.* >/dev/null
 
           after=$(sudo /usr/local/bin/weistack admin GET services -service | jq -er .project_id)

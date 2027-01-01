@@ -280,7 +280,7 @@ func TestAnswersOfTheStore(t *testing.T) {
 	if _, err := ask("/1", "K3"); !same(err, errFull()) {
 		t.Errorf("one more for everybody: %v", err)
 	}
-	if _, err := s.Decide(t.Context(), id, s.mustGet(t, id).Set, false, HowAdministrator, Asker{}); err != nil {
+	if _, err := s.Decide(t.Context(), id, s.mustGet(t, id).Set, false, Administrator, Asker{}); err != nil {
 		t.Fatal(err)
 	}
 	if again, err := ask("/1", "K1"); again != id || !same(err, errDenied(id)) {

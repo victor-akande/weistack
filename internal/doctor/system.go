@@ -57,6 +57,7 @@ type FileStat struct {
 // By design, System has no ptrace or task_for_pid method: doctor never attaches
 // to the server process.
 type System interface {
+	Reach
 	GOOS() string
 	OpenReadOnly(path string) error
 	OpenDir(path string) ([]string, error)
@@ -96,6 +97,7 @@ func runWithTimeout(ctx context.Context, timeout time.Duration, name string, arg
 
 	cmd := exec.CommandContext(runCtx, name, args...) //nolint:gosec // probe commands and arguments are fixed by doctor checks
 	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANG=C")
+	cmd.Dir = "/" // rpm fails where this user cannot read, as after sudo -u in another's home
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

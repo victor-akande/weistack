@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "delete-a-database",
+      "actions": ["rds:instance:deleteInstance"],
+      "principals": ["agent:builder"]
+    }
+  ]
+}

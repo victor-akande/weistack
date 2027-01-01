@@ -11,7 +11,8 @@
   "files": [
     "/etc/systemd/system/weistack.service",
     "/etc/systemd/system/weistack.socket",
-    "/etc/systemd/system/weistack-lan.socket"
+    "/etc/systemd/system/weistack-lan.socket",
+    "/etc/systemd/system/weistack-approvals.socket"
   ],
   "port": 8780,
   "lan": true,

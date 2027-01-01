@@ -29,6 +29,7 @@ import (
 	"github.com/victor-akande/weistack/internal/core/identity"
 	"github.com/victor-akande/weistack/internal/core/reqctx"
 	"github.com/victor-akande/weistack/internal/core/sigcheck"
+	"github.com/victor-akande/weistack/internal/passkey"
 )
 
 // Approvals: with rules in force, a call that policy allows and a rule
@@ -46,6 +47,31 @@ type ApprovalSource interface {
 	// *authority.NoRulesError.
 	Current() (rules *approval.Rules, epoch string, problem error)
 }
+
+// passkeySource is an ApprovalSource that can be in passkey mode, where
+// only the approval page approves. One that is not never is.
+type passkeySource interface {
+	ApprovalSource
+	State() (authority.State, error)
+	Used(passkey.Key) error
+	Suspend(id []byte, why string) error
+}
+
+// approvalState is what the source says now.
+func (s *Server) approvalState() (authority.State, error) {
+	if src, ok := s.approvalSource.(passkeySource); ok {
+		return src.State()
+	}
+	rules, epoch, problem := s.approvalSource.Current()
+	return authority.State{Rules: rules, Epoch: epoch}, problem
+}
+
+// Why nothing can be approved in passkey mode. Only the log, the audit log
+// and the administrator see these.
+var (
+	errNoPage    = errors.New("the approval page is not open, and only passkeys approve here: see -approvals-port and the log of the start")
+	errNoPasskey = authority.ErrNoPasskey
+)
 
 // ErrApprovalsNeedEnforce is New's error for rules in another mode.
 var ErrApprovalsNeedEnforce = errors.New("approval rules are in force, and they only work with -iam=enforce: start with it; or give this server a directory of its own with -tls-dir; or, to remove every rule for every server that uses this directory, run weistack approvals init -reset")
@@ -65,6 +91,8 @@ func (s *Server) newApprovals(src ApprovalSource, listers map[string]approval.Li
 		return errors.New("server: approvals need an audit log that can flush")
 	}
 	s.approvalSource, s.approvalEpoch, s.listers = src, epoch, listers
+	state, _ := s.approvalState()
+	s.approvalMode = state.Mode()
 	s.approvals = approval.NewStore(s.now, approval.DefaultLimits, s.recordApproval)
 	return nil
 }
@@ -96,21 +124,50 @@ func countRules(rules *approval.Rules) int {
 // them, and why nothing can be approved ("" when it can). A change of
 // rules, or a problem, ends every unused approval.
 func (s *Server) approvalRules(ctx context.Context) (rules *approval.Rules, epoch, blocked string) {
-	rules, epoch, problem := s.approvalSource.Current()
-	if none := (*authority.NoRulesError)(nil); errors.As(problem, &none) {
-		problem = nil // nothing waits for a person, so nothing is lost
+	_, rules, epoch, blocked = s.approvalsNow(ctx)
+	return rules, epoch, blocked
+}
+
+// approvalProblem is why nothing can be approved in state, or nil.
+func (s *Server) approvalProblem(state authority.State, problem error) error {
+	none := (*authority.NoRulesError)(nil)
+	switch {
+	case errors.As(problem, &none):
+		return nil // nothing waits for a person, so nothing is lost
+	case problem != nil || !state.PasskeyMode || state.Rules == nil:
+		return problem
+	case len(state.Approvers().Active) == 0:
+		return errNoPasskey
+	case s.page == nil:
+		return errNoPage
 	}
+	return nil
+}
+
+// approvalsNow is approvalRules with the state that it looked at.
+func (s *Server) approvalsNow(ctx context.Context) (state authority.State, rules *approval.Rules, epoch, blocked string) {
+	state, problem := s.approvalState()
+	problem = s.approvalProblem(state, problem)
+	rules, epoch = state.Rules, state.Epoch
 	if problem != nil {
 		epoch += "!"
 	}
 	s.approvalMu.Lock()
 	changed := epoch != s.approvalEpoch
 	s.approvalEpoch = epoch
+	newMode := s.approvalMode != state.Mode()
+	s.approvalMode = state.Mode()
 	s.approvalMu.Unlock()
 	if changed {
 		reason := "the rules changed"
+		if newMode {
+			reason = "who approves changed"
+		}
 		if problem != nil {
 			reason = "the authority is damaged"
+			if errors.Is(problem, errNoPage) || errors.Is(problem, errNoPasskey) {
+				reason = "approvals became unavailable"
+			}
 			s.log.ErrorContext(ctx, "approvals are not available", "error", problem)
 			if err := s.audit.Record(context.WithoutCancel(ctx), audit.System(approval.EventUnavailable, problem.Error())); err != nil {
 				s.log.ErrorContext(ctx, "recording that approvals are not available", "error", err)
@@ -126,11 +183,11 @@ func (s *Server) approvalRules(ctx context.Context) (rules *approval.Rules, epoc
 	}
 	switch {
 	case s.cfg.Approvals == config.ApprovalsDeny:
-		return rules, epoch, approval.ReasonOff
+		return state, rules, epoch, approval.ReasonOff
 	case problem != nil, s.cfg.IAM != config.IAMEnforce, s.audit.Failed():
-		return rules, epoch, approval.ReasonUnavailable
+		return state, rules, epoch, approval.ReasonUnavailable
 	}
-	return rules, epoch, ""
+	return state, rules, epoch, ""
 }
 
 func askerOf(id auth.Identity, info *reqctx.Info) approval.Asker {
@@ -245,6 +302,10 @@ func (s *Server) recordApproval(ctx context.Context, event string, a approval.Ap
 		Service: a.Request.Service, Method: a.Request.Method, Path: a.Request.Path,
 		Asker: a.Asked.Name, AskerSession: a.Asked.SessionName, AskerKeyID: a.Asked.AccessKeyID,
 		RootKeyID: a.Request.Identity.RootKey, RootUserID: a.Request.Identity.RootUserID, How: a.How, Reason: a.Reason,
+		Passkey: a.Passkey, PasskeyLabel: a.PasskeyLabel, PasskeyUser: a.PasskeyUser, PasskeyAttachment: a.PasskeyAttachment,
+	}
+	if a.High {
+		v.Tier = approval.TierHigh
 	}
 	for _, t := range a.Targets {
 		v.Targets = append(v.Targets, audit.ApprovalTarget{Action: t.Action, URN: t.URN, ID: t.ID, Name: t.Name, For: t.For, Of: t.Of, Effect: t.Effect, Rules: t.Rules})
@@ -313,10 +374,22 @@ func (s *Server) RunApprovals(ctx context.Context) {
 			return
 		case <-t.C:
 			drain()
-			s.approvalRules(ctx)
+			s.dropApprovers(ctx)
 			s.approvals.Sweep(ctx)
 		}
 	}
+}
+
+// dropApprovers ends the approvals of who cannot approve any more.
+func (s *Server) dropApprovers(ctx context.Context) {
+	state, _, _, blocked := s.approvalsNow(ctx)
+	if blocked != "" {
+		return // nothing is used now, and the state may not be the last one
+	}
+	who := state.Approvers()
+	s.approvals.Invalidate(ctx, "who approved it cannot approve any more", func(a approval.Approval) bool {
+		return a.State == approval.Approved && !who.Count(a)
+	})
 }
 
 // agentStopped ends the unused approvals of a suspended or revoked agent,
@@ -393,9 +466,13 @@ type approvalDetails struct {
 	Headers []approval.Header `json:"headers"`
 	Body    shownBody         `json:"body"`
 	Asker   shownAsker        `json:"asker"`
+	Tier    string            `json:"tier,omitempty"` // high, or none
 	How     string            `json:"how,omitempty"`
+	Passkey string            `json:"passkey,omitempty"` // its label
 	Reason  string            `json:"reason,omitempty"`
 	Targets []approval.Target `json:"targets"`
+	// Page is where a passkey approves it, while no command can.
+	Page string `json:"page,omitempty"`
 }
 
 // shownBody is a request body as a person sees it.
@@ -451,7 +528,10 @@ func detailsOf(a approval.Approval) approvalDetails {
 			AccountID: id.AccountID, AgencyID: id.AgencyID, UserID: id.UserID, Lineage: id.Lineage,
 			RootKeyID: id.RootKey, RootUserID: id.RootUserID, RootUserName: a.Asked.RootUser, SessionPolicy: hex.EncodeToString(id.Session[:]),
 		},
-		How: a.How, Reason: a.Reason, Targets: a.Targets,
+		How: a.How, Passkey: a.PasskeyLabel, Reason: a.Reason, Targets: a.Targets,
+	}
+	if a.High {
+		d.Tier = approval.TierHigh
 	}
 	if d.Headers == nil {
 		d.Headers = []approval.Header{}
@@ -463,7 +543,8 @@ func detailsOf(a approval.Approval) approvalDetails {
 }
 
 // detailsJSON is what a person is shown of a, as it is sent. While a
-// waits it is the same every time: nothing in it changes before the answer.
+// waits it is the same every time: nothing in it changes before the answer,
+// as a change of who approves ends a.
 func detailsJSON(a approval.Approval) ([]byte, error) { return json.Marshal(detailsOf(a)) }
 
 // showBody hides the values under every secret name, and those at the paths
@@ -525,15 +606,22 @@ type approvalList struct {
 	Reason    string            `json:"reason,omitempty"`
 	Rules     int               `json:"rules"`
 	Epoch     string            `json:"epoch"`
+	Page      string            `json:"page,omitempty"` // where passkeys approve and are made
 	Approvals []approvalDetails `json:"approvals"`
 }
 
 func (s *Server) handleListApprovals(w http.ResponseWriter, r *http.Request) error {
-	rules, _, blocked := s.approvalRules(r.Context())
-	_, epoch, problem := s.approvalSource.Current()
-	out := approvalList{Mode: "administrator", Available: blocked == "", Reason: blocked, Epoch: epoch, Approvals: []approvalDetails{}}
+	_, rules, _, blocked := s.approvalsNow(r.Context())
+	state, problem := s.approvalState()
+	if s.approvalProblem(state, problem) != nil { // but not that there are no rules, which is said as it is
+		problem = s.approvalProblem(state, problem)
+	}
+	out := approvalList{Mode: state.Mode(), Available: blocked == "", Reason: blocked, Epoch: state.Epoch, Approvals: []approvalDetails{}}
 	if problem != nil {
 		out.Reason = problem.Error()
+	}
+	if s.page != nil {
+		out.Page = s.page.command().Page
 	}
 	out.Rules = countRules(rules)
 	for _, a := range s.approvals.List() {
@@ -547,11 +635,20 @@ func (s *Server) handleShowApproval(w http.ResponseWriter, r *http.Request) erro
 	if !ok {
 		return errNoSuchApproval
 	}
-	details, err := detailsJSON(a)
+	details, err := s.adminDetails(a)
 	if err != nil {
 		return err
 	}
 	return httpx.WriteJSON(w, http.StatusOK, json.RawMessage(details))
+}
+
+// adminDetails is detailsJSON for the administrator's command.
+func (s *Server) adminDetails(a approval.Approval) ([]byte, error) {
+	d := detailsOf(a)
+	if state, _ := s.approvalState(); state.PasskeyMode && s.page != nil && a.State == approval.Pending {
+		d.Page = s.page.command().PageFor(a.ID)
+	}
+	return json.Marshal(d)
 }
 
 // handleDecide takes a person's answer. It counts only for exactly what
@@ -569,15 +666,22 @@ func (s *Server) handleDecide(approve bool) func(http.ResponseWriter, *http.Requ
 			return apierr.New(http.StatusBadRequest, "WeiStack.0400", "shown must be the SHA-256 of the approval's details, as they were received")
 		}
 		ctx := r.Context()
-		if _, _, blocked := s.approvalRules(ctx); approve && blocked != "" {
+		state, _, _, blocked := s.approvalsNow(ctx)
+		if approve && blocked != "" {
 			return apierr.New(http.StatusConflict, "WeiStack.0409", "%s", blocked)
+		}
+		if approve && state.PasskeyMode && s.page == nil {
+			return apierr.New(http.StatusConflict, "WeiStack.0409", "only a passkey approves here, and nothing was decided: the approval page of this server is not open, and its log says why")
+		}
+		if approve && state.PasskeyMode {
+			return apierr.New(http.StatusConflict, "WeiStack.0409", "only a passkey approves here, and nothing was decided: open %s, in a browser on the machine where WeiStack runs", s.page.command().PageFor(chi.URLParam(r, "id")))
 		}
 		a, ok := s.approvals.Get(chi.URLParam(r, "id"))
 		if !ok {
 			return errNoSuchApproval
 		}
 		if a.State == approval.Pending { // if not, Decide says so
-			details, err := detailsJSON(a)
+			details, err := s.adminDetails(a)
 			if err != nil {
 				return err
 			}
@@ -587,7 +691,7 @@ func (s *Server) handleDecide(approve bool) func(http.ResponseWriter, *http.Requ
 				return errNotShown
 			}
 		}
-		a, err = s.approvals.Decide(ctx, a.ID, a.Set, approve, approval.HowAdministrator, askerOf(auth.FromContext(ctx), reqctx.From(ctx)))
+		a, err = s.approvals.Decide(ctx, a.ID, a.Set, approve, approval.Administrator, askerOf(auth.FromContext(ctx), reqctx.From(ctx)))
 		switch {
 		case errors.Is(err, approval.ErrNotFound):
 			return errNoSuchApproval
@@ -598,23 +702,4 @@ func (s *Server) handleDecide(approve bool) func(http.ResponseWriter, *http.Requ
 		}
 		return httpx.WriteJSON(w, http.StatusOK, stateOf(a))
 	}
-}
-
-// approvalHealth is in GET /_weistack/health, for callers on this
-// machine, once there are rules.
-type approvalHealth struct {
-	Mode  string `json:"mode"`
-	Ready bool   `json:"ready"`
-	Rules int    `json:"rules"`
-}
-
-func (s *Server) approvalHealth(r *http.Request) *approvalHealth {
-	if s.approvals == nil || !isLoopbackRemote(r.RemoteAddr) {
-		return nil
-	}
-	rules, _, blocked := s.approvalRules(r.Context())
-	if rules == nil {
-		return nil
-	}
-	return &approvalHealth{Mode: "administrator", Ready: blocked == "", Rules: countRules(rules)}
 }

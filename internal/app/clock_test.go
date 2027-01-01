@@ -85,7 +85,7 @@ func TestServerNeverAsksTheSystemForTheTime(t *testing.T) {
 func TestServerGivesItsClockToAll(t *testing.T) {
 	t.Parallel()
 	commands := []string{
-		"approvalscmd.go", "approvalsrules.go", "backupcmd.go", "serviceexec_unix.go", "serviceexec_other.go",
+		"approvalscmd.go", "approvalsrules.go", "passkeyscmd.go", "backupcmd.go", "serviceexec_unix.go", "serviceexec_other.go",
 		"isolation.go", // looks at files, with a System that needs the time only to install
 	}
 	packages := map[string]clockTakers{}

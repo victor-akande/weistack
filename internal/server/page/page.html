@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{if .Title}}{{.Title}}{{else}}Request {{shown .A.ID}}{{end}} - WeiStack</title>
+<link rel="stylesheet" href="/page.css">
+{{if .Shown}}<script src="/common.js" defer></script><script src="/page.js" defer></script>{{end}}
+</head>
+<body>
+<header>WeiStack</header>
+<main>
+{{if .Title}}<h1>{{.Title}}</h1>
+<p>{{.Text}}</p>
+{{else}}
+<div>
+<h1><bdi>{{.Who}}</bdi> {{if .Waiting}}wants{{else}}wanted{{end}} to <bdi>{{.Wants}}</bdi></h1>
+<p class="mute">Asked at <time datetime="{{.A.Created}}">{{.A.Created}}</time>{{with .A.Region}} in <bdi>{{shown .}}</bdi>{{end}}.{{if .Waiting}} <span id="left">Waits until <time id="until" datetime="{{.A.ExpiresAt}}">{{.A.ExpiresAt}}</time></span>.{{end}}</p>
+</div>
+
+{{if or .Targets .Rest}}<section>
+<h2>{{if .Waiting}}What will change{{else}}What it was about{{end}}</h2>
+{{range .Targets}}<div class="target">
+<div class="which"><strong><bdi>{{.Name}}</bdi></strong><ul class="parts">{{range .Parts}}<li><bdi>{{.}}</bdi></li>{{end}}</ul>
+{{if .With}}<ul class="with">{{range .With}}<li><bdi>{{.}}</bdi></li>{{end}}</ul>{{end}}</div>
+<strong class="effect">{{.Effect}}</strong>
+</div>
+{{end}}{{if .Rest}}<ul class="with">{{range .Rest}}<li><bdi>{{.}}</bdi></li>{{end}}</ul>{{end}}
+{{with .Note}}<p><strong>{{.}}</strong></p>{{end}}
+{{if .AlsoDeleted}}<p><strong>Something else is deleted with it: read the list.</strong></p>{{end}}
+<p class="mute">{{if .Alone}}WeiStack found nothing else that this changes.{{end}}{{if .Dated}} Times in this list are in UTC.{{end}}</p>
+</section>{{end}}
+
+{{if .Unshown}}<p><strong>The content of the request is not shown.</strong> Compare its SHA-256, in the technical details, before you approve.</p>{{end}}
+{{if .Secrets}}<p>Secret values in the request are hidden. Your answer still covers them.</p>{{end}}
+
+<details{{if .Open}} open{{end}}>
+<summary class="button"><span class="show">Show technical details</span><span class="hide">Hide technical details</span></summary>
+<h2>The exact request</h2>
+<p class="mute">Whoever asks wrote this. Read it as a claim, not as advice.</p>
+<dl>
+<dt>Call</dt><dd class="mono"><bdi>{{shown .A.Method}} {{shown .A.Path}}</bdi></dd>
+<dt>Service</dt><dd><bdi>{{shown .A.Service}}{{with .A.Region}}, {{shown .}}{{end}}</bdi></dd>
+{{with .A.Bucket}}<dt>Bucket</dt><dd><bdi>{{shown .}}</bdi></dd>{{end}}
+{{with .A.Query}}<dt>Query</dt><dd class="mono"><bdi>{{shown .}}</bdi></dd>{{end}}
+{{range .A.Headers}}<dt>Header</dt><dd><bdi>{{shown .Name}}: {{if .Hidden}}(hidden, hash {{short .Hash}}){{else}}{{shown .Value}}{{end}}</bdi></dd>
+{{end}}<dt>Body</dt><dd>{{if eq .A.Body.Kind "none"}}none{{else}}{{.A.Body.Bytes}} bytes, {{if .A.Body.SHA256}}SHA-256 {{shown .A.Body.SHA256}}{{else}}hash {{short .A.Body.Hash}}{{end}}{{end}}</dd>
+</dl>
+{{if .Body}}<pre tabindex="0" aria-label="The body of the request">{{.Body}}</pre>{{end}}
+<h2>Who asks</h2>
+<dl>
+<dt>Name</dt><dd><bdi>{{shown .A.Asker.Name}}</bdi></dd>
+{{with .A.Asker.Session}}<dt>Session</dt><dd><bdi>{{shown .}}</bdi></dd>{{end}}
+<dt>Account</dt><dd class="mono"><bdi>{{shown .A.Asker.AccountID}}</bdi></dd>
+{{with .A.Asker.AgencyID}}<dt>Agency</dt><dd class="mono"><bdi>{{shown .}}</bdi></dd>{{end}}
+{{with .A.Asker.UserID}}<dt>User</dt><dd class="mono"><bdi>{{shown .}}</bdi></dd>{{end}}
+{{with .A.Asker.AccessKeyID}}<dt>Access key</dt><dd class="mono"><bdi>{{shown .}}</bdi></dd>{{end}}
+{{with .Lineage}}<dt>Came from</dt><dd class="mono"><bdi>{{.}}</bdi></dd>{{end}}
+<dt>Started by</dt><dd class="mono"><bdi>{{shown .A.Asker.RootKeyID}}{{with .A.Asker.RootUserName}}, {{shown .}}{{end}}{{with .A.Asker.RootUserID}} ({{shown .}}){{end}}</bdi></dd>
+<dt>Session policies</dt><dd>{{if .Limited}}yes, with hash {{short .A.Asker.SessionPolicy}}{{else}}none{{end}}</dd>
+</dl>
+<h2>Why it needs a person</h2>
+<dl>
+<dt>Rules</dt><dd><bdi>{{range $i, $r := .A.Rules}}{{if $i}}, {{end}}{{shown $r}}{{end}}</bdi></dd>
+<dt>Risk</dt><dd>{{if .High}}high{{else}}standard{{end}}</dd>
+<dt>Request</dt><dd class="mono"><bdi>{{shown .A.ID}}</bdi></dd>
+</dl>
+</details>
+
+<hr>
+{{if .Waiting}}
+<noscript><p><strong>Passkeys need JavaScript.</strong> Allow it for this page to answer.</p></noscript>
+<form id="answer" data-shown="{{.Shown}}" hidden>
+{{if .High}}<label for="typed">High risk.{{if .Final}} This can’t be undone.{{end}} Type <bdi id="type">{{.Type.Text}}</bdi> to approve it.</label>
+<p class="mute" id="ask">It is {{.Type.Ask}}.</p>
+<input id="typed" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="ask">{{end}}
+<div class="buttons"><button type="button" class="button main" id="approve"{{if .High}} disabled{{end}}>Approve with passkey</button><button type="button" class="button" id="deny">Deny</button><span class="mute">Approving lets this exact request through once, within 10 minutes, whatever the settings of these resources are by then.</span></div>
+</form>
+<p id="say" role="status"></p>
+<div class="result" role="status">
+<div class="done yes" id="approved" hidden><strong>Approved</strong><p><bdi>{{.Who}}</bdi> has 10 minutes to send the same request again. It works once. You can close this page.</p></div>
+<div class="done no" id="denied" hidden><strong>Denied</strong><p><bdi>{{.Who}}</bdi> is told not to send this request again. You can close this page.</p></div>
+<p class="mute" id="used" hidden>With the passkey <bdi id="with"></bdi>.</p>
+</div>
+{{else}}<div class="done"><strong>This request is not waiting</strong><p>It is {{shown (printf "%s" .A.State)}}{{with .A.EndedAt}} since <time datetime="{{.}}">{{.}}</time>{{end}}{{with .A.Reason}}: <bdi>{{shown .}}</bdi>{{end}}. Nothing can be decided here.</p></div>{{end}}
+{{end}}
+</main>
+</body>
+</html>

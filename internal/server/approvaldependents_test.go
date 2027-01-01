@@ -127,7 +127,7 @@ func TestTokenIsLeftOutOnlyWhenItSignsIn(t *testing.T) {
 		t.Helper()
 		for _, a := range e.srv.approvals.List() {
 			if a.State == approval.Pending {
-				if _, err := e.srv.approvals.Decide(t.Context(), a.ID, approval.SetHash(a.Targets), true, "administrator", approval.Asker{}); err != nil {
+				if _, err := e.srv.approvals.Decide(t.Context(), a.ID, approval.SetHash(a.Targets), true, approval.Administrator, approval.Asker{}); err != nil {
 					t.Fatal(err)
 				}
 				return a

@@ -53,6 +53,8 @@ type FileChange struct {
 type ListenSummary struct {
 	Loopback []string `json:"loopback"`
 	LAN      string   `json:"lan,omitempty"`
+	// Approvals is the address of the approval page.
+	Approvals string `json:"approvals,omitempty"`
 }
 
 // InstallResult is the structured result of a completed install.
@@ -504,6 +506,10 @@ func proveAndCollectResult(
 		KeptFlags:     keptFlags,
 	}
 
+	if cfg.Approvals != config.ApprovalsDeny {
+		res.Listen.Approvals = fmt.Sprintf("localhost:%d", cfg.ApprovalsPort)
+	}
+
 	if m.LAN {
 		res.Listen.LAN = fmt.Sprintf(":%d", m.LANPort)
 		lanCAPath := path.Join(m.StateDir, "tls", "lan-ca.pem")
@@ -546,6 +552,9 @@ func FormatInstallText(r *InstallResult) string {
 	}
 	if len(r.Listen.Loopback) > 0 {
 		fmt.Fprintf(&b, "listening on %s\n", strings.Join(r.Listen.Loopback, " and "))
+	}
+	if r.Listen.Approvals != "" {
+		fmt.Fprintf(&b, "approval page: %s\n", r.Listen.Approvals)
 	}
 	if r.Listen.LAN != "" {
 		fmt.Fprintf(&b, "lan: port %s\n", strings.TrimPrefix(r.Listen.LAN, ":"))

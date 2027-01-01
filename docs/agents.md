@@ -213,6 +213,8 @@ with `WeiStack.0901` to `WeiStack.0905`. `weistack_call_operation` keeps
 `0901` and `0902` the `command` that approves the call where WeiStack runs,
 [from its message](approvals.md#errors)) and a `hint` telling the agent that
 a person must approve the call and that it cannot approve it itself.
+Where a [passkey](approvals.md#approve-with-a-passkey) approves, `page` takes
+the place of `command`: the address for the person to open. Otherwise,
 `command` is left out, and the hint names `weistack approvals status`
 instead, when `weistack mcp` cannot tell that it is safe to pass on:
 

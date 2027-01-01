@@ -15,23 +15,43 @@ import (
 	"github.com/victor-akande/weistack/internal/core/approval"
 )
 
-// Format is the only format of the record that this version reads and
-// writes. A field added to the record raises it.
-const Format = 1
+// The formats of the record. A field added to the record raises the
+// format. A machine keeps format 1 until its first invitation, so that
+// until then the version before passkeys can read it.
+const (
+	formatRules    = 1
+	formatPasskeys = 2
+)
 
 const (
 	modeAdministrator = "administrator"
-	modePasskey       = "passkey" // of a newer version
+	modePasskey       = "passkey" // for good: see allowMode
 )
 
 // Changes that the journal names.
 const (
 	OpRulesChanged   = "approval.rules_changed"
 	OpAuthorityReset = "approval.authority_reset"
+	OpModeChanged    = "approval.mode_changed"
+
+	OpPasskeyInvited   = "passkey.invited"
+	OpPasskeyEnrolled  = "passkey.enrolled"
+	OpPasskeySuspended = "passkey.suspended"
+	OpPasskeyRevoked   = "passkey.revoked"
+	OpPasskeyRecovered = "passkey.recovered"
 )
 
-// record is authority.json.
+// record is authority.json. Format 1 has only the fields of base.
 type record struct {
+	base
+	// UserHandle names this server to a passkey device. It is empty until
+	// the first invitation.
+	UserHandle  []byte       `json:"user_handle"`
+	Passkeys    []Passkey    `json:"passkeys"`
+	Invitations []Invitation `json:"invitations"`
+}
+
+type base struct {
 	Format       int     `json:"format"`
 	Mode         string  `json:"mode"`
 	Epoch        int64   `json:"epoch"`
@@ -69,10 +89,20 @@ func parseRecord(b []byte) (*record, error) {
 	if dup, ok := approval.DuplicateKeys(b); dup || !ok {
 		return nil, errDamaged
 	}
-	var raw struct {
-		Journal []json.RawMessage `json:"journal"`
+	var r record
+	if err := json.Unmarshal(b, &r); err != nil {
+		return nil, errDamaged
 	}
-	if !hasExactly(b, "format", "mode", "epoch", "rules_present", "rules_sha256", "journal") || json.Unmarshal(b, &raw) != nil {
+	fields := []string{"format", "mode", "epoch", "rules_present", "rules_sha256", "journal"}
+	if r.Format == formatPasskeys {
+		fields = append(fields, "user_handle", "passkeys", "invitations")
+	}
+	var raw struct {
+		Journal     []json.RawMessage `json:"journal"`
+		Passkeys    []json.RawMessage `json:"passkeys"`
+		Invitations []json.RawMessage `json:"invitations"`
+	}
+	if !hasExactly(b, fields...) || json.Unmarshal(b, &raw) != nil {
 		return nil, errDamaged
 	}
 	for _, e := range raw.Journal {
@@ -80,11 +110,17 @@ func parseRecord(b []byte) (*record, error) {
 			return nil, errDamaged
 		}
 	}
-	var r record
-	if err := json.Unmarshal(b, &r); err != nil {
-		return nil, errDamaged
+	for _, p := range raw.Passkeys {
+		if !hasExactly(p, "id", "public_key", "algorithm", "counter", "synced", "backed_up", "label", "status", "approver", "created", "last_used", "model", "attachment") {
+			return nil, errDamaged
+		}
 	}
-	if r.Format != Format || r.Mode != modeAdministrator || r.Epoch < 1 || r.Epoch == math.MaxInt64 {
+	for _, i := range raw.Invitations {
+		if !hasExactly(i, "id", "code_sha256", "expires", "approver") {
+			return nil, errDamaged
+		}
+	}
+	if r.Format < formatRules || r.Epoch < 1 || r.Epoch == math.MaxInt64 || !r.passkeysFit() {
 		return nil, errDamaged
 	}
 	if r.RulesPresent != (r.RulesSHA256 != "") || r.RulesPresent && !sha256RE.MatchString(r.RulesSHA256) {
@@ -106,9 +142,15 @@ func isNewer(b []byte) bool {
 		return false
 	}
 	var format float64
+	return json.Unmarshal(fields["format"], &format) == nil && format > formatPasskeys
+}
+
+// saysPasskey reports whether b names passkey mode, even in a record that
+// is damaged otherwise.
+func saysPasskey(b []byte) bool {
+	var fields map[string]json.RawMessage
 	var mode string
-	return json.Unmarshal(fields["format"], &format) == nil && format > Format ||
-		json.Unmarshal(fields["mode"], &mode) == nil && mode == modePasskey
+	return json.Unmarshal(b, &fields) == nil && json.Unmarshal(fields["mode"], &mode) == nil && mode == modePasskey
 }
 
 // hasExactly reports whether b is a JSON object with these fields, spelled
@@ -132,7 +174,16 @@ func (r *record) marshal() ([]byte, error) {
 	if out.Journal == nil {
 		out.Journal = []Entry{}
 	}
-	b, err := json.Marshal(out)
+	var v any = out.base
+	if out.Format == formatPasskeys {
+		out.UserHandle = append([]byte{}, out.UserHandle...) // nil would be null
+		out.Passkeys = append([]Passkey{}, out.Passkeys...)
+		out.Invitations = append([]Invitation{}, out.Invitations...)
+		v = out
+	} else if len(out.UserHandle)+len(out.Passkeys)+len(out.Invitations) != 0 {
+		return nil, errors.New("not writing the approvals record: its format has no passkeys")
+	}
+	b, err := json.Marshal(v)
 	if err != nil {
 		return nil, err
 	}
@@ -208,6 +259,9 @@ type verdict struct {
 	// problem: a start goes on without rules, and nothing can be written.
 	problem *RefusedError
 	refused *RefusedError
+	// lost: the machine was in passkey mode, and the record does not say
+	// so. rec does, and has no passkey.
+	lost bool
 	// again: the cause may pass by itself, so look again. uncertain: it
 	// may also pass without a change that lstat shows.
 	again, uncertain bool
@@ -248,9 +302,6 @@ func decide(f found) verdict {
 	if !f.dir.exists && !f.created.exists && !f.passkey.exists && !f.rootWitness && !f.seen {
 		return verdict{none: true}
 	}
-	if f.passkey.exists {
-		return refuse(newer(f.passkey.path))
-	}
 	// A directory that is not ours says nothing about what is in it.
 	if f.dir.exists && (f.dir.fault == faultType || f.dir.fault == faultOwner) {
 		return refuse(f.dir.refusal())
@@ -266,7 +317,7 @@ func decide(f found) verdict {
 	if !f.record.exists {
 		return refuse(&RefusedError{Path: f.record.path, Why: "the approvals record is missing", Fix: fixReset})
 	}
-	all := []entry{f.dir, f.record, f.rules, f.next, f.created}
+	all := []entry{f.dir, f.record, f.rules, f.next, f.created, f.passkey}
 	for _, e := range all {
 		if e.exists && (e.fault == faultType || e.fault == faultOwner) {
 			return refuse(e.refusal())
@@ -276,13 +327,17 @@ func decide(f found) verdict {
 	if recErr == nil {
 		rec, recErr = parseRecord(f.record.data)
 	}
+	lost := recErr == nil && f.passkey.exists && rec.Mode != modePasskey
+	if lost {
+		rec = rec.inPasskeyMode()
+	}
 	byHand := recErr == nil && !rec.RulesPresent && f.rules.exists
 	for _, e := range all {
 		if !e.exists || e.fault != faultMode {
 			continue
 		}
 		if recErr == nil && !rec.RulesPresent && !byHand {
-			return verdict{rec: rec, problem: e.refusal()}
+			return verdict{rec: rec, lost: lost, problem: e.refusal()}
 		}
 		if byHand {
 			break // the way out is the same, and sets the modes too
@@ -301,7 +356,7 @@ func decide(f found) verdict {
 		v.again = true // or a command is just replacing the record
 		return v
 	case !rec.RulesPresent:
-		return verdict{rec: rec}
+		return verdict{rec: rec, lost: lost}
 	}
 	for _, e := range []entry{f.rules, f.next} {
 		if !e.exists || e.err != nil || hashOf(e.data) != rec.RulesSHA256 {
@@ -311,7 +366,7 @@ func decide(f found) verdict {
 		if err != nil {
 			break
 		}
-		return verdict{rec: rec, rules: rules, fromNext: e.path == f.next.path}
+		return verdict{rec: rec, lost: lost, rules: rules, fromNext: e.path == f.next.path}
 	}
 	for _, e := range []entry{f.rules, f.next} {
 		if e.exists && e.err != nil {

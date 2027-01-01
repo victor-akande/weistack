@@ -37,8 +37,8 @@ func TestSystemHasNoPtraceMethod(t *testing.T) {
 func TestRoutesVersionAndList(t *testing.T) {
 	t.Parallel()
 
-	if RoutesVersion != 1 {
-		t.Fatalf("RoutesVersion = %d, want 1", RoutesVersion)
+	if RoutesVersion != 2 {
+		t.Fatalf("RoutesVersion = %d, want 2", RoutesVersion)
 	}
 	want := []string{"sudo", "doas", "polkit", "container-sockets", "groups", "file-capabilities", "setid-binaries", "service-account", "server-process"}
 	if !slices.Equal(Routes, want) {

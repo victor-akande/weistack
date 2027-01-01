@@ -115,7 +115,7 @@ esac && {
 		if [ "${1:-}" != init ]; then
 			if ! ws ca >state/ca.pem 2>state/tf-error || ! _keys="$(ws credentials 2>state/tf-error)"; then
 				cat state/tf-error >&2
-				echo "tf: no keys: have you started WeiStack, and are you in examples/approve-before-delete?" >&2
+				echo "tf: no keys: have you started WeiStack, and are you in the folder of this guide?" >&2
 				exit 1
 			fi
 			# Your own cloud settings, such as HW_PROJECT_ID, stay out of it.

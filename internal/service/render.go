@@ -14,6 +14,18 @@ import (
 // RenderSystemdSocket renders /etc/systemd/system/weistack.socket for the
 // loopback port.
 func RenderSystemdSocket(port int, ipv6Loopback bool) ([]byte, error) {
+	return renderLoopbackSocket("WeiStack loopback port", "", "loopback", port, ipv6Loopback)
+}
+
+// RenderSystemdApprovalsSocket renders
+// /etc/systemd/system/weistack-approvals.socket for the approval page, so
+// that systemd holds its port while the server is down. Its start is never
+// refused for failing too often: free the port, and the next try works.
+func RenderSystemdApprovalsSocket(port int, ipv6Loopback bool) ([]byte, error) {
+	return renderLoopbackSocket("WeiStack approval page", "StartLimitIntervalSec=0\n", "approvals", port, ipv6Loopback)
+}
+
+func renderLoopbackSocket(description, unit, name string, port int, ipv6Loopback bool) ([]byte, error) {
 	if port <= 0 || port > 65535 {
 		return nil, &Error{
 			Kind: KindUsage,
@@ -21,11 +33,11 @@ func RenderSystemdSocket(port int, ipv6Loopback bool) ([]byte, error) {
 		}
 	}
 	var buf bytes.Buffer
-	fmt.Fprintf(&buf, "%s\n[Unit]\nDescription=WeiStack loopback port\nDocumentation=https://github.com/victor-akande/weistack/blob/main/docs/service.md\n\n[Socket]\nListenStream=127.0.0.1:%d\n", GeneratedHeader, port)
+	fmt.Fprintf(&buf, "%s\n[Unit]\nDescription=%s\nDocumentation=https://github.com/victor-akande/weistack/blob/main/docs/service.md\n%s\n[Socket]\nListenStream=127.0.0.1:%d\n", GeneratedHeader, description, unit, port)
 	if ipv6Loopback {
 		fmt.Fprintf(&buf, "ListenStream=[::1]:%d\nBindIPv6Only=ipv6-only\n", port)
 	}
-	buf.WriteString("FileDescriptorName=loopback\nService=weistack.service\nTriggerLimitIntervalSec=0\n\n[Install]\nWantedBy=sockets.target\n")
+	fmt.Fprintf(&buf, "FileDescriptorName=%s\nService=weistack.service\nTriggerLimitIntervalSec=0\n\n[Install]\nWantedBy=sockets.target\n", name)
 	return buf.Bytes(), nil
 }
 
@@ -76,13 +88,19 @@ func RenderSystemdService(m Marker) ([]byte, error) {
 	if m.LAN {
 		lanSocket = " weistack-lan.socket"
 	}
+	// Not in Requires=: when the port of the approval page is taken, nothing
+	// can be approved, and everything else still works.
+	page := ""
+	if m.HasApprovalsSocket() {
+		page = " weistack-approvals.socket"
+	}
 	var buf bytes.Buffer
 	fmt.Fprintf(&buf, `%s
 [Unit]
 Description=WeiStack, a local Huawei Cloud emulator
 Documentation=https://github.com/victor-akande/weistack/blob/main/docs/service.md
 Requires=weistack.socket%s
-After=weistack.socket%s network-online.target
+After=weistack.socket%s%s network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=0
 
@@ -90,7 +108,7 @@ StartLimitIntervalSec=0
 User=%s
 Group=%s
 ExecStart=%s %s
-Sockets=weistack.socket%s
+Sockets=weistack.socket%s%s
 Environment=WEISTACK_REQUIRE_SOCKETS=1
 Restart=on-failure
 RestartSec=2
@@ -125,7 +143,7 @@ CapabilityBoundingSet=
 
 [Install]
 WantedBy=multi-user.target
-`, GeneratedHeader, lanSocket, lanSocket, m.User, m.User, m.Binary, strings.Join(args, " "), lanSocket)
+`, GeneratedHeader, lanSocket, lanSocket, page, m.User, m.User, m.Binary, strings.Join(args, " "), lanSocket, page)
 	return buf.Bytes(), nil
 }
 

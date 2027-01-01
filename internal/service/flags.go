@@ -53,6 +53,7 @@ var Allowed = map[string]string{
 	"services":                     "enabled services",
 	"agent-rate":                   "per-agent request rate limit",
 	"agent-trip":                   "per-agent denial trip threshold",
+	"approvals-port":               "port of the approval page",
 	"approvals":                    "whether calls can wait for a person's approval",
 	"audit-retention":              "audit log retention duration",
 	"audit-sync":                   "fsync each audit event before responding",
@@ -238,6 +239,18 @@ func ParseServerFlags(rawArgs []string) (cfg config.Config, normalized []string,
 		return config.Config{}, nil, &Error{
 			Kind: KindUsage,
 			Err:  errors.New("-lan-port cannot be used with the service: a service needs a fixed port"),
+		}
+	}
+
+	if cfg.Approvals != config.ApprovalsDeny {
+		switch {
+		case cfg.ApprovalsPort == 0:
+			err = errors.New("-approvals-port cannot be 0 with the service: a service needs a fixed port")
+		case cfg.ApprovalsPort == cfg.Port, cfg.LAN && cfg.ApprovalsPort == cfg.LANPort:
+			err = fmt.Errorf("port %d is also the port of the approval page: give the page another one with -approvals-port", cfg.ApprovalsPort)
+		}
+		if err != nil {
+			return config.Config{}, nil, &Error{Kind: KindUsage, Err: err}
 		}
 	}
 

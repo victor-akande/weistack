@@ -31,12 +31,12 @@ func doctorCommand(ctx context.Context, env Env) error {
 		fmt.Fprintln(&buf, "Check whether a running WeiStack instance is isolated from the invoking OS user.")
 		fmt.Fprintln(&buf, "Never requires root and never switches users; run as each agent's OS user (for example: sudo -u agentuser weistack doctor).")
 		fmt.Fprintln(&buf)
-		fmt.Fprintln(&buf, "Usage: weistack doctor [-url URL] [-output text|json] [-require checked|separated]")
+		fmt.Fprintln(&buf, "Usage: weistack doctor [-url URL] [-output text|json] [-require checked|separated|isolated]")
 		fs.PrintDefaults()
 	}
 	fs.StringVar(&serverURL, "url", "", "WeiStack server URL (default: loopback health endpoint from the service marker or port 8780)")
 	fs.StringVar(&output, "output", defaultServiceOutput(env), "command output format: text or json")
-	fs.StringVar(&requireLvl, "require", "", "exit 1 unless this isolation level is met: checked or separated")
+	fs.StringVar(&requireLvl, "require", "", "exit 1 unless this isolation level is met: checked, separated or isolated")
 
 	if err := fs.Parse(env.Args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -61,9 +61,9 @@ func doctorCommand(ctx context.Context, env Env) error {
 
 	req := strings.ToLower(strings.TrimSpace(requireLvl))
 	switch req {
-	case doctor.RequireNone, doctor.RequireChecked, doctor.RequireSeparated:
+	case doctor.RequireNone, doctor.RequireChecked, doctor.RequireSeparated, doctor.RequireIsolated:
 	default:
-		return usageError(fmt.Errorf("-require %q must be checked or separated", requireLvl))
+		return usageError(fmt.Errorf("-require %q must be checked, separated or isolated", requireLvl))
 	}
 
 	if serverURL != "" {
@@ -73,7 +73,8 @@ func doctorCommand(ctx context.Context, env Env) error {
 	}
 
 	opts := doctor.Options{
-		URL: serverURL,
+		URL:      serverURL,
+		Isolated: req == doctor.RequireIsolated,
 	}
 	if env.doctor != nil {
 		opts.System = env.doctor.system

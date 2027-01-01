@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -765,7 +766,7 @@ func TestRestoreLockConcurrencyAndDaemon(t *testing.T) {
 					stopOrig = nil
 				}
 			}
-			if len(args) > 0 && args[0] == "start" {
+			if len(args) > 0 && args[0] == "start" && slices.Contains(args, "weistack.service") {
 				// Start a REAL daemon on the SAME port (origPort) while parent holds restore.lock!
 				// Because restore.json is in phase=swapped with data present, the daemon MUST
 				// start without deadlocking and without rolling back!

@@ -4,9 +4,11 @@ package service
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path"
 	"slices"
@@ -99,6 +101,49 @@ func socketsDiffer(ctx context.Context, s *System, systemctl string, sockets []p
 		}
 	}
 	return false
+}
+
+// newPortsFree tries the ports that the service does not hold. It
+// comes before anything stops: a port that is taken would leave the service
+// down, and its old ports free for anybody.
+func newPortsFree(ctx context.Context, s *System, systemctl string, cfg config.Config, ipv6 bool) error {
+	active := func(unit string) bool {
+		_, _, err := s.Run(ctx, systemctl, "is-active", "--quiet", unit)
+		return err == nil
+	}
+	var units []byte
+	for _, sock := range []plannedSocket{
+		{unit: "weistack.socket", path: LinuxSocketPath}, {unit: "weistack-lan.socket", path: LinuxLANSocketPath}, {unit: LinuxApprovalsSocket, path: LinuxApprovalsSocketPath},
+	} {
+		if !active(sock.unit) && !active("weistack.service") { // the service keeps the ports of a socket that stopped
+			continue
+		}
+		if data, err := s.ReadFile(sock.path); err == nil {
+			units = append(units, data...)
+		}
+	}
+	try := func(flag string, port int, hosts ...string) error {
+		if bytes.Contains(units, fmt.Appendf(nil, ":%d\n", port)) || bytes.Contains(units, fmt.Appendf(nil, "=%d\n", port)) {
+			return nil // the service has it already
+		}
+		for _, host := range hosts {
+			if err := s.TryListen(net.JoinHostPort(host, strconv.Itoa(port))); err != nil {
+				return &Error{Kind: KindData, Err: fmt.Errorf("port %d cannot be used, and nothing was changed: free it, or give another one with %s: %w", port, flag, err)}
+			}
+		}
+		return nil
+	}
+	hosts := []string{"127.0.0.1"}
+	if ipv6 {
+		hosts = append(hosts, "::1")
+	}
+	if err := try("-port", cfg.Port, hosts...); err != nil {
+		return err
+	}
+	if cfg.LAN {
+		return try("-lan-port", cfg.LANPort, "")
+	}
+	return nil
 }
 
 // startSocket enables and starts unit. It takes two calls, because systemctl
@@ -239,6 +284,10 @@ func installPlatform(
 	if cfg.LAN {
 		socketPaths = append(socketPaths, LinuxLANSocketPath)
 	}
+	hasPage := cfg.Approvals != config.ApprovalsDeny
+	if hasPage {
+		socketPaths = append(socketPaths, LinuxApprovalsSocketPath)
+	}
 	var sockErr error
 	for _, sp := range socketPaths {
 		data, err := s.ReadFile(sp)
@@ -350,9 +399,15 @@ func installPlatform(
 		}
 	}
 
-	// Determine whether -lan is being dropped (step 7a).
-	dropLAN := hasExistingMarker && !cfg.LAN &&
-		(existingMarker.LAN || slices.Contains(existingMarker.Files, LinuxLANSocketPath))
+	// Determine which sockets are being dropped (step 7a).
+	var drop []plannedSocket
+	if hasExistingMarker && !cfg.LAN &&
+		(existingMarker.LAN || slices.Contains(existingMarker.Files, LinuxLANSocketPath)) {
+		drop = append(drop, plannedSocket{unit: "weistack-lan.socket", path: LinuxLANSocketPath})
+	}
+	if hasExistingMarker && !hasPage && existingMarker.HasApprovalsSocket() {
+		drop = append(drop, plannedSocket{unit: LinuxApprovalsSocket, path: LinuxApprovalsSocketPath})
+	}
 
 	// Build candidate marker and rendered files.
 	now := s.Now().UTC().Truncate(time.Second)
@@ -362,6 +417,9 @@ func installPlatform(
 	managedFiles := []string{LinuxUnitPath, LinuxSocketPath}
 	if cfg.LAN {
 		managedFiles = append(managedFiles, LinuxLANSocketPath)
+	}
+	if hasPage {
+		managedFiles = append(managedFiles, LinuxApprovalsSocketPath)
 	}
 
 	buildMarker := func(uid, gid uint32) Marker {
@@ -414,6 +472,13 @@ func installPlatform(
 			return nil, nil, err
 		}
 	}
+	var pageSocketBytes []byte
+	if hasPage {
+		pageSocketBytes, err = RenderSystemdApprovalsSocket(cfg.ApprovalsPort, ipv6)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	serviceBytes, err := RenderSystemdService(plannedMarker)
 	if err != nil {
 		return nil, nil, err
@@ -433,11 +498,22 @@ func installPlatform(
 	// systemd starts no socket while its service runs, and an active socket
 	// keeps the port it was started with. So the service and its sockets stop
 	// first when a socket is new, changed or down.
-	sockets := []plannedSocket{{"weistack.socket", LinuxSocketPath, socketBytes}}
+	// The one of the page comes first: a client on another port can start
+	// the service, and then it would be too late for it.
+	var sockets []plannedSocket
+	if hasPage {
+		sockets = append(sockets, plannedSocket{LinuxApprovalsSocket, LinuxApprovalsSocketPath, pageSocketBytes})
+	}
+	sockets = append(sockets, plannedSocket{"weistack.socket", LinuxSocketPath, socketBytes})
 	if cfg.LAN {
 		sockets = append(sockets, plannedSocket{"weistack-lan.socket", LinuxLANSocketPath, lanSocketBytes})
 	}
 	stopFirst := hasExistingMarker && !adopting && socketsDiffer(ctx, s, systemctlPath, sockets)
+	if stopFirst {
+		if err := addCheck("ports", newPortsFree(ctx, s, systemctlPath, cfg, ipv6), "no other program has them"); err != nil {
+			return nil, nil, err
+		}
+	}
 	stopArgs := []string{"stop", "weistack.service"}
 	for _, sock := range sockets {
 		stopArgs = append(stopArgs, sock.unit)
@@ -445,13 +521,9 @@ func installPlatform(
 
 	// Build -print plan and return without mutating anything.
 	if opts.Print {
-		planned := []PlannedFile{
-			{Path: LinuxSocketPath, Owner: "root", Group: "root", Mode: "0644", Content: string(socketBytes)},
-		}
-		if cfg.LAN {
-			planned = append(planned, PlannedFile{
-				Path: LinuxLANSocketPath, Owner: "root", Group: "root", Mode: "0644", Content: string(lanSocketBytes),
-			})
+		var planned []PlannedFile
+		for _, sock := range sockets {
+			planned = append(planned, PlannedFile{Path: sock.path, Owner: "root", Group: "root", Mode: "0644", Content: string(sock.content)})
 		}
 		planned = append(planned,
 			PlannedFile{Path: LinuxUnitPath, Owner: "root", Group: "root", Mode: "0644", Content: string(serviceBytes)},
@@ -469,8 +541,8 @@ func installPlatform(
 		}
 
 		removeList := []string{}
-		if dropLAN {
-			removeList = append(removeList, LinuxLANSocketPath)
+		for _, sock := range drop {
+			removeList = append(removeList, sock.path)
 		}
 
 		cmds := [][]string{}
@@ -480,9 +552,9 @@ func installPlatform(
 		if adopting {
 			cmds = append(cmds, []string{systemctlPath, "stop", "weistack.service"})
 		}
-		if dropLAN {
+		for _, sock := range drop {
 			cmds = append(cmds,
-				[]string{systemctlPath, "disable", "--now", "weistack-lan.socket"},
+				[]string{systemctlPath, "disable", "--now", sock.unit},
 				[]string{systemctlPath, "daemon-reload"},
 			)
 		}
@@ -551,19 +623,19 @@ func installPlatform(
 		}
 	}
 
-	// Step 7a: Drop LAN socket when removing -lan.
+	// Step 7a: Drop the sockets that the flags no longer ask for.
 	var removed []string
-	if dropLAN {
-		if err := runTool(ctx, s, systemctlPath, "disable", "--now", "weistack-lan.socket"); err != nil {
+	for _, sock := range drop {
+		if err := runTool(ctx, s, systemctlPath, "disable", "--now", sock.unit); err != nil {
 			return nil, nil, err
 		}
-		if err := s.Remove(LinuxLANSocketPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := s.Remove(sock.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, nil, &Error{
 				Kind: KindData,
-				Err:  fmt.Errorf("removing %s: %w", LinuxLANSocketPath, err),
+				Err:  fmt.Errorf("removing %s: %w", sock.path, err),
 			}
 		}
-		removed = append(removed, LinuxLANSocketPath)
+		removed = append(removed, sock.path)
 		if err := runTool(ctx, s, systemctlPath, "daemon-reload"); err != nil {
 			return nil, nil, err
 		}
@@ -628,10 +700,24 @@ func installPlatform(
 			return nil, nil, err
 		}
 	}
+	// Without the port of the approval page the rest still works, so the
+	// service starts before that is reported.
+	var pageErr, socketErr error
 	for _, sock := range sockets {
-		if err := startSocket(ctx, s, systemctlPath, sock.unit); err != nil {
-			return nil, nil, err
+		err := startSocket(ctx, s, systemctlPath, sock.unit)
+		switch {
+		case err == nil:
+		case sock.path == LinuxApprovalsSocketPath:
+			pageErr = &Error{
+				Kind: KindData,
+				Err:  fmt.Errorf("the service runs, but without its approval page, so no passkey can approve: is port %d in use? Free it, or give another port with -approvals-port, and install again: %w", cfg.ApprovalsPort, err),
+			}
+		default: // the others start, so that nobody else takes their ports
+			socketErr = cmp.Or(socketErr, err)
 		}
+	}
+	if socketErr != nil {
+		return nil, nil, socketErr
 	}
 	if err := runTool(ctx, s, systemctlPath, "enable", "weistack.service"); err != nil {
 		return nil, nil, err
@@ -648,7 +734,7 @@ func installPlatform(
 
 	// Steps 8 & 9: Proof and report.
 	res, err := proveAndCollectResult(ctx, s, finalMarker, cfg, fileChanges, adoptedBackup, removed, keptFlags)
-	if err != nil {
+	if err := cmp.Or(err, pageErr); err != nil {
 		return nil, nil, err
 	}
 	return res, nil, nil

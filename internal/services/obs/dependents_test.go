@@ -73,7 +73,7 @@ func (a approver) call(ctx context.Context, b Bucket, id, action, method string,
 	if !ok {
 		return fmt.Errorf("nothing waits: %w", err)
 	}
-	if _, err := a.approvals.Decide(ctx, waits, waiting.Set, true, approval.HowAdministrator, approval.Asker{}); err != nil {
+	if _, err := a.approvals.Decide(ctx, waits, waiting.Set, true, approval.Administrator, approval.Asker{}); err != nil {
 		return err
 	}
 	c := request()

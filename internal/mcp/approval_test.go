@@ -450,7 +450,7 @@ func TestMCPApprovalFlowSessionRenewalAndKeyOrder(t *testing.T) {
 	if !ok {
 		t.Fatalf("store missing %s", id)
 	}
-	if _, err := store.Decide(t.Context(), id, gotA.Set, true, approval.HowAdministrator, approval.Asker{Name: "admin"}); err != nil {
+	if _, err := store.Decide(t.Context(), id, gotA.Set, true, approval.Administrator, approval.Asker{Name: "admin"}); err != nil {
 		t.Fatalf("Decide approve: %v", err)
 	}
 
@@ -618,5 +618,19 @@ func TestMCPApprovalCallToolWireJSON(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestApprovalPageIsPassedOn: in passkey mode the agent gets the page to
+// tell the person, and no command.
+func TestApprovalPageIsPassedOn(t *testing.T) {
+	t.Parallel()
+	const id = "ap-abcdefgh23456789"
+	for page, want := range map[string]string{"http://q4m7t2xz5a.weistack-k3v7q2m5x4za6wbn.localhost:8782": "http://q4m7t2xz5a.weistack-k3v7q2m5x4za6wbn.localhost:8782/a/" + id, "http://evil.example:8782": ""} {
+		body := `{"error_code":"WeiStack.0901","error_msg":"It is waiting as ` + id + `: a person can approve it with their passkey at ` + page + "/a/" + id + `, in a browser."}`
+		ap, hint := parseApproval("http://127.0.0.1:8780", http.StatusForbidden, nil, []byte(body))
+		if ap == nil || ap.Page != want || ap.Command != "" || (hint == approvalPageHint) != (want != "") {
+			t.Errorf("%s: %+v, %q", page, ap, hint)
+		}
 	}
 }

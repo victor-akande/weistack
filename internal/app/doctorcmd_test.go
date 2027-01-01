@@ -23,6 +23,7 @@ import (
 )
 
 type cliFakeDoctorSystem struct {
+	doctor.Reach
 	goos          string
 	uid           int
 	username      string
@@ -277,7 +278,7 @@ func TestDoctorCLIUsageAndHelp(t *testing.T) {
 		{"-no-such-flag"},
 		{"extra"},
 		{"-output", "yaml"},
-		{"-require", "isolated"},
+		{"-require", "total"},
 		{"-url", "not-a-url"},
 		{"-url", "   "},
 		{"-url", "ftp://127.0.0.1:8780"},
@@ -296,7 +297,7 @@ func TestDoctorCLIUsageAndHelp(t *testing.T) {
 	}
 
 	// JSON error envelope on usage error
-	r := runDoctorMain(t, sys, nil, nil, "-require", "isolated", "-output", "json")
+	r := runDoctorMain(t, sys, nil, nil, "-require", "total", "-output", "json")
 	if r.code != 2 || r.stdout != "" {
 		t.Fatalf("doctor bad -require json = %+v, want exit 2", r)
 	}

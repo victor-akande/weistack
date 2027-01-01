@@ -169,12 +169,12 @@ func TestReportGoldens(t *testing.T) {
 				t.Fatalf("FormatJSON: %v", err)
 			}
 
-			// Guard: v0.7 never prints "Isolated".
-			if strings.Contains(strings.ToLower(textBuf.String()), "isolated") {
-				t.Errorf("text report must never mention Isolated:\n%s", textBuf.String())
+			// None of these is Isolated.
+			if strings.Contains(textBuf.String(), "Isolated") {
+				t.Errorf("text report claims Isolated:\n%s", textBuf.String())
 			}
-			if strings.Contains(strings.ToLower(jsonBuf.String()), "isolated") {
-				t.Errorf("JSON report must never mention Isolated:\n%s", jsonBuf.String())
+			if !strings.Contains(jsonBuf.String(), `"isolated":false`) {
+				t.Errorf("JSON report claims Isolated:\n%s", jsonBuf.String())
 			}
 			if !strings.Contains(textBuf.String(), Scope) {
 				t.Errorf("text report missing scope sentence")

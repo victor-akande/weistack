@@ -24,7 +24,7 @@ func unixStatMode(st unix.Stat_t) uint32       { return st.Mode }
 func unixStatDev(st unix.Stat_t) uint64        { return st.Dev }
 func syscallStatDev(st *syscall.Stat_t) uint64 { return st.Dev }
 
-type linuxSystem struct{}
+type linuxSystem struct{ hostReach }
 
 func newRealSystem() System { return linuxSystem{} }
 

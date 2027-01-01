@@ -17,7 +17,7 @@ func seedInstalledSystemd(t *testing.T, env *fakeLinuxEnv, lan bool) Marker {
 	t.Helper()
 	files := []string{LinuxUnitPath, LinuxSocketPath}
 	if lan {
-		files = append(files, LinuxLANSocketPath)
+		files = append(files, LinuxLANSocketPath, LinuxApprovalsSocketPath)
 	}
 	for _, f := range files {
 		env.writeFile(f, []byte(GeneratedHeader+"\n"), 0o644)
@@ -146,13 +146,16 @@ func TestUninstallSystemdWithoutPurge(t *testing.T) {
 	if res.BinaryLeft != "/usr/local/bin/weistack" {
 		t.Errorf("BinaryLeft = %q", res.BinaryLeft)
 	}
-	for _, f := range []string{LinuxUnitPath, LinuxSocketPath, LinuxLANSocketPath} {
+	for _, f := range []string{LinuxUnitPath, LinuxSocketPath, LinuxLANSocketPath, LinuxApprovalsSocketPath} {
 		if !slices.Contains(res.Removed, f) {
 			t.Errorf("expected %s in Removed: %v", f, res.Removed)
 		}
 		if _, err := env.sys.ReadFile(f); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("expected %s to be deleted", f)
 		}
+	}
+	if !env.hasCmd("/usr/bin/systemctl", "disable", "--now", "weistack-approvals.socket") {
+		t.Errorf("the approvals socket still runs: %+v", env.cmds)
 	}
 	if !slices.Contains(res.Kept, LinuxStateDir) || !slices.Contains(res.Kept, MarkerPath) {
 		t.Errorf("expected state dir and marker in Kept: %v", res.Kept)
@@ -181,7 +184,7 @@ func TestUninstallPurgeWithoutYes(t *testing.T) {
 	if !errors.As(err, &se) || se.Kind != KindUsage {
 		t.Fatalf("err = %T (%v), want *Error KindUsage", err, err)
 	}
-	for _, want := range []string{LinuxUnitPath, LinuxSocketPath, LinuxLANSocketPath, LinuxStateDir, MarkerPath} {
+	for _, want := range []string{LinuxUnitPath, LinuxSocketPath, LinuxLANSocketPath, LinuxApprovalsSocketPath, LinuxStateDir, MarkerPath} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error message missing %s: %v", want, err)
 		}
@@ -208,7 +211,7 @@ func TestUninstallSystemdPurgeYes(t *testing.T) {
 	if !env.hasCmd("/usr/sbin/userdel", "weistack") {
 		t.Errorf("expected /usr/sbin/userdel weistack, got cmds: %+v", env.cmds)
 	}
-	for _, p := range []string{LinuxUnitPath, LinuxSocketPath, LinuxLANSocketPath, LinuxStateDir, MarkerPath} {
+	for _, p := range []string{LinuxUnitPath, LinuxSocketPath, LinuxLANSocketPath, LinuxApprovalsSocketPath, LinuxStateDir, MarkerPath} {
 		if _, err := env.sys.Lstat(p); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("expected %s to be gone after purge, err=%v", p, err)
 		}
@@ -239,7 +242,7 @@ func TestUninstallPurgeScanRefusesBeforeMutation(t *testing.T) {
 	if len(env.cmds) != 0 {
 		t.Errorf("refused purge must run zero commands, got: %+v", env.cmds)
 	}
-	for _, p := range []string{LinuxUnitPath, LinuxSocketPath, LinuxLANSocketPath, LinuxStateDir, MarkerPath} {
+	for _, p := range []string{LinuxUnitPath, LinuxSocketPath, LinuxLANSocketPath, LinuxApprovalsSocketPath, LinuxStateDir, MarkerPath} {
 		if _, err := env.sys.Lstat(p); err != nil {
 			t.Errorf("refused purge must keep %s, got err=%v", p, err)
 		}
@@ -515,7 +518,7 @@ func TestUninstallPrintWithoutRoot(t *testing.T) {
 	if len(plan.Files) != 0 {
 		t.Errorf("expected empty Files on uninstall -print, got %d", len(plan.Files))
 	}
-	wantRemove := []string{LinuxUnitPath, LinuxSocketPath, LinuxLANSocketPath, LinuxStateDir, MarkerPath}
+	wantRemove := []string{LinuxUnitPath, LinuxSocketPath, LinuxLANSocketPath, LinuxApprovalsSocketPath, LinuxStateDir, MarkerPath}
 	if !reflect.DeepEqual(plan.Remove, wantRemove) {
 		t.Errorf("Remove = %v, want %v", plan.Remove, wantRemove)
 	}
@@ -606,7 +609,7 @@ func TestUninstallRefusesUntrustedMarkerFields(t *testing.T) {
 				if len(env.cmds) != 0 {
 					t.Errorf("refused uninstall ran commands: %+v", env.cmds)
 				}
-				for _, p := range []string{LinuxUnitPath, LinuxSocketPath, LinuxLANSocketPath, LinuxStateDir, MarkerPath, "/etc/foreign.conf"} {
+				for _, p := range []string{LinuxUnitPath, LinuxSocketPath, LinuxLANSocketPath, LinuxApprovalsSocketPath, LinuxStateDir, MarkerPath, "/etc/foreign.conf"} {
 					if _, statErr := env.sys.Lstat(p); statErr != nil {
 						t.Errorf("refused uninstall removed %s: %v", p, statErr)
 					}
@@ -1075,7 +1078,7 @@ func TestUninstallApprovalsFiles(t *testing.T) {
 		if len(res.Removed) == 0 || res.Removed[len(res.Removed)-1] != MarkerPath {
 			t.Errorf("marker must be removed last, got Removed=%v", res.Removed)
 		}
-		for _, p := range []string{LinuxApprovalsDropIn, "/etc/systemd/system/weistack.service.d", ApprovalsPath, MarkerPath} {
+		for _, p := range []string{LinuxApprovalsDropIn, "/etc/systemd/system/weistack.service.d", ApprovalsPath, MarkerPath, MarkerDir} {
 			if _, statErr := env.sys.Lstat(p); !errors.Is(statErr, os.ErrNotExist) {
 				t.Errorf("expected %s to be removed, err=%v", p, statErr)
 			}
@@ -1099,6 +1102,8 @@ func TestUninstallApprovalsFiles(t *testing.T) {
 		otherConf := "/etc/systemd/system/weistack.service.d/custom.conf"
 		env.writeFile(otherConf, []byte("[Service]\nEnvironment=FOO=1\n"), 0o644)
 
+		notes := MarkerDir + "/notes.txt"
+		env.writeFile(notes, []byte("mine\n"), 0o644)
 		if _, _, err := Uninstall(context.Background(), env.sys, UninstallOptions{Purge: true, Yes: true}); err != nil {
 			t.Fatalf("Uninstall(-purge -yes) error: %v", err)
 		}
@@ -1112,6 +1117,9 @@ func TestUninstallApprovalsFiles(t *testing.T) {
 		}
 		if _, statErr := env.sys.Lstat(otherConf); statErr != nil {
 			t.Errorf("other drop-in %s must remain, err=%v", otherConf, statErr)
+		}
+		if !env.has(notes) {
+			t.Errorf("a person's own %s must remain", notes)
 		}
 	})
 

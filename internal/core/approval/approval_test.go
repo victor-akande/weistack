@@ -82,10 +82,10 @@ func TestApprovalIsUsedOnce(t *testing.T) {
 		t.Fatalf("second call: %v", err)
 	}
 	a, _ := s.Get(id)
-	if _, err := s.Decide(ctx, id, Digest{}, true, HowAdministrator, Asker{}); !errors.Is(err, ErrChanged) {
+	if _, err := s.Decide(ctx, id, Digest{}, true, Administrator, Asker{}); !errors.Is(err, ErrChanged) {
 		t.Fatalf("another set: %v", err)
 	}
-	if _, err := s.Decide(ctx, id, a.Set, true, HowAdministrator, Asker{}); err != nil {
+	if _, err := s.Decide(ctx, id, a.Set, true, Administrator, Asker{}); err != nil {
 		t.Fatal(err)
 	}
 	var wins atomic.Int32
@@ -125,14 +125,14 @@ func TestApprovalThatIsNotRecordedDoesNotCount(t *testing.T) {
 	id, _ := testCall(t, s, "/1").Allow(ctx, del("1"))
 	a, _ := s.Get(id)
 	fail.Store(true)
-	if _, err := s.Decide(ctx, id, a.Set, true, HowAdministrator, Asker{}); !errors.Is(err, ErrRecord) {
+	if _, err := s.Decide(ctx, id, a.Set, true, Administrator, Asker{}); !errors.Is(err, ErrRecord) {
 		t.Fatalf("Decide: %v", err)
 	}
 	if a, _ = s.Get(id); a.State != Pending {
 		t.Fatalf("state %s", a.State)
 	}
 	fail.Store(false)
-	if _, err := s.Decide(ctx, id, a.Set, true, HowAdministrator, Asker{}); err != nil {
+	if _, err := s.Decide(ctx, id, a.Set, true, Administrator, Asker{}); err != nil {
 		t.Fatal(err)
 	}
 	fail.Store(true)
@@ -147,7 +147,7 @@ func TestLaterCheckAsksForEverything(t *testing.T) {
 	s, _ := testStore(DefaultLimits, nil)
 	yes := func(id string) {
 		a, _ := s.Get(id)
-		if _, err := s.Decide(ctx, id, a.Set, true, HowAdministrator, Asker{}); err != nil {
+		if _, err := s.Decide(ctx, id, a.Set, true, Administrator, Asker{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -188,7 +188,7 @@ func TestConfirm(t *testing.T) {
 	c, ctx := call()
 	id, _ := c.Allow(ctx, del("1"))
 	a, _ := s.Get(id)
-	if _, err := s.Decide(ctx, id, a.Set, true, HowAdministrator, Asker{}); err != nil {
+	if _, err := s.Decide(ctx, id, a.Set, true, Administrator, Asker{}); err != nil {
 		t.Fatal(err)
 	}
 	c, ctx = call()
@@ -309,7 +309,7 @@ func TestRulesMatch(t *testing.T) {
 func TestParseRulesRefuses(t *testing.T) {
 	t.Parallel()
 	for name, in := range map[string]string{
-		"high tier": `{"version":1,"rules":[{"id":"a","tier":"high","actions":["rds:*"]}]}`, "version": `{"version":2,"rules":[]}`,
+		"unknown tier": `{"version":1,"rules":[{"id":"a","tier":"top","actions":["rds:*"]}]}`, "version": `{"version":2,"rules":[]}`,
 		"unknown field": `{"version":1,"rules":[],"x":1}`, "repeated": `{"version":1,"rules":[],"Rules":[]}`,
 		"no match": `{"version":1,"rules":[{"id":"a","actions":["rds:nothing"]}]}`, "no actions": `{"version":1,"rules":[{"id":"a","actions":[]}]}`,
 		"empty resources": `{"version":1,"rules":[{"id":"a","actions":["rds:*"],"resources":[]}]}`, "no rules": `{"version":1}`,
@@ -324,7 +324,7 @@ func TestParseRulesRefuses(t *testing.T) {
 func approveAll(t *testing.T, s *Store, id string) {
 	t.Helper()
 	a, _ := s.Get(id)
-	if _, err := s.Decide(context.Background(), id, a.Set, true, HowAdministrator, Asker{}); err != nil {
+	if _, err := s.Decide(context.Background(), id, a.Set, true, Administrator, Asker{}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -501,7 +501,7 @@ func TestDeniedApprovalDropsItsBody(t *testing.T) {
 	if a.Request.Body == nil || a.Headers == nil {
 		t.Fatal("nothing to show")
 	}
-	if _, err := s.Decide(ctx, id, a.Set, false, HowAdministrator, Asker{}); err != nil {
+	if _, err := s.Decide(ctx, id, a.Set, false, Administrator, Asker{}); err != nil {
 		t.Fatal(err)
 	}
 	if a, _ = s.Get(id); a.State != Denied || a.Request.Body != nil || a.Headers != nil {

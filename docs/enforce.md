@@ -424,7 +424,9 @@ and one of these codes, in the service's envelope:
 be read, or arrived after the request; the request is too large to show,
 cannot be shown, or is a pre-signed URL; it names a resource that does not
 exist, or acts on too many; or WeiStack cannot tell exactly which
-resources it acts on, as when it takes others along.
+resources it acts on, as when it takes others along. A rule of the `high`
+tier needs a [passkey](approvals.md#approve-with-a-passkey): without one on
+the server, that is the reason.
 
 The administrator's own calls need no approval, unless a session policy
 limits them. A rule that arrives while a request is still being sent

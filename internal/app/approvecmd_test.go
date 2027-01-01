@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strconv"
@@ -393,11 +392,16 @@ func TestApproveEveryDetailFieldIsShown(t *testing.T) {
 		"Asker":             func(d *approvalDetailResp) { d.Asker.RootKeyID = "ROOT2" },
 		"How":               func(d *approvalDetailResp) { d.How = "other" },
 		"Reason":            func(d *approvalDetailResp) { d.Reason = "other reason" },
+		"Tier":              func(d *approvalDetailResp) { d.Tier = "high" },
+		"Passkey":           func(d *approvalDetailResp) { d.Passkey = "laptop" },
 		"Targets":           func(d *approvalDetailResp) { d.Targets[0].Name = "n2" },
 	}
 	rt := reflect.TypeOf(approvalDetailResp{})
 	for i := range rt.NumField() {
 		name := rt.Field(i).Name
+		if name == "Page" { // with it, the command shows nothing but the page's address
+			continue
+		}
 		fn, ok := mutations[name]
 		if !ok {
 			t.Fatalf("approvalDetailResp.%s has no mutation case", name)
@@ -534,10 +538,10 @@ func TestApproveCommandFlow(t *testing.T) {
 	}
 }
 
-// TestV08SaysNothingOfPasskeys checks that user-facing outputs of the
-// approval commands and errors do not mention passkeys, Isolated, 8782
+// TestNoPasskeyNoWordOfIt checks that, without a passkey, the outputs of
+// the approval commands and errors do not mention passkeys, Isolated, 8782
 // or coming features.
-func TestV08SaysNothingOfPasskeys(t *testing.T) {
+func TestNoPasskeyNoWordOfIt(t *testing.T) {
 	t.Parallel()
 
 	forbidden := []string{"passkey", "Isolated", "8782", "coming"}
@@ -594,11 +598,6 @@ func TestV08SaysNothingOfPasskeys(t *testing.T) {
 		checkText("reason", msg)
 	}
 
-	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "approvals.md"))
-	if err != nil {
-		t.Fatalf("reading docs/approvals.md: %v", err)
-	}
-	checkText("docs/approvals.md", string(doc))
 }
 
 func extractApprovalID(t *testing.T, body string) string {

@@ -1,0 +1,14 @@
+# weistack-service v1: written by weistack service install; changes are overwritten
+[Unit]
+Description=WeiStack approval page
+Documentation=https://github.com/victor-akande/weistack/blob/main/docs/service.md
+StartLimitIntervalSec=0
+
+[Socket]
+ListenStream=127.0.0.1:8782
+FileDescriptorName=approvals
+Service=weistack.service
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=sockets.target

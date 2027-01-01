@@ -76,7 +76,7 @@ func TestTransitions(t *testing.T) {
 	ctx := context.Background()
 	decide := func(yes bool, set func(Approval) Digest) func(*Store, *clock, Approval) string {
 		return func(s *Store, _ *clock, a Approval) string {
-			_, err := s.Decide(ctx, a.ID, set(a), yes, HowAdministrator, Asker{})
+			_, err := s.Decide(ctx, a.ID, set(a), yes, Administrator, Asker{})
 			return fmt.Sprint(err)
 		}
 	}
@@ -202,7 +202,7 @@ func TestDeadlines(t *testing.T) {
 	const tick = time.Nanosecond
 	decide := func(yes bool) func(*testing.T, *Store, Approval) {
 		return func(t *testing.T, s *Store, a Approval) {
-			if _, err := s.Decide(ctx, a.ID, a.Set, yes, HowAdministrator, Asker{}); err != nil {
+			if _, err := s.Decide(ctx, a.ID, a.Set, yes, Administrator, Asker{}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -305,14 +305,14 @@ func TestOrderOfAuditAndState(t *testing.T) {
 		during := map[string]State{}
 		j.seen = func(event string, x Approval) { during[event] = s.mustGet(t, x.ID).State }
 		j.fail = errors.New("disk full")
-		if _, err := s.Decide(ctx, a.ID, a.Set, yes, HowAdministrator, Asker{}); !errors.Is(err, ErrRecord) || !errors.Is(err, j.fail) {
+		if _, err := s.Decide(ctx, a.ID, a.Set, yes, Administrator, Asker{}); !errors.Is(err, ErrRecord) || !errors.Is(err, j.fail) {
 			t.Fatalf("a failed flush: %v", err)
 		}
 		if got := s.mustGet(t, a.ID); got.State != Pending || got.How != "" || got.Request.Body == nil {
 			t.Errorf("after a failed flush: %+v", got)
 		}
 		j.fail = nil
-		got, err := s.Decide(ctx, a.ID, a.Set, yes, HowAdministrator, Asker{})
+		got, err := s.Decide(ctx, a.ID, a.Set, yes, Administrator, Asker{})
 		if err != nil || got.How != HowAdministrator {
 			t.Fatalf("%+v, %v", got, err)
 		}
@@ -347,7 +347,7 @@ func TestWhileAnAnswerIsWritten(t *testing.T) {
 		state  State
 	}{
 		"another answer": {func(t *testing.T, s *Store, _ *clock, a Approval) {
-			if _, err := s.Decide(ctx, a.ID, a.Set, false, HowAdministrator, Asker{}); !errors.Is(err, ErrEnded) {
+			if _, err := s.Decide(ctx, a.ID, a.Set, false, Administrator, Asker{}); !errors.Is(err, ErrEnded) {
 				t.Errorf("a second answer: %v", err)
 			}
 		}, nil, Approved},
@@ -376,7 +376,7 @@ func TestWhileAnAnswerIsWritten(t *testing.T) {
 					tt.during(t, s, ck, a)
 				}
 			}
-			if _, err := s.Decide(ctx, a.ID, a.Set, true, HowAdministrator, Asker{}); !errors.Is(err, tt.err) {
+			if _, err := s.Decide(ctx, a.ID, a.Set, true, Administrator, Asker{}); !errors.Is(err, tt.err) {
 				t.Errorf("the answer: %v", err)
 			}
 			got := s.mustGet(t, a.ID)
@@ -452,7 +452,7 @@ func TestStoreAnswersAboutOthers(t *testing.T) {
 	if _, ok := s.Get("ap-none"); ok || len(s.List()) != 0 {
 		t.Error("an empty store has an approval")
 	}
-	if _, err := s.Decide(ctx, "ap-none", Digest{}, true, HowAdministrator, Asker{}); !errors.Is(err, ErrNotFound) {
+	if _, err := s.Decide(ctx, "ap-none", Digest{}, true, Administrator, Asker{}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("no such approval: %v", err)
 	}
 	id := regexp.MustCompile(`^ap-[abcdefghijkmnpqrstuvwxyz23456789]{16}$`)
@@ -557,7 +557,7 @@ func TestEndedApprovalsAreBounded(t *testing.T) {
 	ready, _ := s.Ask(ctx, by("OTHER", "/2", "1"))
 	approveAll(t, s, ready.ID)
 	denied, _ := s.Ask(ctx, by("LOUD", "/no", "1"))
-	if _, err := s.Decide(ctx, denied.ID, denied.Set, false, HowAdministrator, Asker{}); err != nil {
+	if _, err := s.Decide(ctx, denied.ID, denied.Set, false, Administrator, Asker{}); err != nil {
 		t.Fatal(err)
 	}
 	history, _ := s.Ask(ctx, by("OTHER", "/3", "1"))
@@ -628,7 +628,7 @@ func TestPanicOfTheRecorder(t *testing.T) {
 				t.Error("the panic was swallowed")
 			}
 		}()
-		_, _ = s.Decide(ctx, a.ID, a.Set, true, HowAdministrator, Asker{})
+		_, _ = s.Decide(ctx, a.ID, a.Set, true, Administrator, Asker{})
 	}()
 	j.seen = nil
 	if got := s.mustGet(t, a.ID); got.State != Pending {
@@ -657,10 +657,10 @@ func TestPanicWhileRecordingAnother(t *testing.T) {
 				t.Error("the panic was swallowed")
 			}
 		}()
-		_, _ = s.Decide(ctx, a.ID, a.Set, true, HowAdministrator, Asker{})
+		_, _ = s.Decide(ctx, a.ID, a.Set, true, Administrator, Asker{})
 	}()
 	j.seen = nil
-	if got, err := s.Decide(ctx, a.ID, a.Set, true, HowAdministrator, Asker{}); err != nil || got.State != Approved {
+	if got, err := s.Decide(ctx, a.ID, a.Set, true, Administrator, Asker{}); err != nil || got.State != Approved {
 		t.Fatalf("answered again after the panic: %s, %v", got.State, err)
 	}
 }
@@ -740,7 +740,7 @@ func TestAnswerIsOneStep(t *testing.T) {
 				<-held
 			}
 		}
-		if _, err := s.Decide(ctx, a.ID, w.Set, true, HowAdministrator, Asker{}); err != nil {
+		if _, err := s.Decide(ctx, a.ID, w.Set, true, Administrator, Asker{}); err != nil {
 			t.Fatal(err)
 		}
 		watchers.Wait()
@@ -773,7 +773,7 @@ func TestManyAnswersAndOtherTargets(t *testing.T) {
 		var answers atomic.Int32
 		for range 4 {
 			wg.Go(func() {
-				if _, err := s.Decide(ctx, a.ID, a.Set, true, HowAdministrator, Asker{}); err == nil {
+				if _, err := s.Decide(ctx, a.ID, a.Set, true, Administrator, Asker{}); err == nil {
 					answers.Add(1)
 				}
 			})

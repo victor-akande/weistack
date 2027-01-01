@@ -404,7 +404,7 @@ func TestDeleteSecurityGroupConfirmRace(t *testing.T) {
 		if !ok {
 			t.Fatalf("approval %s not found", id1)
 		}
-		if _, err := st.Decide(ctx, id1, approval.SetHash(ap.Targets), true, "administrator", approval.Asker{}); err != nil {
+		if _, err := st.Decide(ctx, id1, approval.SetHash(ap.Targets), true, approval.Administrator, approval.Asker{}); err != nil {
 			t.Fatal(err)
 		}
 

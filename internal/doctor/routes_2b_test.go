@@ -532,3 +532,33 @@ func TestParseMountinfo(t *testing.T) {
 		}
 	}
 }
+
+// newrole passes from either package that has it, unmodified.
+func TestFileCapabilitiesNewrole(t *testing.T) {
+	t.Parallel()
+	const p = "/usr/bin/newrole"
+	for _, tc := range []struct {
+		pkg, verify, want string
+		caps              uint32
+	}{
+		{"policycoreutils", "", StatusPass, newroleCaps | 1<<8 | 1<<29},
+		{"policycoreutils-newrole", "", StatusPass, newroleCaps},
+		{"evil", "", StatusFail, newroleCaps},
+		{"policycoreutils", "S.5....T.    " + p + "\n", StatusFail, newroleCaps},
+		{"policycoreutils", "", StatusFail, newroleCaps | 1<<7},
+	} {
+		sys := newCapSys()
+		sys.fs.addFile(p, 0o755, 0, 0, []byte("ELF"))
+		sys.fs.setXattr(p, capabilityXattr, capXattr(tc.caps, 0))
+		sys.runner.setPath("rpm", "/usr/bin/rpm")
+		sys.runner.set("/usr/bin/rpm -qf --queryformat %{NAME} "+p, tc.pkg, "", nil)
+		var err error
+		if tc.verify != "" {
+			err = fakeExitError{code: 1}
+		}
+		sys.runner.set("/usr/bin/rpm -V "+tc.pkg, tc.verify, "", err)
+		if got := checkFileCapabilities(context.Background(), sys); got.Status != tc.want {
+			t.Errorf("%+v: %+v", tc, got)
+		}
+	}
+}

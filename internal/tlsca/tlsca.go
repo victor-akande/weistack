@@ -25,10 +25,13 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -228,6 +231,26 @@ func Remove(dir string, lan bool) error {
 		}
 	}
 	return nil
+}
+
+var errNoKey = errors.New("tlsca: " + KeyFile + " holds no key: make a new one with weistack ca rotate")
+
+// Prove returns what only somebody who can read the key of the proxy CA in
+// dir can make of claim. It says nothing about the key.
+func Prove(dir, claim string) (string, error) {
+	key, err := os.ReadFile(filepath.Join(dir, KeyFile)) //nolint:gosec // the directory is configured by whoever runs WeiStack
+	if err != nil {
+		return "", fmt.Errorf("tlsca: %w", err)
+	}
+	// A stop while it was written leaves an empty file, which anybody knows.
+	if b, _ := pem.Decode(key); b == nil {
+		return "", errNoKey
+	} else if _, err := x509.ParsePKCS8PrivateKey(b.Bytes); err != nil {
+		return "", errNoKey
+	}
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte("weistack proof\x00" + claim))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
 }
 
 func loadSpec(dir string, sp spec) (*Authority, error) {

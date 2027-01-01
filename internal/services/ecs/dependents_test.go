@@ -232,7 +232,7 @@ func TestCreateConfirmsAGroupThatItDidNotMake(t *testing.T) {
 		if n, err := e.svc.servers(testTenant).List(t.Context(), nil); err != nil || len(n) != 0 {
 			t.Fatalf("held back, and there are servers: %+v %v", n, err)
 		}
-		if _, err := approvals.Decide(t.Context(), a.ID, approval.SetHash(a.Targets), true, approval.HowAdministrator, approval.Asker{}); err != nil {
+		if _, err := approvals.Decide(t.Context(), a.ID, approval.SetHash(a.Targets), true, approval.Administrator, approval.Asker{}); err != nil {
 			t.Fatal(err)
 		}
 	}

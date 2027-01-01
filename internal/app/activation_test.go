@@ -1,10 +1,12 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -176,6 +178,50 @@ func TestInheritedSocketsHelperProcess(t *testing.T) {
 			t.Fatalf("could not rebind %s after inheritedSockets error (listener leaked): %v", addr, bindErr)
 		}
 		_ = rebound.Close()
+
+	case "page":
+		t.Setenv("LISTEN_PID", strconv.Itoa(os.Getpid()))
+		vars := map[string]string{
+			"WEISTACK_REQUIRE_SOCKETS": "1", "WEISTACK_IAM": "enforce", "WEISTACK_TLS_DIR": os.Getenv("WEISTACK_TEST_TLS_DIR"),
+			"WEISTACK_PORT": os.Getenv("WEISTACK_TEST_PORT"), "WEISTACK_APPROVALS_PORT": os.Getenv("WEISTACK_TEST_PAGE_PORT"),
+		}
+		for _, k := range []string{"LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES"} {
+			vars[k] = os.Getenv(k)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var logged bytes.Buffer
+		ready, done := make(chan struct{}), make(chan error, 1)
+		go func() {
+			done <- Run(ctx, Env{
+				Getenv: func(k string) string { return vars[k] }, Stdout: &logged, Stderr: io.Discard,
+				OnReady: func(net.Addr) { close(ready) },
+			})
+		}()
+		select {
+		case <-ready:
+		case err := <-done:
+			t.Fatalf("Run: %v", err)
+		}
+		opened := 0
+		for _, host := range []string{"127.0.0.1", "::1"} {
+			req, err := http.NewRequest(http.MethodGet, "http://"+net.JoinHostPort(host, vars["WEISTACK_APPROVALS_PORT"])+"/enroll", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Host = "localhost:" + vars["WEISTACK_APPROVALS_PORT"]
+			if res, err := http.DefaultClient.Do(req); err == nil {
+				_ = res.Body.Close()
+				if res.StatusCode == http.StatusOK {
+					opened++
+				}
+			}
+		}
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		_, _ = fmt.Fprintf(os.Stdout, "OPENED:%d\n%s", opened, logged.String())
 
 	case "serve":
 		t.Setenv("LISTEN_PID", strconv.Itoa(os.Getpid()))
@@ -554,6 +600,50 @@ func TestInheritedSocketsServe(t *testing.T) {
 	}
 }
 
+// The service opens the approval page on its own socket. Without one, it
+// runs and says how to get it, and takes no port that is not held for it.
+func TestInheritedApprovalPage(t *testing.T) {
+	t.Parallel()
+	for _, held := range []bool{true, false} {
+		t.Run(fmt.Sprintf("held %t", held), func(t *testing.T) {
+			t.Parallel()
+			var files []*os.File
+			var names []string
+			add := func(name string, listeners ...*net.TCPListener) {
+				for _, l := range listeners {
+					if l != nil {
+						files, names = append(files, tcpFile(t, l)), append(names, name)
+						_ = l.Close()
+					}
+				}
+			}
+			v4, v6, port := listenLoopbackPair(t)
+			page4, page6, pagePort := listenLoopbackPair(t)
+			add("loopback", v4, v6)
+			want := 0
+			if held {
+				add("approvals", page4, page6)
+				want = len(files) / 2
+			} else {
+				_ = page4.Close()
+				if page6 != nil {
+					_ = page6.Close()
+				}
+			}
+			out, err := helperCmd(t, "page", map[string]string{
+				"LISTEN_FDS": strconv.Itoa(len(files)), "LISTEN_FDNAMES": strings.Join(names, ":"),
+				"WEISTACK_TEST_PORT": strconv.Itoa(port), "WEISTACK_TEST_PAGE_PORT": strconv.Itoa(pagePort), "WEISTACK_TEST_TLS_DIR": t.TempDir(),
+			}, files...).CombinedOutput()
+			if err != nil || !strings.Contains(string(out), fmt.Sprintf("OPENED:%d\n", want)) {
+				t.Fatalf("%v, want %d opened:\n%s", err, want, out)
+			}
+			if says := strings.Contains(string(out), "a socket named approvals"); says == held {
+				t.Errorf("says that the socket is missing: %v\n%s", says, out)
+			}
+		})
+	}
+}
+
 func TestInheritedSocketsRequireRefusals(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
@@ -611,7 +701,7 @@ func TestValidateInheritedSockets(t *testing.T) {
 		t.Parallel()
 		v6 := tcpStub("::1", 8780)
 		v4 := tcpStub("127.0.0.1", 8780)
-		lb, lan, err := validateInheritedSockets(map[string][]net.Listener{
+		lb, lan, _, err := validateInheritedSockets(map[string][]net.Listener{
 			"loopback": {v6, v4},
 		}, baseCfg, true)
 		if err != nil {
@@ -628,7 +718,7 @@ func TestValidateInheritedSockets(t *testing.T) {
 	t.Run("ipv4 only when host lacks ipv6", func(t *testing.T) {
 		t.Parallel()
 		v4 := tcpStub("127.0.0.1", 8780)
-		lb, _, err := validateInheritedSockets(map[string][]net.Listener{
+		lb, _, _, err := validateInheritedSockets(map[string][]net.Listener{
 			"loopback": {v4},
 		}, baseCfg, false)
 		if err != nil {
@@ -645,7 +735,7 @@ func TestValidateInheritedSockets(t *testing.T) {
 		cfg.LAN = true
 		v4 := tcpStub("127.0.0.1", 8780)
 		lanSock := tcpStub("::", 8781)
-		lb, lan, err := validateInheritedSockets(map[string][]net.Listener{
+		lb, lan, _, err := validateInheritedSockets(map[string][]net.Listener{
 			"loopback": {v4},
 			"lan":      {lanSock},
 		}, cfg, false)
@@ -654,6 +744,33 @@ func TestValidateInheritedSockets(t *testing.T) {
 		}
 		if len(lb) != 1 || len(lan) != 1 || lan[0] != lanSock {
 			t.Fatalf("got lb=%v lan=%v", lb, lan)
+		}
+	})
+
+	t.Run("with the approval page's socket", func(t *testing.T) {
+		t.Parallel()
+		cfg := baseCfg
+		cfg.ApprovalsPort = 8782
+		v4, v6 := tcpStub("127.0.0.1", 8782), tcpStub("::1", 8782)
+		sockets := map[string][]net.Listener{
+			"loopback":  {tcpStub("127.0.0.1", 8780), tcpStub("::1", 8780)},
+			"approvals": {v6, v4},
+		}
+		lb, _, page, err := validateInheritedSockets(sockets, cfg, true)
+		if err != nil || len(lb) != 2 || len(page) != 2 || page[0] != v4 || page[1] != v6 {
+			t.Fatalf("lb=%v page=%v err=%v", lb, page, err)
+		}
+		for want, group := range map[string][]net.Listener{
+			"approvals sockets do not include [::1]:8782":     {v4},
+			"approvals sockets do not include 127.0.0.1:8782": {v6},
+			"approvals socket listens on 0.0.0.0:8782":        {tcpStub("0.0.0.0", 8782)},
+			"approvals socket listens on 127.0.0.1:9000, wan": {tcpStub("127.0.0.1", 9000)},
+			"duplicate inherited approvals socket":            {v4, v4, v6},
+		} {
+			sockets["approvals"] = group
+			if _, _, _, err := validateInheritedSockets(sockets, cfg, true); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%v, want %q", err, want)
+			}
 		}
 	})
 
@@ -739,7 +856,7 @@ func TestValidateInheritedSockets(t *testing.T) {
 	for _, tc := range refusals {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, _, err := validateInheritedSockets(tc.sockets, tc.cfg, tc.hasIPv6)
+			_, _, _, err := validateInheritedSockets(tc.sockets, tc.cfg, tc.hasIPv6)
 			if err == nil {
 				t.Fatal("expected error, got nil")
 			}

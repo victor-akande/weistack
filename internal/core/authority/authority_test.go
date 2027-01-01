@@ -57,7 +57,8 @@ func ids(rs *approval.Rules) string {
 // wantRules checks what a new start has in force, and no problem.
 func wantRules(t *testing.T, o Options, want string) {
 	t.Helper()
-	rules, _, err := mustOpen(t, o).Current()
+	state, err := mustOpen(t, o).State()
+	rules := state.Rules
 	if err != nil || ids(rules) != want {
 		t.Fatalf("a start has the rules %s (%v), want %s", ids(rules), err, want)
 	}
@@ -166,8 +167,18 @@ func rows() []row {
 				mustChmod(t, o.TLSDir, 0)
 				t.Cleanup(func() { mustChmod(t, o.TLSDir, 0o700) })
 			}},
-		{name: "passkey", rules: testRules, refuse: true, why: "this machine was used with a newer WeiStack", path: passkeyName,
-			spoil: func(t *testing.T, o *Options) { mustWrite(t, o.path(passkeyName), "", fileMode) }},
+		{name: "second witness, record missing", rules: testRules, refuse: true, why: missing, path: inDir(recordName),
+			spoil: func(t *testing.T, o *Options) {
+				mustWrite(t, o.path(PasskeyWitnessName), "", fileMode)
+				del(DirName, WitnessName)(t, o)
+			}},
+		{name: "second witness mode", rules: testRules, refuse: true, why: "its mode is 0644", path: PasskeyWitnessName, unix: true,
+			spoil: func(t *testing.T, o *Options) { mustWrite(t, o.path(PasskeyWitnessName), "", 0o644) }},
+		{name: "second witness is a link", refuse: true, why: "it is not a regular file", path: PasskeyWitnessName, unix: true,
+			spoil: func(t *testing.T, o *Options) {
+				mustWrite(t, o.path(PasskeyWitnessName), "", fileMode)
+				link(PasskeyWitnessName)(t, o)
+			}},
 		{name: "record missing", rules: testRules, refuse: true, why: missing, path: inDir(recordName), spoil: del(inDir(recordName))},
 		{name: "directory missing", rules: testRules, refuse: true, why: missing, path: inDir(recordName), spoil: del(DirName)},
 		{name: "directory missing, no rules", refuse: true, why: missing, path: inDir(recordName), spoil: del(DirName)},
@@ -208,8 +219,8 @@ func rows() []row {
 					t.Skipf("mkfifo: %v %s", err, out)
 				}
 			}},
-		{name: "format 2", rules: testRules, refuse: true, why: "this machine was used with a newer WeiStack", path: inDir(recordName), spoil: rec(`"format":1`, `"format":2`)},
-		{name: "mode passkey", rules: testRules, refuse: true, why: "this machine was used with a newer WeiStack", path: inDir(recordName), spoil: rec(`administrator`, `passkey`)},
+		{name: "format 3", rules: testRules, refuse: true, why: "this machine was used with a newer WeiStack", path: inDir(recordName), spoil: rec(`"format":1`, `"format":3`)},
+		{name: "mode passkey in format 1", rules: testRules, refuse: true, why: "the approvals record is damaged", path: inDir(recordName), spoil: rec(`administrator`, `passkey`)},
 		{name: "not JSON", rules: testRules, refuse: true, why: "the approvals record is damaged", path: inDir(recordName), spoil: rec(`{`, ``)},
 		{name: "unknown field", rules: testRules, refuse: true, why: "the approvals record is damaged", path: inDir(recordName), spoil: rec(`{`, `{"x":1,`)},
 		{name: "epoch 0", refuse: true, why: "the approvals record is damaged", path: inDir(recordName), spoil: rec(`"epoch":1`, `"epoch":0`)},
@@ -763,22 +774,15 @@ func TestReset(t *testing.T) {
 	})
 }
 
-// TestV08RefusesNewerAuthority: nothing here may touch what a newer
+// TestRefusesNewerAuthority: nothing here may touch what a newer
 // version left, or read it as its own.
-func TestV08RefusesNewerAuthority(t *testing.T) {
+func TestRefusesNewerAuthority(t *testing.T) {
 	for name, change := range map[string]func(t *testing.T, o Options){
-		"format 2":     func(t *testing.T, o Options) { edit(t, o.inside(recordName), `"format":1`, `"format":2`) },
-		"new fields":   func(t *testing.T, o Options) { edit(t, o.inside(recordName), `"format":1`, `"format":2,"extra":[]`) },
-		"mode passkey": func(t *testing.T, o Options) { edit(t, o.inside(recordName), "administrator", "passkey") },
-		"the witness":  func(t *testing.T, o Options) { mustWrite(t, o.path(passkeyName), witness, fileMode) },
-		"the witness, a damaged record": func(t *testing.T, o Options) {
-			mustWrite(t, o.path(passkeyName), witness, fileMode)
-			mustWrite(t, o.inside(recordName), "{", fileMode)
-		},
-		"only the witness": func(t *testing.T, o Options) {
-			mustWrite(t, o.path(passkeyName), witness, fileMode)
-			remove(t, o.path(DirName))
-			remove(t, o.path(WitnessName))
+		"format 3":   func(t *testing.T, o Options) { edit(t, o.inside(recordName), `"format":1`, `"format":3`) },
+		"new fields": func(t *testing.T, o Options) { edit(t, o.inside(recordName), `"format":1`, `"format":3,"extra":[]`) },
+		"with the second witness": func(t *testing.T, o Options) {
+			mustWrite(t, o.path(PasskeyWitnessName), witness, fileMode)
+			edit(t, o.inside(recordName), `"format":1`, `"format":3`)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -808,7 +812,7 @@ func TestV08RefusesNewerAuthority(t *testing.T) {
 		}
 		o := options(t)
 		mustApply(t, o, testRules)
-		edit(t, o.inside(recordName), `"format":1`, `"format":2`)
+		edit(t, o.inside(recordName), `"format":1`, `"format":3`)
 		before := tree(t, o.TLSDir)
 		mustChmod(t, o.inside(recordName), 0)
 		if _, err := Reset(o); err == nil || !strings.Contains(err.Error(), "newer") {
