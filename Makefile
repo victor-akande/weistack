@@ -44,6 +44,14 @@ perf: ## Check cold start, idle memory and latency budgets against a real binary
 cover: test ## Print the coverage summary
 	go tool cover -func=coverage.out | tail -n 1
 
+.PHONY: notices
+notices: ## Write THIRD_PARTY_NOTICES, the licences of what the binary contains
+	scripts/notices.sh
+
+.PHONY: notices-check
+notices-check: ## Fail if THIRD_PARTY_NOTICES is not current
+	scripts/notices.sh -check
+
 .PHONY: fmt
 fmt: ## Format the code
 	gofmt -s -w .
