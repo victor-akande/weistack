@@ -118,6 +118,8 @@ jobs:
             test/browser/go.sum
       - name: The approval page in Chrome, with a virtual passkey
         run: make test-browser
+        env:
+          WEISTACK_BROWSER: /usr/bin/google-chrome # Ubuntu lets Chrome use its sandbox, and not Chromium
 
   terraform:
     name: terraform
