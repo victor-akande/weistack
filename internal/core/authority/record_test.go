@@ -53,6 +53,9 @@ func TestParseRecord(t *testing.T) {
 		"a hash of 3 letters":  recordJSON(true, "abc"),
 		"an entry's field":     with(withJournal, `"detail"`, `"x":1,"detail"`),
 		"an entry without":     with(withJournal, `,"detail":"rules=2"`, ``),
+		"format 2, no fields":  with(good, `"format":1`, `"format":2`),
+		"passkeys in format 1": with(good, `"journal"`, `"passkeys":[],"journal"`),
+		"passkey in format 1":  with(good, `administrator`, `passkey`),
 		"an entry's ID":        with(withJournal, `0123456789abcdef`, `7`),
 	} {
 		if _, err := parseRecord([]byte(b)); !errors.Is(err, errDamaged) {
@@ -60,16 +63,15 @@ func TestParseRecord(t *testing.T) {
 		}
 	}
 	for name, b := range map[string]string{
-		"format 2":           with(good, `"format":1`, `"format":2`),
-		"format 2, a field":  with(good, `"format":1`, `"format":2,"passkeys":[]`),
-		"mode passkey":       with(good, `administrator`, `passkey`),
-		"format 2 and least": `{"format":2}`,
+		"format 3":           with(good, `"format":1`, `"format":3`),
+		"format 3, a field":  with(good, `"format":1`, `"format":3,"new":[]`),
+		"format 3 and least": `{"format":3}`,
 	} {
 		if _, err := parseRecord([]byte(b)); !errors.Is(err, errNewer) {
 			t.Errorf("%s: %v, want newer", name, err)
 		}
 	}
-	r := record{Format: 1, Mode: modeAdministrator}
+	r := record{base: base{Format: 1, Mode: modeAdministrator}}
 	if _, err := r.marshal(); err == nil {
 		t.Error("a record that could not be read again was written")
 	}
@@ -120,8 +122,12 @@ func TestStartTable(t *testing.T) {
 		{"cannot look", nothing(), func(f *found) { f.lookErr = denied }, problem},
 		{"cannot look, root's witness", nothing(), func(f *found) { f.lookErr, f.rootWitness = denied, true }, "cannot be read"},
 		{"cannot look any more", nothing(), func(f *found) { f.lookErr, f.seen = denied, true }, "cannot be read"},
-		{"passkey alone", nothing(), func(f *found) { f.passkey.exists = true }, "newer"},
-		{"passkey and a good record", rules(), func(f *found) { f.passkey.exists = true }, "newer"},
+		{"passkey alone", nothing(), func(f *found) { f.passkey.exists = true }, "record is missing"},
+		{"passkey and a good record", rules(), func(f *found) { f.passkey.exists = true }, start},
+		{"passkey and a damaged record", base(`{`), func(f *found) { f.passkey.exists = true }, "damaged"},
+		{"mode of passkey, no rules", noRules(), func(f *found) { f.passkey.exists, f.passkey.fault = true, faultMode }, problem},
+		{"mode of passkey, rules", rules(), func(f *found) { f.passkey.exists, f.passkey.fault = true, faultMode }, "chmod 600"},
+		{"owner of passkey", noRules(), func(f *found) { f.passkey.exists, f.passkey.fault = true, faultOwner }, "chown"},
 		{"only the witness", nothing(), func(f *found) { f.created.exists = true }, "record is missing"},
 		{"only root's witness", nothing(), func(f *found) { f.rootWitness = true }, "record is missing"},
 		{"only the directory", nothing(), func(f *found) { f.dir.exists = true }, "record is missing"},
@@ -134,14 +140,14 @@ func TestStartTable(t *testing.T) {
 		{"mode of the record, rules", rules(), func(f *found) { f.record.fault = faultMode }, "chmod 600"},
 		{"mode of the rules", rules(), func(f *found) { f.rules.fault = faultMode }, "chmod 600"},
 		{"mode of the witness, rules", rules(), func(f *found) { f.created.fault = faultMode }, "chmod 600"},
-		{"mode, and a newer record", base(`{"format":2}`), func(f *found) { f.record.fault = faultMode }, "chmod 600"},
+		{"mode, and a newer record", base(`{"format":3}`), func(f *found) { f.record.fault = faultMode }, "chmod 600"},
 		{"owner of the directory, no rules", noRules(), func(f *found) { f.dir.fault = faultOwner }, "chown"},
 		{"owner of the record, no rules", noRules(), func(f *found) { f.record.fault = faultOwner }, "chown"},
 		{"owner of the witness", noRules(), func(f *found) { f.created.fault = faultOwner }, "chown"},
 		{"type of the directory", nothing(), func(f *found) { f.dir.exists, f.dir.fault = true, faultType }, "by hand"},
 		{"type of the record", noRules(), func(f *found) { f.record.fault = faultType }, "by hand"},
 		{"type of the rules", rules(), func(f *found) { f.rules.fault = faultType }, "by hand"},
-		{"format 2", base(`{"format":2}`), nil, "newer"},
+		{"format 3", base(`{"format":3}`), nil, "newer"},
 		{"damaged", base(`{`), nil, "damaged"},
 		{"good mode, unreadable", noRules(), func(f *found) { f.record.err = denied }, "cannot be read"},
 		{"good mode, closed", noRules(), func(f *found) { f.insideErr = denied }, "cannot be read"},

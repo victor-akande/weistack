@@ -18,9 +18,9 @@ const (
 	// WitnessName is the witness, which backups keep: it says that there
 	// was a record.
 	WitnessName = "authority.created"
-	// passkeyName is a newer version's witness. This version never
-	// writes it.
-	passkeyName = "authority.passkey"
+	// PasskeyWitnessName is the second witness: it says that this machine
+	// was in passkey mode. Backups keep it too.
+	PasskeyWitnessName = "authority.passkey"
 
 	newDirPrefix = "authority.new-" // a directory being made
 )
@@ -51,6 +51,7 @@ var (
 	afterStep = func(string) {}
 	lstat     = lstatFile
 	chmod     = os.Chmod
+	write     = (*os.File).Write
 
 	lockTimeout = 5 * time.Second
 	lockPoll    = 10 * time.Millisecond
@@ -150,7 +151,7 @@ func stat(o Options) found {
 	f := found{
 		dir:     entry{path: o.path(DirName), isDir: true},
 		created: entry{path: o.path(WitnessName)},
-		passkey: entry{path: o.path(passkeyName)},
+		passkey: entry{path: o.path(PasskeyWitnessName)},
 		record:  entry{path: o.inside(recordName)},
 		rules:   entry{path: o.inside(rulesName)},
 		next:    entry{path: o.inside(nextName)},
@@ -203,7 +204,7 @@ func observe(o Options) found {
 
 // snapshot is what lstat found, to be compared.
 type snapshot struct {
-	metas         [5]meta
+	metas         [6]meta
 	exist         [6]bool
 	rootWitness   bool
 	look, insides string
@@ -211,10 +212,9 @@ type snapshot struct {
 
 func (f found) snapshot() snapshot {
 	s := snapshot{rootWitness: f.rootWitness}
-	for i, e := range []entry{f.dir, f.record, f.rules, f.next, f.created} {
+	for i, e := range []entry{f.dir, f.record, f.rules, f.next, f.created, f.passkey} {
 		s.metas[i], s.exist[i] = e.meta, e.exists
 	}
-	s.exist[5] = f.passkey.exists
 	if f.lookErr != nil {
 		s.look = f.lookErr.Error()
 	}
@@ -288,7 +288,7 @@ func writeFile(path string, data []byte) (err error) {
 	if err := keepMode(tmp, fileMode); err != nil {
 		return err
 	}
-	if _, err := f.Write(data); err != nil {
+	if _, err := write(f, data); err != nil {
 		return err
 	}
 	if err := f.Sync(); err != nil {
@@ -348,6 +348,9 @@ func removeDirs(made []string) {
 func create(o Options, r *record) (won bool, err error) {
 	data, err := r.marshal()
 	if err != nil {
+		return false, err
+	}
+	if err := allowMode(o, r.Mode); err != nil {
 		return false, err
 	}
 	made, err := makeDirs(o.TLSDir)
@@ -449,7 +452,7 @@ func sweep(o Options) {
 		old func(name string) bool
 	}{
 		{o.TLSDir, func(n string) bool {
-			return strings.HasPrefix(n, newDirPrefix) || strings.HasPrefix(n, WitnessName+tmpMark)
+			return strings.HasPrefix(n, newDirPrefix) || strings.HasPrefix(n, WitnessName+tmpMark) || strings.HasPrefix(n, PasskeyWitnessName+tmpMark)
 		}},
 		{o.path(DirName), func(n string) bool { return strings.Contains(n, tmpMark) }},
 	} {

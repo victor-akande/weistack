@@ -263,7 +263,7 @@ func TestAuthorityStartupMatrix(t *testing.T) {
 		"rules missing":     {spoil: remove(rules), why: damaged},
 		"rules changed":     {spoil: write(rules, diskRule), why: damaged},
 		"record damaged":    {spoil: write(record, "{"), why: "the approvals record is damaged"},
-		"a newer record":    {spoil: write(record, `{"format":2}`), why: "a newer WeiStack"},
+		"a newer record":    {spoil: write(record, `{"format":3}`), why: "a newer WeiStack"},
 		"open to others":    {spoil: mode(authority.DirName, 0o755), why: "must be 0700", unix: true},
 		"record is open":    {spoil: mode(record, 0o644), why: "must be 0600", unix: true},
 	} {

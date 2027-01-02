@@ -568,3 +568,29 @@ func TestReconcileMismatchedPairsAndRefusal(t *testing.T) {
 		})
 	}
 }
+
+// TestProveNeedsAKey: what is left of a key that was not written whole is
+// known to everybody.
+func TestProveNeedsAKey(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if _, err := Load(dir); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := Prove(dir, "x"); err != nil || p == "" {
+		t.Fatalf("%q, %v", p, err)
+	}
+	file := filepath.Join(dir, KeyFile)
+	whole, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, left := range []string{"", "\n", string(whole[:20]), string(whole[:len(whole)/2]), "-----BEGIN PRIVATE KEY-----\n-----END PRIVATE KEY-----\n"} {
+		if err := os.WriteFile(file, []byte(left), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if p, err := Prove(dir, "x"); err == nil || p != "" {
+			t.Errorf("%q proves %q", left, p)
+		}
+	}
+}
