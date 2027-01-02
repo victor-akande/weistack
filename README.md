@@ -9,7 +9,8 @@
 Huawei Cloud services, for development, tests and CI. Huawei's own
 Terraform provider, SDKs and KooCLI work against it unchanged: they keep
 the real endpoints and reach WeiStack as an HTTPS proxy, so nothing you run
-can reach the real cloud by mistake, and nothing costs money.
+can reach the real cloud by mistake, and nothing costs money. AI
+assistants can use it too, in plain language, [over MCP](#use-it-from-an-ai-assistant-mcp).
 
 ```bash
 weistack                                 # start it
@@ -30,7 +31,9 @@ by, or sponsored by Huawei.
 
 ## Contents
 
+- [What's new in v0.8.0](#whats-new-in-v080)
 - [Why WeiStack](#why-weistack)
+- [Use it from an AI assistant (MCP)](#use-it-from-an-ai-assistant-mcp)
 - [What it emulates](#what-it-emulates)
 - [Quick start](#quick-start)
 - [Connecting your tools](#connecting-your-tools)
@@ -40,6 +43,18 @@ by, or sponsored by Huawei.
 - [Upgrades and your data](#upgrades-and-your-data)
 - [Security](#security)
 - [Contributing](#contributing)
+
+## What's new in v0.8.0
+
+- **Approval rules.** An agent works by itself, and a call you named, such as
+  a delete, waits until you have read it and typed `yes`.
+  [Approvals](docs/approvals.md)
+- **Two new examples.** [Approve before delete](examples/approve-before-delete/README.md),
+  with a real AI agent, and
+  [The night Johannesburg went dark](examples/region-failover/README.md), a
+  failover between two regions.
+
+[All releases](https://github.com/victor-akande/weistack/releases)
 
 ## Why WeiStack
 
@@ -60,11 +75,70 @@ by, or sponsored by Huawei.
   macOS and Windows on amd64 and arm64, and a multi-architecture Docker
   image of about 5 MB. CI checks on every change that it starts in under a
   second and idles in under 50 MB of memory.
+- **Ready for AI agents.** `weistack mcp` is a
+  [Model Context Protocol](https://modelcontextprotocol.io) server, so your
+  AI assistant can work in WeiStack in plain language. Each agent has its
+  own identity, rights that you choose, and a record of every call.
+  [Connect yours](#use-it-from-an-ai-assistant-mcp).
 - **Built for CI.** The repository is also a GitHub Action: one line gives
   a job a running WeiStack and credentials for every client.
 - **Safe by default.** It listens only on loopback, never passes an API
   request on to the real cloud, and its local certificate authority can
   sign only for the names WeiStack answers.
+
+## Use it from an AI assistant (MCP)
+
+Ask for what you want in plain language, and the assistant finds and calls
+the right Huawei Cloud operations, on your machine:
+
+> *Build a network with two servers behind a load balancer.*
+>
+> *Which servers can be reached from the internet?*
+>
+> *The shop is down. Find out why.*
+
+`weistack mcp` is a [Model Context Protocol](https://modelcontextprotocol.io)
+(MCP) server, and it comes with WeiStack. It works with any assistant that can
+start a local MCP server.
+
+**1. Start WeiStack, and make an agent** for the assistant:
+
+```sh
+weistack -iam=enforce                           # in one terminal
+weistack agent create reader -policy readonly   # in another
+```
+
+This one can only read. To let it build things, use `-policy operator`.
+
+**2. Connect your assistant** as that agent:
+
+| Assistant | Command |
+| --- | --- |
+| Antigravity CLI | `agy mcp add weistack -- weistack mcp reader` |
+| Claude Code | `claude mcp add weistack -- weistack mcp reader` |
+| Codex CLI | `codex mcp add weistack -- weistack mcp reader` |
+| Gemini CLI | `gemini mcp add weistack weistack mcp reader` |
+| GitHub Copilot CLI | `copilot mcp add weistack -- weistack mcp reader` |
+
+Desktop apps and other clients usually take the same thing as JSON, in their
+MCP settings. If yours does not find `weistack`, give its full path:
+
+```json
+{"mcpServers": {"weistack": {"command": "weistack", "args": ["mcp", "reader"]}}}
+```
+
+**3. Ask it something.** You stay in control:
+
+- **It can do only what you allow.** Each agent has its own identity and
+  rights, and credentials that expire.
+- **You can make it ask first.** With [approval rules](docs/approvals.md), a
+  call such as a delete waits until you approve it.
+- **You can stop it, and see what it did:** `weistack agent suspend reader`
+  and `weistack audit tail`.
+
+Nothing it does reaches the real cloud or costs money, so it is a safe place
+to find out what an agent does with cloud rights.
+[AI agents](docs/agents.md) has the tools, the settings and the limits.
 
 ## What it emulates
 
@@ -230,6 +304,7 @@ There are two ways to reach WeiStack:
 | AWS CLI and S3 SDKs | [Endpoint](docs/clients.md#aws-cli-and-s3-sdks) |
 | KooCLI (`hcloud`) | [Proxy](docs/clients.md#koocli) |
 | `curl` and scripts | Either |
+| AI assistants (MCP clients) | [`weistack mcp`](#use-it-from-an-ai-assistant-mcp) |
 
 [Connecting clients](docs/clients.md) has the exact set-up for each, and
 how each one was checked.
@@ -248,10 +323,12 @@ they combine.
 | Test how your code handles failures and slow responses | `weistack admin POST faults ...` | [Injecting faults](docs/faults.md) |
 | Hit a quota on purpose, or lift one | `weistack -quotas vpc.vpc=1` | [Quotas](docs/quotas.md) |
 | See every resource and how they relate | `weistack admin GET inventory` | [Inventory](docs/inventory.md) |
-| Script it, or let an agent drive it | `weistack admin GET inventory -output json` | [Configuration, Output and exit codes](docs/configuration.md#output-and-exit-codes) |
+| Script it | `weistack admin GET inventory -output json` | [Configuration, Output and exit codes](docs/configuration.md#output-and-exit-codes) |
+| Let an AI agent use it, with rights of its own | `weistack mcp reader` | [AI agents](docs/agents.md) |
+| Make chosen calls wait for your approval | `weistack approvals rules apply FILE` | [Approvals](docs/approvals.md) |
 | Back up and restore the data | `weistack backup`, `weistack restore` | [Getting started](docs/getting-started.md#5-keep-state-across-restarts) |
 | See who did what, and check nobody changed the record | `weistack audit tail`, `weistack audit verify` | [Audit log](docs/audit.md) |
-| Run it in a GitHub Actions job | `uses: victor-akande/weistack@v0.6.0` | [In GitHub Actions](docs/github-action.md) |
+| Run it in a GitHub Actions job | `uses: victor-akande/weistack@v0.8.0` | [In GitHub Actions](docs/github-action.md) |
 | Run it as a service for a team (Linux and macOS only) | `weistack service install` | [Web-app example, step 1](examples/web-app/README.md#1-the-cloud-machine-weistack-as-a-service) |
 
 In a workflow:
@@ -259,7 +336,7 @@ In a workflow:
 ```yaml
 steps:
   - uses: actions/checkout@v4
-  - uses: victor-akande/weistack@v0.6.0
+  - uses: victor-akande/weistack@v0.8.0
     with:
       iam: enforce
   - run: terraform init && terraform apply -auto-approve
@@ -373,6 +450,8 @@ one needs.
 | [Connecting clients](docs/clients.md) | The set-up for each SDK and tool, and trusting WeiStack's CA |
 | [Configuration](docs/configuration.md) | Every flag and environment variable, the commands, routing, and the admin API |
 | [Checking credentials](docs/enforce.md) | `-iam=enforce`: signatures, tokens, permissions, and the errors |
+| [AI agents](docs/agents.md) | `weistack agent` and `weistack mcp`: identities, rights, the MCP tools, and stopping an agent |
+| [Approvals](docs/approvals.md) | Calls that wait until a person approves them |
 | [Other machines](docs/lan.md) | `-lan`: serving your network over HTTPS |
 | [Injecting faults](docs/faults.md) | Failing lifecycles and requests on purpose |
 | [Quotas](docs/quotas.md) | Every limit, its default, and how to change it |

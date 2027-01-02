@@ -30,6 +30,11 @@ variable `DOCKERHUB_REPOSITORY` and the secrets `DOCKERHUB_USERNAME` and
 `DOCKERHUB_TOKEN` in the repository's Actions settings. `goreleaser release
 --snapshot --clean` builds every archive locally without publishing.
 
+The pull request that adds a release's notes (`docs/releases/vX.Y.Z.md`) also
+updates the README: its "What's new" section, the version in every example of
+the GitHub Action, and anything the release makes out of date. CI fails until
+the first two are done.
+
 After a release, add its data fixture for the upgrade test:
 `internal/app/testdata/upgrade/generate.sh <version>` (see the
 [README there](internal/app/testdata/upgrade/README.md)).
