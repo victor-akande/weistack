@@ -12,6 +12,12 @@ updates:
       interval: monthly
     commit-message:
       prefix: "test(deps)"
+  - package-ecosystem: gomod
+    directory: /test/browser
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: "test(deps)"
   - package-ecosystem: docker
     directory: /
     schedule:

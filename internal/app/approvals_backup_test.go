@@ -143,6 +143,54 @@ func TestResetAndRestoreLeaveTheRules(t *testing.T) {
 	})
 }
 
+// TestRestoreKeepsPasskeyMode: a backup holds no passkey, and a server from
+// it does not go back to approvals by the administrator.
+func TestRestoreKeepsPasskeyMode(t *testing.T) {
+	t.Parallel()
+	data := t.TempDir()
+	vars := persistVars(data)
+	vars["WEISTACK_TLS_DIR"] = filepath.Join(data, "tls")
+	vars["WEISTACK_IAM"] = "accept"
+	tls := vars["WEISTACK_TLS_DIR"]
+	if err := startInstance(t, vars).stop(t); err != nil {
+		t.Fatal(err)
+	}
+	applyApprovalRules(t, tls)
+	openTestPage(t, tls)
+	run := func(tls, in string, args ...string) string {
+		t.Helper()
+		code, out, errOut := approvals(t, tls, in, args...)
+		if code != exitOK {
+			t.Fatalf("%v: exit %d, %s%s", args, code, out, errOut)
+		}
+		return out
+	}
+	p := addPasskey(t, tls, codeIn(t, run(tls, "", "enroll", "-approver", "victor")), "laptop", nil)
+	archive := filepath.Join(t.TempDir(), "a.tar.gz")
+	if msg, err := runCommand(t, vars, "backup", archive); err != nil {
+		t.Fatalf("%v (%s)", err, msg)
+	}
+
+	restored := filepath.Join(restoreInto(t, archive), "tls")
+	var refused *authority.RefusedError
+	if _, err := authority.Open(authority.Options{TLSDir: restored}); !errors.As(err, &refused) {
+		t.Fatalf("a start after the restore: %v, want a refusal", err)
+	}
+	run(restored, "yes\n", "init", "-reset")
+	a, err := authority.Open(authority.Options{TLSDir: restored})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, err := a.State(); err != nil || !s.PasskeyMode || len(s.Passkeys) != 0 {
+		t.Fatalf("after the reset: %+v, %v", s, err)
+	}
+	openTestPage(t, restored)
+	again := addPasskey(t, restored, codeIn(t, run(restored, "", "recover", "-approver", "victor")), "new", nil)
+	if list := run(restored, "", "list"); !strings.Contains(list, again.Name()) || strings.Contains(list, p.Name()) {
+		t.Errorf("the passkeys after the way out: %s", list)
+	}
+}
+
 // TestAuthorityExcludes covers how the two directories can lie.
 func TestAuthorityExcludes(t *testing.T) {
 	t.Parallel()

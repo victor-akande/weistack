@@ -82,7 +82,10 @@ with their own credentials.
 - The audit log records each of its calls under the agent's name and
   session.
 - Optional [approval rules](approvals.md) can hold back selected allowed
-  calls until the administrator approves them with `weistack approve`.
+  calls until a person approves them: the administrator with
+  `weistack approve`, or, once there is one, only a
+  [passkey](approvals.md#approve-with-a-passkey). An agent that runs
+  commands as you can type `yes` for you; it cannot use your passkey.
 
 **Files you are handed.**
 
@@ -146,7 +149,14 @@ certificate outside a CA's names:
   To keep an agent to its policy, give its client WeiStack's tools only,
   with no shell or file tools, and one agent per client. Or run the
   client as another user, or in a container, that holds only that
-  agent's file.
+  agent's file. `weistack doctor`, run as that user,
+  [checks it](isolation.md).
+- **A person who approves without reading, or on a page that is not
+  WeiStack's.** A passkey proves that somebody touched the sensor. Whoever
+  controls your OS account or browser can show you something else.
+  So can a program that has the page's port while WeiStack is down, at the
+  address of before. The page has a new address after each start, so what
+  you sign at an old one approves nothing.
 - **A CA created before v0.7.** One created before v0.3 has no name
   constraints. One created from v0.3 to v0.6 can also sign for every
   local name and private address, so its key could impersonate intranet

@@ -26,6 +26,7 @@ const (
 	ReasonUnclear     = "WeiStack cannot tell exactly which resource it acts on"
 	ReasonMissing     = "it names a resource that does not exist"
 	ReasonPresigned   = "it is a pre-signed URL"
+	ReasonHigh        = "it is a high-risk request, which only a passkey can approve"
 )
 
 // ReasonTargets is the Reason of a request with more targets than limit.

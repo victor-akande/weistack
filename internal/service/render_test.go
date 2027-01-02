@@ -34,7 +34,7 @@ func goldenLinuxDefaultMarker() Marker {
 		StateDir:     LinuxStateDir,
 		Binary:       "/usr/local/bin/weistack",
 		BinarySHA256: goldenBinarySHA256,
-		Files:        []string{LinuxUnitPath, LinuxSocketPath},
+		Files:        []string{LinuxUnitPath, LinuxSocketPath, LinuxApprovalsSocketPath},
 		Port:         8780,
 		LAN:          false,
 		IPv6Loopback: true,
@@ -49,7 +49,7 @@ func goldenLinuxDefaultMarker() Marker {
 
 func goldenLinuxLANMarker() Marker {
 	m := goldenLinuxDefaultMarker()
-	m.Files = []string{LinuxUnitPath, LinuxSocketPath, LinuxLANSocketPath}
+	m.Files = []string{LinuxUnitPath, LinuxSocketPath, LinuxLANSocketPath, LinuxApprovalsSocketPath}
 	m.LAN = true
 	m.LANPort = 8781
 	m.ServerFlags = []string{"-lan", "-lan-names=build.example.lan"}
@@ -127,6 +127,15 @@ func TestGoldens(t *testing.T) {
 				}
 				assertGolden(t, filepath.Join(sc.dir, "weistack-lan.socket"), lanSock)
 			}
+
+			page, err := RenderSystemdApprovalsSocket(8782, sc.marker.IPv6Loopback)
+			if err != nil {
+				t.Fatalf("RenderSystemdApprovalsSocket: %v", err)
+			}
+			if !IsManagedUnit(page) {
+				t.Error("rendered approvals socket unit not recognized by IsManagedUnit")
+			}
+			assertGolden(t, filepath.Join(sc.dir, "weistack-approvals.socket"), page)
 
 			markerJSON, err := sc.marker.Marshal()
 			if err != nil {
@@ -504,6 +513,16 @@ func TestSystemdAnalyzeVerify(t *testing.T) {
 				}
 				unitPaths = append(unitPaths, lanSockPath)
 			}
+
+			page, err := RenderSystemdApprovalsSocket(8782, m.IPv6Loopback)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pagePath := filepath.Join(dir, "weistack-approvals.socket")
+			if err := os.WriteFile(pagePath, page, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			unitPaths = append(unitPaths, pagePath)
 
 			out, err := runSystemdAnalyzeVerify(t, analyzePath, unitPaths)
 			if err != nil {

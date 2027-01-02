@@ -145,6 +145,17 @@ func (s State) Site() string {
 	return "weistack-" + strings.ToLower(base32.StdEncoding.EncodeToString(sum[:10])) + "." + localSite
 }
 
+// Approvers are whose approvals count in this state.
+func (s State) Approvers() approval.Approvers {
+	w := approval.Approvers{Passkeys: s.PasskeyMode}
+	for _, p := range s.Passkeys {
+		if p.Active() {
+			w.Active = append(w.Active, p.Name())
+		}
+	}
+	return w
+}
+
 // Mode is the name of who approves, for commands and the health answer.
 func (s State) Mode() string {
 	if s.PasskeyMode {

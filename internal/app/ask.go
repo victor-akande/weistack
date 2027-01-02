@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	coreprintable "github.com/victor-akande/weistack/internal/core/printable"
+	"github.com/victor-akande/weistack/internal/core/approvaltext"
 )
 
 // askYes asks question on out, and reports whether the person answered yes.
@@ -82,12 +82,13 @@ func showWidth(env Env, out io.Writer) (int, error) {
 	return n - 1, nil
 }
 
-// shown is a value of a request on a line of ours. The parts of a line are
-// three spaces apart, so a value keeps no two spaces together: it cannot
-// pass for the next part.
-func shown(s string) string {
-	return strings.ReplaceAll(coreprintable.Escape(s), "  ", ` \u0020`)
-}
+// The words that the approval page uses too.
+var (
+	shown                 = approvaltext.Shown
+	shortHash             = approvaltext.ShortHash
+	formatApprovalTargets = approvaltext.Targets
+	countActedResources   = approvaltext.Resources
+)
 
 // wrapLines breaks what is longer than width, before a terminal does: there,
 // the rest of a value would begin at the left edge, as our own lines do.

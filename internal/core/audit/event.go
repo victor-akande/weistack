@@ -205,8 +205,18 @@ type ApprovalInfo struct {
 	AskerKeyID   string `json:"asker_key_id,omitempty"`
 	RootKeyID    string `json:"root_key_id,omitempty"`
 	RootUserID   string `json:"root_user_id,omitempty"`
-	How          string `json:"how,omitempty"`    // approved: "administrator"
-	Reason       string `json:"reason,omitempty"` // invalidated: why
+	How          string `json:"how,omitempty"`  // answered: "administrator" or "passkey"
+	Tier         string `json:"tier,omitempty"` // "high", or none
+	// Passkey is the name of the passkey that answered, PasskeyLabel what
+	// its owner called it, and PasskeyUser their user on this machine.
+	Passkey      string `json:"passkey,omitempty"`
+	PasskeyLabel string `json:"passkey_label,omitempty"`
+	PasskeyUser  string `json:"passkey_user,omitempty"`
+	// PasskeyAttachment is "platform" for a passkey on the device that the
+	// browser ran on, and "cross-platform" for one on another device, such
+	// as a phone. The browser said so; nothing proves it.
+	PasskeyAttachment string `json:"passkey_attachment,omitempty"`
+	Reason            string `json:"reason,omitempty"` // invalidated: why
 }
 
 // ApprovalTarget is one resource of an ApprovalInfo.

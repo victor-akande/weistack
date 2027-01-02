@@ -1410,7 +1410,7 @@ func TestApprovalHealth(t *testing.T) {
 		e.srv.Handler().ServeHTTP(w, r)
 		return w.Code, w.Body.String()
 	}
-	if _, body := health("127.0.0.1:1"); !strings.Contains(strings.Join(strings.Fields(body), ""), `"approvals":{"mode":"administrator","ready":true,"rules":1}`) {
+	if _, body := health("127.0.0.1:1"); !strings.Contains(strings.Join(strings.Fields(body), ""), `"approvals":{"mode":"administrator","ready":true,"rules":1,"effective_rules":1,"coverage":{"changing":`) {
 		t.Errorf("this machine: %s", body)
 	}
 	if _, body := health("192.0.2.7:1"); strings.Contains(body, "approvals") {

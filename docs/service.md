@@ -109,6 +109,7 @@ never prints secrets. Add `-output json` for machine-readable output.
 | User and group | `weistack` | Created with `useradd --system --user-group --home-dir /var/lib/weistack --no-create-home --shell /usr/sbin/nologin weistack` |
 | Loopback socket | `/etc/systemd/system/weistack.socket` | `root:root`, `0644`; binds `127.0.0.1:<port>` (and `[::1]:<port>` when IPv6 loopback exists), `FileDescriptorName=loopback`, `TriggerLimitIntervalSec=0` |
 | LAN socket (`-lan`) | `/etc/systemd/system/weistack-lan.socket` | `root:root`, `0644`; binds `<lan-port>` (`BindIPv6Only=both`), `FileDescriptorName=lan`, `TriggerLimitIntervalSec=0` |
+| Approval page's socket (not with `-approvals=deny`) | `/etc/systemd/system/weistack-approvals.socket` | `root:root`, `0644`; binds `127.0.0.1:<approvals-port>` (and `[::1]:<approvals-port>` when IPv6 loopback exists; 8782 unless you set `-approvals-port`), `FileDescriptorName=approvals`, `TriggerLimitIntervalSec=0`. systemd holds the port while the service is down, so no other program can show a page there. When another program has the port, `install` says so and the service runs without the page |
 | Service unit | `/etc/systemd/system/weistack.service` | `root:root`, `0644`; runs with `WEISTACK_REQUIRE_SOCKETS=1`, `StateDirectory=weistack` (`0700`), `UMask=0077`, `LimitCORE=0`, `StartLimitIntervalSec=0`, and systemd sandboxing (`ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, `PrivateDevices=yes`, `ProtectClock=yes`, `ProtectHostname=yes`, `ProtectKernelLogs=yes`, `ProtectProc=invisible`, `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK`, `SystemCallFilter=@system-service`, `SystemCallErrorNumber=EPERM`, empty `CapabilityBoundingSet`) |
 | State directory | `/var/lib/weistack` | `weistack:weistack`, `0700`; holds `data/`, `tls/` and `agents/` |
 | Marker | `/etc/weistack/service.json` | `root:root`, `0644` (directory `0755`); records platform, user/UID/GID, paths, binary path and SHA-256, ports, proxy domains/bypass and server flags. Holds no secrets |
@@ -152,6 +153,7 @@ environment variables and classifies every server flag into three groups:
   `-persist`, `-iam=enforce`, `-log-format=json`, `-data-dir=<state>/data`,
   `-tls-dir=<state>/tls`, `-proxy-passthrough=none`.
 - **Allowed:** `-lan`, `-lan-port`, `-lan-names`, `-lan-clients`, `-port`,
+  `-approvals`, `-approvals-port`,
   `-region`, `-project-id`, `-services`, `-agent-rate`, `-agent-trip`,
   `-audit-retention`, `-audit-sync`, `-config-interval`,
   `-config-retention-max`, `-config-snapshot-interval`,
@@ -161,6 +163,7 @@ environment variables and classifies every server flag into three groups:
   `-metrics`, `-log-level`, `-lifecycle-delay`, `-shutdown-timeout`,
   `-max-body-bytes`, `-max-data-bytes`.
 - **Refused:** `-host`, `-service-ports`, `-port=0`, `-lan-port=0`,
+  `-approvals-port=0`,
   `-admin-access-key`, `-admin-secret-key`, `-vault-key-file`, `-seed-dir`,
   `-audit-accept-loss`, `-output`, and any value containing whitespace,
   control characters, quotes, `\`, `$`, `%` or `;`.
@@ -233,8 +236,7 @@ Under `-service`, WeiStack refuses:
 
 ### Approvals witness, missing record, and systemd drop-in
 
-If you never use approval rules, the service writes no approvals files and
-its unit files do not change. Once `approvals init -service` or
+If you never use approval rules, the service writes no approvals files. Once `approvals init -service` or
 `approvals rules apply - -service` saves an authority record under
 `<state>/tls/`:
 
@@ -261,8 +263,12 @@ warning at its start: run `service install` again.
 
 **Repairing a missing approvals record:** if you have your own copy of the
 state directory, put `<state>/tls/authority/` and
-`<state>/tls/authority.created` back from it, with their owner and modes. An
-archive of `weistack backup` does not help: it leaves `authority/` out.
+`<state>/tls/authority.created` back from it, and
+`<state>/tls/authority.passkey` if it is there, with their owner and modes.
+An old copy also brings back a passkey that you revoked since: look at
+`sudo /usr/local/bin/weistack approvals list -service` afterwards, and revoke
+it again. An archive of `weistack backup` does not help: it leaves
+`authority/` out.
 Without a copy, reset the record. This command asks you to type `yes`, so
 run it on its own:
 
@@ -280,6 +286,20 @@ sudo systemctl restart weistack.service
 On macOS, replace `/usr/local/bin/weistack` with
 `/usr/local/libexec/weistack/weistack` and restart with
 `sudo launchctl kickstart -k system/com.weistack.weistack`.
+
+**Going back to WeiStack v0.8 or older (Linux):** these versions refuse the
+approval page's socket and do not start with it. Uninstall with this version
+first, which keeps your data, and then install the older one:
+
+```bash
+sudo /usr/local/bin/weistack service uninstall
+```
+
+Once `approvals enroll` has run, v0.8 does not start with this data, also when
+its code was never used. `approvals init -reset` with this version ends that
+as long as there is no passkey, and removes the rules. v0.7 and older would
+start and ignore the rules and every passkey; only the drop-in below stops
+them.
 
 **Going back to WeiStack v0.7 on purpose (Linux):** to run an older
 version without approvals, remove the drop-in and reload systemd:

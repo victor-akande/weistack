@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Create your passkey - WeiStack</title>
+<link rel="stylesheet" href="/page.css">
+<script src="/common.js" defer></script><script src="/enroll.js" defer></script>
+</head>
+<body class="small">
+<main>
+<header>WeiStack</header>
+<div id="before">
+<h1>Create your passkey</h1>
+<p class="mute">Type the code that the terminal shows. It works once and expires in 10 minutes.</p>
+</div>
+<noscript><p><strong>Passkeys need JavaScript.</strong> Allow it for this page.</p></noscript>
+<form id="enroll" hidden>
+<label>Code from the terminal<input id="code" type="text" required maxlength="40" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="16 letters and digits"></label>
+<label>Name it, so you know which device it’s on<input id="label" type="text" required maxlength="64" autocomplete="off" placeholder="Laptop fingerprint"></label>
+<button class="button main" id="create">Create passkey</button>
+</form>
+<p id="say" role="status"></p>
+<div class="result" role="status">
+<div id="done" hidden>
+<h1>Passkey created</h1>
+<p class="mute"><bdi id="made"></bdi> can now approve requests.<span id="kept"> It is kept in <bdi id="where"></bdi>.</span><span id="only"> Create a second one on another device, in case you lose this one: run weistack approvals enroll.</span></p>
+<p id="first"><br>From now on only a passkey approves here. The command weistack approve does not any more.</p>
+<p id="synced"><br><strong>This passkey is backed up</strong> to the account that keeps your passkeys. Anyone who gets into that account may be able to approve.</p>
+</div>
+</div>
+<hr>
+<div class="notes">
+<p><strong>Your device keeps the private half</strong><br><span class="mute">Your fingerprint, face or PIN unlocks it. WeiStack never sees it.</span></p>
+<p><strong>WeiStack keeps the public half</strong><br><span class="mute">It can check that you signed, but nobody can sign in with it.</span></p>
+</div>
+</main>
+</body>
+</html>

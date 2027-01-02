@@ -777,7 +777,7 @@ func TestNATUpdateAddressSwapAndRaces(t *testing.T) {
 			t.Fatalf("first Allow = (%q, %v), want 0901", id1, err)
 		}
 		ap, _ := st.Get(id1)
-		if _, err := st.Decide(ctx, id1, approval.SetHash(ap.Targets), true, "administrator", approval.Asker{}); err != nil {
+		if _, err := st.Decide(ctx, id1, approval.SetHash(ap.Targets), true, approval.Administrator, approval.Asker{}); err != nil {
 			t.Fatal(err)
 		}
 

@@ -118,7 +118,7 @@ func (e *heldEnv) approve(t *testing.T) {
 	t.Helper()
 	for _, a := range e.approvals.List() {
 		if a.State == approval.Pending {
-			if _, err := e.approvals.Decide(t.Context(), a.ID, a.Set, true, "test", approval.Asker{}); err != nil {
+			if _, err := e.approvals.Decide(t.Context(), a.ID, a.Set, true, approval.Administrator, approval.Asker{}); err != nil {
 				t.Fatal(err)
 			}
 			return

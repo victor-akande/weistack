@@ -2,11 +2,19 @@
 
 Approval rules hold back selected calls until a person approves them.
 When IAM policy allows a request and a rule matches it, WeiStack refuses
-the call with `403 WeiStack.0901` and keeps the request in memory. The
-administrator inspects the exact request and targets and approves it with
-`weistack approve`; the refusal says the exact command for where WeiStack
-runs. The caller then sends the exact same request again, and
-WeiStack lets it through once.
+the call with `403 WeiStack.0901` and keeps the request in memory. A person
+inspects the exact request and targets, and approves it. The caller then
+sends the exact same request again, and WeiStack lets it through once.
+
+There are two ways to approve, and one server uses one of them:
+
+| | Who can approve | How |
+| --- | --- | --- |
+| at first | the administrator | the command `weistack approve`, which the refusal spells out |
+| once there is a [passkey](#approve-with-a-passkey) | whoever has the passkey, with a fingerprint, a face or a PIN | a page in a browser on the machine where WeiStack runs |
+
+Use a passkey when an AI agent works on the same machine as you: a program
+can type `yes`, but it cannot touch the sensor.
 
 Rules require `-iam=enforce`. A server with rules in force refuses to
 start under `-iam=accept`.
@@ -34,7 +42,7 @@ start under `-iam=accept`.
   approved request.
 - **What you read is what you approve.** `weistack approve` sends a hash of
   the details it received with your answer, and the answer counts only for
-  exactly those. If WeiStack has anything else under that ID, it answers
+  exactly those. So does the approval page. If WeiStack has anything else under that ID, it answers
   `409`, decides nothing, and the call still waits. `-deny` sends the hash
   too, but does not show the call. In both cases, run `weistack approve ID`
   without `-deny`, and read what it shows before you answer.
@@ -74,6 +82,8 @@ start under `-iam=accept`.
   service, or when the agent runs as your own OS user, approvals are
   advisory: any process running as you can read the administrator's keys,
   change the files, or run `weistack approve` (and pipe `yes` into it).
+  A passkey stops the last of these, not the first two: see
+  [What a passkey does not do](#what-a-passkey-does-not-do).
 - **The bootstrap administrator is exempt**, just as it is exempt from
   IAM policy. Any other user or agency, including members of `admin`, is
   subject to rules.
@@ -102,8 +112,8 @@ start under `-iam=accept`.
   when a rule names them. Only the administrator can make those calls.
   `weistack approvals rules test` names them for your rules, and
   [Service notes](#service-notes) has the actions.
-- **Only the `standard` tier is available.** Rules with `"tier": "high"`
-  are refused.
+- **The high tier needs a passkey.** Without one, a call that a rule with
+  `"tier": "high"` names is refused with `WeiStack.0904`.
 - **Accepted asynchronous work is not undone** by changing rules or
   resetting the authority. For scheduled deletions in KMS and CSMS,
   cancel the deletion directly.
@@ -111,7 +121,120 @@ start under `-iam=accept`.
   and permission checks on the authority directory.
 - **Standard input need not be a terminal.** `weistack approve` reads a
   line from stdin so scripts and CI tests can pipe `yes` into it. Whoever
-  can run the command can also pipe `yes` into it.
+  can run the command can also pipe `yes` into it. With a passkey, the
+  command approves nothing.
+
+## Approve with a passkey
+
+A passkey is a key that your computer, phone or security key keeps, and uses
+only after your fingerprint, your face or its PIN. WeiStack stores the
+public half, which is no secret.
+
+### Make the first one
+
+On the machine where WeiStack runs, with rules in force:
+
+```bash
+sudo /usr/local/bin/weistack approvals enroll -service -approver "$USER"
+```
+
+Without the service, run `weistack approvals enroll`, with the `-tls-dir`
+and ports that the server uses. It prints an address and a code:
+
+```text
+Open   http://q4m7t2xz5a.weistack-k3v7q2m5x4za6wbn.localhost:8782/enroll
+Code   ABCD-EFGH-JKMN-PQRS
+```
+
+Open the address in a browser on the same machine, type the code and a name
+for the passkey, and use it twice: once to make it, and once to check that
+it works. The code works once, for 10 minutes.
+Do not give it to anyone, or to an agent.
+
+WeiStack has to run with `-iam=enforce`, because the command makes a code
+only when the page has proven that it belongs to this WeiStack: another
+program that has the port would get the code. For the same reason, do not
+type a code after WeiStack stopped. Start WeiStack, and make a new one.
+
+The address is random, and a new one each time WeiStack starts. A browser may
+keep a page that some program showed at an address before, and show it again.
+No program can have used an address that did not exist yet. So open the
+address that the command has just printed: not an older one from a tab, a
+bookmark or the history, and not `localhost:8782`.
+
+**There is no way back.** From then on only a passkey approves, also after
+`weistack approvals init -reset`, and WeiStack v0.8 does not start
+with this data. That begins with the first `enroll`, also when nobody uses
+its code. **v0.7 and older do start, and ignore the rules and the passkey:**
+see [Going back to v0.7](#going-back-to-v07). `weistack approve ID -deny` still denies.
+
+Make a second one on another device now, in case you lose the first: run
+`enroll` again. The page then also asks for a passkey that approves here
+already.
+
+### Approve a call
+
+The refusal of a call names a page, such as
+`http://q4m7t2xz5a.weistack-k3v7q2m5x4za6wbn.localhost:8782/a/ap-7k2m9qxw4tzb6c3d`. Open it, read who asks, what
+for, and what goes with it, and choose **Approve with passkey** or **Deny**.
+Both need the passkey. One use answers one request.
+
+For a call that a rule of the `high` tier names, type the name of what it
+acts on first, as the page asks.
+
+### List, revoke, recover
+
+| Command (with the service: under `sudo`, with `-service`) | What it does |
+| --- | --- |
+| `weistack approvals list` | shows the passkeys, whose they are, where each is kept, whether it is backed up to an account, and when and where it was last used |
+| `weistack approvals revoke ID` | removes one. If it was the last, nothing can be approved until you recover |
+| `weistack approvals recover -approver USER` | removes **all** passkeys, and prints a code for a new one. For when none is left. The rules stay in force |
+
+Two passkeys cannot have the same name. To tell them apart, WeiStack also
+shows what the device and the browser say of themselves:
+
+| Column | What it means |
+| --- | --- |
+| `KEPT IN` | the password manager or device that keeps it, such as `Google Password Manager` or `Windows Hello`. `not known` when it does not say, or WeiStack does not know the name; `-output json` then has its number, as `model` |
+| `BACKED UP` | `yes`: it can be on every device of that account, so it does not say which device approved. `no`: it stays on one device |
+| `LAST USED ON` | `the browser's device`, or `another device`, such as a phone that scanned a code, or a security key |
+
+The approval page and the audit log (`passkey_attachment`) say the same of
+each approval. These are hints for you, not proof: a changed browser can say
+something else. What is proven is which passkey signed, by its `ID`. A
+browser gives no serial number or model of a phone.
+
+A passkey becomes `suspended` when its counter says that there may be a
+copy of it, and approves no more. Revoke it, and make a new one.
+
+### What a passkey does not do
+
+- **It does not protect WeiStack's own files.** Whoever can write to them
+  can remove the rules and every passkey, and start again. Use the
+  [service](service.md), and run the agent as an OS user of its own.
+- **It does not protect your browser.** A program that runs as you can show
+  you another page, or change what you see. That is one more reason for the
+  agent's own user. [`weistack doctor -require isolated`](isolation.md#isolated),
+  run as the agent's user, checks what it can of both.
+- **It does not read for you.** What you approve, happens.
+- **A backed-up passkey is as safe as the account it is in,** such as an
+  Apple or Google account. WeiStack takes them, and says which they are. A
+  security key keeps its passkeys to itself.
+- **It does not protect an old address.** While WeiStack is down, another
+  program can have the port and show a page at the address of before. What
+  you sign there approves nothing, but a code that you type there is known to
+  that program. It is worth nothing once WeiStack has started again. On
+  Linux, the [service](service.md) keeps the port, also while it is stopped.
+  On macOS it does not.
+- **It works on that machine only.** The page listens on loopback and
+  answers only to its own address under `localhost`, so a browser on another machine can open it only
+  through `ssh -L 8782:localhost:8782`, and one outside the container, when WeiStack runs in one, cannot.
+
+**Tested with:** Chromium on Linux, with a virtual passkey, in every build.
+By hand: Edge on Windows, with a passkey of the laptop, and with one of a
+phone that scanned the code, through `ssh -L 8782:localhost:8782`. Safari,
+Touch ID, Firefox and security keys are not tested. The browser has to find names
+that end in `.localhost` by itself, as Chromium and Firefox do.
 
 ## Rules file
 
@@ -141,7 +264,7 @@ no action in the catalogue are refused.
 | `version` | yes | `1` |
 | `rules` | yes | List of up to 200 rules (an empty list `[]` is valid) |
 | `rules[].id` | yes | Unique, 1 to 64 characters matching `^[a-z0-9][a-z0-9-]{0,63}$` |
-| `rules[].tier` | no | Absent or `"standard"` |
+| `rules[].tier` | no | Absent or `"standard"`: any approval. `"high"`: only a [passkey](#approve-with-a-passkey), after typing the name of what the call acts on |
 | `rules[].actions` | yes | 1 to 200 action globs, matched without case against action names and classic aliases |
 | `rules[].resources` | no | Absent for all resources; otherwise 1 to 200 patterns (`*` or `service:region:account:type:path` with `*` and `?`, no wildcard in the service). Checks that name no resource also match |
 | `rules[].principals` | no | Absent for everyone except the bootstrap administrator; otherwise 1 to 200 patterns: `agent:NAME`, `agency:NAME`, or `user:NAME` with globs in `NAME`. Matches the caller and its session lineage |
@@ -221,7 +344,11 @@ under `sudo`.
 | `weistack approvals rules show` | Print the active `rules.json` byte for byte, or `No rules.` on stderr | yes |
 | `weistack approvals status` | Show mode, availability, rule count, epoch, and waiting approvals | yes |
 | `weistack approvals init [-reset]` | Create the authority record, or with `-reset` remove all rules after typing `yes` | yes |
-| `weistack approve ID [-deny]` | Inspect a waiting request and type `yes` to approve it, or `-deny` to deny it immediately | yes |
+| `weistack approve ID [-deny]` | Inspect a waiting request and type `yes` to approve it, or `-deny` to deny it immediately. Once there is a passkey it only denies | yes |
+| `weistack approvals enroll [-approver USER]` | Print a code to make a [passkey](#approve-with-a-passkey) with. `USER` is who approves with it: without `-approver`, who runs the command, or ran `sudo` | yes |
+| `weistack approvals list` | Show the passkeys | yes |
+| `weistack approvals revoke ID` | Remove a passkey | yes |
+| `weistack approvals recover [-approver USER]` | Remove every passkey, and print a code for a new one | yes |
 
 Typical workflow with the system service:
 
@@ -245,7 +372,8 @@ service, run `weistack` without `sudo` and `-service`, and pass the same
 Times are in UTC. A user who cannot read the administrator's keys gets
 `no administrator keys that this user can read in DIR`, with the command to
 run instead. `weistack approvals init -reset` ends with
-`No approval rules are in force now.` when a server runs.
+`No approval rules are in force now.` when a server runs. It keeps the
+passkeys' mode: rules applied later need a passkey again.
 
 With `-approvals=deny` (or `WEISTACK_APPROVALS=deny`), every call that
 matches a rule is answered immediately with `403 WeiStack.0904` and no
@@ -254,7 +382,7 @@ to approve calls.
 
 ## Going back to v0.7
 
-WeiStack v0.7 and older do not know approval rules. On a Linux system
+WeiStack v0.7 and older know neither approval rules nor passkeys. On a Linux system
 service where approvals have been used, a systemd drop-in
 (`/etc/systemd/system/weistack.service.d/approvals.conf`) stops v0.7 and
 older from starting silently.
@@ -283,13 +411,13 @@ envelope, with `X-WeiStack-Hint`.
 
 | Code | Meaning |
 | --- | --- |
-| `WeiStack.0901` | Approval needed; the message includes the approval ID and the `approve` command. Retry the exact same request once approved |
+| `WeiStack.0901` | Approval needed; the message includes the approval ID, and the `approve` command or, with a passkey, the page. Retry the exact same request once approved |
 | `WeiStack.0902` | Approval is still waiting for a person; the message includes the same command |
 | `WeiStack.0903` | A person denied this request; the same request is refused for 10 minutes |
 | `WeiStack.0904` | Approval cannot be given here (see reasons below); only the administrator can make the call |
 | `WeiStack.0905` | Too many requests waiting for approval (20 per caller identity, 100 server-wide) |
 
-The command in `WeiStack.0901` and `WeiStack.0902` is for the machine where
+The command or page in `WeiStack.0901` and `WeiStack.0902` is for the machine where
 WeiStack runs, which may not be the caller's:
 
 | WeiStack runs | Command |
@@ -311,6 +439,7 @@ Closed list of `WeiStack.0904` reasons:
 - `the request is too large to show`
 - `the request cannot be shown`
 - `it is a pre-signed URL`
+- `it is a high-risk request, which only a passkey can approve`
 - `WeiStack cannot tell exactly which resource it acts on`
 - `it names a resource that does not exist`
 - `it acts on more than 100 resources; send smaller batches`

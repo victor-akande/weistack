@@ -15,7 +15,7 @@ import (
 
 var errPlatformUnsupported = errors.New("unsupported platform")
 
-type otherSystem struct{}
+type otherSystem struct{ hostReach }
 
 func newRealSystem() System { return otherSystem{} }
 

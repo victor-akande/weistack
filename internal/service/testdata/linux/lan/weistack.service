@@ -3,7 +3,7 @@
 Description=WeiStack, a local Huawei Cloud emulator
 Documentation=https://github.com/victor-akande/weistack/blob/main/docs/service.md
 Requires=weistack.socket weistack-lan.socket
-After=weistack.socket weistack-lan.socket network-online.target
+After=weistack.socket weistack-lan.socket weistack-approvals.socket network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=0
 
@@ -11,7 +11,7 @@ StartLimitIntervalSec=0
 User=weistack
 Group=weistack
 ExecStart=/usr/local/bin/weistack -persist -iam=enforce -log-format=json -data-dir=/var/lib/weistack/data -tls-dir=/var/lib/weistack/tls -proxy-passthrough=none -lan -lan-names=build.example.lan
-Sockets=weistack.socket weistack-lan.socket
+Sockets=weistack.socket weistack-lan.socket weistack-approvals.socket
 Environment=WEISTACK_REQUIRE_SOCKETS=1
 Restart=on-failure
 RestartSec=2

@@ -15,7 +15,7 @@ import (
 
 var errWindowsUnsupported = errors.New("not supported on Windows")
 
-type windowsSystem struct{}
+type windowsSystem struct{ hostReach }
 
 func newRealSystem() System { return windowsSystem{} }
 

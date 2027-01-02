@@ -103,7 +103,8 @@ func approvalsRulesShow(env Env, args []string) error {
 	if err != nil {
 		return dataError(err)
 	}
-	rules, epoch, problem := a.Current()
+	state, problem := a.State() // passkeys do not change what the rules are
+	rules, epoch := state.Rules, state.Epoch
 	if problem != nil {
 		if none := (*authority.NoRulesError)(nil); !errors.As(problem, &none) {
 			return dataError(problem)
@@ -196,6 +197,16 @@ func approvalsRulesTest(env Env, args []string) error {
 			return err
 		}
 	}
+	if a, err := authority.Open(authority.Options{TLSDir: tlsDir(cfg)}); err == nil && env.Stderr != nil {
+		state, _ := a.State()
+		note := highNote(env, parsed, state)
+		if note != "" && !state.Exists { // the rules may be for another server, such as the service
+			note = "Note: the high tier needs a passkey. This checks only the rules, and not whether their server has one: weistack approvals list says so."
+		}
+		if note != "" {
+			fmt.Fprintln(env.Stderr, note)
+		}
+	}
 	if strict && analysis.StrictFailed() {
 		return &exitError{kind: "strict", code: exitInternal, reported: true, err: errors.New("rules failed strict check")}
 	}
@@ -277,6 +288,9 @@ func approvalsRulesApply(ctx context.Context, env Env, args []string) error {
 		note = downgradeNote
 		if env.onSystemd() {
 			note = downgradeNoteSystemd
+		}
+		if state, _ := existing.State(); highNote(env, parsed, state) != "" {
+			note = highNote(env, parsed, state) + "\n" + note
 		}
 	}
 

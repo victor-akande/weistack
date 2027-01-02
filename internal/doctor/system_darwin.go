@@ -54,7 +54,7 @@ func unixStatMode(st unix.Stat_t) uint32       { return uint32(st.Mode) }
 func unixStatDev(st unix.Stat_t) uint64        { return uint64(uint32(st.Dev)) } //nolint:gosec // dev_t is an opaque device identifier
 func syscallStatDev(st *syscall.Stat_t) uint64 { return uint64(uint32(st.Dev)) } //nolint:gosec // dev_t is an opaque device identifier
 
-type darwinSystem struct{}
+type darwinSystem struct{ hostReach }
 
 func newRealSystem() System { return darwinSystem{} }
 

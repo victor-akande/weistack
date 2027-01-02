@@ -2,7 +2,6 @@ package approval
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -65,12 +64,8 @@ func TestRulesFileRefusals(t *testing.T) {
 			t.Errorf("%s: %v, want %q", name, err, tt.want)
 		}
 	}
-	_, err := ParseRules([]byte(rulesFile(`,"tier":"high"`)))
-	if !errors.Is(err, ErrHighTier) || err.Error() != `rule a: tier "high" is not available in this version: use "standard", or leave tier out` {
-		t.Errorf("the high tier: %v", err)
-	}
 	for name, in := range map[string]string{
-		"no rules": `{"version":1,"rules":[]}`, "a long id": withID(strings.Repeat("a", 64)), "the tier": rulesFile(`,"tier":"standard"`),
+		"no rules": `{"version":1,"rules":[]}`, "a long id": withID(strings.Repeat("a", 64)), "the tier": rulesFile(`,"tier":"standard"`), "the high tier": rulesFile(`,"tier":"high"`),
 		"everything": rulesFile(`,"resources":["*","rds:*:*:instance:prod-?*"],"principals":["agent:*","agency:ops","user:al?ce"]`),
 	} {
 		if _, err := ParseRules([]byte(in)); err != nil {

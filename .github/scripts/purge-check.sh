@@ -18,15 +18,17 @@ Linux)
 		"$units/weistack.service"
 		"$units/weistack.socket"
 		"$units/weistack-lan.socket"
+		"$units/weistack-approvals.socket"
 		"$units/multi-user.target.wants/weistack.service"
 		"$units/sockets.target.wants/weistack.socket"
 		"$units/sockets.target.wants/weistack-lan.socket"
+		"$units/sockets.target.wants/weistack-approvals.socket"
 		/etc/weistack/service.json
 		/var/lib/weistack
 	)
 	has_user() { getent passwd "$user" >/dev/null; }
 	has_group() { getent group "$user" >/dev/null; }
-	running() { systemctl is-active --quiet weistack.service || systemctl is-active --quiet weistack.socket || systemctl is-active --quiet weistack-lan.socket; }
+	running() { systemctl is-active --quiet weistack.service || systemctl is-active --quiet weistack.socket || systemctl is-active --quiet weistack-lan.socket || systemctl is-active --quiet weistack-approvals.socket; }
 	;;
 Darwin)
 	user=_weistack

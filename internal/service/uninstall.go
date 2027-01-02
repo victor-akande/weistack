@@ -176,7 +176,6 @@ func Uninstall(ctx context.Context, s *System, opts UninstallOptions) (*Uninstal
 		return p, nil
 	}
 
-	hasLANSocket := m.LAN || slices.Contains(m.Files, LinuxLANSocketPath)
 	var cmds [][]string
 
 	switch m.Platform {
@@ -185,12 +184,8 @@ func Uninstall(ctx context.Context, s *System, opts UninstallOptions) (*Uninstal
 		if err != nil {
 			return nil, nil, err
 		}
-		cmds = append(cmds,
-			[]string{systemctlPath, "disable", "--now", "weistack.service"},
-			[]string{systemctlPath, "disable", "--now", "weistack.socket"},
-		)
-		if hasLANSocket {
-			cmds = append(cmds, []string{systemctlPath, "disable", "--now", "weistack-lan.socket"})
+		for _, unit := range append([]string{"weistack.service"}, m.Sockets()...) {
+			cmds = append(cmds, []string{systemctlPath, "disable", "--now", unit})
 		}
 		cmds = append(cmds, []string{systemctlPath, "daemon-reload"})
 		if opts.Purge {
@@ -362,11 +357,7 @@ func Uninstall(ctx context.Context, s *System, opts UninstallOptions) (*Uninstal
 	// Stop and disable service/sockets or launchd daemon.
 	switch m.Platform {
 	case PlatformSystemd:
-		units := []string{"weistack.service", "weistack.socket"}
-		if hasLANSocket {
-			units = append(units, "weistack-lan.socket")
-		}
-		for _, unit := range units {
+		for _, unit := range append([]string{"weistack.service"}, m.Sockets()...) {
 			if _, stderr, runErr := s.Run(ctx, systemctlPath, "disable", "--now", unit); runErr != nil {
 				if !isSystemdUnitMissing(stderr) {
 					return nil, nil, &Error{
@@ -497,6 +488,7 @@ func Uninstall(ctx context.Context, s *System, opts UninstallOptions) (*Uninstal
 			}
 		}
 		res.Removed = append(res.Removed, MarkerPath)
+		_ = s.Remove(MarkerDir) // stays when a person keeps something in it
 	}
 
 	return res, nil, nil
@@ -514,7 +506,7 @@ func validateUninstallMarker(m Marker) error {
 		wantUser = LinuxUser
 		wantStateDir = LinuxStateDir
 		wantLogDir = ""
-		allowedFiles = []string{LinuxUnitPath, LinuxSocketPath, LinuxLANSocketPath}
+		allowedFiles = []string{LinuxUnitPath, LinuxSocketPath, LinuxLANSocketPath, LinuxApprovalsSocketPath}
 	case PlatformLaunchd:
 		wantUser = DarwinUser
 		wantStateDir = DarwinStateDir

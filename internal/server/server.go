@@ -246,6 +246,9 @@ type Server struct {
 	listers        map[string]approval.Lister
 	approvalMu     sync.Mutex
 	approvalEpoch  string // of the rules the approvals were asked under
+	approvalMode   string
+	reach          ruleReach
+	page           *approvalPage // nil when it is not open
 	// pid is the server process ID, included in health only for loopback requests.
 	pid int
 }

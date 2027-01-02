@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,7 +11,9 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -23,6 +26,8 @@ import (
 	"github.com/victor-akande/weistack/internal/core/authority"
 	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/core/identity"
+	"github.com/victor-akande/weistack/internal/core/netx"
+	"github.com/victor-akande/weistack/internal/passkey"
 	"github.com/victor-akande/weistack/internal/service"
 )
 
@@ -44,6 +49,7 @@ func startRuled(t *testing.T, tls, data string) *ruled {
 	t.Helper()
 	vars := persistVars(data)
 	vars["WEISTACK_IAM"], vars["WEISTACK_TLS_DIR"] = "enforce", tls
+	vars["WEISTACK_APPROVALS_PORT"] = "0"
 	r := &ruled{inst: startInstance(t, vars), tls: tls, data: data}
 	creds, err := adminFromDir(tls)
 	if err != nil {
@@ -545,5 +551,143 @@ func TestServerWarnsWithoutRootWitness(t *testing.T) {
 				t.Errorf("%d warnings, want %d:\n%s", got, tc.want, log.String())
 			}
 		})
+	}
+}
+
+// TestPasskeyModeEndsAdministratorApproval: from the first passkey on,
+// what the administrator approved has ended, and they can approve nothing.
+// It holds for a running server and after a start, without a passkey too.
+func TestPasskeyModeEndsAdministratorApproval(t *testing.T) {
+	t.Parallel()
+	tls := t.TempDir()
+	applyRules(t, tls, vpcRule)
+	r := startRuled(t, tls, t.TempDir()).populate(t)
+	held := r.wantHeld(t, "before", approval.CodeNeeded)
+	_, id, _ := strings.Cut(held, "waiting as ")
+	id, _, _ = strings.Cut(id, ":")
+	o := authority.Options{TLSDir: tls}
+	a, err := authority.Open(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := authority.Invite(o, "alice", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, err := a.Redeem(code, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.approve(t, held) // an invitation changes nothing yet
+	p, err := a.Activate(inv.ID, nil, passkey.Key{ID: []byte("one"), PublicKey: []byte("key"), Algorithm: -7}, "one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := r.admin.mustDo(t, http.MethodGet, "/_weistack/approvals", "", http.StatusOK); jsonField(t, out, "mode") != "passkey" {
+		t.Errorf("the mode: %s", out)
+	}
+	refused := func(when, code, why string) {
+		t.Helper()
+		r.wantHeld(t, when, code)
+		shown := strings.Repeat("0", 64)
+		if out := r.admin.mustDo(t, http.MethodPost, "/_weistack/approvals/"+id+"/approve", `{"shown":"`+shown+`"}`, http.StatusConflict); !strings.Contains(out, why) {
+			t.Errorf("%s: the administrator's approval: %s", when, out)
+		}
+	}
+	refused("in passkey mode", approval.CodeNeeded, "only a passkey approves here")
+	if err := authority.Revoke(o, p.Name()); err != nil {
+		t.Fatal(err)
+	}
+	refused("without a passkey", approval.CodeUnavailable, "not available")
+	if err := r.inst.stop(t); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestApprovalPageListens: in passkey mode the refusal names a page that
+// answers on this machine, the command names it too, and with the port
+// taken the server runs and lets nothing be approved.
+func TestApprovalPageListens(t *testing.T) {
+	t.Parallel()
+	tls, data := t.TempDir(), t.TempDir()
+	applyRules(t, tls, vpcRule)
+	r := startRuled(t, tls, data).populate(t)
+	o := authority.Options{TLSDir: tls}
+	a, err := authority.Open(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := authority.Invite(o, "alice", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, err := a.Redeem(code, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Activate(inv.ID, nil, passkey.Key{ID: []byte("one"), PublicKey: []byte("key"), Algorithm: -7}, "one"); err != nil {
+		t.Fatal(err)
+	}
+	held := r.wantHeld(t, "with a page", approval.CodeNeeded)
+	_, page, _ := strings.Cut(held, "passkey at ")
+	page, _, _ = strings.Cut(page, ",")
+	u, err := url.Parse(page)
+	if err != nil || !strings.HasSuffix(u.Hostname(), ".localhost") {
+		t.Fatalf("no page in %s", held)
+	}
+	hosts := []string{"127.0.0.1"}
+	if netx.HasIPv6Loopback() {
+		hosts = append(hosts, "::1")
+	}
+	for _, host := range hosts {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+net.JoinHostPort(host, u.Port())+u.Path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = u.Host
+		req.Header.Set("Cookie", "x="+strings.Repeat("x", 180*4096)) // as much as a page beside this one can set
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || !strings.Contains(string(b), `id="approve"`) {
+			t.Errorf("%s: %d %s", host, resp.StatusCode, b)
+		}
+	}
+	var out, errOut bytes.Buffer
+	_, port, _ := net.SplitHostPort(strings.TrimPrefix(r.inst.addr, "http://"))
+	if exit := Main(t.Context(), Env{
+		Args: []string{"approvals", "enroll", "-approver", "alice", "-port", port, "-approvals-port", u.Port(), "-tls-dir", tls}, Getenv: func(string) string { return "" }, Stdout: &out, Stderr: &errOut,
+	}); exit != exitOK || !strings.Contains(out.String(), "Open   http://"+u.Host+"/enroll\n") || strings.Contains(out.String(), "does not answer") {
+		t.Errorf("enroll: exit %d, %q, %q", exit, out.String(), errOut.String())
+	}
+	out.Reset()
+	exit := Main(t.Context(), Env{
+		Args: []string{"approve", path.Base(u.Path), "-port", port, "-tls-dir", tls}, Getenv: func(string) string { return "" },
+		Stdout: &out, Stderr: &errOut, stdin: strings.NewReader("yes\n"),
+	})
+	if exit != exitAPI || !strings.Contains(errOut.String(), page) || out.Len() != 0 {
+		t.Errorf("weistack approve: exit %d, %q, %q", exit, out.String(), errOut.String())
+	}
+	if err := r.inst.stop(t); err != nil {
+		t.Fatal(err)
+	}
+
+	var lc net.ListenConfig
+	taken, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = taken.Close() }()
+	vars := persistVars(data)
+	vars["WEISTACK_IAM"], vars["WEISTACK_TLS_DIR"] = "enforce", tls
+	_, vars["WEISTACK_APPROVALS_PORT"], _ = net.SplitHostPort(taken.Addr().String())
+	again := &ruled{inst: startInstance(t, vars), tls: tls, data: data, user: r.user, vpc: r.vpc}
+	again.user.inst = again.inst
+	again.wantHeld(t, "with the port taken", approval.CodeUnavailable)
+	if err := again.inst.stop(t); err != nil {
+		t.Fatal(err)
 	}
 }

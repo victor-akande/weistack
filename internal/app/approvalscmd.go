@@ -20,7 +20,6 @@ import (
 	"github.com/victor-akande/weistack/internal/core/authority"
 	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/core/identity"
-	"github.com/victor-akande/weistack/internal/core/policy"
 	"github.com/victor-akande/weistack/internal/core/sigcheck"
 	"github.com/victor-akande/weistack/internal/service"
 )
@@ -30,7 +29,11 @@ const approvalsUsage = "usage: weistack approvals init [-reset] [flags]\n" +
 	"       weistack approvals rules starter\n" +
 	"       weistack approvals rules show [flags]\n" +
 	"       weistack approvals rules test -f FILE [-uncovered] [-baseline FILE|starter] [-strict] [flags]\n" +
-	"       weistack approvals rules apply FILE [flags]"
+	"       weistack approvals rules apply FILE [flags]\n" +
+	"       weistack approvals enroll [-approver USER] [flags]\n" +
+	"       weistack approvals list [flags]\n" +
+	"       weistack approvals revoke ID [flags]\n" +
+	"       weistack approvals recover [-approver USER] [flags]"
 
 // Polling bounds when waiting for a running server to pick up new rules
 // or a reset. Variables for tests.
@@ -63,7 +66,7 @@ func warnMissingRootWitness(o authority.Options) {
 	if _, err := os.Lstat(o.RootWitness); !errors.Is(err, fs.ErrNotExist) {
 		return
 	}
-	for _, name := range []string{authority.DirName, authority.WitnessName} {
+	for _, name := range []string{authority.DirName, authority.WitnessName, authority.PasskeyWitnessName} {
 		if _, err := os.Lstat(filepath.Join(o.TLSDir, name)); err == nil {
 			o.Log.Warn("approvals are in use, but the service's safeguards for them are missing: run weistack service install again, as root", "missing", o.RootWitness)
 			return
@@ -71,8 +74,8 @@ func warnMissingRootWitness(o authority.Options) {
 	}
 }
 
-// approvalsCommand manages the approval rules on this machine and shows
-// the approvals status.
+// approvalsCommand manages the approval rules and the passkeys on this
+// machine and shows the approvals status.
 func approvalsCommand(ctx context.Context, env Env) error {
 	args := env.Args[1:]
 	if len(args) == 0 {
@@ -85,6 +88,12 @@ func approvalsCommand(ctx context.Context, env Env) error {
 		return approvalsStatus(ctx, env, args[1:])
 	case "rules":
 		return approvalsRules(ctx, env, args[1:])
+	case "enroll", "recover":
+		return approvalsInvite(ctx, env, args[1:], args[0] == "recover")
+	case "list":
+		return approvalsList(env, args[1:])
+	case "revoke":
+		return approvalsRevoke(env, args[1:])
 	case "check":
 		// For a service manager to ask before it starts the server. An
 		// older version does not know the command, and fails. The server
@@ -255,9 +264,12 @@ type approvalDetailResp struct {
 	Headers []approval.Header `json:"headers"`
 	Body    approvalBodyResp  `json:"body"`
 	Asker   approvalAskerResp `json:"asker"`
+	Tier    string            `json:"tier,omitempty"`
 	How     string            `json:"how,omitempty"`
+	Passkey string            `json:"passkey,omitempty"`
 	Reason  string            `json:"reason,omitempty"`
 	Targets []approval.Target `json:"targets"`
+	Page    string            `json:"page,omitempty"`
 }
 
 // approvalListResp matches GET /_weistack/approvals.
@@ -267,6 +279,7 @@ type approvalListResp struct {
 	Reason    string               `json:"reason,omitempty"`
 	Rules     int                  `json:"rules"`
 	Epoch     string               `json:"epoch"`
+	Page      string               `json:"page,omitempty"`
 	Approvals []approvalDetailResp `json:"approvals"`
 }
 
@@ -516,10 +529,10 @@ func offlineApprovalsStatus(cfg config.Config, env Env, why string) approvalList
 		out.Reason = err.Error()
 		return out
 	}
-	rules, epoch, problem := a.Current()
-	out.Epoch = epoch
-	if rules != nil {
-		out.Rules = len(rules.Rules)
+	state, problem := a.State()
+	out.Mode, out.Epoch = state.Mode(), state.Epoch
+	if state.Rules != nil {
+		out.Rules = len(state.Rules.Rules)
 	}
 	if problem != nil {
 		out.Reason = problem.Error()
@@ -567,42 +580,6 @@ func formatApprovalsStatus(list approvalListResp) string {
 		)
 	}
 	return b.String()
-}
-
-// isSelfTargetEntry reports whether t is a closer look at its parent
-// target rather than another resource.
-func isSelfTargetEntry(t approval.Target) bool {
-	if t.For == "" || t.URN == "" || t.URN != t.Of {
-		return false
-	}
-	return t.Action == "" || t.Effect == approval.EffectAttached || t.Effect == approval.EffectReleased
-}
-
-// isBucketDetailEntry reports whether t is the bucket entry that the
-// server adds beside an OBS object target.
-func isBucketDetailEntry(t approval.Target) bool {
-	return t.For != "" && strings.HasPrefix(t.For, "obs:object:") &&
-		t.Action == "" && t.Effect == approval.EffectUses && t.URN == "" && t.Found
-}
-
-// isMadeEntry reports whether t says what its parent target, a create, is
-// going to make. A create names nothing yet, and neither does this entry.
-func isMadeEntry(t approval.Target) bool {
-	return t.For != "" && t.Action == "" && t.Effect == approval.EffectCreated && t.URN != "" && policy.NamesNone(t.URN)
-}
-
-// countActedResources counts targets and dependents acted on, excluding
-// policy-refused entries, those that only say more of their target, and OBS
-// object bucket rows.
-func countActedResources(ts []approval.Target) int {
-	n := 0
-	for _, t := range ts {
-		if t.Refused || isSelfTargetEntry(t) || isMadeEntry(t) || isBucketDetailEntry(t) {
-			continue
-		}
-		n++
-	}
-	return n
 }
 
 func formatShortTime(ts string) string {

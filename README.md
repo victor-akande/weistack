@@ -393,6 +393,12 @@ one needs.
   `yes`. The `yes` works once, and the audit log says who asked and who
   approved. On Linux, macOS and Windows. It needs v0.8.0. CI runs the same
   steps on all three, with a script in place of the AI model.
+- **[Who approved this?](examples/who-approved-this/README.md):**
+  three people share the administrator's keys, and one of them lets an AI
+  agent delete the payroll database. The log says only `admin`. Then each gets
+  a passkey, a `yes` with the shared keys no longer counts, and the log names
+  who agreed. One loses a phone, and it stops counting. It needs v0.9.0 and
+  two devices that can keep a passkey, so CI does not run it.
 - **[The night Johannesburg went dark](examples/region-failover/README.md):**
   a ticket shop in two regions, from one Terraform module, with encrypted
   backups in the second. A fault takes the first region down, and the

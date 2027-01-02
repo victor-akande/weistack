@@ -20,10 +20,8 @@ import (
 
 	"github.com/victor-akande/weistack/internal/core/approval"
 	"github.com/victor-akande/weistack/internal/core/audit"
-	"github.com/victor-akande/weistack/internal/core/authz"
 	"github.com/victor-akande/weistack/internal/core/config"
 	"github.com/victor-akande/weistack/internal/core/identity"
-	"github.com/victor-akande/weistack/internal/core/policy"
 	coreprintable "github.com/victor-akande/weistack/internal/core/printable"
 	"github.com/victor-akande/weistack/internal/server"
 	"github.com/victor-akande/weistack/internal/service"
@@ -156,6 +154,9 @@ func approveCommand(ctx context.Context, env Env) error {
 		return apiError(http.StatusConflict, nil, "", approval.ErrEnded)
 	}
 
+	if details.Page != "" { // the page shows it, beside what the passkey answers
+		return apiError(http.StatusConflict, nil, "", fmt.Errorf("only a passkey approves here, and nothing was decided: open %s, in a browser on the machine where WeiStack runs (weistack approve with -deny still denies)", shown(details.Page)))
+	}
 	promptOut := env.Stdout
 	if jsonOut {
 		promptOut = env.Stderr // stdout stays clean JSON
@@ -389,7 +390,14 @@ func formatApprovalHeader(d approvalDetailResp) string {
 	}
 
 	if d.How != "" {
-		fmt.Fprintf(&b, "  %-11s%s\n", "How", shown(d.How))
+		how := shown(d.How)
+		if d.Passkey != "" {
+			how += " " + shown(d.Passkey)
+		}
+		fmt.Fprintf(&b, "  %-11s%s\n", "How", how)
+	}
+	if d.Tier != "" {
+		fmt.Fprintf(&b, "  %-11s%s\n", "Tier", shown(d.Tier))
 	}
 	if d.Reason != "" {
 		fmt.Fprintf(&b, "  %-11s%s\n", "Reason", shown(d.Reason))
@@ -472,342 +480,4 @@ func formatBody(text string) string {
 		b.WriteByte('\n')
 	}
 	return b.String()
-}
-
-func formatApprovalTargets(ts []approval.Target) string {
-	var b strings.Builder
-	total := countActedResources(ts)
-	ruled := countRuledResources(ts)
-	switch {
-	case total == 1:
-		b.WriteString("It acts on 1 resource:\n")
-	case ruled > 0:
-		fmt.Fprintf(&b, "It acts on %d resources, %d of them named by a rule:\n", total, ruled)
-	default:
-		fmt.Fprintf(&b, "It acts on %d resources:\n", total)
-	}
-
-	var mains []approval.Target
-	var deps []approval.Target
-	for _, t := range ts {
-		if t.For == "" {
-			mains = append(mains, t)
-		} else {
-			deps = append(deps, t)
-		}
-	}
-
-	usedDep := make([]bool, len(deps))
-	shownBuckets := map[string]bool{}
-	hasSMNTemplate := false
-
-	for _, t := range mains {
-		b.WriteString(formatMainTarget(t))
-		// Bucket detail entries first, deduplicated across the approval.
-		for i, dep := range deps {
-			if usedDep[i] || dep.For != t.Action || dep.Of != t.URN {
-				continue
-			}
-			if !isBucketDetailEntry(dep) {
-				continue
-			}
-			usedDep[i] = true
-			key := dep.Name + "|" + dep.Created.UTC().Format(time.RFC3339Nano)
-			if shownBuckets[key] {
-				continue
-			}
-			shownBuckets[key] = true
-			b.WriteString(formatBucketDetail(dep))
-		}
-		// Other dependents of this target, in order.
-		for i, dep := range deps {
-			if usedDep[i] || dep.For != t.Action || dep.Of != t.URN {
-				continue
-			}
-			usedDep[i] = true
-			if dep.For == "smn:topic:publish" && dep.Effect == approval.EffectUses && !isSelfTargetEntry(dep) {
-				hasSMNTemplate = true
-			}
-			b.WriteString(formatDependentTarget(dep))
-		}
-	}
-
-	// Any dependents whose parent was not among the main targets are still
-	// shown so nothing in the approval is ever hidden.
-	for i, dep := range deps {
-		if usedDep[i] {
-			continue
-		}
-		if isBucketDetailEntry(dep) {
-			key := dep.Name + "|" + dep.Created.UTC().Format(time.RFC3339Nano)
-			if !shownBuckets[key] {
-				shownBuckets[key] = true
-				b.WriteString(formatBucketDetail(dep))
-			}
-			continue
-		}
-		if dep.For == "smn:topic:publish" && dep.Effect == approval.EffectUses && !isSelfTargetEntry(dep) {
-			hasSMNTemplate = true
-		}
-		b.WriteString(formatDependentTarget(dep))
-	}
-
-	if hasSMNTemplate {
-		b.WriteString("  This does not show the text of a template. Read it in SMN before you approve.\n")
-	}
-	return b.String()
-}
-
-func countRuledResources(ts []approval.Target) int {
-	n := 0
-	for _, t := range ts {
-		if t.Refused || isSelfTargetEntry(t) || isMadeEntry(t) || isBucketDetailEntry(t) {
-			continue
-		}
-		if len(t.Rules) > 0 {
-			n++
-		}
-	}
-	return n
-}
-
-func formatMainTarget(t approval.Target) string {
-	var parts []string
-	parts = append(parts, shown(t.Action))
-
-	switch {
-	case t.Found:
-		if t.Name != "" {
-			parts = append(parts, shown(t.Name))
-		}
-		if t.ID != "" && t.ID != t.Name {
-			parts = append(parts, shown(t.ID))
-		}
-		if !t.Created.IsZero() {
-			parts = append(parts, "created "+t.Created.UTC().Format("2006-01-02 15:04:05"))
-		}
-		if t.Name == "" && t.ID == "" && t.URN != "" {
-			parts = append(parts, shown(t.URN))
-		}
-	case t.Name != "":
-		parts = append(parts, shown(t.Name))
-		if t.ID != "" && t.ID != t.Name {
-			parts = append(parts, shown(t.ID))
-		}
-		if !t.Created.IsZero() {
-			parts = append(parts, "created "+t.Created.UTC().Format("2006-01-02 15:04:05"))
-		} else if t.Hash != "" {
-			parts = append(parts, targetHash(t))
-		}
-	case t.ID != "":
-		parts = append(parts, shown(t.ID))
-		if !t.Created.IsZero() {
-			parts = append(parts, "created "+t.Created.UTC().Format("2006-01-02 15:04:05"))
-		}
-	case t.Refused:
-		if t.URN != "" {
-			parts = append(parts, shown(t.URN))
-		}
-	case t.URN == "" || policy.NamesNone(t.URN):
-		parts = append(parts, "does not exist yet: read Call")
-	default:
-		parts = append(parts, shown(t.URN), "WeiStack has no name for this type")
-	}
-
-	parts = append(parts, formatRuleBracket(t))
-	return "  " + strings.Join(parts, "   ") + "\n"
-}
-
-func formatBucketDetail(dep approval.Target) string {
-	desc := shown(dep.Name)
-	if desc == "" {
-		desc = shown(dep.ID)
-	}
-	if !dep.Created.IsZero() {
-		desc += ", created " + dep.Created.UTC().Format("2006-01-02 15:04:05")
-	}
-	return fmt.Sprintf("    %-14s%s\n", "in bucket", desc)
-}
-
-// targetHash shows what pins t. An object's is not the SHA-256 of its
-// content, and somebody could compare it with one.
-func targetHash(t approval.Target) string {
-	word := "sha256 "
-	if u, ok := authz.ParseURN(t.URN); ok && u.Service == "obs" && u.Type == "object" {
-		word = "version "
-	}
-	return word + shortHash(t.Hash, 12)
-}
-
-// namesNoObject reports whether dep says that a write finds no object under
-// its key, or replaces none yet: it has no version to show.
-func namesNoObject(dep approval.Target) bool {
-	u, ok := authz.ParseURN(dep.URN)
-	return ok && u.Service == "obs" && u.Type == "object" && dep.Effect == approval.EffectUses && dep.ID == "" && dep.For != "obs:object:getObject"
-}
-
-func formatDependentTarget(dep approval.Target) string {
-	self := isSelfTargetEntry(dep)
-	label := dependentEffectLabel(dep.Effect, self)
-
-	var prefix string
-	if len(label) < 14 {
-		prefix = fmt.Sprintf("    %-14s", label)
-	} else {
-		prefix = fmt.Sprintf("    %s   ", label)
-	}
-
-	noun := ""
-	if !self {
-		noun = dependentNoun(dep.Action)
-	}
-
-	var main string
-	switch {
-	case dep.Name != "":
-		main = shown(dep.Name)
-	case dep.ID != "":
-		main = shown(dep.ID)
-	case dep.URN != "":
-		main = shown(dep.URN)
-	}
-	if noun != "" {
-		if main != "" {
-			main = noun + " " + main
-		} else {
-			main = noun
-		}
-	}
-
-	var details []string
-	if main != "" {
-		details = append(details, main)
-	}
-	if !self && dep.ID != "" && dep.ID != dep.Name && dep.Name != "" {
-		details = append(details, shown(dep.ID))
-	}
-
-	line := strings.Join(details, "   ")
-	if !dep.Created.IsZero() {
-		if line != "" {
-			line += ", created " + dep.Created.UTC().Format("2006-01-02 15:04:05")
-		} else {
-			line = "created " + dep.Created.UTC().Format("2006-01-02 15:04:05")
-		}
-	}
-	// The hash of a thing that is not there yet tells a person nothing. An
-	// entry with an ID is of a thing that is, such as an EIP's port.
-	unmade := dep.Effect == approval.EffectCreated || (dep.ID == "" && dep.URN != "" && policy.NamesNone(dep.URN))
-	if dep.Hash != "" && !unmade && !namesNoObject(dep) {
-		h := targetHash(dep)
-		if line != "" {
-			line += ", " + h
-		} else {
-			line = h
-		}
-	}
-
-	if dep.Refused || dep.Action != "" || len(dep.Rules) > 0 {
-		line += "   " + formatRuleBracket(dep)
-	}
-	return prefix + line + "\n"
-}
-
-func dependentEffectLabel(effect string, self bool) string {
-	if self {
-		switch effect {
-		case approval.EffectDeleted:
-			return "this one"
-		case "replaced":
-			return "replaces"
-		case approval.EffectReleased:
-			return "lets go"
-		case approval.EffectAttached:
-			return "attaches"
-		case approval.EffectUses:
-			return "now"
-		default:
-			return "now"
-		}
-	}
-	switch effect {
-	case approval.EffectDeleted:
-		return "also deleted"
-	case "replaced":
-		return "also replaced"
-	case approval.EffectReleased:
-		return "also released"
-	case approval.EffectAttached:
-		return "also attached"
-	case "created":
-		return "also made"
-	case approval.EffectSentTo:
-		return "will be sent to"
-	case approval.EffectUses:
-		return "uses"
-	default:
-		return shown(effect)
-	}
-}
-
-func dependentNoun(action string) string {
-	switch action {
-	case "evs:volumes:delete":
-		return "disk"
-	case "evs:snapshots:delete":
-		return "snapshot"
-	case "eip:publicIps:delete", "eip:publicIps:associateInstance", "eip:publicIps:disassociateInstance":
-		return "EIP"
-	case "eip:bandwidths:delete", "eip:bandwidths:insertPublicIps":
-		return "bandwidth"
-	case "ecs:cloudServers:attach":
-		return "server"
-	case "elb:listeners:delete":
-		return "listener"
-	case "elb:pools:delete":
-		return "pool"
-	case "elb:members:delete":
-		return "member"
-	case "elb:healthmonitors:delete":
-		return "health monitor"
-	case "elb:l7policies:delete":
-		return "L7 policy"
-	case "elb:l7rules:delete":
-		return "L7 rule"
-	case "vpc:securityGroupRules:delete":
-		return "rule:"
-	case "smn:topic:deleteSubscription":
-		return "subscription:"
-	case "iam::deleteAccessKey", "iam:credentials:deleteCredentialV5":
-		return "access key"
-	case "obs:bucket:createBucket":
-		return "bucket"
-	default:
-		return ""
-	}
-}
-
-func formatRuleBracket(t approval.Target) string {
-	if t.Refused {
-		return "[will be refused by policy]"
-	}
-	if len(t.Rules) == 0 {
-		return "[no rule]"
-	}
-	escaped := make([]string, len(t.Rules))
-	for i, r := range t.Rules {
-		escaped[i] = shown(r)
-	}
-	if len(escaped) == 1 {
-		return "[rule " + escaped[0] + "]"
-	}
-	return "[rules " + strings.Join(escaped, ", ") + "]"
-}
-
-func shortHash(h string, n int) string {
-	h = shown(h)
-	if len(h) > n {
-		return h[:n]
-	}
-	return h
 }

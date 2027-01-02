@@ -226,6 +226,9 @@ func isServerFlag(name string) bool {
 
 const serviceSupportedMsg = "-service applies to ca, credentials, admin, approve, approvals, backup, restore, audit, agent and obs"
 
+// serviceSudoUser is who ran sudo. Variable for tests.
+var serviceSudoUser = func() string { return os.Getenv("SUDO_USER") }
+
 func parseServiceArgs(stripped []string, isChild bool, m service.Marker) (parsedServiceArgs, error) {
 	if len(stripped) == 0 {
 		return parsedServiceArgs{}, usageError(errors.New(serviceSupportedMsg))
@@ -249,6 +252,7 @@ func parseServiceArgs(stripped []string, isChild bool, m service.Marker) (parsed
 		afterDash   bool
 		hasDeny     bool
 		hasReset    bool
+		hasApprover bool
 	)
 
 	// Command-specific flags that take a separate value argument when no '=' is present.
@@ -265,7 +269,7 @@ func parseServiceArgs(stripped []string, isChild bool, m service.Marker) (parsed
 			}
 		case "approvals":
 			switch name {
-			case "f", "baseline":
+			case "f", "baseline", "approver":
 				return true
 			}
 		case "audit":
@@ -460,6 +464,8 @@ func parseServiceArgs(stripped []string, isChild bool, m service.Marker) (parsed
 			hasReset = on
 		}
 
+		hasApprover = hasApprover || cmd == "approvals" && name == "approver"
+
 		// Other command-specific flags.
 		res.cleanedArgs = append(res.cleanedArgs, a)
 		if !hasValue && takesValue(name) && i+1 < len(rest) {
@@ -504,14 +510,26 @@ func parseServiceArgs(stripped []string, isChild bool, m service.Marker) (parsed
 		res.needsStdin = !hasDeny
 	case "approvals":
 		if len(positionals) == 0 {
-			return parsedServiceArgs{}, usageError(errors.New("-service applies to approvals init, status, rules apply and rules show"))
+			return parsedServiceArgs{}, usageError(errors.New("-service applies to approvals init, status, enroll, list, revoke, recover, rules apply and rules show"))
 		}
 		switch positionals[0] {
 		case "init":
 			res.subcmd = "init"
 			res.needsStdin = hasReset
-		case "status":
-			res.subcmd = "status"
+		case "status", "list", "revoke":
+			res.subcmd = positionals[0]
+		case "enroll", "recover":
+			res.subcmd = positionals[0]
+			if !hasApprover {
+				// The child runs as the service's user, who is never the approver.
+				who := serviceSudoUser()
+				if !isChild && (who == "" || who == "root") {
+					return parsedServiceArgs{}, usageError(errors.New("name the user who will approve with -approver USER"))
+				}
+				if !isChild {
+					res.cleanedArgs = insertBeforeDoubleDash(res.cleanedArgs, "-approver="+who)
+				}
+			}
 		case "rules":
 			if len(positionals) < 2 {
 				return parsedServiceArgs{}, usageError(errors.New("-service applies to approvals rules apply and rules show"))
@@ -529,7 +547,7 @@ func parseServiceArgs(stripped []string, isChild bool, m service.Marker) (parsed
 				return parsedServiceArgs{}, usageError(errors.New("-service applies to approvals rules apply and rules show"))
 			}
 		default:
-			return parsedServiceArgs{}, usageError(errors.New("-service applies to approvals init, status, rules apply and rules show"))
+			return parsedServiceArgs{}, usageError(errors.New("-service applies to approvals init, status, enroll, list, revoke, recover, rules apply and rules show"))
 		}
 	case "backup":
 		if res.outFile != "" {
@@ -686,12 +704,21 @@ func runServiceParent(ctx context.Context, sys *service.System, env Env, m servi
 	}
 
 	// Build child arguments with -service included (before --).
+	if parsed.cmd == "approvals" && (parsed.subcmd == "enroll" || parsed.subcmd == "recover") &&
+		m.Platform == service.PlatformSystemd && !m.HasApprovalsSocket() && !asksForHelp(parsed.cleanedArgs) {
+		if slices.Contains(m.ServerFlags, "-approvals="+config.ApprovalsDeny) {
+			return dataError(errors.New("this service runs with -approvals=deny, so nothing can be approved: install it again without that flag first"))
+		}
+		// recover would remove every passkey, with no page to make a new one.
+		return dataError(fmt.Errorf("this service has no port for the approval page yet: run sudo %s first, and then this command again", reinstall(m)))
+	}
+
 	baseChildArgs := insertBeforeDoubleDash(parsed.cleanedArgs, "-service")
 
 	switch {
 	case parsed.cmd == "restore":
 		return runServiceRestoreParent(ctx, sys, env, m, parsed, baseChildArgs)
-	case parsed.cmd == "approvals" && (parsed.subcmd == "init" || parsed.subcmd == "rules apply"):
+	case parsed.cmd == "approvals" && (parsed.subcmd == "init" || parsed.subcmd == "rules apply" || parsed.subcmd == "enroll"):
 		return runServiceApprovalsParent(ctx, sys, env, m, parsed, baseChildArgs)
 	case parsed.cmd == "ca" && parsed.isCARotate:
 		code, err := serviceRunChild(ctx, m.Binary, baseChildArgs, m.UID, m.GID, nil, env.Stdout, env.Stderr)
@@ -762,7 +789,7 @@ func lookServiceApprovals(stateDir string) (bool, error) {
 	}
 	defer func() { _ = unix.Close(fdTLS) }()
 
-	for _, name := range []string{authority.DirName, authority.WitnessName} {
+	for _, name := range []string{authority.DirName, authority.WitnessName, authority.PasskeyWitnessName} {
 		var st unix.Stat_t
 		err := unix.Fstatat(fdTLS, name, &st, unix.AT_SYMLINK_NOFOLLOW)
 		if err == nil {
@@ -1003,7 +1030,7 @@ func runServiceRestoreParent(ctx context.Context, sys *service.System, env Env, 
 	}
 
 	// Step 5: start and prove ALWAYS, even when step 4 failed.
-	startErr := startService(ctx, sys, m)
+	startErr := startService(ctx, sys, m, env.Stderr)
 	var proveErr error
 	if startErr == nil {
 		proveErr = proveService(ctx, sys, m, serviceProofTimeout)
@@ -1037,7 +1064,7 @@ func runServiceRestoreParent(ctx context.Context, sys *service.System, env Env, 
 				Phase: restorePhaseUndone,
 			}, int(m.UID), int(m.GID))
 			if undoJournalErr == nil {
-				undoStartErr = startService(ctx, sys, m)
+				undoStartErr = startService(ctx, sys, m, env.Stderr)
 				if undoStartErr == nil {
 					undoProveErr = proveService(ctx, sys, m, serviceProofTimeout)
 				}
@@ -1213,10 +1240,6 @@ func runServiceChildExec(ctx context.Context, binary string, args []string, uid,
 	return exitOK, nil
 }
 
-func hasLANSocket(m service.Marker) bool {
-	return m.LAN || slices.Contains(m.Files, service.LinuxLANSocketPath)
-}
-
 func runServiceTool(ctx context.Context, sys *service.System, tool string, args ...string) error {
 	p, err := sys.FindTool(tool)
 	if err != nil {
@@ -1253,10 +1276,7 @@ func restartService(ctx context.Context, sys *service.System, m service.Marker) 
 func stopService(ctx context.Context, sys *service.System, m service.Marker) error {
 	switch m.Platform {
 	case service.PlatformSystemd:
-		args := []string{"stop", "weistack.service", "weistack.socket"}
-		if hasLANSocket(m) {
-			args = append(args, "weistack-lan.socket")
-		}
+		args := append([]string{"stop", "weistack.service"}, m.Sockets()...)
 		return runServiceTool(ctx, sys, "systemctl", args...)
 	case service.PlatformLaunchd:
 		p, err := sys.FindTool("launchctl")
@@ -1271,12 +1291,20 @@ func stopService(ctx context.Context, sys *service.System, m service.Marker) err
 	}
 }
 
-func startService(ctx context.Context, sys *service.System, m service.Marker) error {
+func startService(ctx context.Context, sys *service.System, m service.Marker, warn io.Writer) error {
 	switch m.Platform {
 	case service.PlatformSystemd:
-		args := []string{"start", "weistack.socket"}
-		if hasLANSocket(m) {
-			args = append(args, "weistack-lan.socket")
+		args := []string{"start"}
+		for _, unit := range m.Sockets() {
+			if unit == service.LinuxApprovalsSocket {
+				// First, as systemd starts no socket while its service runs,
+				// and on its own: without it the rest still works.
+				if err := runServiceTool(ctx, sys, "systemctl", "start", unit); err != nil && warn != nil {
+					fmt.Fprintf(warn, "weistack: the approval page is not open, so no passkey can approve: %v\n", err)
+				}
+				continue
+			}
+			args = append(args, unit)
 		}
 		args = append(args, "weistack.service")
 		return runServiceTool(ctx, sys, "systemctl", args...)

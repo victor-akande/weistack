@@ -802,6 +802,7 @@ type fakeSystem struct {
 	markerErr error
 	now       time.Time
 	mounts    []Mount
+	reach     fakeReach
 }
 
 func (s *fakeSystem) GOOS() string {

@@ -168,6 +168,21 @@ func TestParseServerFlagsZeroPortsRefused(t *testing.T) {
 			want: "-port cannot be used with the service: a service needs a fixed port",
 		},
 		{
+			name: "approvals-port zero",
+			args: []string{"-approvals-port=0"},
+			want: "-approvals-port cannot be 0 with the service: a service needs a fixed port",
+		},
+		{
+			name: "approvals-port is the port",
+			args: []string{"-port=8782"},
+			want: "port 8782 is also the port of the approval page: give the page another one with -approvals-port",
+		},
+		{
+			name: "approvals-port is the lan-port",
+			args: []string{"-lan", "-approvals-port=8781"},
+			want: "port 8781 is also the port of the approval page: give the page another one with -approvals-port",
+		},
+		{
 			name: "lan-port zero alone",
 			args: []string{"-lan-port", "0"},
 			want: "-lan-port cannot be used with the service: a service needs a fixed port",
@@ -417,5 +432,12 @@ func assertUsageError(t *testing.T, err error, wantMsg string) {
 	}
 	if se.Error() != wantMsg {
 		t.Fatalf("Error() = %q, want %q", se.Error(), wantMsg)
+	}
+}
+
+// Without approvals there is no page, so its port is free for others.
+func TestParseServerFlagsWithoutThePage(t *testing.T) {
+	if _, _, err := ParseServerFlags([]string{"-approvals=deny", "-port=8782"}); err != nil {
+		t.Error(err)
 	}
 }

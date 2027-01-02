@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -48,11 +49,15 @@ func noServerPort(t *testing.T) string {
 func approvals(t *testing.T, tls, stdin string, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
 	port := noServerPort(t)
+	page := ""
+	if len(args) > 0 && (args[0] == "enroll" || args[0] == "recover") && !slices.Contains(args, "-approvals-port") {
+		page = openTestPage(t, tls) // they make no code without one
+	}
 	var out, errOut bytes.Buffer
 	code = Main(context.Background(), Env{
 		Args: append([]string{"approvals"}, args...),
 		Getenv: func(k string) string {
-			return map[string]string{"WEISTACK_TLS_DIR": tls, "WEISTACK_PORT": port}[k]
+			return map[string]string{"WEISTACK_TLS_DIR": tls, "WEISTACK_PORT": port, "WEISTACK_APPROVALS_PORT": page}[k]
 		},
 		Stdout: &out, Stderr: &errOut, stdin: strings.NewReader(stdin),
 	})

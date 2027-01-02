@@ -34,6 +34,10 @@ well, of kind `system`:
 | `approval.unavailable` | The record of the approval rules is missing or damaged, so nothing can be approved until it is repaired; the detail names the file and what to do |
 | `approval.rules_changed` | New approval rules were applied; the detail has their number and SHA-256, and when. The command writes the rules, and the server records them here, at its next start if it was not running |
 | `approval.authority_reset` | Every approval rule was removed with `weistack approvals init -reset`; the detail says when |
+| `approval.mode_changed` | The first passkey was made: from now on only a passkey approves |
+| `passkey.invited`, `passkey.enrolled` | A code to make a passkey was given out; a passkey was made with it. The detail has its ID, its name and whose it is |
+| `passkey.suspended` | A passkey may have been copied, and approves no more |
+| `passkey.revoked`, `passkey.recovered` | One passkey was removed; all were, for a new one |
 | `admin.reset` | `POST /_weistack/reset`; the detail names the reset's backup, the transitions it cancelled and, if any, how many stored items had no data left to back up |
 
 An event holds:

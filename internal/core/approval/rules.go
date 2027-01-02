@@ -32,9 +32,6 @@ const (
 	TierHigh     = "high"
 )
 
-// ErrHighTier refuses a rule of the high tier.
-var ErrHighTier = errors.New(`tier "high" is not available in this version: use "standard", or leave tier out`)
-
 // Rules is a rules file.
 type Rules struct {
 	Version int    `json:"version"`
@@ -102,11 +99,9 @@ func ParseRules(b []byte) (*Rules, error) {
 
 func (r Rule) check() error {
 	switch r.Tier {
-	case "", TierStandard:
-	case TierHigh:
-		return ErrHighTier
+	case "", TierStandard, TierHigh:
 	default:
-		return fmt.Errorf("tier %q is not %q", r.Tier, TierStandard)
+		return fmt.Errorf("tier %q is not %q or %q", r.Tier, TierStandard, TierHigh)
 	}
 	if len(r.Actions) == 0 {
 		return errors.New("actions is empty")
@@ -138,6 +133,11 @@ func (r Rule) check() error {
 		}
 	}
 	return nil
+}
+
+// high reports whether one of the rules with these IDs is of the high tier.
+func (rs *Rules) high(ids []string) bool {
+	return slices.ContainsFunc(rs.Rules, func(r Rule) bool { return r.Tier == TierHigh && slices.Contains(ids, r.ID) })
 }
 
 // Check is one authorization check that policy allowed.

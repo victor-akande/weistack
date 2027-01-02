@@ -41,6 +41,10 @@ const (
 	LinuxSocketPath = "/etc/systemd/system/weistack.socket"
 	// LinuxLANSocketPath is the systemd LAN socket unit path.
 	LinuxLANSocketPath = "/etc/systemd/system/weistack-lan.socket"
+	// LinuxApprovalsSocket is the systemd socket unit of the approval page.
+	LinuxApprovalsSocket = "weistack-approvals.socket"
+	// LinuxApprovalsSocketPath is where that unit is.
+	LinuxApprovalsSocketPath = "/etc/systemd/system/" + LinuxApprovalsSocket
 	// LinuxStateDir is the Linux service state directory.
 	LinuxStateDir = "/var/lib/weistack"
 	// LinuxUser is the Linux service user and group name.
@@ -87,6 +91,24 @@ type Marker struct {
 	ServerFlags  []string  `json:"server_flags"`
 	Installed    time.Time `json:"installed"`
 	Updated      time.Time `json:"updated"`
+}
+
+// HasApprovalsSocket reports whether a systemd socket holds the port of the
+// approval page.
+func (m Marker) HasApprovalsSocket() bool {
+	return slices.Contains(m.Files, LinuxApprovalsSocketPath)
+}
+
+// Sockets returns the systemd socket units of the service.
+func (m Marker) Sockets() []string {
+	units := []string{"weistack.socket"}
+	if m.LAN || slices.Contains(m.Files, LinuxLANSocketPath) {
+		units = append(units, "weistack-lan.socket")
+	}
+	if m.HasApprovalsSocket() {
+		units = append(units, LinuxApprovalsSocket)
+	}
+	return units
 }
 
 func (m Marker) normalized() Marker {
@@ -281,7 +303,7 @@ func (s *System) approvalsRecordIn(stateDir string) bool {
 			return false
 		}
 	}
-	for _, name := range []string{authority.DirName, authority.WitnessName} {
+	for _, name := range []string{authority.DirName, authority.WitnessName, authority.PasskeyWitnessName} {
 		if _, err := s.Lstat(path.Join(tls, name)); err == nil {
 			return true
 		}

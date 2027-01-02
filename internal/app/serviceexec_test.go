@@ -73,7 +73,7 @@ func newServiceTestHarness(t *testing.T, port int, lan bool) *serviceTestHarness
 	sum := sha256.Sum256(binBytes)
 	binSHA := hex.EncodeToString(sum[:])
 
-	files := []string{service.LinuxUnitPath, service.LinuxSocketPath}
+	files := []string{service.LinuxUnitPath, service.LinuxSocketPath, service.LinuxApprovalsSocketPath}
 	serverFlags := []string{fmt.Sprintf("-port=%d", port)}
 	var lanPort int
 	if lan {
@@ -1326,6 +1326,45 @@ func TestOutFlagExclusiveModeAndSymlinkRefusal(t *testing.T) {
 	})
 }
 
+// TestServiceApproverIsWhoRanSudo: the child runs as the service's user, so
+// the parent says who will approve.
+func TestServiceApproverIsWhoRanSudo(t *testing.T) {
+	newServiceTestHarness(t, 8780, false)
+	serviceGetUID = func() int { return 0 }
+	before := serviceSudoUser
+	t.Cleanup(func() { serviceSudoUser = before })
+	for _, tt := range []struct {
+		sudo string
+		args []string
+		want string // in the child's arguments, or "" for a refusal
+	}{
+		{"ada", []string{"enroll"}, "-approver=ada"},
+		{"ada", []string{"recover"}, "-approver=ada"},
+		{"ada", []string{"enroll", "-approver", "ben"}, "-approver ben"},
+		{"", []string{"recover", "-approver=ben"}, "-approver=ben"},
+		{"", []string{"enroll"}, ""},
+		{"root", []string{"recover"}, ""},
+	} {
+		serviceSudoUser = func() string { return tt.sudo }
+		got := ""
+		serviceRunChild = func(_ context.Context, _ string, args []string, _, _ uint32, _ io.Reader, _, _ io.Writer) (int, error) {
+			got = strings.Join(args, " ")
+			return exitOK, nil
+		}
+		var out, errOut bytes.Buffer
+		code := Main(t.Context(), Env{Args: append(append([]string{"approvals"}, tt.args...), "-service"), Stdout: &out, Stderr: &errOut})
+		if tt.want == "" {
+			if code != exitUsage || got != "" || !strings.Contains(errOut.String(), "-approver USER") {
+				t.Errorf("%+v: exit %d, child %q, %q", tt, code, got, errOut.String())
+			}
+			continue
+		}
+		if code != exitOK || !strings.Contains(got, tt.want) || strings.Count(got, "-approver") != 1 {
+			t.Errorf("%+v: exit %d, child %q, %q", tt, code, got, errOut.String())
+		}
+	}
+}
+
 func TestServiceApprovalsStdinForwarding(t *testing.T) {
 	h := newServiceTestHarness(t, 8780, false)
 	serviceGetUID = func() int { return 0 }
@@ -1342,6 +1381,10 @@ func TestServiceApprovalsStdinForwarding(t *testing.T) {
 		{"approvals-init-reset", []string{"approvals", "init", "-reset", "-service"}, true},
 		{"approvals-status", []string{"approvals", "status", "-service"}, false},
 		{"approvals-rules-show", []string{"approvals", "rules", "show", "-service"}, false},
+		{"approvals-enroll", []string{"approvals", "enroll", "-approver", "victor", "-service"}, false},
+		{"approvals-list", []string{"approvals", "list", "-service"}, false},
+		{"approvals-revoke", []string{"approvals", "revoke", "0123", "-service"}, false},
+		{"approvals-recover", []string{"approvals", "recover", "-approver=victor", "-service"}, false},
 		{"approvals-rules-apply-stdin", []string{"approvals", "rules", "apply", "-", "-service"}, true},
 	}
 
@@ -1890,6 +1933,54 @@ func (h *serviceTestHarness) failReload(nth int) {
 	}
 }
 
+// A service of an older version has no port for the approval page. A code
+// is no use there, and recover would remove every passkey for nothing.
+func TestEnrollNeedsTheApprovalsSocket(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(*service.Marker)
+		want string // in the error, or "" when the command runs
+	}{
+		{"the socket is there", func(*service.Marker) {}, ""},
+		{"an older version", func(m *service.Marker) {
+			m.Files = m.Files[:2]
+			m.ServerFlags = []string{"-lan", "-proxy-bypass=a.{region}.example"}
+		}, " service install -- -lan '-proxy-bypass=a.{region}.example' first, and then this command again"},
+		{"-approvals=deny", func(m *service.Marker) {
+			m.Files = m.Files[:2]
+			m.ServerFlags = []string{"-approvals=deny"}
+		}, "runs with -approvals=deny"},
+		{"macOS has no sockets", func(m *service.Marker) {
+			m.Files, m.Platform = []string{service.DarwinPlistPath}, service.PlatformLaunchd
+		}, ""},
+	} {
+		for _, command := range []string{"enroll", "recover"} {
+			t.Run(tc.name+"/"+command, func(t *testing.T) {
+				h := newServiceTestHarness(t, 8780, false)
+				tc.edit(&h.marker)
+				h.markerBytes, _ = h.marker.Marshal()
+				ran := false
+				code, errOut := approvalsParent(t, func() (int, error) { ran = true; return exitOK, nil }, command, "-approver", "ada")
+				if ran != (tc.want == "") || !strings.Contains(errOut, tc.want) || (code == exitOK) != ran {
+					t.Errorf("exit %d, ran %v, %q", code, ran, errOut)
+				}
+				if tc.want != "" && h.has(service.LinuxApprovalsDropIn) {
+					t.Error("left a drop-in")
+				}
+			})
+		}
+	}
+}
+
+// TestEnrollMayMakeTheRecord: the first command of all may be enroll.
+func TestEnrollMayMakeTheRecord(t *testing.T) {
+	h := newServiceTestHarness(t, 8780, false)
+	code, errOut := approvalsParent(t, func() (int, error) { h.save(t); return exitOK, nil }, "enroll", "-approver", "ada")
+	if code != exitOK || !h.has(service.ApprovalsPath) || !h.has(service.LinuxApprovalsDropIn) {
+		t.Errorf("exit %d, %q, witness %t, drop-in %t", code, errOut, h.has(service.ApprovalsPath), h.has(service.LinuxApprovalsDropIn))
+	}
+}
+
 // Two runs at once: the first saves nothing and takes its drop-in back, the
 // second saves rules. Whichever comes first, the drop-in is there at the end.
 func TestDropInOfTwoRunsAtOnce(t *testing.T) {
@@ -2270,5 +2361,43 @@ func TestDowngradeNoteOfTheService(t *testing.T) {
 		if code != exitOK || !strings.Contains(out.String(), want) {
 			t.Errorf("%s: exit %d, %q, %q; want %q", platform, code, &out, &errOut, want)
 		}
+	}
+}
+
+func TestStopAndStartNameEverySocket(t *testing.T) {
+	h := newServiceTestHarness(t, 8780, true)
+	if err := stopService(t.Context(), h.sys, h.marker); err != nil {
+		t.Fatal(err)
+	}
+	if err := startService(t.Context(), h.sys, h.marker, nil); err != nil {
+		t.Fatal(err)
+	}
+	sockets := []string{"weistack.socket", "weistack-lan.socket", "weistack-approvals.socket"}
+	want := [][]string{
+		append([]string{"/usr/bin/systemctl", "stop", "weistack.service"}, sockets...),
+		{"/usr/bin/systemctl", "start", sockets[2]},
+		{"/usr/bin/systemctl", "start", sockets[0], sockets[1], "weistack.service"},
+	}
+	if !slices.EqualFunc(h.cmds, want, slices.Equal[[]string]) {
+		t.Errorf("ran %v, want %v", h.cmds, want)
+	}
+}
+
+// Without the port of the approval page the service still starts.
+func TestStartWithoutTheApprovalPage(t *testing.T) {
+	h := newServiceTestHarness(t, 8780, true)
+	run := h.sys.RunCmd
+	h.sys.RunCmd = func(ctx context.Context, p string, args, env []string) ([]byte, []byte, error) {
+		if slices.Contains(args, service.LinuxApprovalsSocket) {
+			return nil, []byte("Address already in use"), errors.New("exit status 1")
+		}
+		return run(ctx, p, args, env)
+	}
+	var warned bytes.Buffer
+	if err := startService(t.Context(), h.sys, h.marker, &warned); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(warned.String(), "approval page is not open") || len(h.cmds) != 1 || !slices.Contains(h.cmds[0], "weistack.service") {
+		t.Errorf("says %q, ran %v", &warned, h.cmds)
 	}
 }

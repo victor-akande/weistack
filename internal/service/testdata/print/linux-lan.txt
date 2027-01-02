@@ -10,6 +10,23 @@ checks:
   [ok] useradd: /usr/sbin/useradd
   [ok] marker: no existing marker (fresh install)
 files:
+--- /etc/systemd/system/weistack-approvals.socket (root:root 0644) ---
+# weistack-service v1: written by weistack service install; changes are overwritten
+[Unit]
+Description=WeiStack approval page
+Documentation=https://github.com/victor-akande/weistack/blob/main/docs/service.md
+StartLimitIntervalSec=0
+
+[Socket]
+ListenStream=127.0.0.1:8782
+ListenStream=[::1]:8782
+BindIPv6Only=ipv6-only
+FileDescriptorName=approvals
+Service=weistack.service
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=sockets.target
 --- /etc/systemd/system/weistack.socket (root:root 0644) ---
 # weistack-service v1: written by weistack service install; changes are overwritten
 [Unit]
@@ -47,7 +64,7 @@ WantedBy=sockets.target
 Description=WeiStack, a local Huawei Cloud emulator
 Documentation=https://github.com/victor-akande/weistack/blob/main/docs/service.md
 Requires=weistack.socket weistack-lan.socket
-After=weistack.socket weistack-lan.socket network-online.target
+After=weistack.socket weistack-lan.socket weistack-approvals.socket network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=0
 
@@ -55,7 +72,7 @@ StartLimitIntervalSec=0
 User=weistack
 Group=weistack
 ExecStart=/usr/local/bin/weistack -persist -iam=enforce -log-format=json -data-dir=/var/lib/weistack/data -tls-dir=/var/lib/weistack/tls -proxy-passthrough=none -lan
-Sockets=weistack.socket weistack-lan.socket
+Sockets=weistack.socket weistack-lan.socket weistack-approvals.socket
 Environment=WEISTACK_REQUIRE_SOCKETS=1
 Restart=on-failure
 RestartSec=2
@@ -104,7 +121,8 @@ WantedBy=multi-user.target
   "files": [
     "/etc/systemd/system/weistack.service",
     "/etc/systemd/system/weistack.socket",
-    "/etc/systemd/system/weistack-lan.socket"
+    "/etc/systemd/system/weistack-lan.socket",
+    "/etc/systemd/system/weistack-approvals.socket"
   ],
   "port": 8780,
   "lan": true,
@@ -127,6 +145,8 @@ WantedBy=multi-user.target
 commands:
   /usr/sbin/useradd --system --user-group --home-dir /var/lib/weistack --no-create-home --shell /usr/sbin/nologin weistack
   /usr/bin/systemctl daemon-reload
+  /usr/bin/systemctl enable weistack-approvals.socket
+  /usr/bin/systemctl start weistack-approvals.socket
   /usr/bin/systemctl enable weistack.socket
   /usr/bin/systemctl start weistack.socket
   /usr/bin/systemctl enable weistack-lan.socket

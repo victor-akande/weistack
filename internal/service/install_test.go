@@ -216,6 +216,7 @@ func newFakeLinuxEnv(t *testing.T) *fakeLinuxEnv {
 			return nil, nil, nil
 		},
 		HasIPv6Loopback: func() bool { return true },
+		TryListen:       func(string) error { return nil },
 		ListMounts: func() ([]Mount, error) {
 			return []Mount{{MountPoint: "/", FSType: "ext4", Local: true}}, nil
 		},
@@ -360,8 +361,8 @@ func TestInstallFreshAndIdempotent(t *testing.T) {
 			t.Errorf("first install file %s change = %q, want created", f.Path, f.Change)
 		}
 	}
-	if len(res.Files) != 4 {
-		t.Errorf("expected 4 files (socket, lan-socket, service, marker), got %d: %+v", len(res.Files), res.Files)
+	if len(res.Files) != 5 {
+		t.Errorf("expected 5 files (socket, lan-socket, approvals-socket, service, marker), got %d: %+v", len(res.Files), res.Files)
 	}
 	if !reflect.DeepEqual(env.provedAddrs, []string{"127.0.0.1:8780", "[::1]:8780"}) {
 		t.Errorf("proved addrs = %v, want [127.0.0.1:8780 [::1]:8780]", env.provedAddrs)
@@ -1584,9 +1585,9 @@ func TestInstallStopsFirstWhenASocketChanges(t *testing.T) {
 		stop  []string
 	}{
 		{name: "nothing changed"},
-		{name: "LAN added", flags: []string{"-lan"}, stop: []string{"stop", "weistack.service", "weistack.socket", "weistack-lan.socket"}},
-		{name: "port changed", flags: []string{"-port=9780"}, stop: []string{"stop", "weistack.service", "weistack.socket"}},
-		{name: "socket down", down: true, stop: []string{"stop", "weistack.service", "weistack.socket"}},
+		{name: "LAN added", flags: []string{"-lan"}, stop: []string{"stop", "weistack.service", "weistack-approvals.socket", "weistack.socket", "weistack-lan.socket"}},
+		{name: "port changed", flags: []string{"-port=9780"}, stop: []string{"stop", "weistack.service", "weistack-approvals.socket", "weistack.socket"}},
+		{name: "socket down", down: true, stop: []string{"stop", "weistack.service", "weistack-approvals.socket", "weistack.socket"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := newFakeLinuxEnv(t)
@@ -1634,5 +1635,177 @@ func TestInstallStopsFirstWhenASocketChanges(t *testing.T) {
 				t.Errorf("-print ends with %v, want %v", got, last)
 			}
 		})
+	}
+}
+
+func (e *fakeLinuxEnv) unit(t *testing.T) string {
+	t.Helper()
+	data, err := e.sys.ReadFile(LinuxUnitPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// A service of an older version has no socket for the approval page, as one
+// with -approvals=deny: installing again adds it, and -approvals=deny takes
+// it away.
+func TestInstallAddsAndDropsApprovalsSocket(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux install test")
+	}
+	const socket = "weistack-approvals.socket"
+	env := newFakeLinuxEnv(t)
+	install := func(flags ...string) *InstallResult {
+		t.Helper()
+		env.cmds = nil
+		res, _, err := Install(context.Background(), env.sys, InstallOptions{ServerFlags: flags})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	check := func(want bool) {
+		t.Helper()
+		m, err := env.sys.ReadMarker(MarkerPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = env.sys.ReadFile(LinuxApprovalsSocketPath)
+		if m.HasApprovalsSocket() != want || (err == nil) != want || strings.Contains(env.unit(t), socket) != want {
+			t.Errorf("in the marker %v, on disk %v, in the unit %v, want %v", m.HasApprovalsSocket(), err == nil, strings.Contains(env.unit(t), socket), want)
+		}
+	}
+
+	res := install("-approvals=deny")
+	check(false)
+	if res.Listen.Approvals != "" {
+		t.Errorf("says that the page is at %q", res.Listen.Approvals)
+	}
+
+	res = install("-approvals-port=9782")
+	check(true)
+	if data, _ := env.sys.ReadFile(LinuxApprovalsSocketPath); !strings.Contains(string(data), "ListenStream=127.0.0.1:9782\nListenStream=[::1]:9782\n") {
+		t.Errorf("socket: %s", data)
+	}
+	if !env.hasCmd("/usr/bin/systemctl", "stop", "weistack.service", socket, "weistack.socket") || !env.hasCmd("/usr/bin/systemctl", "start", socket) {
+		t.Errorf("commands: %+v", env.cmds)
+	}
+	if strings.Contains(env.unit(t), "Requires=weistack.socket "+socket) {
+		t.Error("the service cannot run without the approval page")
+	}
+	if res.Listen.Approvals != "localhost:9782" || !strings.Contains(FormatInstallText(res), "approval page: localhost:9782\n") {
+		t.Errorf("listen %+v, says %s", res.Listen, FormatInstallText(res))
+	}
+
+	res = install("-approvals=deny")
+	check(false)
+	if !slices.Equal(res.Removed, []string{LinuxApprovalsSocketPath}) || !env.hasCmd("/usr/bin/systemctl", "disable", "--now", socket) {
+		t.Errorf("removed %v, commands %+v", res.Removed, env.cmds)
+	}
+}
+
+// When something else has the port of the approval page, the service runs
+// all the same, and the install says what is missing.
+func TestInstallApprovalsPortTaken(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux install test")
+	}
+	env := newFakeLinuxEnv(t)
+	env.failCmd = func(_ string, args []string) ([]byte, []byte, error, bool) {
+		if len(args) == 2 && args[0] == "start" && args[1] == "weistack-approvals.socket" {
+			return nil, []byte("Address already in use"), errors.New("exit status 1"), true
+		}
+		return nil, nil, nil, false
+	}
+	_, _, err := Install(context.Background(), env.sys, InstallOptions{})
+	if err == nil || !strings.Contains(err.Error(), "is port 8782 in use?") || !strings.Contains(err.Error(), "-approvals-port") {
+		t.Errorf("err = %v", err)
+	}
+	if !env.hasCmd("/usr/bin/systemctl", "start", "weistack.service") || len(env.provedAddrs) == 0 {
+		t.Errorf("the service was not started and proved: %+v", env.cmds)
+	}
+}
+
+// A new port that is taken changes nothing: the service runs on with its old
+// one. If it is taken only later, the other sockets keep their ports.
+func TestInstallNewPortTaken(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux install test")
+	}
+	const systemctl = "/usr/bin/systemctl"
+	for _, tc := range []struct{ flag, taken, unit string }{
+		{"-port=9780", "[::1]:9780", "weistack.socket"},
+		{"-lan", ":8781", "weistack-lan.socket"},
+	} {
+		t.Run(tc.flag, func(t *testing.T) {
+			env := newFakeLinuxEnv(t)
+			if _, _, err := Install(context.Background(), env.sys, InstallOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			before, _ := env.sys.ReadFile(LinuxSocketPath)
+			var tried []string
+			env.sys.TryListen = func(addr string) error {
+				if tried = append(tried, addr); addr == tc.taken {
+					return errors.New("address already in use")
+				}
+				return nil
+			}
+			env.cmds = nil
+			opts := InstallOptions{ServerFlags: []string{tc.flag}}
+			_, _, err := Install(context.Background(), env.sys, opts)
+			after, _ := env.sys.ReadFile(LinuxSocketPath)
+			if err == nil || !strings.Contains(err.Error(), "nothing was changed") || !bytes.Equal(before, after) {
+				t.Errorf("err = %v, tried %v", err, tried)
+			}
+			if slices.ContainsFunc(env.cmds, func(c recordedCmd) bool { return slices.Contains(c.Args, "stop") }) || slices.Contains(tried, "127.0.0.1:8782") || slices.Contains(tried, "127.0.0.1:8780") {
+				t.Errorf("tried %v, ran %+v", tried, env.cmds)
+			}
+
+			// A unit file alone holds no port.
+			env.failCmd = func(_ string, args []string) ([]byte, []byte, error, bool) {
+				if args[0] == "is-active" {
+					return nil, nil, errors.New("exit status 3"), true
+				}
+				return nil, nil, nil, false
+			}
+			env.sys.TryListen = func(addr string) error {
+				if addr == "127.0.0.1:8780" {
+					return errors.New("address already in use")
+				}
+				return nil
+			}
+			if _, _, err := Install(context.Background(), env.sys, InstallOptions{}); err == nil || !strings.Contains(err.Error(), "nothing was changed") {
+				t.Errorf("the port of a socket that is down: %v", err)
+			}
+
+			env.sys.TryListen = func(string) error { return nil }
+			env.failCmd = func(_ string, args []string) ([]byte, []byte, error, bool) {
+				if len(args) == 2 && args[0] == "start" && args[1] == tc.unit {
+					return nil, []byte("Address already in use"), errors.New("exit status 1"), true
+				}
+				return nil, nil, nil, false
+			}
+			if _, _, err := Install(context.Background(), env.sys, opts); err == nil {
+				t.Error("no error")
+			}
+			if !env.hasCmd(systemctl, "start", "weistack-approvals.socket") {
+				t.Errorf("the port of the page is free for anybody: %+v", env.cmds)
+			}
+		})
+	}
+}
+
+func TestInstallKeepsAForeignApprovalsSocket(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux install test")
+	}
+	env := newFakeLinuxEnv(t)
+	env.writeFile(LinuxApprovalsSocketPath, []byte("[Socket]\nListenStream=1\n"), 0o644)
+	if _, _, err := Install(context.Background(), env.sys, InstallOptions{}); err == nil || !strings.Contains(err.Error(), LinuxApprovalsSocketPath) {
+		t.Errorf("err = %v, want a refusal that names %s", err, LinuxApprovalsSocketPath)
+	}
+	if _, _, err := Install(context.Background(), env.sys, InstallOptions{ServerFlags: []string{"-approvals=deny"}}); err != nil {
+		t.Errorf("a service without the page: %v", err)
 	}
 }

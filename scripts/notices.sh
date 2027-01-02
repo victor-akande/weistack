@@ -33,11 +33,13 @@ done < <(cut -f1 "$tmp/packages" | sort -u)
 
 {
 	echo "WeiStack contains the software below. Each part is under its own licence."
+	echo "The Geist fonts of the approval page are under the SIL Open Font License."
 	entry() { # NAME FILE
 		printf '\n%s\n%s\n\n' "================================================================================" "$1"
 		tr -d '\r' <"$2"
 	}
 	entry "The Go standard library and runtime: LICENSE" "$(go env GOROOT)/LICENSE"
+	entry "Geist fonts: LICENSE" internal/server/page/geist-LICENSE.txt
 	while IFS=$'\t' read -r module name file; do entry "$module: $name" "$file"; done <"$tmp/files"
 } >"$tmp/new"
 

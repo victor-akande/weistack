@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -58,6 +59,7 @@ type System struct {
 	ReadDir            func(path string) ([]fs.DirEntry, error)
 	RunCmd             func(ctx context.Context, path string, args []string, env []string) (stdout, stderr []byte, err error)
 	HasIPv6Loopback    func() bool
+	TryListen          func(addr string) error // listens on a TCP address and stops
 	ListMounts         func() ([]Mount, error)
 	Now                func() time.Time
 	VerifyBinary       func(resolved string, meta FileMeta) error
@@ -88,6 +90,7 @@ func RealSystem() *System {
 		ReadDir:            os.ReadDir,
 		RunCmd:             runCmd,
 		HasIPv6Loopback:    netx.HasIPv6Loopback,
+		TryListen:          tryListen,
 		ListMounts:         listMounts,
 		Now:                time.Now,
 		ProveFn:            Prove,
@@ -184,4 +187,12 @@ func pathComponents(p string) []string {
 		out = append(out, cur)
 	}
 	return out
+}
+
+func tryListen(addr string) error {
+	l, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", addr)
+	if err != nil {
+		return err
+	}
+	return l.Close()
 }

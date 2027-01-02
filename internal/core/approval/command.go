@@ -23,7 +23,14 @@ type Command struct {
 	// OwnKeys says that the administrator's keys are not in the default
 	// place. Where they are is not said: a caller may not know it.
 	OwnKeys bool
+	// Page is the address of the approval page, such as
+	// "http://q4m7t2xz5a.weistack-k3v7q2m5x4za6wbn.localhost:8782",
+	// while only passkeys approve. No command does then.
+	Page string
 }
+
+// PageFor returns the address where a person answers id.
+func (c Command) PageFor(id string) string { return c.Page + "/a/" + id }
 
 // ImageProgram is where the Dockerfile puts the program.
 const ImageProgram = "/weistack"
@@ -45,6 +52,9 @@ func (c Command) For(id string) string {
 
 // said is what a refusal says of the command.
 func (c Command) said(id string) string {
+	if c.Page != "" {
+		return "a person can approve it with their passkey at " + c.PageFor(id) + ", in a browser on the machine where WeiStack runs"
+	}
 	where := "where WeiStack runs"
 	if c.Image {
 		where = "in WeiStack's container"
@@ -77,6 +87,17 @@ func CommandIn(message, id, endpoint string) (command string, ownKeys bool) {
 		return "", false
 	}
 	return m[1], strings.Contains(message, KeysNote)
+}
+
+var pageRE = regexp.MustCompile(` at (http://[a-z2-7]{10}\.weistack-[a-z2-7]{16}\.localhost:\d{1,5}/a/(ap-[a-z2-9]{16})),`)
+
+// PageIn returns the address of the approval page for id in the message of a
+// refusal, or "" if there is none. It is always one of localhost.
+func PageIn(message, id string) string {
+	if m := pageRE.FindStringSubmatch(message); m != nil && m[2] == id {
+		return m[1]
+	}
+	return ""
 }
 
 // sameHost compares addresses as addresses, and names as text. localhost,
