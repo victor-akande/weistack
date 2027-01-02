@@ -187,7 +187,7 @@ func TestLinkInPlaceOfTheDirectory(t *testing.T) {
 	}
 	for name, do := range map[string]func(o Options) error{
 		"create": func(o Options) error {
-			_, err := create(o, &record{Format: Format, Mode: modeAdministrator, Epoch: 1})
+			_, err := create(o, &record{base: base{Format: formatRules, Mode: modeAdministrator, Epoch: 1}})
 			return err
 		},
 		"repair": repairModes,
@@ -215,7 +215,7 @@ func TestTimesAreSeconds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := snapshot{metas: [5]meta{m}}
+	s := snapshot{metas: [6]meta{m}}
 	if s.settled(time.Now()) {
 		t.Error("a new file is settled")
 	}
